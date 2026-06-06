@@ -53,6 +53,7 @@ pub struct DhtState {
     pub client: Option<Arc<Client>>,
     pub keys: Option<Keys>,
     pub connected: bool,
+    pub signaling_status: P2PSignalingStatus,
     pub stop_flag: Arc<AtomicBool>,
     pub listener_task: Option<tokio::task::JoinHandle<()>>,
 }
@@ -63,6 +64,7 @@ impl DhtState {
             client: None,
             keys: None,
             connected: false,
+            signaling_status: P2PSignalingStatus::default(),
             stop_flag: Arc::new(AtomicBool::new(false)),
             listener_task: None,
         }
@@ -86,6 +88,108 @@ const NOSTR_RELAYS: &[&str] = &[
     "wss://nos.lol",
     "wss://relay.nostr.band",
 ];
+
+const SIGNALING_PRIVACY_NOTE: &str = "Public relay signaling publishes invite codes, peer IDs, and WebRTC SDP/ICE metadata only. Chat text, agent prompts, files, audio, model outputs, and workspace content are not sent through Nostr relays by this signaling layer.";
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct RelayAttempt {
+    pub url: String,
+    pub added: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct P2PSignalingStatus {
+    pub mode: String,
+    pub status: String,
+    pub connected: bool,
+    pub relay_ready: bool,
+    pub degraded: bool,
+    pub relays_configured: usize,
+    pub relays_added: usize,
+    pub subscription_ready: bool,
+    pub relay_attempts: Vec<RelayAttempt>,
+    pub last_error: Option<String>,
+    pub privacy_note: String,
+}
+
+impl Default for P2PSignalingStatus {
+    fn default() -> Self {
+        Self {
+            mode: "public_relay_required_for_full_webrtc_signaling".to_string(),
+            status: "not_started".to_string(),
+            connected: false,
+            relay_ready: false,
+            degraded: false,
+            relays_configured: NOSTR_RELAYS.len(),
+            relays_added: 0,
+            subscription_ready: false,
+            relay_attempts: Vec::new(),
+            last_error: None,
+            privacy_note: SIGNALING_PRIVACY_NOTE.to_string(),
+        }
+    }
+}
+
+fn normalize_invite_code(code: &str) -> Result<String, String> {
+    let trimmed = code.trim();
+    if trimmed.len() != 6 || !trimmed.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("Invite code must be exactly 6 ASCII alphanumeric characters".to_string());
+    }
+    Ok(trimmed.to_ascii_uppercase())
+}
+
+fn build_signaling_status(
+    connected: bool,
+    relay_attempts: Vec<RelayAttempt>,
+    subscription_ready: bool,
+    last_error: Option<String>,
+) -> P2PSignalingStatus {
+    let relays_added = relay_attempts
+        .iter()
+        .filter(|attempt| attempt.added)
+        .count();
+    let relay_failures = relay_attempts
+        .iter()
+        .filter(|attempt| !attempt.added)
+        .count();
+    let relay_ready = connected && relays_added > 0 && subscription_ready && last_error.is_none();
+    let status = if relay_ready && relay_failures == 0 {
+        "ready"
+    } else if relay_ready {
+        "degraded"
+    } else if relays_added > 0 {
+        "subscription_failed"
+    } else if !relay_attempts.is_empty() {
+        "unavailable"
+    } else {
+        "not_started"
+    };
+
+    P2PSignalingStatus {
+        mode: "public_relay_required_for_full_webrtc_signaling".to_string(),
+        status: status.to_string(),
+        connected,
+        relay_ready,
+        degraded: relay_ready && relay_failures > 0,
+        relays_configured: NOSTR_RELAYS.len(),
+        relays_added,
+        subscription_ready,
+        relay_attempts,
+        last_error,
+        privacy_note: SIGNALING_PRIVACY_NOTE.to_string(),
+    }
+}
+
+fn relay_unavailable_message(status: &P2PSignalingStatus) -> String {
+    let detail = status
+        .last_error
+        .clone()
+        .unwrap_or_else(|| "no public relay was accepted".to_string());
+    format!(
+        "Public relay signaling is unavailable ({detail}). Full P2P invite negotiation currently requires Nostr relay signaling for SDP answers and ICE candidates; LAN discovery remains local-only."
+    )
+}
 
 // ── mDNS commands ─────────────────────────────────────────────────────────
 
@@ -273,15 +377,42 @@ pub async fn join_dht_room(
     let keys = Keys::generate();
     let client = Arc::new(Client::new(keys.clone()));
 
+    let mut relay_attempts = Vec::new();
     for relay in NOSTR_RELAYS {
-        let _ = client.add_relay(*relay).await;
+        match client.add_relay(*relay).await {
+            Ok(_) => relay_attempts.push(RelayAttempt {
+                url: (*relay).to_string(),
+                added: true,
+                error: None,
+            }),
+            Err(e) => relay_attempts.push(RelayAttempt {
+                url: (*relay).to_string(),
+                added: false,
+                error: Some(e.to_string()),
+            }),
+        }
+    }
+
+    if !relay_attempts.iter().any(|attempt| attempt.added) {
+        let status = build_signaling_status(
+            false,
+            relay_attempts,
+            false,
+            Some("all configured Nostr relays were rejected".to_string()),
+        );
+        ds.signaling_status = status.clone();
+        let _ = app.emit("p2p:signaling_status", &status);
+        return Err(relay_unavailable_message(&status));
     }
     client.connect().await;
 
     // Subscribe broadly to all P2P signaling events (invite code filter applied in listener)
     let since = Timestamp::from(Timestamp::now().as_secs().saturating_sub(900));
     let filter = Filter::new().kind(Kind::from(P2P_SIGNAL_KIND)).since(since);
-    let _ = client.subscribe(filter, None).await;
+    let mut subscription_error: Option<String> = None;
+    if let Err(e) = client.subscribe(filter, None).await {
+        subscription_error = Some(format!("base signaling subscription failed: {e}"));
+    }
 
     // Subscribe to events tagged specifically for this peer (reconnect requests, DMs)
     let my_peer_id = get_p2p_peer_id(_state.clone()).await.unwrap_or_default();
@@ -290,7 +421,16 @@ pub async fn join_dht_room(
             .kind(Kind::from(P2P_SIGNAL_KIND))
             .hashtag(my_peer_id)
             .since(since);
-        let _ = client.subscribe(my_filter, None).await;
+        if let Err(e) = client.subscribe(my_filter, None).await {
+            subscription_error = Some(format!("peer-targeted signaling subscription failed: {e}"));
+        }
+    }
+
+    if let Some(error) = subscription_error {
+        let status = build_signaling_status(false, relay_attempts, false, Some(error));
+        ds.signaling_status = status.clone();
+        let _ = app.emit("p2p:signaling_status", &status);
+        return Err(relay_unavailable_message(&status));
     }
 
     // Spawn background notification listener
@@ -319,7 +459,10 @@ pub async fn join_dht_room(
     ds.client = Some(client);
     ds.keys = Some(keys);
     ds.connected = true;
+    let status = build_signaling_status(true, relay_attempts, true, None);
+    ds.signaling_status = status.clone();
     ds.listener_task = Some(listener_task);
+    let _ = app.emit("p2p:signaling_status", &status);
 
     Ok(())
 }
@@ -337,7 +480,16 @@ pub async fn leave_dht_room(dht_state: State<'_, Arc<Mutex<DhtState>>>) -> Resul
     }
     ds.keys = None;
     ds.connected = false;
+    ds.signaling_status = P2PSignalingStatus::default();
     Ok(())
+}
+
+/// Return the current public relay signaling state and privacy contract.
+#[tauri::command]
+pub async fn get_p2p_signaling_status(
+    dht_state: State<'_, Arc<Mutex<DhtState>>>,
+) -> Result<P2PSignalingStatus, String> {
+    Ok(dht_state.lock().await.signaling_status.clone())
 }
 
 /// Publish an SDP offer to Nostr relay tagged with the invite code.
@@ -349,6 +501,7 @@ pub async fn publish_sdp_offer(
     invite_code: String,
     sdp_offer: String,
 ) -> Result<(), String> {
+    let invite_code = normalize_invite_code(&invite_code)?;
     let peer_id = get_p2p_peer_id(state).await?;
     let ds = dht_state.lock().await;
     let client = ds
@@ -383,6 +536,7 @@ pub async fn publish_sdp_answer(
     invite_code: String,
     sdp_answer: String,
 ) -> Result<(), String> {
+    let invite_code = normalize_invite_code(&invite_code)?;
     let peer_id = get_p2p_peer_id(state).await?;
     let ds = dht_state.lock().await;
     let client = ds.client.as_ref().ok_or("Not connected to DHT")?;
@@ -414,6 +568,7 @@ pub async fn publish_ice_candidate(
     invite_code: String,
     candidate_json: String,
 ) -> Result<(), String> {
+    let invite_code = normalize_invite_code(&invite_code)?;
     let peer_id = get_p2p_peer_id(state).await?;
     let ds = dht_state.lock().await;
     let client = ds.client.as_ref().ok_or("Not connected to DHT")?;
@@ -445,6 +600,7 @@ pub async fn subscribe_to_signaling(
     dht_state: State<'_, Arc<Mutex<DhtState>>>,
     invite_code: String,
 ) -> Result<(), String> {
+    let invite_code = normalize_invite_code(&invite_code)?;
     let ds = dht_state.lock().await;
     let client = ds
         .client
@@ -544,4 +700,95 @@ pub async fn send_reconnect_request(
 
     client.send_event(&event).await.map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocked_relays_report_unavailable_without_ready_state() {
+        let attempts = vec![
+            RelayAttempt {
+                url: "wss://blocked-one.invalid".to_string(),
+                added: false,
+                error: Some("blocked".to_string()),
+            },
+            RelayAttempt {
+                url: "wss://blocked-two.invalid".to_string(),
+                added: false,
+                error: Some("dns failed".to_string()),
+            },
+        ];
+        let status = build_signaling_status(
+            false,
+            attempts,
+            false,
+            Some("all configured Nostr relays were rejected".to_string()),
+        );
+        assert_eq!(status.status, "unavailable");
+        assert!(!status.connected);
+        assert!(!status.relay_ready);
+        assert_eq!(status.relays_added, 0);
+        assert!(relay_unavailable_message(&status).contains("LAN discovery remains local-only"));
+    }
+
+    #[test]
+    fn partial_relay_success_is_degraded_but_ready() {
+        let attempts = vec![
+            RelayAttempt {
+                url: "wss://relay-one.example".to_string(),
+                added: true,
+                error: None,
+            },
+            RelayAttempt {
+                url: "wss://relay-two.example".to_string(),
+                added: false,
+                error: Some("blocked".to_string()),
+            },
+        ];
+        let status = build_signaling_status(true, attempts, true, None);
+        assert_eq!(status.status, "degraded");
+        assert!(status.connected);
+        assert!(status.relay_ready);
+        assert!(status.degraded);
+        assert_eq!(status.relays_added, 1);
+    }
+
+    #[test]
+    fn subscription_failure_is_not_ready() {
+        let attempts = vec![RelayAttempt {
+            url: "wss://relay-one.example".to_string(),
+            added: true,
+            error: None,
+        }];
+        let status = build_signaling_status(
+            false,
+            attempts,
+            false,
+            Some("base signaling subscription failed".to_string()),
+        );
+        assert_eq!(status.status, "subscription_failed");
+        assert!(!status.relay_ready);
+        assert!(relay_unavailable_message(&status).contains("Full P2P invite negotiation"));
+    }
+
+    #[test]
+    fn invite_codes_are_strict_public_relay_tags() {
+        assert_eq!(normalize_invite_code("ab12cd").unwrap(), "AB12CD");
+        assert!(normalize_invite_code("ABC12").is_err());
+        assert!(normalize_invite_code("ABC123/other").is_err());
+        assert!(normalize_invite_code("ABC 12").is_err());
+    }
+
+    #[test]
+    fn privacy_note_names_exposed_and_non_exposed_content() {
+        let status = P2PSignalingStatus::default();
+        assert!(status.privacy_note.contains("invite codes"));
+        assert!(status.privacy_note.contains("SDP/ICE"));
+        assert!(status.privacy_note.contains("Chat text"));
+        assert!(status
+            .privacy_note
+            .contains("not sent through Nostr relays"));
+    }
 }

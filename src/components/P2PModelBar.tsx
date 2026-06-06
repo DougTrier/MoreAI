@@ -154,17 +154,21 @@ export default function P2PModelBar({ onModelsChange, statusLabel }: P2PModelBar
 
   const loadSwarm = async (id: string) => {
     try {
-      const result = await invoke<{ local_ids: string[]; online_ids: string[] }>('load_swarm_preset', { presetId: id });
-      setSelectedLocalIds(new Set(result.local_ids));
-      setSelectedOnlineIds(new Set(result.online_ids));
+      const LOCAL_CLASSES = ['local_llm', 'local_image', 'local_video', 'local_api'];
+      const result = await invoke<{ id: string; name: string; members: { model_id: string; source_class: string }[] }>('get_swarm_preset', { id });
+      setSelectedLocalIds(new Set(result.members.filter(m => LOCAL_CLASSES.includes(m.source_class)).map(m => m.model_id)));
+      setSelectedOnlineIds(new Set(result.members.filter(m => !LOCAL_CLASSES.includes(m.source_class)).map(m => m.model_id)));
       setActiveSwarmId(id);
-    } catch { /* non-fatal */ }
+    } catch (e) {
+      console.error("Failed to load swarm preset:", e);
+      alert("Failed to load swarm preset.");
+    }
     setSwarmOpen(false);
   };
 
   const deleteSwarm = async (id: string) => {
     try {
-      await invoke('delete_swarm_preset', { presetId: id });
+      await invoke('delete_swarm_preset', { id });
       setSavedSwarms(prev => prev.filter(s => s.id !== id));
       if (activeSwarmId === id) setActiveSwarmId(null);
     } catch { /* non-fatal */ }

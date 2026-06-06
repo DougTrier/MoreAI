@@ -1,4 +1,5 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 // DORMANT COMPONENT — AUD-HIGH-015 / Phase 12.1
 // Not wired to any app route. Backing commands return simulated data.
 // Do not add an app route until real memory commands are implemented.
@@ -118,7 +119,6 @@ export default function MemoryDashboardWorkspace() {
       // In a real implementation, this would call a Tauri command that returns
       // all non-archived memory entries across layers.
       // For now, we simulate fetching data.
-      // const data = await invoke<MemoryEntry[]>('get_all_memory');
       const mockData: MemoryEntry[] = [
         {
           id: '1',
@@ -400,7 +400,7 @@ export default function MemoryDashboardWorkspace() {
       {/* Risk 5: DB Size Management Alert */}
       {dbSize > 500 * 1024 * 1024 && (
         <div className="memory-db-alert">
-          <span>⚠️ {t('omaif.risk.dbSizeLimit', 'Operational Memory DB exceeds 500MB. Consider archiving old memory.')}</span>
+          <span>?? {t('omaif.risk.dbSizeLimit', 'Operational Memory DB exceeds 500MB. Consider archiving old memory.')}</span>
           <button className="btn-secondary btn-sm">{t('omaif.action.exportPrune', 'Export and prune')}</button>
         </div>
       )}
@@ -410,7 +410,7 @@ export default function MemoryDashboardWorkspace() {
           {pollutionAlerts.length > 0 && (
             <div className="memory-pollution-alerts">
               <h4>
-                <span>🧹</span> {t('omaif.risk.pollutionTitle', 'Pollution Sweep: Patterns with high failure rate')}
+                <span>??</span> {t('omaif.risk.pollutionTitle', 'Pollution Sweep: Patterns with high failure rate')}
               </h4>
               <p>
                 {t('memory.pollutionDesc', 'These active patterns have failed or been overridden in over 30% of their recent applications.')}
@@ -523,19 +523,19 @@ export default function MemoryDashboardWorkspace() {
                       onClick={() => handleToggleLock(entry.id, entry.locked)}
                       title={entry.locked ? t('omaif.action.unlock', 'Unlock Memory Entry') : t('omaif.action.lock', 'Lock Memory Entry')}
                     >
-                      {entry.locked ? '🔒' : '🔓'}
+                      {entry.locked ? '??' : '??'}
                     </button>
-                    <button className="memory-btn" title={t('common.edit', 'Edit')} onClick={() => { setEditingId(entry.id); setEditValue(entry.value); }}>✏️</button>
-                    <button className="memory-btn" title={t('memory.annotate', 'Annotate')} onClick={() => { setAnnotatingId(entry.id); setAnnotateValue(entry.annotation || ''); }}>📝</button>
-                    <button className="memory-btn" title={t('memory.exportJson', 'Export JSON')} onClick={() => handleExport(entry)}>⬇️</button>
-                    <button className="memory-btn" title={t('memory.rollback', 'Rollback')} onClick={() => handleRollback(entry.id)}>⏪</button>
-                    <button className="memory-btn" title={t('memory.deleteArchive', 'Delete / Archive')} onClick={() => handleDelete(entry.id)}>🗑️</button>
+                    <button className="memory-btn" title={t('common.edit', 'Edit')} onClick={() => { setEditingId(entry.id); setEditValue(entry.value); }}>??</button>
+                    <button className="memory-btn" title={t('memory.annotate', 'Annotate')} onClick={() => { setAnnotatingId(entry.id); setAnnotateValue(entry.annotation || ''); }}>??</button>
+                    <button className="memory-btn" title={t('memory.exportJson', 'Export JSON')} onClick={() => handleExport(entry)}>??</button>
+                    <button className="memory-btn" title={t('memory.rollback', 'Rollback')} onClick={() => handleRollback(entry.id)}>?</button>
+                    <button className="memory-btn" title={t('memory.deleteArchive', 'Delete / Archive')} onClick={() => handleDelete(entry.id)}>???</button>
                     <button
                       className="memory-btn"
                       title={t('memory.viewDetails', 'View Details, Graph & Provenance')}
                       onClick={() => fetchDetails(entry)}
                     >
-                      📈
+                      ??
                     </button>
                   </div>
                 </div>
@@ -629,7 +629,7 @@ export default function MemoryDashboardWorkspace() {
               {conflicts.map(c => (
                 <div key={c.id} className="memory-list-item memory-conflict-item">
                   <div className="memory-conflict-header">
-                    <span className="memory-conflict-icon">⚠️</span>
+                    <span className="memory-conflict-icon">??</span>
                     <strong>{t('memory.conflictWarning', 'Conflict Warning')}</strong>
                   </div>
                   <p>{c.description}</p>
@@ -681,7 +681,7 @@ export default function MemoryDashboardWorkspace() {
           <div className="memory-modal" onClick={e => e.stopPropagation()}>
             <div className="memory-modal-header">
               <h2>{t('memory.modalTitle', 'Memory Details')}: <code>{selectedEntry.key}</code></h2>
-              <button className="memory-btn" onClick={() => setSelectedEntry(null)} aria-label="Close">✕</button>
+              <button className="memory-btn" onClick={() => setSelectedEntry(null)} aria-label="Close">?</button>
             </div>
             
             <div className="memory-modal-body">

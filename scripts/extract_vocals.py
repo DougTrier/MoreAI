@@ -25,31 +25,25 @@ import json
 import time
 import shutil
 import argparse
-import subprocess
 
 
-def _ensure_ffmpeg():
-    """Add static-ffmpeg binaries to PATH so audio-separator can find ffmpeg.
-    If static-ffmpeg isn't installed, try to install it first. Falls back silently
-    if system ffmpeg is already present."""
+def _ensure_ffmpeg(progress_file: str) -> bool:
+    """Add packaged static-ffmpeg binaries to PATH when available."""
     try:
         import static_ffmpeg
         static_ffmpeg.add_paths()
-        return
-    except ImportError:
-        pass
-    # Not installed — install it (one-time, ~60 MB)
-    result = subprocess.run(
-        [sys.executable, "-m", "pip", "install", "--quiet", "static-ffmpeg>=2.5"],
-        capture_output=True,
-    )
-    if result.returncode == 0:
-        try:
-            import static_ffmpeg
-            static_ffmpeg.add_paths()
-        except Exception:
-            pass
-
+        return True
+    except ImportError as exc:
+        if shutil.which("ffmpeg"):
+            return True
+        msg = (
+            "Voice extraction is unavailable because the packaged Python runtime "
+            "is missing static-ffmpeg and no system ffmpeg was found. Runtime pip "
+            "install is disabled for offline-first operation. Rebuild python_env.zip "
+            "from the reviewed wheelhouse or install ffmpeg outside More AI."
+        )
+        write_progress(progress_file, "error", 0, msg, error=str(exc))
+        return False
 
 def write_progress(path: str, phase: str, percent: int, message: str,
                    output_path: str | None = None, error: str | None = None):
@@ -90,38 +84,27 @@ def main():
 
     write_progress(pf, "starting", 3, "Initializing vocal extractor…")
 
-    # Ensure FFmpeg is on PATH before audio-separator checks for it
-    _ensure_ffmpeg()
+    # Ensure FFmpeg is on PATH before audio-separator checks for it.
+    if not _ensure_ffmpeg(pf):
+        sys.exit(1)
 
     if cancelled(args.cancel_file):
         write_progress(pf, "cancelled", 0, "Cancelled.")
         sys.exit(0)
 
-    # ── Step 1: Ensure audio-separator is installed ─────────────────────────
+    # Step 1: Verify packaged audio-separator dependency.
     try:
         from audio_separator.separator import Separator  # type: ignore
-        write_progress(pf, "loading", 15, "audio-separator ready — loading model…")
-    except ImportError:
-        write_progress(pf, "installing", 8,
-                       "Installing audio-separator (one-time setup, ~200 MB)…")
-        import subprocess
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--quiet",
-             "audio-separator[cpu]>=0.23.3", "static-ffmpeg>=2.5"],
-            capture_output=True, text=True,
+        write_progress(pf, "loading", 15, "audio-separator ready - loading model...")
+    except ImportError as exc:
+        msg = (
+            "Voice extraction is unavailable because the packaged Python runtime "
+            "is missing audio-separator/static-ffmpeg. Runtime pip install is "
+            "disabled for offline-first operation. Rebuild python_env.zip from "
+            "the reviewed wheelhouse."
         )
-        if result.returncode != 0:
-            write_progress(pf, "error", 0, "pip install failed",
-                           error=(result.stderr or result.stdout)[:1000])
-            sys.exit(1)
-        try:
-            from audio_separator.separator import Separator  # type: ignore
-        except ImportError as exc:
-            write_progress(pf, "error", 0,
-                           "Import failed after install", error=str(exc))
-            sys.exit(1)
-        write_progress(pf, "loading", 18, "audio-separator installed — loading model…")
-
+        write_progress(pf, "error", 0, msg, error=str(exc))
+        sys.exit(1)
     if cancelled(args.cancel_file):
         write_progress(pf, "cancelled", 0, "Cancelled.")
         sys.exit(0)

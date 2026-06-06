@@ -1,5 +1,6 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
-// DORMANT COMPONENT — Phase 12.1
+// Intentionally retained: dormant component pending future phase.
+// Copyright � 2026 Doug Trier / Trier OS. All Rights Reserved.
+// DORMANT COMPONENT � Phase 12.1
 // Fabricates cost, confidence, safety label, and hash (lines 18-24).
 // Not wired to any app route. Do not add a route until backed by real data.
 
@@ -32,9 +33,9 @@ export default function TrustPanel({ model, sessionId, tokenCount }: TrustPanelP
         className="trust-panel-toggle" 
         onClick={() => setExpanded(!expanded)}
       >
-        <span className="trust-icon">🛡️</span>
+        <span className="trust-icon">???</span>
         <span className="trust-label">{t('trust.label', 'Trust & Provenance')}</span>
-        <span className="trust-chevron">{expanded ? '▲' : '▼'}</span>
+        <span className="trust-chevron">{expanded ? '?' : '?'}</span>
       </button>
 
       {expanded && (
@@ -87,4 +88,3 @@ export default function TrustPanel({ model, sessionId, tokenCount }: TrustPanelP
     </div>
   );
 }
-

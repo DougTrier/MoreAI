@@ -1,5 +1,6 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
+// Intentionally retained: Agent Builder components are dormant pending Phase 12 Skill Builder rollout.
 import React, { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import './AgentSkillsPanel.css';

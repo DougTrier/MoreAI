@@ -1,4 +1,5 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright � 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useEffect } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -90,4 +91,3 @@ export default function HelpModal({ isOpen, onClose }: HelpModalProps) {
     </div>
   );
 }
-

@@ -19,6 +19,9 @@ interface PeerModelAdvertisement {
   provider_type: string;
   vram_required_mb: number;
   vram_available_mb: number;
+  vram_estimate_basis: string;
+  vram_available_basis: string;
+  compatibility_status: string;
 }
 
 interface SwarmBranch {

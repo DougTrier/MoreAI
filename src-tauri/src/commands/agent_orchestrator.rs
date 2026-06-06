@@ -18,10 +18,11 @@
 //! The orchestrator talks to any OpenAI-compatible endpoint already in the
 //! model registry — it uses the same HTTP client as engine.rs.
 
-use futures;
+use futures::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Mutex;
@@ -86,17 +87,80 @@ pub struct OrchestrationStatus {
 
 pub struct OrchestratorState {
     pub sessions: Arc<Mutex<HashMap<String, OrchestrationStatus>>>,
-    /// Phase 9.7: per-session cancellation flags.
-    pub cancel_flags: Arc<Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
 }
 
 impl OrchestratorState {
     pub fn new() -> Self {
         OrchestratorState {
             sessions: Arc::new(Mutex::new(HashMap::new())),
-            cancel_flags: Arc::new(Mutex::new(HashMap::new())),
         }
     }
+}
+
+const ORCHESTRATION_CANCELLED: &str = "__CANCELLED__";
+const MAX_CONTEXT_GATHER_CONCURRENCY: usize = 4;
+const MAX_TOTAL_WORKER_CONCURRENCY: usize = 6;
+const MAX_LOCAL_WORKER_CONCURRENCY: usize = 1;
+const MAX_CLOUD_WORKER_CONCURRENCY_PER_PROVIDER: usize = 4;
+
+async fn wait_for_orchestration_cancel(cancel_flag: Arc<AtomicBool>) {
+    loop {
+        if cancel_flag.load(Ordering::Relaxed) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+async fn complete_with_cancel(
+    pool: &sqlx::SqlitePool,
+    request: crate::commands::model_completion::CompletionRequest,
+    cancel_flag: Arc<AtomicBool>,
+) -> Result<crate::commands::model_completion::CompletionResult, String> {
+    tokio::select! {
+        result = crate::commands::model_completion::complete(pool, request) => result,
+        _ = wait_for_orchestration_cancel(cancel_flag) => Err(ORCHESTRATION_CANCELLED.to_string()),
+    }
+}
+
+fn is_local_provider_type(provider_type: &str) -> bool {
+    matches!(
+        provider_type,
+        "ollama" | "llama_cpp" | "lm_studio" | "vllm" | "bitnet" | "bridge"
+    )
+}
+
+fn worker_slot_key(provider_type: &str) -> (String, usize) {
+    if is_local_provider_type(provider_type) {
+        ("local".to_string(), MAX_LOCAL_WORKER_CONCURRENCY)
+    } else {
+        (
+            format!("cloud:{provider_type}"),
+            MAX_CLOUD_WORKER_CONCURRENCY_PER_PROVIDER,
+        )
+    }
+}
+
+async fn acquire_worker_slot(
+    semaphore: Arc<tokio::sync::Semaphore>,
+    cancel_flag: Arc<AtomicBool>,
+) -> Result<tokio::sync::OwnedSemaphorePermit, String> {
+    tokio::select! {
+        permit = semaphore.acquire_owned() => {
+            permit.map_err(|_| "Orchestration worker semaphore closed".to_string())
+        }
+        _ = wait_for_orchestration_cancel(cancel_flag) => Err(ORCHESTRATION_CANCELLED.to_string()),
+    }
+}
+
+async fn provider_type_for_model(model_id: &str, pool: &sqlx::SqlitePool) -> String {
+    sqlx::query_scalar("SELECT provider_type FROM models WHERE id = ? LIMIT 1")
+        .bind(model_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 // ── LLM helpers ───────────────────────────────────────────────────────────────
@@ -510,7 +574,10 @@ async fn load_approved_workspace(pool: &sqlx::SqlitePool) -> Result<String, Stri
 
 /// Validate an opaque capability ID and return the approved workspace root.
 /// The frontend sends only the capability UUID — the path never leaves the server.
-async fn resolve_capability(pool: &sqlx::SqlitePool, capability_id: &str) -> Result<String, String> {
+async fn resolve_capability(
+    pool: &sqlx::SqlitePool,
+    capability_id: &str,
+) -> Result<String, String> {
     let stored_id: Option<String> = sqlx::query_scalar(
         "SELECT value FROM app_config WHERE key = 'orchestrate_capability_id' LIMIT 1",
     )
@@ -520,7 +587,10 @@ async fn resolve_capability(pool: &sqlx::SqlitePool, capability_id: &str) -> Res
 
     match stored_id {
         Some(id) if id == capability_id => load_approved_workspace(pool).await,
-        Some(_) => Err("Capability ID does not match the approved workspace token. Open the folder again.".to_string()),
+        Some(_) => Err(
+            "Capability ID does not match the approved workspace token. Open the folder again."
+                .to_string(),
+        ),
         None => Err("No workspace capability token. Open a folder in the IDE first.".to_string()),
     }
 }
@@ -535,6 +605,7 @@ pub async fn orchestrate_task(
     app: AppHandle,
     state: State<'_, AppState>,
     orch_state: State<'_, OrchestratorState>,
+    cancel_registry: State<'_, crate::agent_kernel::KernelCancelRegistry>,
     task: String,
     model_id: String,
     capability_id: Option<String>,
@@ -570,12 +641,9 @@ pub async fn orchestrate_task(
 
     let session_id = Uuid::new_v4().to_string();
 
-    // Phase 9.7: register cancellation flag for this session.
-    let cancel_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    {
-        let mut flags = orch_state.cancel_flags.lock().await;
-        flags.insert(session_id.clone(), Arc::clone(&cancel_flag));
-    }
+    // Phase 9.7: register the shared-kernel cancellation flag for this session.
+    let cancel_flag = cancel_registry.register(&session_id).await;
+    let cancel_flags = Arc::clone(&cancel_registry.flags);
 
     // Initialize status as "planning"
     {
@@ -609,7 +677,7 @@ pub async fn orchestrate_task(
                 return Err("Cancelled before planning.".to_string());
             }
             // Phase 9.4: use model_completion adapter instead of raw llm_call.
-            let plan_result = crate::commands::model_completion::complete(
+            let plan_result = complete_with_cancel(
                 &pool,
                 crate::commands::model_completion::CompletionRequest {
                     model_id: model_id2.clone(),
@@ -617,6 +685,7 @@ pub async fn orchestrate_task(
                     user: format!("Workspace: {ws}\n\nTask: {task2}"),
                     max_tokens: Some(2048),
                 },
+                Arc::clone(&cancel_flag),
             )
             .await
             .map_err(|e| format!("Planning call failed: {e}"))?;
@@ -653,6 +722,13 @@ pub async fn orchestrate_task(
                     }),
                 );
             }
+            Err(e) if e == ORCHESTRATION_CANCELLED => {
+                entry.phase = "cancelled".to_string();
+                let _ = app2.emit(
+                    "orchestration:cancelled",
+                    serde_json::json!({ "session_id": &sid }),
+                );
+            }
             Err(e) => {
                 entry.phase = "error".to_string();
                 entry.error = Some(e.clone());
@@ -662,6 +738,15 @@ pub async fn orchestrate_task(
                         "session_id": &sid, "error": e,
                     }),
                 );
+            }
+        }
+        if entry.phase != "awaiting_approval" {
+            let mut flags = cancel_flags.lock().await;
+            if flags
+                .get(&sid)
+                .is_some_and(|registered| Arc::ptr_eq(registered, &cancel_flag))
+            {
+                flags.remove(&sid);
             }
         }
     });
@@ -690,6 +775,7 @@ pub async fn execute_orchestration(
     app: AppHandle,
     state: State<'_, AppState>,
     orch_state: State<'_, OrchestratorState>,
+    cancel_registry: State<'_, crate::agent_kernel::KernelCancelRegistry>,
     session_id: String,
     // Phase 9.3: must be true when the selected model sends to a cloud provider.
     cloud_consent: Option<bool>,
@@ -713,26 +799,33 @@ pub async fn execute_orchestration(
         status.plan.clone().ok_or("Plan not populated")?
     };
 
-    // Phase 9.3: require cloud consent before sending snippets to cloud providers.
+    let requested_worker_model_ids = worker_model_ids.unwrap_or_default();
+    let mut worker_assignments: Vec<(String, String)> = Vec::with_capacity(plan.subtasks.len());
+    for (index, _) in plan.subtasks.iter().enumerate() {
+        let model_id = requested_worker_model_ids
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| plan.model_id.clone());
+        let provider_type = provider_type_for_model(&model_id, &pool).await;
+        worker_assignments.push((model_id, provider_type));
+    }
+
+    // Phase 9.3: require cloud consent before sending snippets to any worker provider.
+    if worker_assignments
+        .iter()
+        .any(|(_, provider_type)| !is_local_provider_type(provider_type))
+        && !cloud_consent.unwrap_or(false)
     {
-        let is_cloud = is_cloud_model(&plan.model_id, &pool).await;
-        if is_cloud && !cloud_consent.unwrap_or(false) {
-            return Err(
-                "cloud_consent required: this model sends source snippets to a cloud provider. \
-                 Set cloud_consent=true after reviewing the preview in the UI."
-                    .to_string(),
-            );
-        }
+        return Err(
+            "cloud_consent required: this orchestration sends source snippets to a cloud provider. \
+             Set cloud_consent=true after reviewing the preview in the UI."
+                .to_string(),
+        );
     }
 
     // Load / register cancellation flag.
-    let cancel_flag = {
-        let flags = orch_state.cancel_flags.lock().await;
-        flags
-            .get(&session_id)
-            .cloned()
-            .unwrap_or_else(|| Arc::new(std::sync::atomic::AtomicBool::new(false)))
-    };
+    let cancel_flag = cancel_registry.get_or_register(&session_id).await;
+    let cancel_cleanup = cancel_registry.cleanup_guard(&session_id, Arc::clone(&cancel_flag));
 
     // Transition to executing
     {
@@ -763,9 +856,9 @@ pub async fn execute_orchestration(
     let sid = session_id.clone();
     let app2 = app.clone();
     let pool2 = pool.clone();
-    let w_model_ids = worker_model_ids.unwrap_or_default();
 
     tauri::async_runtime::spawn(async move {
+        let _cancel_cleanup = cancel_cleanup;
         let ws = plan.workspace_root.clone();
 
         // Phase 9.7: check cancellation before context gathering.
@@ -776,30 +869,28 @@ pub async fn execute_orchestration(
 
         // Phase 9.8: gather worker contexts in parallel (bounded).
         // Each worker gets up to 12K chars of source with line numbers (Phase 9.6).
-        let context_futures: Vec<_> = plan
+        let context_inputs: Vec<_> = plan
             .subtasks
             .iter()
-            .enumerate()
-            .map(|(i, subtask)| {
-                let keywords = format!("{} {}", subtask.title, subtask.description);
-                let ws2 = ws.clone();
-                let model_id = w_model_ids
-                    .get(i)
-                    .cloned()
-                    .unwrap_or_else(|| plan.model_id.clone());
-                async move {
-                    let ctx = if ws2.is_empty() {
-                        "(No workspace path — open a folder in the IDE first.)".to_string()
-                    } else {
-                        let raw = gather_worker_context_with_lines(&ws2, &keywords, 12_000).await;
-                        format!("Workspace: {ws2}\n\nSource files:{raw}")
-                    };
-                    (model_id, ctx)
-                }
-            })
+            .map(|subtask| (subtask.title.clone(), subtask.description.clone()))
             .collect();
+        let context_futures = context_inputs.into_iter().map(|(title, description)| {
+            let keywords = format!("{title} {description}");
+            let ws2 = ws.clone();
+            async move {
+                if ws2.is_empty() {
+                    "(No workspace path — open a folder in the IDE first.)".to_string()
+                } else {
+                    let raw = gather_worker_context_with_lines(&ws2, &keywords, 12_000).await;
+                    format!("Workspace: {ws2}\n\nSource files:{raw}")
+                }
+            }
+        });
 
-        let contexts: Vec<(String, String)> = futures::future::join_all(context_futures).await;
+        let contexts: Vec<String> = futures::stream::iter(context_futures)
+            .buffered(MAX_CONTEXT_GATHER_CONCURRENCY)
+            .collect()
+            .await;
 
         // Phase 9.7: check cancellation after context gather.
         if cancel_flag.load(std::sync::atomic::Ordering::Relaxed) {
@@ -808,17 +899,39 @@ pub async fn execute_orchestration(
         }
 
         // Phase 9.4 + 9.5: dispatch each worker through model_completion with their assigned model.
-        let worker_futures: Vec<_> = plan.subtasks.iter().zip(contexts.into_iter())
-            .map(|(subtask, (worker_model_id, file_ctx))| {
+        let global_slots = Arc::new(tokio::sync::Semaphore::new(MAX_TOTAL_WORKER_CONCURRENCY));
+        let mut provider_slots: HashMap<String, Arc<tokio::sync::Semaphore>> = HashMap::new();
+        for (_, provider_type) in &worker_assignments {
+            let (slot_key, limit) = worker_slot_key(provider_type);
+            provider_slots
+                .entry(slot_key)
+                .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(limit)));
+        }
+        let subtasks = plan.subtasks.clone();
+        let worker_futures = subtasks.into_iter().zip(contexts.into_iter())
+            .zip(worker_assignments.into_iter())
+            .map(|((st, file_ctx), (worker_model_id, provider_type))| {
                 let pool3 = pool2.clone();
-                let st = subtask.clone();
                 let task_ctx = plan.task.clone();
                 let cf = Arc::clone(&cancel_flag);
+                let global_slots = Arc::clone(&global_slots);
+                let provider_slots = {
+                    let (slot_key, _) = worker_slot_key(&provider_type);
+                    Arc::clone(provider_slots.get(&slot_key).expect("provider slot"))
+                };
                 async move {
                     // Phase 9.7: check per-worker cancellation.
                     if cf.load(std::sync::atomic::Ordering::Relaxed) {
                         return (st.id.clone(), st.title.clone(), Err("Cancelled.".to_string()));
                     }
+                    let result = async {
+                        let _global_slot =
+                            acquire_worker_slot(global_slots, Arc::clone(&cf)).await?;
+                        let _provider_slot =
+                            acquire_worker_slot(provider_slots, Arc::clone(&cf)).await?;
+                        if cf.load(std::sync::atomic::Ordering::Relaxed) {
+                            return Err(ORCHESTRATION_CANCELLED.to_string());
+                        }
                     let system = format!(
                         "You are a specialist worker in a read-only analysis pipeline.\n\
                          Overall task: {task_ctx}\n\
@@ -830,19 +943,24 @@ pub async fn execute_orchestration(
                          Reference real file names and line numbers from the code above.",
                         title = st.title, expected = st.expected_output
                     );
-                    let result = crate::commands::model_completion::complete(&pool3,
+                        complete_with_cancel(&pool3,
                         crate::commands::model_completion::CompletionRequest {
                             model_id: worker_model_id,
                             system,
                             user: st.description.clone(),
                             max_tokens: Some(4096),
-                        }
-                    ).await.map(|r| r.text).map_err(|e| e);
+                        },
+                        Arc::clone(&cf),
+                        ).await.map(|r| r.text)
+                    }.await;
                     (st.id.clone(), st.title.clone(), result)
                 }
-            }).collect();
+            });
 
-        let results = futures::future::join_all(worker_futures).await;
+        let results: Vec<_> = futures::stream::iter(worker_futures)
+            .buffer_unordered(MAX_TOTAL_WORKER_CONCURRENCY)
+            .collect()
+            .await;
 
         // Phase 9.7: check cancellation after workers.
         if cancel_flag.load(std::sync::atomic::Ordering::Relaxed) {
@@ -921,7 +1039,7 @@ pub async fn execute_orchestration(
                 .collect();
             drop(sessions);
 
-            crate::commands::model_completion::complete(
+            complete_with_cancel(
                 &pool2,
                 crate::commands::model_completion::CompletionRequest {
                     model_id: conductor_model,
@@ -934,11 +1052,20 @@ pub async fn execute_orchestration(
                     ),
                     max_tokens: Some(8192),
                 },
+                Arc::clone(&cancel_flag),
             )
             .await
             .map(|r| r.text)
         })
         .await;
+
+        if synthesis_result
+            .as_ref()
+            .is_err_and(|error| error == ORCHESTRATION_CANCELLED)
+        {
+            set_cancelled(&sessions_arc, &sid, &app2).await;
+            return;
+        }
 
         // Store synthesis
         {
@@ -1013,21 +1140,6 @@ pub async fn execute_orchestration(
 }
 
 // ── Phase 9 helpers ───────────────────────────────────────────────────────────
-
-async fn is_cloud_model(model_id: &str, pool: &sqlx::SqlitePool) -> bool {
-    let pt: Option<String> =
-        sqlx::query_scalar("SELECT provider_type FROM models WHERE id = ? LIMIT 1")
-            .bind(model_id)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten();
-
-    !matches!(
-        pt.as_deref(),
-        Some("ollama" | "llama_cpp" | "lm_studio" | "vllm" | "bitnet" | "bridge") | None
-    )
-}
 
 async fn set_cancelled(
     sessions_arc: &Arc<Mutex<HashMap<String, OrchestrationStatus>>>,
@@ -1173,15 +1285,11 @@ pub async fn gather_worker_context_with_lines(
 pub async fn cancel_orchestration(
     app: AppHandle,
     orch_state: State<'_, OrchestratorState>,
+    cancel_registry: State<'_, crate::agent_kernel::KernelCancelRegistry>,
     session_id: String,
 ) -> Result<(), String> {
-    // Set cancellation flag — the spawned execution task checks this at each checkpoint.
-    {
-        let flags = orch_state.cancel_flags.lock().await;
-        if let Some(flag) = flags.get(&session_id) {
-            flag.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
+    // Set the shared cancellation flag. Active tasks retain the Arc after deregistration.
+    cancel_registry.cancel(&session_id).await;
     // Optimistically mark cancelled in the in-memory state so the poller sees it immediately.
     {
         let mut sessions = orch_state.sessions.lock().await;
@@ -1195,6 +1303,7 @@ pub async fn cancel_orchestration(
         "orchestration:cancelled",
         serde_json::json!({ "session_id": &session_id }),
     );
+    cancel_registry.deregister(&session_id).await;
     Ok(())
 }
 
@@ -1233,4 +1342,113 @@ pub async fn list_orchestration_sessions(
             })
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    fn observe_peak(peak: &AtomicUsize, active: usize) {
+        peak.fetch_max(active, Ordering::SeqCst);
+    }
+
+    #[tokio::test]
+    async fn orchestration_waiter_observes_shared_kernel_cancellation_flag() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let cancel_later = Arc::clone(&flag);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            cancel_later.store(true, Ordering::Relaxed);
+        });
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            wait_for_orchestration_cancel(flag),
+        )
+        .await
+        .expect("orchestration cancellation waiter");
+    }
+
+    #[test]
+    fn worker_policy_uses_one_shared_local_lane_and_per_provider_cloud_lanes() {
+        assert_eq!(worker_slot_key("ollama"), ("local".to_string(), 1));
+        assert_eq!(worker_slot_key("llama_cpp"), ("local".to_string(), 1));
+        assert_eq!(
+            worker_slot_key("openrouter"),
+            ("cloud:openrouter".to_string(), 4)
+        );
+    }
+
+    #[tokio::test]
+    async fn controlled_large_plan_respects_total_worker_bound_and_completion_integrity() {
+        let slots = Arc::new(tokio::sync::Semaphore::new(MAX_TOTAL_WORKER_CONCURRENCY));
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let jobs = (0..40).map(|job| {
+            let slots = Arc::clone(&slots);
+            let active = Arc::clone(&active);
+            let peak = Arc::clone(&peak);
+            async move {
+                let _permit = slots.acquire_owned().await.expect("worker permit");
+                let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                observe_peak(&peak, now);
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                active.fetch_sub(1, Ordering::SeqCst);
+                job
+            }
+        });
+
+        let mut completed: Vec<_> = futures::stream::iter(jobs)
+            .buffer_unordered(40)
+            .collect()
+            .await;
+        completed.sort_unstable();
+
+        assert_eq!(completed, (0..40).collect::<Vec<_>>());
+        assert!(peak.load(Ordering::SeqCst) <= MAX_TOTAL_WORKER_CONCURRENCY);
+    }
+
+    #[tokio::test]
+    async fn controlled_context_gather_respects_declared_bound() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let jobs = (0..20).map(|job| {
+            let active = Arc::clone(&active);
+            let peak = Arc::clone(&peak);
+            async move {
+                let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                observe_peak(&peak, now);
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                active.fetch_sub(1, Ordering::SeqCst);
+                job
+            }
+        });
+
+        let completed: Vec<_> = futures::stream::iter(jobs)
+            .buffered(MAX_CONTEXT_GATHER_CONCURRENCY)
+            .collect()
+            .await;
+
+        assert_eq!(completed, (0..20).collect::<Vec<_>>());
+        assert!(peak.load(Ordering::SeqCst) <= MAX_CONTEXT_GATHER_CONCURRENCY);
+    }
+
+    #[tokio::test]
+    async fn queued_worker_slot_acquisition_observes_cancellation() {
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let _held = slots.clone().acquire_owned().await.expect("held permit");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_later = Arc::clone(&cancel);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            cancel_later.store(true, Ordering::Relaxed);
+        });
+
+        let error = acquire_worker_slot(slots, cancel)
+            .await
+            .expect_err("queued worker must cancel");
+
+        assert_eq!(error, ORCHESTRATION_CANCELLED);
+    }
 }

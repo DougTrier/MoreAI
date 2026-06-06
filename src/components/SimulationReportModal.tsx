@@ -1,9 +1,10 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright � 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import './SimulationReportModal.css';
 import { useTranslation } from '../i18n';
 
-// ── Types ──────────────────────────────────────────────────────────────────────
+// -- Types ----------------------------------------------------------------------
 
 export interface SimIssue {
   severity: 'error' | 'warning' | 'info';
@@ -48,7 +49,7 @@ interface Props {
   planName?: string;
 }
 
-// ── Sub-components ─────────────────────────────────────────────────────────────
+// -- Sub-components -------------------------------------------------------------
 
 function RiskBadge({ level }: { level: string }) {
   const { t } = useTranslation();
@@ -68,9 +69,9 @@ function RiskBadge({ level }: { level: string }) {
 }
 
 function SeverityIcon({ severity }: { severity: string }) {
-  if (severity === 'error') return <span className="sim-sev-icon error">✕</span>;
-  if (severity === 'warning') return <span className="sim-sev-icon warning">⚠</span>;
-  return <span className="sim-sev-icon info">ℹ</span>;
+  if (severity === 'error') return <span className="sim-sev-icon error">?</span>;
+  if (severity === 'warning') return <span className="sim-sev-icon warning">?</span>;
+  return <span className="sim-sev-icon info">?</span>;
 }
 
 function IssueList({ issues, title }: { issues: SimIssue[]; title: string }) {
@@ -141,14 +142,14 @@ function PatternList({ patterns }: { patterns: PatternMatch[] }) {
             <ConfidenceBar value={p.confidence} />
           </div>
           <div className="sim-pattern-obs">{p.observation}</div>
-          <div className="sim-pattern-action">→ {p.recommended_action}</div>
+          <div className="sim-pattern-action">? {p.recommended_action}</div>
         </div>
       ))}
     </div>
   );
 }
 
-// ── Main Modal ─────────────────────────────────────────────────────────────────
+// -- Main Modal -----------------------------------------------------------------
 
 export default function SimulationReportModal({ report, onProceed, onCancel, planName }: Props) {
   const { t } = useTranslation();
@@ -166,7 +167,7 @@ export default function SimulationReportModal({ report, onProceed, onCancel, pla
             <RiskBadge level={report.risk_level} />
           </div>
           {planName && <div className="sim-plan-name">{planName}</div>}
-          <div className="sim-hash">{t('simrep.plan_hash', 'Plan hash:')} {report.plan_hash.slice(0, 16)}…</div>
+          <div className="sim-hash">{t('simrep.plan_hash', 'Plan hash:')} {report.plan_hash.slice(0, 16)}�</div>
         </div>
 
         <div className="sim-summary-row">
@@ -211,11 +212,10 @@ export default function SimulationReportModal({ report, onProceed, onCancel, pla
             disabled={!report.can_proceed}
             title={!report.can_proceed ? t('simrep.blocked_title', 'Blocking issues must be resolved before proceeding.') : ''}
           >
-            {report.can_proceed ? t('simrep.approve_run', 'Approve & Run') : t('simrep.blocked', 'Blocked — Cannot Proceed')}
+            {report.can_proceed ? t('simrep.approve_run', 'Approve & Run') : t('simrep.blocked', 'Blocked � Cannot Proceed')}
           </button>
         </div>
       </div>
     </div>
   );
 }
-

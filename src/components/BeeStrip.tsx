@@ -28,6 +28,8 @@ import { useTranslation } from '../i18n';
 import theBeeImg from '../assets/TheBeeBot.png';
 import VoiceControlCenter from './VoiceControlCenter';
 import { coeLocate, extractPointDirectives } from '../lib/coeLocate';
+import { beeTtsAuthHeaders, beeTtsJsonHeaders } from '../lib/beeTtsAuth';
+import beeVoiceContract from '../lib/beeVoiceContract.json';
 import './BeeStrip.css';
 
 // ---------------------------------------------------------------------------
@@ -113,11 +115,11 @@ const CTRL_W_MIN     = 300;   // wide enough for input + all buttons
 const CTRL_W_MAX     = 600;   // can expand far left for comfort
 const CTRL_W_DEFAULT = 420;   // comfortable starting width
 
-// ── Wake-word → brain ID map ─────────────────────────────────────────────────
+// ── Routing phrase → brain ID map ─────────────────────────────────────────────
 // Supports single-word AND multi-word model names so every natural way a user
 // might say a model name is covered: "OK Chat GPT", "Hey Open AI", "OK Deep Seek"
 // etc.  Keys are the normalized (lowercase, spaces preserved) model phrase.
-// The wake-word regex captures up to 3 words so all spaced variants work.
+// The routing-phrase regex captures up to 3 words so all spaced variants work.
 const WAKE_WORD_BRAIN_IDS: Record<string, string> = {
   // ── DugBee built-in ──────────────────────────────────────────────────
   'dugbee':           'dugbee_local',
@@ -179,7 +181,7 @@ const WAKE_WORD_BRAIN_IDS: Record<string, string> = {
   'anti gravity':     'antigravity',
 };
 
-/** Build the serde-tagged BrainType argument for a wake-word brain ID. */
+/** Build the serde-tagged BrainType argument for a routing-phrase brain ID. */
 function brainArgForWakeWordId(id: string): Record<string, unknown> | null {
   switch (id) {
     case 'dugbee_local':   return { type: 'none' };
@@ -194,9 +196,18 @@ function brainArgForWakeWordId(id: string): Record<string, unknown> | null {
     case 'openrouter_api': return { type: 'open_router', model: 'auto' };
     case 'antigravity':    return { type: 'desktop_bridge', app: 'antigravity' };
     default:
-      if (id.startsWith('ollama_')) return { type: 'ollama', model: id.slice(7) };
+      if (id.startsWith('ollama_')) return { type: 'ollama', model: id.slice(7).replace(/_/g, ':') };
       return null;
   }
+}
+
+function stripDugBeeAddress(text: string): string {
+  const cleaned = text
+    .trim()
+    .replace(/^(?:hey|hi|hello|ok|okay)\s+(?:dug\s*bee|dugbee|duck\s*bee|duckbee)[\s,;:.-]+/i, '')
+    .replace(/^(?:dug\s*bee|dugbee|duck\s*bee|duckbee)[\s,;:.-]+/i, '')
+    .trim();
+  return cleaned || text.trim();
 }
 
 // Bee flight physics — slow horizontal drift with gentle vertical sine float
@@ -790,7 +801,7 @@ export default function BeeStrip() {
     return () => { alive = false; clearInterval(timer); };
   }, [activeBrainId]);
 
-  // (conversation mode + wake word persist effects removed with SpeechRecognition)
+  // (conversation mode persists; persistent wake-word mode is not wired)
 
   // ── Resize — HEIGHT (bottom drag handle) ─────────────────────────────────────
   const onHeightDragStart = useCallback((e: React.MouseEvent) => {
@@ -866,9 +877,10 @@ export default function BeeStrip() {
     if (!text) return;
 
     try {
+      const headers = await beeTtsJsonHeaders();
       const res = await fetch(`http://127.0.0.1:${beePort}/speak`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ text }),
         signal: AbortSignal.timeout(15000),
       });
@@ -1223,7 +1235,7 @@ export default function BeeStrip() {
       }
     }
 
-    // ── Wake-word routing ────────────────────────────────────────────────────
+    // ── Routing phrase handling after typed/browser-ASR text exists ──────────
     // "OK Claude - question"  /  "Hey Chat GPT - question"  /
     // "Hi Open AI - question"  /  "OK Deep Seek - question"  etc.
     //
@@ -1269,7 +1281,7 @@ export default function BeeStrip() {
         if (needsBrainSwitch) {
           try {
             await invoke('dugbee_brain_set_default', { brain: brainArg });
-          } catch (e) { console.warn('[BeeStrip] wake-word brain set failed:', e); }
+          } catch (e) { console.warn('[BeeStrip] routing phrase brain set failed:', e); }
           try { localStorage.setItem('bee_talk_to_active', brainId); } catch {}
           window.dispatchEvent(new CustomEvent('bee:brain-changed', { detail: { id: brainId } }));
           setActiveBrainId(brainId);
@@ -1278,10 +1290,10 @@ export default function BeeStrip() {
             detail: { talkToId: brainId, group: 'api' },
           }));
         }
-        // Always ensure auto-escalate is on with zero threshold for wake word
+        // Always ensure auto-escalate is on with zero threshold for routing phrases
         try {
           await invoke('dugbee_brain_set_auto_escalate', { enabled: true, threshold: 0.0 });
-        } catch (e) { console.warn('[BeeStrip] wake-word escalate set failed:', e); }
+        } catch (e) { console.warn('[BeeStrip] routing phrase escalate set failed:', e); }
 
         // For local brains: if the server isn't running, start it before asking
         const isLocal = brainId === 'bitnet' || brainId.startsWith('ollama_');
@@ -1322,12 +1334,15 @@ export default function BeeStrip() {
     // When a real model is selected in TALK TO (not DugBee-only), voice input
     // goes straight to Chat as a prompt.  The agent responds in the Chat panel
     // like any typed message — DugBee is just the voice input layer.
-    // Re-read localStorage here because wake-word routing may have just updated it.
+    // Re-read localStorage here because routing phrase handling may have just updated it.
     const effectiveBrainId = (() => {
       try { return localStorage.getItem('bee_talk_to_active') ?? 'dugbee_local'; } catch { return 'dugbee_local'; }
     })();
     if (effectiveBrainId !== 'dugbee_local') {
-      window.dispatchEvent(new CustomEvent('bee:send-to-chat', { detail: { text: activeText } }));
+      const chatText = stripDugBeeAddress(activeText);
+      window.dispatchEvent(new CustomEvent('bee:send-to-chat', {
+        detail: { text: chatText, talkToId: effectiveBrainId },
+      }));
       setBeeState('happy');
       const friendlyName = (() => {
         if (effectiveBrainId === 'anthropic_api')  return 'Claude';
@@ -1339,7 +1354,7 @@ export default function BeeStrip() {
         if (effectiveBrainId === 'xai_api')        return 'Grok';
         if (effectiveBrainId === 'openrouter_api') return 'OpenRouter';
         if (effectiveBrainId === 'bitnet')         return 'BitNet';
-        if (effectiveBrainId.startsWith('ollama_')) return effectiveBrainId.slice(7);
+        if (effectiveBrainId.startsWith('ollama_')) return effectiveBrainId.slice(7).replace(/_/g, ':');
         try { return localStorage.getItem('bee_talk_to_label') ?? 'Chat'; } catch { return 'Chat'; }
       })();
       setResponseText(`📤 Sent to ${friendlyName} in Chat`);
@@ -1398,7 +1413,7 @@ export default function BeeStrip() {
           if (id === 'xai_api')        return { icon: '✦', name: 'Grok' };
           if (id === 'openrouter_api') return { icon: '🔀', name: 'OpenRouter' };
           if (id === 'bitnet')         return { icon: '⚡', name: 'BitNet' };
-          if (id.startsWith('ollama_')) return { icon: '🦙', name: `Ollama · ${id.slice(7)}` };
+          if (id.startsWith('ollama_')) return { icon: '🦙', name: `Ollama · ${id.slice(7).replace(/_/g, ':')}` };
           // Catalog model UUID — use stored display label
           const lbl = (() => { try { return localStorage.getItem('bee_talk_to_label') ?? ''; } catch { return ''; } })();
           return { icon: '🤖', name: lbl || id };
@@ -1406,7 +1421,7 @@ export default function BeeStrip() {
         if (curBrainLabel) {
           const exchange: VoiceExchange = {
             id: crypto.randomUUID(),
-            userText: activeText,
+            userText: stripDugBeeAddress(activeText),
             answer: displayResponse,
             brainName: curBrainLabel.name,
             brainIcon: curBrainLabel.icon,
@@ -1462,7 +1477,9 @@ export default function BeeStrip() {
     // Always get the latest port before fetching — in case a fallback was used
     const port = await refreshBeePort();
     try {
+      const headers = await beeTtsAuthHeaders();
       const serverRes = await fetch(`http://127.0.0.1:${port}/diagnostics`, {
+        headers,
         signal: AbortSignal.timeout(3000),
       });
       if (serverRes.ok) {
@@ -1509,7 +1526,7 @@ export default function BeeStrip() {
       }
       return !prev;
     });
-  }, [fetchDiag]);
+  }, [beePort, fetchDiag]);
 
   const startBeeServer = useCallback(async () => {
     setDiagAction('starting');
@@ -1561,9 +1578,10 @@ export default function BeeStrip() {
   const testBeeVoice = useCallback(async () => {
     setDiagAction('testing');
     try {
+      const headers = await beeTtsJsonHeaders();
       const res = await fetch(`http://127.0.0.1:${beePort}/speak`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ text: "DugBee voice test. Neural voice confirmed." }),
         signal: AbortSignal.timeout(12000),
       });
@@ -1588,9 +1606,16 @@ export default function BeeStrip() {
   const loadVoiceLib = useCallback(async () => {
     setVoiceLibLoading(true);
     try {
+      const headers = await beeTtsAuthHeaders();
       const [piperRes, edgeRes] = await Promise.all([
-        fetch(`http://127.0.0.1:${beePort}/voices`, { signal: AbortSignal.timeout(4000) }),
-        fetch(`http://127.0.0.1:${beePort}/voices/edge`, { signal: AbortSignal.timeout(4000) }),
+        fetch(`http://127.0.0.1:${beePort}/voices`, {
+          headers,
+          signal: AbortSignal.timeout(4000),
+        }),
+        fetch(`http://127.0.0.1:${beePort}/voices/edge`, {
+          headers,
+          signal: AbortSignal.timeout(4000),
+        }),
       ]);
       if (piperRes.ok) {
         const d = await piperRes.json();
@@ -1609,9 +1634,11 @@ export default function BeeStrip() {
   const startVoiceDownload = useCallback(async (voiceId: string) => {
     setVoiceAction(voiceId);
     try {
+      const jsonHeaders = await beeTtsJsonHeaders();
+      const authHeaders = await beeTtsAuthHeaders();
       await fetch(`http://127.0.0.1:${beePort}/voices/download`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: jsonHeaders,
         body: JSON.stringify({ voice_id: voiceId }),
         signal: AbortSignal.timeout(4000),
       });
@@ -1620,7 +1647,7 @@ export default function BeeStrip() {
       pollTimerRef.current = setInterval(async () => {
         try {
           const r = await fetch(`http://127.0.0.1:${beePort}/voices/progress/${voiceId}`,
-            { signal: AbortSignal.timeout(3000) });
+            { headers: authHeaders, signal: AbortSignal.timeout(3000) });
           if (r.ok) {
             const d = await r.json();
             setPiperVoices(prev => prev.map(v =>
@@ -1646,9 +1673,10 @@ export default function BeeStrip() {
   const activatePiperVoice = useCallback(async (voiceId: string) => {
     setVoiceAction(voiceId);
     try {
+      const headers = await beeTtsJsonHeaders();
       const r = await fetch(`http://127.0.0.1:${beePort}/voices/activate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ voice_id: voiceId }),
         signal: AbortSignal.timeout(4000),
       });
@@ -1665,9 +1693,10 @@ export default function BeeStrip() {
   const setEdgeVoice = useCallback(async (voiceId: string) => {
     setVoiceAction(voiceId);
     try {
+      const headers = await beeTtsJsonHeaders();
       const r = await fetch(`http://127.0.0.1:${beePort}/voices/set_edge_voice`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ voice: voiceId }),
         signal: AbortSignal.timeout(4000),
       });
@@ -1722,7 +1751,14 @@ export default function BeeStrip() {
     const SR =
       (window as unknown as { SpeechRecognition?: typeof globalThis.SpeechRecognition }).SpeechRecognition ??
       (window as unknown as { webkitSpeechRecognition?: typeof globalThis.SpeechRecognition }).webkitSpeechRecognition;
-    if (!SR) { console.warn('[DugBee] SpeechRecognition not available in this browser'); return; }
+    if (!SR) {
+      console.warn('[DugBee] SpeechRecognition not available in this browser');
+      setBeeState('alert');
+      setIntentLabel('voice input unavailable');
+      setResponseText(beeVoiceContract.asr.unavailableMessage);
+      setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 5000);
+      return;
+    }
 
     // Ensure any stale instance is dead before creating a new one
     stopListening();
@@ -1798,6 +1834,10 @@ export default function BeeStrip() {
         }
       } else {
         console.warn('[DugBee PTT] error:', event.error);
+        setBeeState('alert');
+        setIntentLabel('voice input degraded');
+        setResponseText(`${beeVoiceContract.asr.degradedMessage} (${event.error})`);
+        setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 5000);
       }
       stopListening();
     };
@@ -1817,8 +1857,15 @@ export default function BeeStrip() {
     };
 
     recognitionRef.current = rec;
-    try { rec.start(); } catch (e) { console.warn('[DugBee PTT] start failed:', e); stopListening(); }
-  }, [isListening, stopListening, handleSubmit]);
+    try { rec.start(); } catch (e) {
+      console.warn('[DugBee PTT] start failed:', e);
+      setBeeState('alert');
+      setIntentLabel('voice input degraded');
+      setResponseText(beeVoiceContract.asr.degradedMessage);
+      setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 5000);
+      stopListening();
+    }
+  }, [isListening, isMuted, stopListening, handleSubmit]);
 
   // Keep ref current so the conv-mode auto-reopen can always call latest startPTT
   startPTTRef.current = startPTT;
@@ -1862,8 +1909,8 @@ export default function BeeStrip() {
   };
 
   // ── Derived brain label — shown in indicator row + push-to-talk title ───────
-  // `trigger` is the exact wake-word phrase shown inline so the user always
-  // knows how to call that model by voice: "OK BitNet -", "OK Claude -", etc.
+  // `trigger` is the exact routing phrase shown inline so the user always
+  // knows how to route by typed input or push-to-talk: "OK BitNet -", "OK Claude -", etc.
   const brainLabel = (() => {
     const id = activeBrainId;
     if (!id || id === 'dugbee_local') return null;  // null = DugBee-only mode
@@ -1877,7 +1924,7 @@ export default function BeeStrip() {
     if (id === 'xai_api')        return { icon: '✦',  name: 'Grok',           trigger: 'OK Grok -',      isLocal: false };
     if (id === 'openrouter_api') return { icon: '🔀', name: 'OpenRouter',     trigger: 'OK OpenRouter -',isLocal: false };
     if (id.startsWith('ollama_')) {
-      const model = id.slice('ollama_'.length).replace(/_(\d)/, ':$1');
+      const model = id.slice('ollama_'.length).replace(/_/g, ':');
       return { icon: '🦙', name: `Ollama · ${model}`, trigger: 'OK Ollama -', isLocal: true };
     }
     // CLI bridge apps
@@ -2040,8 +2087,8 @@ export default function BeeStrip() {
             title={isListening
               ? 'Listening… click to cancel'
               : brainLabel
-                ? `Speak to ${brainLabel.name} via DugBee`
-                : 'Speak to DugBee (built-in skills)'}
+                ? `${beeVoiceContract.asr.statusLabel}: speak to ${brainLabel.name} via DugBee`
+                : `${beeVoiceContract.asr.statusLabel}: speak to DugBee (built-in skills)`}
             aria-label={isListening ? 'Cancel voice input' : 'Push to talk'}
             aria-pressed={isListening}
             style={{ flexShrink: 0 }}
@@ -2055,8 +2102,8 @@ export default function BeeStrip() {
               return !v;
             })}
             title={conversationMode
-              ? `Conversation mode ON — mic auto-reopens after each reply${brainLabel ? ` from ${brainLabel.name}` : ''}. Click to stop.`
-              : `Conversation mode — continuous voice with ${brainLabel ? brainLabel.name : 'DugBee'}`}
+              ? `${beeVoiceContract.conversation.shortHint}${brainLabel ? ` Active target: ${brainLabel.name}.` : ''} Click to stop.`
+              : `${beeVoiceContract.conversation.shortHint}${brainLabel ? ` Target: ${brainLabel.name}.` : ''}`}
             aria-label={conversationMode ? 'Disable conversation mode' : 'Enable conversation mode'}
             aria-pressed={conversationMode}
             style={{ flexShrink: 0 }}
@@ -2343,7 +2390,7 @@ export default function BeeStrip() {
                 <span className="bee-brain-live">LIVE</span>
               )}
               {brainLabel.trigger && (
-                <span className="bee-brain-trigger" title="Say this to route directly to this brain">
+                <span className="bee-brain-trigger" title={beeVoiceContract.wakeWord.shortHint}>
                   {brainLabel.trigger}
                 </span>
               )}

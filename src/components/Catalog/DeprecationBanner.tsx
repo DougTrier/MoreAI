@@ -1,12 +1,13 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright � 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
- * DeprecationBanner.tsx — Phase 19D
+ * DeprecationBanner.tsx � Phase 19D
  * ====================================
  * Surfaces a sticky banner when a model the user is currently using becomes
  * deprecated. Listens to `catalog:updated` Tauri events and queries
  * `list_deprecation_impact` to decide whether to render. Banner sits at the
- * top of Settings → Services until dismissed or migrated.
+ * top of Settings ? Services until dismissed or migrated.
  */
 
 import { useEffect, useState } from 'react';
@@ -85,7 +86,7 @@ export default function DeprecationBanner() {
     <div className="dep-banner-stack" data-testid="deprecation-banner">
       {visible.map((a) => (
         <div key={a.change.model_id} className="dep-banner">
-          <div className="dep-banner__icon">⚠</div>
+          <div className="dep-banner__icon">?</div>
           <div className="dep-banner__body">
             <div className="dep-banner__title">
               <strong>{a.provider}</strong> {t('deprec.deprecated', 'deprecated')} <code>{a.change.model_id}</code>
@@ -113,11 +114,10 @@ export default function DeprecationBanner() {
             onClick={() => dismiss(a.change.model_id)}
             aria-label={t('deprec.dismiss', 'Dismiss')}
           >
-            ✕
+            ?
           </button>
         </div>
       ))}
     </div>
   );
 }
-

@@ -1,9 +1,9 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-//! commands/voice_changer.rs — Real-Time Voice Changer Backend
-//! =============================================================
+//! commands/voice_changer.rs - Voice Changer Demo Backend
+//! =======================================================
 //! Manages the voice_changer_server.py subprocess (port 7865) and routes
-//! voice changing commands through it.
+//! explicit demo passthrough commands through it. RVC inference is not wired.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -12,6 +12,7 @@ use tauri::Manager;
 
 const SERVER_SCRIPT: &str = include_str!("../../../voice_changer_server.py");
 const SERVER_PORT: u16 = 7865;
+const DEMO_ONLY_TARGET_ERROR: &str = "Voice Changer is demo-only in this build: real RVC inference is not implemented, so target voice profiles and presets cannot be applied.";
 
 static SERVER_PID: Mutex<Option<u32>> = Mutex::new(None);
 
@@ -31,37 +32,22 @@ fn stop_url() -> String {
     format!("http://127.0.0.1:{}/stop", SERVER_PORT)
 }
 
-async fn server_alive() -> bool {
-    let Ok(c) = reqwest::Client::builder()
-        .timeout(Duration::from_secs(2))
-        .build()
-    else {
-        return false;
-    };
-    c.get(health_url()).send().await.is_ok()
+fn validate_demo_start_request(voice_profile_path: &str, preset_voice: &str) -> Result<(), String> {
+    if !voice_profile_path.trim().is_empty() || !preset_voice.trim().is_empty() {
+        return Err(DEMO_ONLY_TARGET_ERROR.to_string());
+    }
+    Ok(())
 }
 
-fn pid_on_port(port: u16) -> Option<u32> {
-    let out = std::process::Command::new("netstat")
-        .args(["-ano"])
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let needle = format!(":{port} ");
-    for line in text.lines() {
-        if line.contains(&needle) && line.to_uppercase().contains("LISTENING") {
-            if let Some(pid) = line
-                .split_whitespace()
-                .last()
-                .and_then(|s| s.parse::<u32>().ok())
-            {
-                if pid != 0 {
-                    return Some(pid);
-                }
-            }
-        }
-    }
-    None
+async fn server_alive() -> bool {
+    let Ok(c) = crate::commands::python_sidecar::auth_client(Duration::from_secs(2)) else {
+        return false;
+    };
+    c.get(health_url())
+        .send()
+        .await
+        .map(|response| response.status().is_success())
+        .unwrap_or(false)
 }
 
 fn kill_process(pid: u32) -> Result<(), String> {
@@ -76,10 +62,8 @@ fn kill_server() {
     if let Ok(mut g) = SERVER_PID.lock() {
         if let Some(pid) = g.take() {
             let _ = kill_process(pid);
+            crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
         }
-    }
-    if let Some(pid) = pid_on_port(SERVER_PORT) {
-        let _ = kill_process(pid);
     }
 }
 
@@ -91,75 +75,23 @@ fn extract_server_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(p)
 }
 
-async fn runs_ok(cmd: &str, args: &[&str]) -> bool {
-    tokio::process::Command::new(cmd)
-        .args(args)
-        .output()
-        .await
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
-async fn runs_ok_args(cmd: &Path, args: &[&str]) -> bool {
-    tokio::process::Command::new(cmd)
-        .args(args)
-        .output()
-        .await
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
 async fn get_python(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    for cmd in ["python", "python3"] {
-        if runs_ok(cmd, &["--version"]).await {
-            return Ok(PathBuf::from(cmd));
-        }
-    }
-    let embedded = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("python_embed")
-        .join("python.exe");
-    if embedded.exists() {
-        return Ok(embedded);
-    }
-    Err("Python 3.10+ is required.".to_string())
-}
-
-async fn pip_install(py: &Path, packages: &[&str]) -> Result<(), String> {
-    let mut args = vec!["-m", "pip", "install", "--quiet"];
-    args.extend_from_slice(packages);
-    let ok = tokio::process::Command::new(py)
-        .args(&args)
-        .env("PYTHONUTF8", "1")
-        .status()
-        .await
-        .map_err(|e| format!("pip error: {e}"))?
-        .success();
-    if ok {
-        Ok(())
-    } else {
-        Err("pip install failed".to_string())
-    }
+    crate::commands::python_sidecar::get_preferred_python(app).await
 }
 
 async fn ensure_deps(py: &Path) -> Result<(), String> {
-    let check = r#"import pyaudio; import fastapi; import uvicorn"#;
-    if runs_ok_args(py, &["-c", check]).await {
-        return Ok(());
-    }
-
-    pip_install(py, &["pyaudio", "fastapi", "uvicorn", "numpy"])
-        .await
-        .map_err(|e| format!("Package install: {e}"))?;
-
-    Ok(())
+    crate::commands::python_sidecar::require_python_imports(
+        py,
+        "voice changer sidecar",
+        &["pyaudio", "fastapi", "uvicorn", "numpy"],
+    )
+    .await
 }
-
 fn launch_server(script: &Path, py: &Path) -> Result<(), String> {
     let mut child = std::process::Command::new(py)
         .arg(script)
+        .arg("--token")
+        .arg(crate::server_auth::get_session_token()) // CAT-5-002
         .spawn()
         .map_err(|e| format!("Cannot start server: {e}"))?;
     let pid = child.id();
@@ -167,9 +99,16 @@ fn launch_server(script: &Path, py: &Path) -> Result<(), String> {
         eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
         e.into_inner()
     }) = Some(pid);
+    crate::commands::port_manager::register_owned_process(SERVER_PORT, pid, "Voice Changer");
     // AUDIT-CRIT-012: Reap on exit — prevents zombie/orphan accumulation
     std::thread::spawn(move || {
         let _ = child.wait();
+        crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
+        if let Ok(mut slot) = SERVER_PID.lock() {
+            if *slot == Some(pid) {
+                *slot = None;
+            }
+        }
     });
     Ok(())
 }
@@ -204,19 +143,36 @@ pub struct AudioDevicesResponse {
     pub outputs: Vec<AudioDevice>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct VoiceChangerStartResponse {
+    pub status: String,
+    pub inference_backend: String,
+    pub demo_mode: bool,
+    pub message: String,
+}
+
 #[tauri::command]
 pub async fn get_audio_devices(app: tauri::AppHandle) -> Result<AudioDevicesResponse, String> {
     ensure_server_running(&app).await?;
 
-    let client = reqwest::Client::new();
+    let client = crate::commands::python_sidecar::auth_client(Duration::from_secs(10))?;
     let res = client
         .get(devices_url())
         .send()
         .await
         .map_err(|e| e.to_string())?;
 
-    if !res.status().is_success() {
-        return Err("Failed to get audio devices".to_string());
+    let status = res.status();
+    if !status.is_success() {
+        let msg = res.text().await.unwrap_or_default();
+        let detail = msg.trim();
+        if detail.is_empty() {
+            return Err(format!("Failed to get audio devices: HTTP {}", status));
+        }
+        return Err(format!(
+            "Failed to get audio devices: HTTP {}: {}",
+            status, detail
+        ));
     }
 
     res.json::<AudioDevicesResponse>()
@@ -231,15 +187,19 @@ pub async fn start_voice_changer(
     output_device_id: i32,
     voice_profile_path: Option<String>,
     preset_voice: Option<String>,
-) -> Result<(), String> {
+) -> Result<VoiceChangerStartResponse, String> {
+    let requested_voice_profile = voice_profile_path.unwrap_or_default();
+    let requested_preset = preset_voice.unwrap_or_default();
+    validate_demo_start_request(&requested_voice_profile, &requested_preset)?;
+
     ensure_server_running(&app).await?;
 
-    let client = reqwest::Client::new();
+    let client = crate::commands::python_sidecar::auth_client(Duration::from_secs(30))?;
     let body = serde_json::json!({
         "input_device_id": input_device_id,
         "output_device_id": output_device_id,
-        "voice_profile_path": voice_profile_path.unwrap_or_default(),
-        "preset_voice": preset_voice.unwrap_or_default()
+        "voice_profile_path": requested_voice_profile,
+        "preset_voice": requested_preset
     });
 
     let res = client
@@ -254,14 +214,39 @@ pub async fn start_voice_changer(
         return Err(format!("Failed to start voice changer: {}", msg));
     }
 
-    Ok(())
+    let payload = res
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|e| format!("Failed to read voice changer response: {e}"))?;
+    Ok(VoiceChangerStartResponse {
+        status: payload
+            .get("status")
+            .and_then(|value| value.as_str())
+            .unwrap_or("started")
+            .to_string(),
+        inference_backend: payload
+            .get("inference_backend")
+            .and_then(|value| value.as_str())
+            .unwrap_or("unavailable")
+            .to_string(),
+        demo_mode: payload
+            .get("demo_mode")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true),
+        message: payload
+            .get("message")
+            .or_else(|| payload.get("note"))
+            .and_then(|value| value.as_str())
+            .unwrap_or("DEMO MODE: amplitude-only passthrough. No target voice is applied.")
+            .to_string(),
+    })
 }
 
 #[tauri::command]
 pub async fn stop_voice_changer(app: tauri::AppHandle) -> Result<(), String> {
     ensure_server_running(&app).await?;
 
-    let client = reqwest::Client::new();
+    let client = crate::commands::python_sidecar::auth_client(Duration::from_secs(10))?;
     let _ = client.post(stop_url()).send().await;
     Ok(())
 }
@@ -270,4 +255,30 @@ pub async fn stop_voice_changer(app: tauri::AppHandle) -> Result<(), String> {
 pub async fn kill_voice_changer_server() -> Result<(), String> {
     kill_server();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_free_demo_start_request_is_allowed() {
+        assert!(validate_demo_start_request("", "").is_ok());
+        assert!(validate_demo_start_request("   ", "\t").is_ok());
+    }
+
+    #[test]
+    fn profile_backed_start_request_is_rejected() {
+        let err = validate_demo_start_request("C:/voices/example.wav", "")
+            .expect_err("profile-backed voice changer start should be rejected");
+        assert!(err.contains("demo-only"));
+        assert!(err.contains("RVC inference is not implemented"));
+    }
+
+    #[test]
+    fn preset_start_request_is_rejected() {
+        let err = validate_demo_start_request("", "robotic")
+            .expect_err("preset voice changer start should be rejected");
+        assert!(err.contains("target voice profiles and presets cannot be applied"));
+    }
 }

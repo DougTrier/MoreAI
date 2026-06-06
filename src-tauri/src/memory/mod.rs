@@ -6,7 +6,6 @@ pub mod pattern_extractor;
 pub mod patterns;
 pub mod pipeline;
 pub mod router;
-// pub mod phase6_stubs; — CAT-8-004: no frontend callers; removed from generate_handler!
 
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -232,7 +231,10 @@ pub async fn load_memory(
             }
         }
         _ => {
-            // Stubbed for brevity.
+            return Err(
+                "Memory scope retrieval is temporarily unavailable pending backend integration."
+                    .to_string(),
+            );
         }
     }
 

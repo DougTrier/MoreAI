@@ -359,6 +359,32 @@ pub async fn delete_file(workspace_path: String, target_path: String) -> Result<
 }
 
 #[tauri::command]
+pub async fn reveal_in_explorer(path: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg("/select,")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to reveal in explorer: {e}"))?;
+    }
+    #[cfg(not(windows))]
+    {
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(opener)
+            .arg("-R")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to reveal in explorer: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn rename_file(
     workspace_path: String,
     from_path: String,

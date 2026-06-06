@@ -230,9 +230,17 @@ async fn sync_one(
             // Also ingest into the normalized catalog (model_offerings + model_aliases).
             // This ensures newly synced models are visible to the gateway and swarm scorer.
             let _ = ingest_into_normalized_catalog(
-                pool, &new_id, model_id_str, &disp, meta.provider_type, meta.base_url,
-                &stable_key_ref, ctx_tokens, &now,
-            ).await;
+                pool,
+                &new_id,
+                model_id_str,
+                &disp,
+                meta.provider_type,
+                meta.base_url,
+                &stable_key_ref,
+                ctx_tokens,
+                &now,
+            )
+            .await;
         }
     }
 
@@ -268,12 +276,20 @@ async fn ingest_into_normalized_catalog(
     let route_id = format!("route-{provider_type}-default");
     let transport = match provider_type {
         "anthropic" => "anthropic_messages",
-        "google"    => "google_generate_content",
-        "ollama"    => "ollama_native",
-        _           => "openai_chat_completions",
+        "google" => "google_generate_content",
+        "ollama" => "ollama_native",
+        _ => "openai_chat_completions",
     };
-    let locality = if provider_type == "ollama" { "local" } else { "cloud" };
-    let billing  = if provider_type == "ollama" { "free_local" } else { "vendor_metered" };
+    let locality = if provider_type == "ollama" {
+        "local"
+    } else {
+        "cloud"
+    };
+    let billing = if provider_type == "ollama" {
+        "free_local"
+    } else {
+        "vendor_metered"
+    };
     let _ = sqlx::query(
         "INSERT OR IGNORE INTO routes
          (route_id, provider_account_id, route_kind, transport_adapter, base_url, credential_ref_id, locality, billing_class, enabled, created_at, updated_at)
@@ -284,16 +300,26 @@ async fn ingest_into_normalized_catalog(
     .execute(pool).await;
 
     // 3. Model offering (idempotent)
-    let offering_id = format!("off-{provider_type}-{}", upstream_model_id.replace('/', "-").replace(':', "-"));
+    let offering_id = format!(
+        "off-{provider_type}-{}",
+        upstream_model_id.replace('/', "-").replace(':', "-")
+    );
     let _ = sqlx::query(
         "INSERT OR IGNORE INTO model_offerings
          (offering_id, route_id, upstream_model_id, display_name, modality_class,
           enabled, availability_status, first_seen_at, last_seen_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'text', 1, 'available', ?, ?, ?, ?)"
+         VALUES (?, ?, ?, ?, 'text', 1, 'available', ?, ?, ?, ?)",
     )
-    .bind(&offering_id).bind(&route_id).bind(upstream_model_id).bind(display_name)
-    .bind(now).bind(now).bind(now).bind(now)
-    .execute(pool).await;
+    .bind(&offering_id)
+    .bind(&route_id)
+    .bind(upstream_model_id)
+    .bind(display_name)
+    .bind(now)
+    .bind(now)
+    .bind(now)
+    .bind(now)
+    .execute(pool)
+    .await;
 
     // 4. Alias — links the legacy model UUID to the offering
     let _ = sqlx::query(

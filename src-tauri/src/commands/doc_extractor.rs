@@ -44,43 +44,6 @@ async fn server_alive() -> bool {
     c.get(health_url()).send().await.is_ok()
 }
 
-fn pid_on_port(port: u16) -> Option<u32> {
-    #[cfg(target_os = "windows")]
-    {
-        let out = std::process::Command::new("netstat")
-            .args(["-ano"])
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        let needle = format!(":{port} ");
-        for line in text.lines() {
-            if line.contains(&needle) && line.to_uppercase().contains("LISTENING") {
-                if let Some(pid) = line
-                    .split_whitespace()
-                    .last()
-                    .and_then(|s| s.parse::<u32>().ok())
-                {
-                    if pid != 0 {
-                        return Some(pid);
-                    }
-                }
-            }
-        }
-        None
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let out = std::process::Command::new("lsof")
-            .args(["-ti", &format!(":{port}")])
-            .output()
-            .ok()?;
-        String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .parse::<u32>()
-            .ok()
-    }
-}
-
 fn kill_process(pid: u32) -> bool {
     #[cfg(target_os = "windows")]
     {
@@ -98,20 +61,6 @@ fn kill_process(pid: u32) -> bool {
             .map(|s| s.success())
             .unwrap_or(false)
     }
-}
-
-fn find_python() -> Option<String> {
-    for candidate in ["python3", "python", "py"] {
-        if std::process::Command::new(candidate)
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-        {
-            return Some(candidate.to_string());
-        }
-    }
-    None
 }
 
 async fn write_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -139,11 +88,11 @@ pub async fn ensure_doc_extractor_server(app: tauri::AppHandle) -> Result<(), St
         serde_json::json!({ "msg": "Starting Doc Extractor server…" }),
     );
 
-    let python = find_python().ok_or("Python not found on PATH — install Python 3.10+")?;
+    let python = super::python_sidecar::get_preferred_python(&app).await?;
     let script = write_script(&app).await?;
 
     #[cfg(target_os = "windows")]
-    let child = {
+    let mut child = {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         std::process::Command::new(&python)
@@ -153,7 +102,7 @@ pub async fn ensure_doc_extractor_server(app: tauri::AppHandle) -> Result<(), St
             .map_err(|e| e.to_string())?
     };
     #[cfg(not(target_os = "windows"))]
-    let child = std::process::Command::new(&python)
+    let mut child = std::process::Command::new(&python)
         .arg(&script)
         .spawn()
         .map_err(|e| e.to_string())?;
@@ -162,6 +111,16 @@ pub async fn ensure_doc_extractor_server(app: tauri::AppHandle) -> Result<(), St
     if let Ok(mut g) = SERVER_PID.lock() {
         *g = Some(pid);
     }
+    crate::commands::port_manager::register_owned_process(SERVER_PORT, pid, "Doc Extractor");
+    std::thread::spawn(move || {
+        let _ = child.wait();
+        crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
+        if let Ok(mut slot) = SERVER_PID.lock() {
+            if *slot == Some(pid) {
+                *slot = None;
+            }
+        }
+    });
 
     for i in 0..60u32 {
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -190,10 +149,8 @@ pub async fn stop_doc_extractor_server() -> Result<(), String> {
     if let Ok(mut g) = SERVER_PID.lock() {
         if let Some(pid) = g.take() {
             kill_process(pid);
+            crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
         }
-    }
-    if let Some(pid) = pid_on_port(SERVER_PORT) {
-        kill_process(pid);
     }
     Ok(())
 }

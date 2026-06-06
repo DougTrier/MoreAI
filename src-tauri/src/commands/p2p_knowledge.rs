@@ -2,8 +2,6 @@
 
 use crate::AppState;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::sync::Mutex;
 use tauri::State;
 
 /*
@@ -39,11 +37,6 @@ pub struct OptimizationProfile {
     pub contributor_count: u32,
     pub quality_score_avg: f64,
     pub created_at: String,
-}
-
-// In-memory mock for LAN peer discovery & HTTP servers (Phase 5/15 demo setup)
-lazy_static::lazy_static! {
-    static ref MOCK_PEER_NETWORK: Mutex<HashMap<String, Vec<OptimizationProfile>>> = Mutex::new(HashMap::new());
 }
 
 #[tauri::command]
@@ -91,7 +84,11 @@ pub async fn share_profile_with_peer(
 pub async fn fetch_profiles_from_peer(
     _peer_url: String,
 ) -> Result<Vec<OptimizationProfile>, String> {
-    // AUD-HIGH-010 containment: previous implementation invented a market-research profile
-    // for unknown peers. Fabricated peer data removed.
-    Ok(vec![])
+    // AUD-HIGH-010 containment: real P2P transport not implemented.
+    // Return unavailable rather than Ok(vec![]) which could be misread as "connected, no profiles".
+    Err(
+        "unavailable: P2P profile fetching requires real authenticated transport. \
+         Will be implemented in Phase 10."
+            .to_string(),
+    )
 }

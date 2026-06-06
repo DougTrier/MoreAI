@@ -23,7 +23,7 @@ pub struct P2PSnapshot {
 
 fn zip_dir(
     it: &mut dyn Iterator<Item = walkdir::DirEntry>,
-    prefix: &str,
+    prefix: &Path,
     writer: File,
     method: zip::CompressionMethod,
 ) -> zip::result::ZipResult<()> {
@@ -33,18 +33,23 @@ fn zip_dir(
     let mut buffer = Vec::new();
     for entry in it {
         let path = entry.path();
-        let name = path.strip_prefix(Path::new(prefix)).unwrap();
+        let name = path.strip_prefix(prefix).map_err(|e| {
+            zip::result::ZipError::Io(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                e.to_string(),
+            ))
+        })?;
+
+        let name_str = name.to_string_lossy().replace('\\', "/");
 
         if path.is_file() {
-            #[allow(deprecated)]
-            zip.start_file_from_path(name, options)?;
+            zip.start_file(&name_str, options)?;
             let mut f = File::open(path)?;
             f.read_to_end(&mut buffer)?;
             zip.write_all(&*buffer)?;
             buffer.clear();
-        } else if name.as_os_str().len() != 0 {
-            #[allow(deprecated)]
-            zip.add_directory_from_path(name, options)?;
+        } else if !name.as_os_str().is_empty() {
+            zip.add_directory(&name_str, options)?;
         }
     }
     zip.finish()?;
@@ -83,7 +88,7 @@ pub async fn save_session_snapshot(
 
     zip_dir(
         &mut it.filter_map(|e| e.ok()),
-        sandbox_dir.to_str().unwrap(),
+        &sandbox_dir,
         file,
         zip::CompressionMethod::Deflated,
     )
@@ -133,4 +138,70 @@ pub async fn get_snapshots_with_peer(
     .map_err(|e| format!("DB error: {}", e))?;
 
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::io::Write;
+
+    #[test]
+    fn test_zip_dir_success() {
+        // Create a real temp structure and verify zip_dir produces a valid zip.
+        let base = std::env::temp_dir().join(format!("snap_test_{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("hello.txt"), b"hello world").unwrap();
+
+        let zip_path = std::env::temp_dir().join(format!("snap_test_{}.zip", std::process::id()));
+        let zip_file = File::create(&zip_path).unwrap();
+
+        let walker = walkdir::WalkDir::new(&base);
+        let result = zip_dir(
+            &mut walker.into_iter().filter_map(|e| e.ok()),
+            &base,
+            zip_file,
+            zip::CompressionMethod::Stored,
+        );
+
+        // Clean up before asserting so temp files don't linger on failure
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_file(&zip_path);
+
+        assert!(
+            result.is_ok(),
+            "zip_dir should succeed for a valid directory"
+        );
+    }
+
+    #[test]
+    fn test_zip_dir_prefix_mismatch_returns_err() {
+        // Walk directory A but pass directory B as the prefix — strip_prefix
+        // must return ZipError, not panic.
+        let dir_a = std::env::temp_dir().join(format!("snap_a_{}", std::process::id()));
+        let dir_b = std::env::temp_dir().join(format!("snap_b_{}", std::process::id()));
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::write(dir_a.join("file.txt"), b"data").unwrap();
+
+        let zip_path =
+            std::env::temp_dir().join(format!("snap_mismatch_{}.zip", std::process::id()));
+        let zip_file = File::create(&zip_path).unwrap();
+
+        // Walk dir_a but strip with dir_b prefix → every entry fails strip_prefix
+        let walker = walkdir::WalkDir::new(&dir_a);
+        let result = zip_dir(
+            &mut walker.into_iter().filter_map(|e| e.ok()),
+            &dir_b, // wrong prefix
+            zip_file,
+            zip::CompressionMethod::Stored,
+        );
+
+        let _ = fs::remove_dir_all(&dir_a);
+        let _ = fs::remove_file(&zip_path);
+
+        assert!(
+            result.is_err(),
+            "Mismatched prefix must return ZipError, not panic"
+        );
+    }
 }

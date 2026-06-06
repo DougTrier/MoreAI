@@ -92,7 +92,7 @@ class SearchResult(BaseModel):
 
 @app.get("/")
 def health():
-    return {"status": "ok", "model": "all-MiniLM-L6-v2"}
+    return {"status": "ok", "service": "embedding_server", "model": "all-MiniLM-L6-v2"}
 
 
 @app.post("/embed")

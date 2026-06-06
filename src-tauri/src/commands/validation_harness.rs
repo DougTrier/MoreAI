@@ -255,21 +255,32 @@ fn check_ollama_port() -> ValidationCheck {
     }
 }
 
-fn check_threed_port() -> ValidationCheck {
+fn check_optional_media_ports() -> ValidationCheck {
     let (ok, msg, detail, ms) = timed(|| {
-        let up = port_reachable(7863);
-        if up {
-            (true, "3D server reachable at :7863".to_string(), None)
+        let ports = [
+            (7861, "music"),
+            (7862, "video"),
+            (7864, "voice"),
+            (7871, "image processing"),
+        ];
+        let active = ports
+            .iter()
+            .filter(|(port, _)| port_reachable(*port))
+            .map(|(port, service)| format!("{service} :{port}"))
+            .collect::<Vec<_>>();
+        let msg = if active.is_empty() {
+            "Optional media sidecars are idle".to_string()
         } else {
-            (
-                false,
-                "3D server not running at :7863".to_string(),
-                Some("3D generation unavailable until server starts".to_string()),
-            )
-        }
+            format!("Optional media sidecars reachable: {}", active.join(", "))
+        };
+        (
+            true,
+            msg,
+            Some("Media sidecars start on demand".to_string()),
+        )
     });
     ValidationCheck {
-        check_id: "threed_port".into(),
+        check_id: "optional_media_ports".into(),
         category: "services".into(),
         passed: ok,
         message: msg,
@@ -298,7 +309,7 @@ pub async fn run_validation_suite(state: State<'_, AppState>) -> Result<Validati
     );
 
     let ol_port = check_ollama_port();
-    let td_port = check_threed_port();
+    let media_ports = check_optional_media_ports();
 
     let checks = vec![
         gov_folder,
@@ -307,7 +318,7 @@ pub async fn run_validation_suite(state: State<'_, AppState>) -> Result<Validati
         active_pol,
         pol_conflict,
         ol_port,
-        td_port,
+        media_ports,
     ];
     let pass_count = checks.iter().filter(|c| c.passed).count();
     let fail_count = checks.len() - pass_count;

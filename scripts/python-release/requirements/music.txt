@@ -1,0 +1,18 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# ACE-Step 0.2.0 music generation is isolated because it pins transformers 4.50.
+torch==2.11.0+cpu
+torchaudio==2.11.0+cpu
+torchvision==0.26.0+cpu
+transformers==4.50.0
+accelerate==1.6.0
+diffusers==0.38.0
+safetensors==0.8.0rc0
+soundfile==0.13.1
+lameenc==1.8.2
+pyloudnorm==0.2.0
+scipy==1.17.1
+fastapi==0.136.1
+uvicorn==0.46.0
+git+https://github.com/ace-step/ACE-Step.git@1bee4c9f5b43e30995f8d4d33b3919197ce1bd68
+

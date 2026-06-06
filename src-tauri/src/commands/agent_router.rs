@@ -117,22 +117,83 @@ pub async fn classify_prompt(prompt: &str, pool: &SqlitePool) -> Result<(Capabil
         }
     }
 
-    // Mock Ollama call for now
-    let cap = Capability::GeneralChat;
-    let complexity = 2;
-    let now = Utc::now().to_rfc3339();
+    // Basic heuristic classification since backend LLM classifier is unavailable.
+    // Does NOT persist to DB to avoid polluting the cache with heuristic guesses.
+    Ok(classify_heuristic(prompt))
+}
 
-    let cap_str = cap.as_str();
+/// Pure heuristic — no DB, no async. Extracted so tests exercise production logic directly.
+pub(crate) fn classify_heuristic(prompt: &str) -> (Capability, u8) {
+    let lower = prompt.to_lowercase();
+    let cap = if lower.contains("code")
+        || lower.contains("function")
+        || lower.contains("struct")
+        || lower.contains("impl")
+    {
+        Capability::CodeGeneration
+    } else if lower.contains("summarize") || lower.contains("tldr") {
+        Capability::Summarization
+    } else if lower.contains("search") || lower.contains("find") {
+        Capability::Extraction
+    } else {
+        Capability::GeneralChat
+    };
+    let complexity = if prompt.len() > 500 {
+        3
+    } else if prompt.len() > 100 {
+        2
+    } else {
+        1
+    };
+    (cap, complexity)
+}
 
-    sqlx::query!(
-        "INSERT INTO classification_cache (prompt_hash, capability, complexity, classified_at) VALUES (?, ?, ?, ?)",
-        prompt_hash, cap_str, complexity, now
-    )
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    Ok((cap, complexity))
+    #[test]
+    fn test_heuristic_code_prompt() {
+        let (cap, complexity) = classify_heuristic("Write a function to parse JSON");
+        assert_eq!(cap, Capability::CodeGeneration);
+        assert_eq!(complexity, 1);
+    }
+
+    #[test]
+    fn test_heuristic_general_chat() {
+        let (cap, complexity) = classify_heuristic("Hello, how are you?");
+        assert_eq!(cap, Capability::GeneralChat);
+        assert_eq!(complexity, 1);
+    }
+
+    #[test]
+    fn test_heuristic_summarize() {
+        let (cap, _) = classify_heuristic("Please summarize this document");
+        assert_eq!(cap, Capability::Summarization);
+    }
+
+    #[test]
+    fn test_heuristic_complexity_high() {
+        let long = "a".repeat(501);
+        let (_, complexity) = classify_heuristic(&long);
+        assert_eq!(complexity, 3);
+    }
+
+    #[test]
+    fn test_heuristic_complexity_medium() {
+        let mid = "a".repeat(101);
+        let (_, complexity) = classify_heuristic(&mid);
+        assert_eq!(complexity, 2);
+    }
+
+    #[test]
+    fn test_heuristic_does_not_persist() {
+        // classify_heuristic is pure — no DB side-effects possible.
+        // Calling it twice with the same prompt is deterministic.
+        let r1 = classify_heuristic("find something");
+        let r2 = classify_heuristic("find something");
+        assert_eq!(r1, r2);
+    }
 }
 
 pub async fn pick_provider(

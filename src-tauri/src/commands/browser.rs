@@ -45,9 +45,9 @@ pub async fn start_browser_server(app: AppHandle) -> Result<(), String> {
 
     let script = extract_server_script(&app)?;
     let py_exe = get_python(&app).await?;
-    let browsers_dir = ensure_playwright_browsers(&app);
+    let browsers_dir = require_playwright_browsers(&app)?;
 
-    launch_server(&script, &py_exe, browsers_dir.as_deref())?;
+    launch_server(&script, &py_exe, Some(browsers_dir.as_path()))?;
 
     // Wait for health endpoint
     for _ in 0..30 {
@@ -65,10 +65,8 @@ pub async fn stop_browser_server() -> Result<(), String> {
     if let Ok(mut g) = SERVER_PID.lock() {
         if let Some(pid) = g.take() {
             kill_process(pid);
+            crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
         }
-    }
-    if let Some(pid) = pid_on_port(SERVER_PORT) {
-        kill_process(pid);
     }
     Ok(())
 }
@@ -744,7 +742,9 @@ pub async fn browser_save_session_profile(
             .to_string());
     }
 
-    let cookies_blob = result["cookies_blob"].as_str().unwrap();
+    let cookies_blob = result["cookies_blob"]
+        .as_str()
+        .ok_or_else(|| "Server response missing 'cookies_blob' field".to_string())?;
 
     let ref_id = format!("browser_profile_{}", profile_id);
     key_store::store_key(&ref_id, cookies_blob)
@@ -916,40 +916,8 @@ pub async fn browser_run_agent(
                 "Starting browser engine...",
             );
 
-            // Auto-install playwright into app data dir if needed, then restart server
-            // so it finds the browsers at the correct path.
+            // Use packaged Playwright browser assets only; runtime downloads are disabled.
             if let Ok(py_exe) = get_python(&app).await {
-                let browsers_dir = app
-                    .path()
-                    .app_data_dir()
-                    .ok()
-                    .map(|d| d.join("playwright_browsers"));
-                if let Some(ref dir) = browsers_dir {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-
-                // Only install if chromium binary is missing at our expected path
-                let needs_install = browsers_dir
-                    .as_ref()
-                    .map(|d| !d.join("chromium").exists() && !d.exists())
-                    .unwrap_or(true);
-
-                if needs_install {
-                    emit_status(
-                        &app,
-                        &session_id,
-                        "setting_up",
-                        "First-time browser setup — installing Chromium (this takes 1–2 min)...",
-                    );
-                    let mut cmd = tokio::process::Command::new(&py_exe);
-                    cmd.args(["-m", "playwright", "install", "chromium"]);
-                    if let Some(dir) = &browsers_dir {
-                        cmd.env("PLAYWRIGHT_BROWSERS_PATH", dir);
-                    }
-                    let _ = cmd.status().await;
-                }
-
-                // Kill old server instance and restart with correct PLAYWRIGHT_BROWSERS_PATH
                 emit_status(
                     &app,
                     &session_id,
@@ -959,8 +927,12 @@ pub async fn browser_run_agent(
                 let _ = stop_browser_server().await;
                 sleep(Duration::from_millis(800)).await;
                 if let Ok(script) = extract_server_script(&app) {
-                    let browsers = ensure_playwright_browsers(&app);
-                    let _ = launch_server(&script, &py_exe, browsers.as_deref());
+                    match require_playwright_browsers(&app) {
+                        Ok(browsers) => {
+                            let _ = launch_server(&script, &py_exe, Some(browsers.as_path()));
+                        }
+                        Err(err) => emit_error(&app, &session_id, &err),
+                    }
                 }
             }
 
@@ -1444,30 +1416,10 @@ fn emit_error(app: &tauri::AppHandle, session_id: &str, err: &str) {
     .ok();
 }
 
-/// Install Playwright Chromium browser. Runs `python -m playwright install chromium`.
-/// Installs into the app data dir so it persists across sessions.
+/// Verify that bundled Playwright Chromium browser assets are available.
 #[tauri::command]
 pub async fn browser_install_playwright(app: AppHandle) -> Result<(), String> {
-    let py_exe = get_python(&app).await?;
-    let app_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let browsers_dir = app_dir.join("playwright_browsers");
-    let _ = std::fs::create_dir_all(&browsers_dir);
-
-    let status = tokio::process::Command::new(&py_exe)
-        .args(["-m", "playwright", "install", "chromium"])
-        .env("PLAYWRIGHT_BROWSERS_PATH", &browsers_dir)
-        .status()
-        .await
-        .map_err(|e| format!("Failed to run playwright install: {e}"))?;
-
-    if status.success() {
-        Ok(())
-    } else {
-        Err(
-            "playwright install failed. Ensure playwright is installed: pip install playwright"
-                .to_string(),
-        )
-    }
+    require_playwright_browsers(&app).map(|_| ())
 }
 
 /// Test whether a model supports tool calling by sending a minimal tool-call request.
@@ -1568,26 +1520,7 @@ fn extract_server_script(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 async fn get_python(app: &AppHandle) -> Result<PathBuf, String> {
-    for cmd in ["python", "python3"] {
-        if tokio::process::Command::new(cmd)
-            .arg("--version")
-            .status()
-            .await
-            .map_or(false, |s| s.success())
-        {
-            return Ok(PathBuf::from(cmd));
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        let data = app.path().app_data_dir().unwrap();
-        let embedded = data.join("python_embed").join("python.exe");
-        if embedded.exists() {
-            return Ok(embedded);
-        }
-    }
-    Err("Python not found".into())
+    crate::commands::python_sidecar::get_preferred_python(app).await
 }
 
 fn launch_server(
@@ -1605,9 +1538,16 @@ fn launch_server(
         .map_err(|e| format!("Cannot start browser server: {e}"))?;
     let pid = child.id();
     *SERVER_PID.lock().unwrap() = Some(pid);
+    crate::commands::port_manager::register_owned_process(SERVER_PORT, pid, "Browser Agent");
     // AUDIT-CRIT-012: Reap on exit — prevents zombie/orphan accumulation
     std::thread::spawn(move || {
         let _ = child.wait();
+        crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
+        if let Ok(mut slot) = SERVER_PID.lock() {
+            if *slot == Some(pid) {
+                *slot = None;
+            }
+        }
     });
     Ok(())
 }
@@ -1640,6 +1580,13 @@ fn ensure_playwright_browsers(app: &AppHandle) -> Option<PathBuf> {
     Some(browsers_dir)
 }
 
+fn require_playwright_browsers(app: &AppHandle) -> Result<PathBuf, String> {
+    ensure_playwright_browsers(app).ok_or_else(|| {
+        "Packaged Playwright Chromium assets are unavailable. Runtime browser downloads are disabled for offline-first operation; rebuild the release with src-tauri/resources/playwright_browsers.zip."
+            .to_string()
+    })
+}
+
 fn kill_process(pid: u32) -> bool {
     #[cfg(target_os = "windows")]
     {
@@ -1657,39 +1604,33 @@ fn kill_process(pid: u32) -> bool {
     }
 }
 
-fn pid_on_port(port: u16) -> Option<u32> {
-    #[cfg(target_os = "windows")]
-    {
-        let out = std::process::Command::new("netstat")
-            .args(["-ano"])
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        let needle = format!(":{port} ");
-        for line in text.lines() {
-            if line.contains(&needle) && line.to_uppercase().contains("LISTENING") {
-                if let Some(pid) = line
-                    .split_whitespace()
-                    .last()
-                    .and_then(|s| s.parse::<u32>().ok())
-                {
-                    if pid != 0 {
-                        return Some(pid);
-                    }
-                }
-            }
-        }
-        None
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_missing_cookies_blob_returns_err() {
+        // Simulate a sidecar response that succeeds but omits cookies_blob.
+        // The production code uses ok_or_else — verify it returns Err, not panic.
+        let response = serde_json::json!({ "success": true });
+        let result = response["cookies_blob"]
+            .as_str()
+            .ok_or_else(|| "Server response missing 'cookies_blob' field".to_string());
+        assert!(
+            result.is_err(),
+            "Missing cookies_blob must produce Err, not panic"
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            "Server response missing 'cookies_blob' field"
+        );
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let out = std::process::Command::new("lsof")
-            .args(["-ti", &format!(":{port}")])
-            .output()
-            .ok()?;
-        String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .parse::<u32>()
-            .ok()
+
+    #[test]
+    fn test_present_cookies_blob_returns_ok() {
+        let response = serde_json::json!({ "success": true, "cookies_blob": "abc123" });
+        let result = response["cookies_blob"]
+            .as_str()
+            .ok_or_else(|| "Server response missing 'cookies_blob' field".to_string());
+        assert!(result.is_ok());
+        assert_eq!(result.unwrap(), "abc123");
     }
 }

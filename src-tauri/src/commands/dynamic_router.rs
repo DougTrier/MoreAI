@@ -118,6 +118,35 @@ fn score_balanced(row: &ModelScoreRow, task_type: &str) -> f64 {
     3.0 / sum_recip
 }
 
+fn is_verified_local_source_class(source_class: &str) -> bool {
+    source_class.starts_with("local")
+}
+
+async fn verified_local_fallback(
+    available: &[String],
+    pool: &sqlx::SqlitePool,
+) -> Result<Option<String>, String> {
+    use sqlx::Row;
+
+    let registered =
+        sqlx::query("SELECT id, source_class FROM models WHERE enabled = 1 ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .map_err(|e| format!("Failed to resolve a verified local fallback: {e}"))?;
+
+    Ok(registered.into_iter().find_map(|row| {
+        let model_id = row.try_get::<String, _>("id").ok()?;
+        let source_class = row.try_get::<String, _>("source_class").ok()?;
+        if (available.is_empty() || available.contains(&model_id))
+            && is_verified_local_source_class(&source_class)
+        {
+            Some(model_id)
+        } else {
+            None
+        }
+    }))
+}
+
 /// Internal routing logic shared by the Tauri command and internal callers.
 pub async fn route_internal(
     intent_json: &str,
@@ -128,7 +157,15 @@ pub async fn route_internal(
     let routing_mode = RoutingMode::from_str(mode);
 
     // Parse available model list (may be empty → use all registered)
-    let available: Vec<String> = serde_json::from_str(&available_models_json).unwrap_or_default();
+    let available: Vec<String> = match serde_json::from_str(available_models_json) {
+        Ok(available) => available,
+        Err(error) if routing_mode == RoutingMode::LocalOnly => {
+            return Err(format!(
+                "Local-only routing rejected malformed available-model JSON: {error}"
+            ));
+        }
+        Err(_) => Vec::new(),
+    };
 
     // Parse task_type from intent (best-effort)
     let task_type = serde_json::from_str::<serde_json::Value>(&intent_json)
@@ -192,10 +229,29 @@ pub async fn route_internal(
 
     // LocalOnly: filter to local models only (AI-13 guarantee)
     if routing_mode == RoutingMode::LocalOnly {
-        rows.retain(|r| r.source_class.starts_with("local"));
+        rows.retain(|r| is_verified_local_source_class(&r.source_class));
     }
 
     if rows.is_empty() {
+        if routing_mode == RoutingMode::LocalOnly {
+            let fallback = verified_local_fallback(&available, pool).await?;
+            return match fallback {
+                Some(model_id) => Ok(RoutingDecision {
+                    mode: routing_mode.as_str().to_string(),
+                    selected_models: vec![model_id],
+                    reasoning:
+                        "No profiled local models available — using a verified local fallback"
+                            .to_string(),
+                    is_local_only: true,
+                    escalation_available: false,
+                }),
+                None => Err(
+                    "Local-only routing requires a verified local model, but none is available"
+                        .to_string(),
+                ),
+            };
+        }
+
         // Fallback: return the first available model or a safe local default
         let fallback = if available.is_empty() {
             vec!["llama-3.1-8b".to_string()]
@@ -335,10 +391,12 @@ pub async fn reroute_if_low_confidence(
         pool,
     )
     .await?;
-    let escalation = result
-        .selected_models
+    let mut escalation_models = result.selected_models;
+    if RoutingMode::from_str(&mode) != RoutingMode::LocalOnly {
+        escalation_models.push("llama-3.1-8b".to_string());
+    }
+    let escalation = escalation_models
         .into_iter()
-        .chain(std::iter::once("llama-3.1-8b".to_string()))
         .find(|m| m != &current_model_id);
 
     if let Some(ref new_model) = escalation {
@@ -378,10 +436,12 @@ pub async fn get_escalation_model(
     .await?;
 
     // Return the first model that isn't the current one
-    let escalation = result
-        .selected_models
+    let mut escalation_models = result.selected_models;
+    if RoutingMode::from_str(&mode) != RoutingMode::LocalOnly {
+        escalation_models.push("llama-3.1-8b".to_string());
+    }
+    let escalation = escalation_models
         .into_iter()
-        .chain(std::iter::once("llama-3.1-8b".to_string()))
         .find(|m| m != &current_model_id);
 
     Ok(escalation)
@@ -402,9 +462,117 @@ pub async fn get_local_fallback_model(
         pool,
     )
     .await?;
-    Ok(result
+    result
         .selected_models
         .into_iter()
         .next()
-        .unwrap_or_else(|| "llama-3.1-8b".to_string()))
+        .ok_or_else(|| "Local-only routing returned no verified local model".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn routing_pool() -> sqlx::SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory routing database");
+
+        sqlx::query(
+            "CREATE TABLE models (
+                id TEXT PRIMARY KEY,
+                source_class TEXT NOT NULL,
+                enabled INTEGER NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await
+        .expect("models fixture");
+        sqlx::query(
+            "CREATE TABLE model_performance_profiles (
+                model_id TEXT NOT NULL,
+                latency_avg_ms REAL,
+                latency_p95_ms REAL,
+                token_efficiency REAL,
+                acceptance_rate REAL,
+                cost_efficiency_score REAL,
+                reasoning_quality_score REAL,
+                coding_quality_score REAL,
+                sample_count INTEGER NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await
+        .expect("performance fixture");
+        sqlx::query("CREATE TABLE user_behavior_profile (preferred_models TEXT)")
+            .execute(&pool)
+            .await
+            .expect("behavior fixture");
+        pool
+    }
+
+    async fn insert_model(pool: &sqlx::SqlitePool, id: &str, source_class: &str) {
+        sqlx::query("INSERT INTO models (id, source_class, enabled) VALUES (?, ?, 1)")
+            .bind(id)
+            .bind(source_class)
+            .execute(pool)
+            .await
+            .expect("insert fixture model");
+    }
+
+    #[tokio::test]
+    async fn local_only_cloud_first_list_selects_verified_local_fallback() {
+        let pool = routing_pool().await;
+        insert_model(&pool, "cloud-model", "online_api").await;
+        insert_model(&pool, "local-model", "local_llm").await;
+
+        let decision = route_internal(
+            r#"{"task_type":"coding"}"#,
+            "local_only",
+            r#"["cloud-model","local-model"]"#,
+            &pool,
+        )
+        .await
+        .expect("verified local fallback");
+
+        assert_eq!(decision.selected_models, vec!["local-model"]);
+        assert!(decision.is_local_only);
+        assert!(decision.reasoning.contains("verified local fallback"));
+    }
+
+    #[tokio::test]
+    async fn local_only_empty_profile_without_verified_local_model_fails_closed() {
+        let pool = routing_pool().await;
+        insert_model(&pool, "cloud-model", "online_api").await;
+
+        let result = route_internal("{}", "local_only", r#"["cloud-model"]"#, &pool).await;
+
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn local_only_rejects_malformed_available_model_json() {
+        let pool = routing_pool().await;
+        insert_model(&pool, "local-model", "local_llm").await;
+
+        let result = route_internal("{}", "local_only", "not-json", &pool).await;
+
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn local_only_empty_available_list_uses_registered_verified_local_model() {
+        let pool = routing_pool().await;
+        insert_model(&pool, "local-model", "local_api").await;
+
+        let decision = route_internal("{}", "local_only", "[]", &pool)
+            .await
+            .expect("registered local fallback");
+
+        assert_eq!(decision.selected_models, vec!["local-model"]);
+        assert!(decision.is_local_only);
+    }
 }

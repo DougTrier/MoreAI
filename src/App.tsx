@@ -12,61 +12,25 @@
  *   AboutModal    — creator info and donation links
  */
 
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { Suspense, lazy, useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import logo from './assets/logo.png';
-import ModelRegistry from './components/ModelRegistry';
-import ModelPerformancePanel from './components/ModelPerformancePanel';
-import ChatWorkspace from './components/ChatWorkspace';
-import IdeWorkspace from './components/IdeWorkspace';
-import SettingsWorkspace from './components/SettingsWorkspace';
-import MetricsWorkspace from './components/MetricsWorkspace';
-import MusicWorkspace from './components/MusicWorkspace';
-import VoiceWorkspace from './components/VoiceWorkspace';
 import AboutModal from './components/AboutModal';
-import ManualWorkspace from './components/ManualWorkspace';
-import BrainPanel from './components/BrainPanel';
-import OpenRouterWorkspace from './components/OpenRouterWorkspace';
-import SkillBuilderWorkspace from './components/SkillBuilderWorkspace';
-import GrowthWorkspace from './components/GrowthWorkspace';
-import KnowledgeWorkspace from './components/KnowledgeWorkspace';
-import TranslationWorkspace from './components/TranslationWorkspace';
-import BridgeWorkspace from './components/BridgeWorkspace';
-import McpWorkspace from './components/McpWorkspace';
-import OrchestraModeWorkspace from './components/OrchestraModeWorkspace';
-import SwarmModeWorkspace from './components/SwarmModeWorkspace';
-import ExecutionIntelligenceWorkspace from './components/ExecutionIntelligenceWorkspace';
-import SchedulerWorkspace from './components/SchedulerWorkspace';
 import UnifiedAgentBar from './components/UnifiedAgentBar';
-import UnifiedAgentWorkspace from './components/UnifiedAgentWorkspace';
-import ExternalAppsWorkspace from './components/ExternalAppsWorkspace';
-import MultiAppPipelineWorkspace from './components/MultiAppPipelineWorkspace';
-import { FolderWatcherWorkspace } from './components/FolderWatcherWorkspace';
 import OptimizationNotificationPanel from './components/OptimizationNotificationPanel';
 import { getRoleById, type RoleId } from './lib/roles';
 import { BrainProvider, useBrainAction } from './lib/brainContext';
 import { UIContextProvider, useUIContext, SHOW_WORKFLOW_PREFS, type UIContextId } from './lib/uiContext';
-import AdversaryWorkspace from './components/AdversaryWorkspace';
-import PlaybooksWorkspace from './components/PlaybooksWorkspace';
-import AgentsHubWorkspace from './components/AgentsHubWorkspace';
-import CatalogWorkspace from './components/CatalogWorkspace';
-import DocExtractorWorkspace from './components/DocExtractorWorkspace';
-import { DocCreatorWorkspace } from './components/DocCreatorWorkspace';
-import { PictureEditorWorkspace } from './components/PictureEditorWorkspace';
-import EmailReputationWorkspace from './components/EmailReputationWorkspace';
 import NegotiationOverlay from './components/NegotiationPanel';
 import TokenNegotiationModal from './components/TokenNegotiationModal';
 import { useGuidedMode } from './lib/guidedMode';
 import GoalEntryScreen from './components/GoalEntryScreen';
 import WorkflowPrefsPanel from './components/WorkflowPrefsPanel';
-import DailyBriefingWorkspace from './components/DailyBriefingWorkspace';
 import LiveTokenMeters from './components/LiveTokenMeters';
 import TalkToSelector from './components/TalkToSelector';
-import ThinkingTimeline from './components/ThinkingTimeline';
-import { P2PCollaborateWorkspace } from './components/P2PCollaborateWorkspace';
 import type { RoutingMode, TaskIntent, TaskPriority } from './types/workflow';
 import { useTranslation } from './i18n';
 // WorkflowCoachPanel import preserved — hidden pending future implementation (see workflow_coach.rs)
@@ -74,16 +38,57 @@ import { useTranslation } from './i18n';
 import VramGuardToasts from './components/VramGuardToasts';
 import PortHealthToast from './components/PortHealthToast';
 import ResizeSizeIndicator from './components/ResizeSizeIndicator';
-import BrowserWorkspace from './components/BrowserWorkspace';
-import AIWebViewWorkspace from './components/AIWebViewWorkspace';
 import { StreamingToolbar } from './components/StreamingToolbar';
-import { VideoEditorWorkspace } from './components/VideoEditorWorkspace';
 import SavingsMeter from './components/SavingsMeter';
-import WorkLedgerPanel from './components/WorkLedgerPanel';
-import ColosseumWorkspace from './components/ColosseumWorkspace';
 import BeeStrip from './components/BeeStrip';
 import AiCursor from './components/AiCursor';
 import './App.css';
+
+const ModelRegistry = lazy(() => import('./components/ModelRegistry'));
+const ModelPerformancePanel = lazy(() => import('./components/ModelPerformancePanel'));
+const ChatWorkspace = lazy(() => import('./components/ChatWorkspace'));
+const IdeWorkspace = lazy(() => import('./components/IdeWorkspace'));
+const SettingsWorkspace = lazy(() => import('./components/SettingsWorkspace'));
+const MetricsWorkspace = lazy(() => import('./components/MetricsWorkspace'));
+const MusicWorkspace = lazy(() => import('./components/MusicWorkspace'));
+const VoiceWorkspace = lazy(() => import('./components/VoiceWorkspace'));
+const ManualWorkspace = lazy(() => import('./components/ManualWorkspace'));
+const BrainPanel = lazy(() => import('./components/BrainPanel'));
+const OpenRouterWorkspace = lazy(() => import('./components/OpenRouterWorkspace'));
+const SkillBuilderWorkspace = lazy(() => import('./components/SkillBuilderWorkspace'));
+const GrowthWorkspace = lazy(() => import('./components/GrowthWorkspace'));
+const KnowledgeWorkspace = lazy(() => import('./components/KnowledgeWorkspace'));
+const TranslationWorkspace = lazy(() => import('./components/TranslationWorkspace'));
+const BridgeWorkspace = lazy(() => import('./components/BridgeWorkspace'));
+const McpWorkspace = lazy(() => import('./components/McpWorkspace'));
+const OrchestraModeWorkspace = lazy(() => import('./components/OrchestraModeWorkspace'));
+const SwarmModeWorkspace = lazy(() => import('./components/SwarmModeWorkspace'));
+const ExecutionIntelligenceWorkspace = lazy(() => import('./components/ExecutionIntelligenceWorkspace'));
+const SchedulerWorkspace = lazy(() => import('./components/SchedulerWorkspace'));
+const UnifiedAgentWorkspace = lazy(() => import('./components/UnifiedAgentWorkspace'));
+const ExternalAppsWorkspace = lazy(() => import('./components/ExternalAppsWorkspace'));
+const MultiAppPipelineWorkspace = lazy(() => import('./components/MultiAppPipelineWorkspace'));
+const FolderWatcherWorkspace = lazy(() =>
+  import('./components/FolderWatcherWorkspace').then(module => ({ default: module.FolderWatcherWorkspace }))
+);
+const AdversaryWorkspace = lazy(() => import('./components/AdversaryWorkspace'));
+const PlaybooksWorkspace = lazy(() => import('./components/PlaybooksWorkspace'));
+const AgentsHubWorkspace = lazy(() => import('./components/AgentsHubWorkspace'));
+const CatalogWorkspace = lazy(() => import('./components/CatalogWorkspace'));
+const DocExtractorWorkspace = lazy(() => import('./components/DocExtractorWorkspace'));
+const DocCreatorWorkspace = lazy(() => import('./components/DocCreatorWorkspace'));
+const PictureEditorWorkspace = lazy(() => import('./components/PictureEditorWorkspace'));
+const EmailReputationWorkspace = lazy(() => import('./components/EmailReputationWorkspace'));
+const DailyBriefingWorkspace = lazy(() => import('./components/DailyBriefingWorkspace'));
+const ThinkingTimeline = lazy(() => import('./components/ThinkingTimeline'));
+const P2PCollaborateWorkspace = lazy(() => import('./components/P2PCollaborateWorkspace'));
+const BrowserWorkspace = lazy(() => import('./components/BrowserWorkspace'));
+const AIWebViewWorkspace = lazy(() => import('./components/AIWebViewWorkspace'));
+const VideoEditorWorkspace = lazy(() =>
+  import('./components/VideoEditorWorkspace').then(module => ({ default: module.VideoEditorWorkspace }))
+);
+const WorkLedgerPanel = lazy(() => import('./components/WorkLedgerPanel'));
+const ColosseumWorkspace = lazy(() => import('./components/ColosseumWorkspace'));
 
 type TabId = 'p2p' | 'webview' | 'colosseum' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'webagent' | 'docextractor' | 'doccreator' | 'piceditor' | 'emailrep' | 'folderwatchers' | 'playbooks' | 'agents' | 'catalog' | 'editor';
 type SettingsSection = 'governance' | 'models' | 'performance' | 'services' | 'terminal' | 'autonomy';
@@ -112,6 +117,14 @@ const PORT_LABELS: Record<number, string> = {
   11434: 'Ollama AI',
 };
 const portLabel = (port: number) => PORT_LABELS[port] ?? `Port ${port}`;
+
+function readInitialActiveTab(): TabId {
+  try {
+    return (localStorage.getItem('app_active_tab') as TabId | null) ?? 'chat';
+  } catch {
+    return 'chat';
+  }
+}
 
 function AppInner() {
   const { uiContext, setUIContext } = useUIContext();
@@ -179,15 +192,10 @@ function AppInner() {
       return !hasRole && !dismissed;
     } catch { return true; }
   });
-  // Default landing tab is briefing
-  const [activeTab, setActiveTab] = useState<TabId>(
-    () => (localStorage.getItem('app_active_tab') as TabId | null) ?? 'chat'
-  );
-  // Tracks which tabs have ever been visited so we can lazy-mount heavy servers.
-  // Tabs in this set are rendered (but may be hidden); tabs not in it are never mounted.
-  const [mountedTabs, setMountedTabs] = useState<Set<string>>(() => {
-    try { return new Set(JSON.parse(localStorage.getItem('app_mounted_tabs') ?? '["chat"]')); } catch { return new Set(['chat']); }
-  });
+  const [activeTab, setActiveTab] = useState<TabId>(readInitialActiveTab);
+  // Tracks tabs visited during this renderer session so heavy workspaces stay
+  // mounted after first use without forcing every old tab to load on restart.
+  const [mountedTabs, setMountedTabs] = useState<Set<TabId>>(() => new Set([readInitialActiveTab()]));
   const [aiSubTab, setAiSubTab] = useState<'registry' | 'performance'>(
     () => (localStorage.getItem('app_ai_sub_tab') as 'registry' | 'performance' | null) ?? 'registry'
   );
@@ -209,7 +217,7 @@ function AppInner() {
 
   // Persist navigation state so the app survives a refresh
   useEffect(() => { try { localStorage.setItem('app_active_tab', activeTab); } catch {} }, [activeTab]);
-  useEffect(() => { try { localStorage.setItem('app_mounted_tabs', JSON.stringify([...mountedTabs])); } catch {} }, [mountedTabs]);
+  useEffect(() => { try { localStorage.removeItem('app_mounted_tabs'); } catch {} }, []);
   useEffect(() => { try { localStorage.setItem('app_ai_sub_tab', aiSubTab); } catch {} }, [aiSubTab]);
   useEffect(() => { try { localStorage.setItem('app_expanded_cat', expandedCat ?? ''); } catch {} }, [expandedCat]);
   useEffect(() => { try { localStorage.setItem('app_settings_section', settingsSection); } catch {} }, [settingsSection]);
@@ -339,6 +347,7 @@ function AppInner() {
   };
 
   const showWorkflowPrefs = SHOW_WORKFLOW_PREFS.includes(uiContext);
+  const isTabMounted = (tab: TabId) => activeTab === tab || mountedTabs.has(tab);
 
   // ── Microphone permission — request once at startup ──────────────────────────
   // WebView2 has no address bar to show permission prompts. Calling getUserMedia
@@ -791,84 +800,91 @@ function AppInner() {
 
       {/* ── Body ── */}
       <div className="app-body">
+        <Suspense fallback={<div className="workspace-loading">Loading workspace...</div>}>
         <div style={{ display: activeTab === 'journal' ? 'block' : 'none', width: '100%', height: '100%' }}>
-          <ThinkingTimeline />
+          {isTabMounted('journal') && <ThinkingTimeline />}
         </div>
 
         <div style={{ display: activeTab === 'p2p' ? 'block' : 'none', width: '100%', height: '100%' }}>
-          <P2PCollaborateWorkspace />
+          {isTabMounted('p2p') && <P2PCollaborateWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'webview' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <AIWebViewWorkspace />
+          {isTabMounted('webview') && <AIWebViewWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'colosseum' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <ColosseumWorkspace />
+          {isTabMounted('colosseum') && <ColosseumWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'briefing' ? 'block' : 'none', width: '100%', height: '100%' }}>
-          <DailyBriefingWorkspace />
+          {isTabMounted('briefing') && <DailyBriefingWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'editor' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <VideoEditorWorkspace />
+          {isTabMounted('editor') && <VideoEditorWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'chat' ? 'block' : 'none', width: '100%', height: '100%' }}>
-          <ChatWorkspace
-            onNavigateToSettings={() => goToSettings('models')}
-            routingMode={routingMode}
-            taskIntent={taskIntent}
-            taskPriority={taskPriority}
-            activeModules={activeModules}
-            guidedMode={guidedMode}
-            onExitGuidedMode={() => setGuidedMode(false)}
-          />
+          {isTabMounted('chat') && (
+            <ChatWorkspace
+              onNavigateToSettings={() => goToSettings('models')}
+              routingMode={routingMode}
+              taskIntent={taskIntent}
+              taskPriority={taskPriority}
+              activeModules={activeModules}
+              guidedMode={guidedMode}
+              onExitGuidedMode={() => setGuidedMode(false)}
+            />
+          )}
         </div>
 
         <div style={{ display: activeTab === 'ide' ? 'block' : 'none', width: '100%', height: '100%' }}>
-          <IdeWorkspace onNavigateToSettings={() => goToSettings('models')} isActiveTab={activeTab === 'ide'} />
+          {isTabMounted('ide') && <IdeWorkspace onNavigateToSettings={() => goToSettings('models')} isActiveTab={activeTab === 'ide'} />}
         </div>
 
         <div style={{ display: activeTab === 'ai' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }} className="app-ai-tab-container">
-          <div style={{ display: 'flex', gap: 2, padding: '8px 16px 0', borderBottom: '1px solid var(--color-border, #334155)', flexShrink: 0 }}>
-            {(['registry', 'performance'] as const).map(sub => (
-              <button key={sub}
-                onClick={() => setAiSubTab(sub)}
-                style={{
-                  padding: '6px 16px', fontSize: 13, fontWeight: 500, cursor: 'pointer',
-                  background: aiSubTab === sub ? 'rgba(99,102,241,0.15)' : 'transparent',
-                  color: aiSubTab === sub ? '#a5b4fc' : 'var(--color-text-secondary, #94a3b8)',
-                  border: 'none', borderBottom: aiSubTab === sub ? '2px solid #6366f1' : '2px solid transparent',
-                  borderRadius: '4px 4px 0 0', transition: 'all 0.15s',
-                }}>
-                {sub === 'registry' ? 'Model Registry' : 'Model Performance'}
-              </button>
-            ))}
-          </div>
-          <div style={{ flex: 1, overflow: 'hidden' }}>
-            {aiSubTab === 'registry' ? <ModelRegistry /> : <ModelPerformancePanel />}
-          </div>
+          {isTabMounted('ai') && (
+            <>
+              <div style={{ display: 'flex', gap: 2, padding: '8px 16px 0', borderBottom: '1px solid var(--color-border, #334155)', flexShrink: 0 }}>
+                {(['registry', 'performance'] as const).map(sub => (
+                  <button key={sub}
+                    onClick={() => setAiSubTab(sub)}
+                    style={{
+                      padding: '6px 16px', fontSize: 13, fontWeight: 500, cursor: 'pointer',
+                      background: aiSubTab === sub ? 'rgba(99,102,241,0.15)' : 'transparent',
+                      color: aiSubTab === sub ? '#a5b4fc' : 'var(--color-text-secondary, #94a3b8)',
+                      border: 'none', borderBottom: aiSubTab === sub ? '2px solid #6366f1' : '2px solid transparent',
+                      borderRadius: '4px 4px 0 0', transition: 'all 0.15s',
+                    }}>
+                    {sub === 'registry' ? 'Model Registry' : 'Model Performance'}
+                  </button>
+                ))}
+              </div>
+              <div style={{ flex: 1, overflow: 'hidden' }}>
+                {aiSubTab === 'registry' ? <ModelRegistry /> : <ModelPerformancePanel />}
+              </div>
+            </>
+          )}
         </div>
 
         <div style={{ display: activeTab === 'music' ? 'block' : 'none', width: '100%', height: '100%' }}>
-          <MusicWorkspace isActive={activeTab === 'music'} initialGpus={gpuVram ?? undefined} />
+          {isTabMounted('music') && <MusicWorkspace isActive={activeTab === 'music'} initialGpus={gpuVram ?? undefined} />}
         </div>
 
         <div style={{ display: activeTab === 'voice' ? 'block' : 'none', width: '100%', height: '100%' }}>
-          <VoiceWorkspace />
+          {isTabMounted('voice') && <VoiceWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'skills' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <SkillBuilderWorkspace />
+          {isTabMounted('skills') && <SkillBuilderWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'growth' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <GrowthWorkspace />
+          {isTabMounted('growth') && <GrowthWorkspace />}
         </div>
 
-        {mountedTabs.has('emailrep') && (
+        {isTabMounted('emailrep') && (
           <div style={{ display: activeTab === 'emailrep' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
             <EmailReputationWorkspace />
           </div>
@@ -876,19 +892,19 @@ function AppInner() {
 
 
         <div style={{ display: activeTab === 'knowledge' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <KnowledgeWorkspace />
+          {isTabMounted('knowledge') && <KnowledgeWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'translation' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <TranslationWorkspace />
+          {isTabMounted('translation') && <TranslationWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'bridge' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <BridgeWorkspace />
+          {isTabMounted('bridge') && <BridgeWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'mcp' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <McpWorkspace />
+          {isTabMounted('mcp') && <McpWorkspace />}
         </div>
 
         {activeTab === 'metrics' && (
@@ -914,27 +930,27 @@ function AppInner() {
         )}
 
         <div style={{ display: activeTab === 'orchestra' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <OrchestraModeWorkspace />
+          {isTabMounted('orchestra') && <OrchestraModeWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'swarm' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <SwarmModeWorkspace />
+          {isTabMounted('swarm') && <SwarmModeWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'execution' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <ExecutionIntelligenceWorkspace />
+          {isTabMounted('execution') && <ExecutionIntelligenceWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'scheduler' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <SchedulerWorkspace />
+          {isTabMounted('scheduler') && <SchedulerWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'agent' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <UnifiedAgentWorkspace onNavigate={tab => setActiveTab(tab as TabId)} />
+          {isTabMounted('agent') && <UnifiedAgentWorkspace onNavigate={tab => setActiveTab(tab as TabId)} />}
         </div>
 
         <div style={{ display: activeTab === 'agents' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <AgentsHubWorkspace onNavigate={tab => setActiveTab(tab as TabId)} />
+          {isTabMounted('agents') && <AgentsHubWorkspace onNavigate={tab => setActiveTab(tab as TabId)} />}
         </div>
 
         {activeTab === 'catalog' && (
@@ -944,53 +960,56 @@ function AppInner() {
         )}
 
         <div style={{ display: activeTab === 'apps' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <ExternalAppsWorkspace />
+          {isTabMounted('apps') && <ExternalAppsWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'multiapp' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <MultiAppPipelineWorkspace />
+          {isTabMounted('multiapp') && <MultiAppPipelineWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'adversary' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <AdversaryWorkspace />
+          {isTabMounted('adversary') && <AdversaryWorkspace />}
         </div>
 
-        {mountedTabs.has('webagent') && (
+        {isTabMounted('webagent') && (
           <div style={{ display: activeTab === 'webagent' ? 'flex' : 'none', flex: 1, overflow: 'hidden' }}>
             <BrowserWorkspace />
           </div>
         )}
 
         <div style={{ display: activeTab === 'folderwatchers' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <FolderWatcherWorkspace />
+          {isTabMounted('folderwatchers') && <FolderWatcherWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'playbooks' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <PlaybooksWorkspace />
+          {isTabMounted('playbooks') && <PlaybooksWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'docextractor' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <DocExtractorWorkspace />
+          {isTabMounted('docextractor') && <DocExtractorWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'piceditor' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <PictureEditorWorkspace />
+          {isTabMounted('piceditor') && <PictureEditorWorkspace />}
         </div>
 
         <div style={{ display: activeTab === 'doccreator' ? 'flex' : 'none', flexDirection: 'column', width: '100%', height: '100%' }}>
-          <DocCreatorWorkspace />
+          {isTabMounted('doccreator') && <DocCreatorWorkspace />}
         </div>
 
         <div data-manual-tab style={{ display: activeTab === 'manual' ? 'flex' : 'none', width: '100%', height: '100%' }}>
-          <ManualWorkspace
-            activeTabContext={previousTabRef.current}
-            isActive={activeTab === 'manual'}
-            onNavigate={(tab, section) => {
-              if (section) { goToSettings(section as SettingsSection); }
-              else { setActiveTab(tab as TabId); }
-            }}
-          />
+          {isTabMounted('manual') && (
+            <ManualWorkspace
+              activeTabContext={previousTabRef.current}
+              isActive={activeTab === 'manual'}
+              onNavigate={(tab, section) => {
+                if (section) { goToSettings(section as SettingsSection); }
+                else { setActiveTab(tab as TabId); }
+              }}
+            />
+          )}
         </div>
+        </Suspense>
         
         {/* WorkflowCoachPanel hidden — see Coach button comment above */}
       </div>
@@ -1037,11 +1056,15 @@ function AppInner() {
       />
 
       {/* ── Central Brain (persists across all tabs) ── */}
-      <BrainPanel
-        isOpen={brainOpen}
-        onClose={() => setBrainOpen(false)}
-        onNavigate={tab => { setActiveTab(tab as TabId); setBrainOpen(false); }}
-      />
+      {brainOpen && (
+        <Suspense fallback={null}>
+          <BrainPanel
+            isOpen={brainOpen}
+            onClose={() => setBrainOpen(false)}
+            onNavigate={tab => { setActiveTab(tab as TabId); setBrainOpen(false); }}
+          />
+        </Suspense>
+      )}
 
       <VramGuardToasts />
       <PortHealthToast />
@@ -1068,7 +1091,9 @@ function AppInner() {
               </button>
             </div>
             <div className="savings-modal-body">
-              <WorkLedgerPanel showDonate={false} />
+              <Suspense fallback={<div className="workspace-loading">Loading savings proof...</div>}>
+                <WorkLedgerPanel showDonate={false} />
+              </Suspense>
             </div>
           </div>
         </div>

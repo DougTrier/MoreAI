@@ -1,0 +1,21 @@
+{
+  "asr": {
+    "mode": "browser_speech_recognition",
+    "statusLabel": "Browser speech recognition",
+    "shortHint": "Voice input uses the WebView2/browser SpeechRecognition API when it is available. More AI does not package an offline ASR engine for DugBee yet.",
+    "unavailableMessage": "Voice input is unavailable because this WebView does not expose SpeechRecognition. You can still type to DugBee.",
+    "degradedMessage": "Browser speech recognition stopped or was denied. Check microphone permission and try push-to-talk again.",
+    "offlineSupport": "not_guaranteed",
+    "offlineSupported": false
+  },
+  "wakeWord": {
+    "mode": "phrase_routing_only",
+    "persistentLocalWakeWord": false,
+    "statusLabel": "No always-on local wake word",
+    "shortHint": "Phrases like \"OK Claude - ...\" route a prompt only after you type them or push-to-talk transcribes them."
+  },
+  "conversation": {
+    "mode": "browser_asr_reopen",
+    "shortHint": "Conversation mode reopens push-to-talk after DugBee finishes speaking. It still depends on browser SpeechRecognition."
+  }
+}

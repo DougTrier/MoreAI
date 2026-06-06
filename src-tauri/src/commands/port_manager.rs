@@ -14,16 +14,16 @@
 
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use tauri::Emitter;
 
 /// Ports the application manages. Label is shown in the Services panel.
 /// Port 1420 (Vite dev server) is intentionally excluded — it is the app itself
 /// in dev mode and would always trigger a false positive zombie alert.
 ///
-/// The third field is `exclusive: bool` — true means we ALWAYS own this port
-/// (Python servers) and the startup cleanup can safely kill any occupying process.
-/// false means the port is ours by convention but may be shared with external
-/// software (Ollama, BitNet); the cleanup only kills PIDs we explicitly started.
+/// The third field is `app_sidecar: bool`. It describes the expected service
+/// type, but never proves ownership. Cleanup kills only PID/port pairs explicitly
+/// registered by launchers in the current app session.
 const APP_PORTS: &[(u16, &str, &str, bool)] = &[
     (
         7861,
@@ -130,6 +130,67 @@ pub struct PortStatus {
     pub desc: String,
     pub in_use: bool,
     pub pid: Option<u32>,
+}
+
+#[derive(Debug, Clone)]
+struct OwnedProcess {
+    pid: u32,
+    label: String,
+}
+
+static OWNED_PROCESSES: OnceLock<Mutex<HashMap<u16, OwnedProcess>>> = OnceLock::new();
+
+fn owned_processes() -> &'static Mutex<HashMap<u16, OwnedProcess>> {
+    OWNED_PROCESSES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn is_user_managed_port(port: u16) -> bool {
+    APP_PORTS
+        .iter()
+        .find(|(candidate, _, _, _)| *candidate == port)
+        .is_some_and(|(_, _, _, app_sidecar)| !app_sidecar)
+}
+
+fn ownership_matches(
+    owned: &HashMap<u16, OwnedProcess>,
+    port: u16,
+    pid: u32,
+    our_pid: u32,
+) -> bool {
+    pid != our_pid
+        && !is_user_managed_port(port)
+        && owned.get(&port).is_some_and(|process| process.pid == pid)
+}
+
+pub fn register_owned_process(port: u16, pid: u32, label: &str) {
+    if pid == 0 || is_user_managed_port(port) {
+        return;
+    }
+    owned_processes().lock().unwrap().insert(
+        port,
+        OwnedProcess {
+            pid,
+            label: label.to_string(),
+        },
+    );
+}
+
+pub fn release_owned_process(port: u16, pid: u32) {
+    let mut owned = owned_processes().lock().unwrap();
+    if owned.get(&port).is_some_and(|process| process.pid == pid) {
+        owned.remove(&port);
+    }
+}
+
+pub fn can_kill_port(port: u16, pid: Option<u32>) -> bool {
+    pid.is_some_and(|pid| {
+        ownership_matches(
+            &owned_processes().lock().unwrap(),
+            port,
+            pid,
+            std::process::id(),
+        )
+    })
 }
 
 // ── Fast in-use check (no subprocess) ────────────────────────────────────────
@@ -244,51 +305,45 @@ fn kill_pid(pid: u32) -> bool {
 
 // ── Bulk kill (startup cleanup + window-close teardown) ───────────────────────
 
-/// Kill every exclusively-owned server process currently holding a port.
-/// Only kills ports where `exclusive == true` (our Python servers).
-/// Convention ports (Ollama 11434, BitNet 11435) are skipped — those may be
-/// legitimately owned by other software and are managed by their own rs modules.
-/// Called at startup (evict stale processes from a crashed previous run)
-/// and at window close (ensure nothing is left running after exit).
+/// Kill every server process explicitly registered by this app session.
+/// Convention ports (Ollama 11434, BitNet 11435) are always skipped.
+/// A new session has no ownership proof for prior-crash leftovers, so startup
+/// leaves unproven listeners alone.
 /// Returns the count of PIDs successfully killed.
 pub fn kill_all_app_ports() -> usize {
-    let exclusive_ports: std::collections::HashSet<u16> = APP_PORTS
-        .iter()
-        .filter(|(_, _, _, exclusive)| *exclusive)
-        .map(|(p, _, _, _)| *p)
-        .collect();
-
-    // Never kill our own process — MCP Server (7875) and CLI Operator (7876)
-    // are in-process Rust servers whose netstat PID IS tauri-app.exe itself.
-    // Without this guard, the cleanup finds those ports bound by our own PID
-    // and calls taskkill /F /PID <our_pid>, terminating the app mid-startup.
     let our_pid = std::process::id();
-
-    let pids = get_occupied_pids();
+    let owned = owned_processes().lock().unwrap().clone();
     let mut killed = 0;
-    for (port, pid) in &pids {
-        if !exclusive_ports.contains(port) {
-            continue; // skip convention ports — don't kill foreign processes
+    for (port, process) in owned {
+        if !ownership_matches(
+            &owned_processes().lock().unwrap(),
+            port,
+            process.pid,
+            our_pid,
+        ) {
+            continue;
         }
-        if *pid == our_pid {
-            tracing::debug!(
-                "[More AI] Port {port}: PID {pid} is our own process — skipping self-kill"
+        if kill_pid(process.pid) {
+            println!(
+                "[More AI] Killed owned {} PID {} on port {}",
+                process.label, process.pid, port
             );
-            continue; // never kill ourselves
-        }
-        if kill_pid(*pid) {
-            println!("[More AI] Killed PID {pid} on port {port}");
+            release_owned_process(port, process.pid);
             killed += 1;
         } else {
-            // Ghost socket — process is dead but socket is still bound.
-            // Dynamic port fallback handles this automatically; no user action needed.
-            tracing::debug!("[More AI] Port {port}: PID {pid} is a ghost socket (process already gone — port fallback will handle it)");
+            tracing::debug!(
+                "[More AI] Owned {} PID {} on port {} was already gone",
+                process.label,
+                process.pid,
+                port
+            );
+            release_owned_process(port, process.pid);
         }
     }
     killed
 }
 
-/// Kill whatever is on a specific port without needing an AppHandle.
+/// Kill the app-owned process on a specific port without needing an AppHandle.
 /// Used by the startup cleanup pass 2 retry loop.
 /// Returns true if the kill succeeded or the port was already free.
 pub fn kill_port_direct(port: u16) -> bool {
@@ -296,9 +351,16 @@ pub fn kill_port_direct(port: u16) -> bool {
     match pids.get(&port) {
         None => true, // already free
         Some(&pid) => {
+            if !can_kill_port(port, Some(pid)) {
+                tracing::debug!(
+                    "[More AI] kill_port_direct: refusing unowned PID {pid} on port {port}"
+                );
+                return false;
+            }
             let ok = kill_pid(pid);
             if ok {
-                println!("[More AI] kill_port_direct: killed PID {pid} on port {port}");
+                println!("[More AI] kill_port_direct: killed owned PID {pid} on port {port}");
+                release_owned_process(port, pid);
             } else {
                 tracing::debug!("[More AI] kill_port_direct: port {port} PID {pid} is a ghost socket — port fallback will handle it");
             }
@@ -434,6 +496,11 @@ pub fn kill_port(app: tauri::AppHandle, port: u16) -> Result<(), String> {
     let pid = get_occupied_pids()
         .remove(&port)
         .ok_or_else(|| format!("Nothing is running on port {port}"))?;
+    if !can_kill_port(port, Some(pid)) {
+        return Err(format!(
+            "Refusing to kill PID {pid} on port {port}: it was not started by this More AI session"
+        ));
+    }
 
     let _ = app.emit(
         "services:log",
@@ -443,6 +510,7 @@ pub fn kill_port(app: tauri::AppHandle, port: u16) -> Result<(), String> {
     );
 
     if kill_pid(pid) {
+        release_owned_process(port, pid);
         let _ = app.emit(
             "services:log",
             serde_json::json!({
@@ -454,5 +522,58 @@ pub fn kill_port(app: tauri::AppHandle, port: u16) -> Result<(), String> {
         Err(format!(
             "Failed to kill PID {pid} — try running the app as administrator"
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn owned(port: u16, pid: u32) -> HashMap<u16, OwnedProcess> {
+        HashMap::from([(
+            port,
+            OwnedProcess {
+                pid,
+                label: "fixture".to_string(),
+            },
+        )])
+    }
+
+    #[test]
+    fn foreign_listeners_are_never_owned_by_managed_port_number_alone() {
+        for (port, _, _, _) in APP_PORTS {
+            assert!(!ownership_matches(&HashMap::new(), *port, 4100, 9999));
+        }
+    }
+
+    #[test]
+    fn ownership_requires_matching_current_session_pid_and_port() {
+        let registry = owned(7862, 4100);
+
+        assert!(ownership_matches(&registry, 7862, 4100, 9999));
+        assert!(!ownership_matches(&registry, 7862, 4200, 9999));
+        assert!(!ownership_matches(&registry, 7861, 4100, 9999));
+        assert!(!ownership_matches(&registry, 7862, 4100, 4100));
+    }
+
+    #[test]
+    fn ollama_and_bitnet_convention_ports_remain_user_managed() {
+        assert!(!ownership_matches(&owned(11434, 4100), 11434, 4100, 9999));
+        assert!(!ownership_matches(&owned(11435, 4200), 11435, 4200, 9999));
+    }
+
+    #[test]
+    fn unowned_fixture_listeners_survive_direct_cleanup_for_every_bindable_managed_port() {
+        use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
+
+        for (port, _, _, _) in APP_PORTS {
+            let Ok(listener) = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, *port))
+            else {
+                continue;
+            };
+
+            assert!(!kill_port_direct(*port));
+            assert_eq!(listener.local_addr().expect("address").port(), *port);
+        }
     }
 }

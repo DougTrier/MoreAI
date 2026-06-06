@@ -91,6 +91,16 @@ pub struct ColosseumGameInfo {
 // ── Commands ────────────────────────────────────────────────────────────────
 
 #[tauri::command]
+pub async fn execute_tool(_tool_name: String, _args: String) -> Result<String, String> {
+    Err("Colosseum AI generation is temporarily disabled pending backend migration".to_string())
+}
+
+#[tauri::command]
+pub async fn quick_agent_call(_prompt: String) -> Result<String, String> {
+    Err("Colosseum AI generation is temporarily disabled pending backend migration".to_string())
+}
+
+#[tauri::command]
 pub async fn list_colosseum_matches(
     limit: Option<i64>,
     match_type_filter: Option<String>,

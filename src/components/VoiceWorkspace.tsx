@@ -222,6 +222,13 @@ interface SfxProgress {
   error: string | null;
 }
 
+interface VoiceChangerStartResponse {
+  status: string;
+  inference_backend: string;
+  demo_mode: boolean;
+  message: string;
+}
+
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function VoiceWorkspace() {
@@ -272,8 +279,11 @@ export default function VoiceWorkspace() {
   const [changerOutputId,      setChangerOutputId]      = useState(-1);
   const [audioInputs,          setAudioInputs]          = useState<{id:number, name:string}[]>([]);
   const [audioOutputs,         setAudioOutputs]         = useState<{id:number, name:string}[]>([]);
+  const [audioDevicesLoading,  setAudioDevicesLoading]  = useState(false);
+  const [audioDeviceError,     setAudioDeviceError]     = useState('');
   const [changerRunning,       setChangerRunning]       = useState(false);
   const [changerVoice,         setChangerVoice]         = useState('');
+  const [changerDemoMessage,   setChangerDemoMessage]   = useState('');
 
   // SFX state (Phase 4C)
   const [sfxPrompt,            setSfxPrompt]            = useState('');
@@ -635,33 +645,58 @@ export default function VoiceWorkspace() {
 
   // ── Voice Changer Handlers (Phase 4B) ────────────────────────────────────
 
-  const handleShowVoiceChanger = async () => {
-    setRightView('voiceChanger');
+  const handleLoadAudioDevices = async () => {
+    setAudioDevicesLoading(true);
+    setAudioDeviceError('');
+    setChangerDemoMessage('');
     try {
       const devices = await invoke<{inputs: {id:number, name:string}[], outputs: {id:number, name:string}[]}>('get_audio_devices');
       setAudioInputs(devices.inputs);
       setAudioOutputs(devices.outputs);
-      if (devices.inputs.length > 0) setChangerInputId(devices.inputs[0].id);
-      if (devices.outputs.length > 0) setChangerOutputId(devices.outputs[0].id);
+      setChangerInputId(devices.inputs.length > 0 ? devices.inputs[0].id : -1);
+      setChangerOutputId(devices.outputs.length > 0 ? devices.outputs[0].id : -1);
     } catch (e) {
-      console.error('Failed to get audio devices:', e);
+      const message = e instanceof Error ? e.message : String(e);
+      setAudioInputs([]);
+      setAudioOutputs([]);
+      setChangerInputId(-1);
+      setChangerOutputId(-1);
+      setAudioDeviceError(message || t('voice.audioDevicesUnavailable', 'Audio devices are unavailable.'));
+      console.debug('Audio device scan unavailable:', e);
+    } finally {
+      setAudioDevicesLoading(false);
     }
   };
 
   const handleStartVoiceChanger = async () => {
     if (changerInputId < 0 || changerOutputId < 0) return;
+    if (changerVoice.trim()) {
+      const message = t(
+        'voice.changerTargetUnavailableMsg',
+        'Voice changer is demo-only in this build. Real RVC inference is not implemented, so target voices and presets cannot be applied.',
+      );
+      setChangerDemoMessage(message);
+      alert(message);
+      return;
+    }
     try {
-      const selectedProfile = profiles.find(p => p.id === changerVoice);
-      await invoke('start_voice_changer', {
-        inputId: changerInputId,
-        outputId: changerOutputId,
-        voiceProfilePath: selectedProfile ? selectedProfile.audio_path : null,
-        presetVoice: !selectedProfile && changerVoice ? changerVoice : null,
+      setChangerDemoMessage(t('voice.changerDemoStartingMsg', 'Starting demo passthrough...'));
+      const result = await invoke<VoiceChangerStartResponse>('start_voice_changer', {
+        inputDeviceId: changerInputId,
+        outputDeviceId: changerOutputId,
+        voiceProfilePath: null,
+        presetVoice: null,
       });
       setChangerRunning(true);
+      setChangerDemoMessage(
+        result.message ||
+          t('voice.changerDemoActiveMsg', 'DEMO MODE: amplitude-only passthrough is active. No target voice is applied.'),
+      );
     } catch (e) {
       console.error('start_voice_changer error:', e);
-      alert(String(e));
+      const message = String(e);
+      setChangerDemoMessage(message);
+      alert(message);
     }
   };
 
@@ -672,6 +707,7 @@ export default function VoiceWorkspace() {
       console.error('stop_voice_changer error:', e);
     } finally {
       setChangerRunning(false);
+      setChangerDemoMessage('');
     }
   };
 
@@ -1522,19 +1558,28 @@ export default function VoiceWorkspace() {
           </>
         )}
 
-        {/* Real-Time Voice Changer View */}
+        {/* Voice Changer Demo View */}
         {rightView === 'voiceChanger' && (
           <>
             <div className="vs-panel-header">
               <span style={{ fontSize: 18 }}>🎤</span>
-              <div className="vs-panel-title">{t('voice.changerPanelTitle', 'Real-Time Voice Changer')}</div>
+              <div className="vs-panel-title">{t('voice.changerDemoPanelTitle', 'Voice Changer Demo (RVC unavailable)')}</div>
               <div className="vs-panel-subtitle">
-                {t('voice.changerPanelSubtitle', 'Speak into your microphone and hear your voice converted in real-time.')}
+                {t('voice.changerDemoPanelSubtitle', 'Real RVC voice conversion is not implemented in this build. This page can only run an amplitude-only passthrough demo with no target voice selected.')}
               </div>
             </div>
 
             <div className="vs-panel-body">
               <div className="vs-form">
+                <div className="vs-info-box" style={{ borderColor: 'var(--color-warning, #f59e0b)', marginBottom: 18 }}>
+                  <div className="vs-info-box-title">
+                    {t('voice.changerDemoBoundaryTitle', 'Demo Boundary')}
+                  </div>
+                  <div className="vs-info-box-body">
+                    {t('voice.changerDemoBoundaryText', 'No RVC model, preset voice, or profile-backed conversion is applied here. Starting this feature only proves the local audio loop with amplitude-only passthrough.')}
+                  </div>
+                </div>
+
                 <div className="vs-field">
                   <label className="vs-label">{t('voice.microphoneLabel', 'Microphone (Input)')}</label>
                   <select 
@@ -1547,7 +1592,15 @@ export default function VoiceWorkspace() {
                     {audioInputs.map(dev => (
                       <option key={dev.id} value={dev.id}>{dev.name}</option>
                     ))}
-                    {audioInputs.length === 0 && <option value="-1">{t('voice.loadingDevicesMsg', 'Loading devices...')}</option>}
+                    {audioInputs.length === 0 && (
+                      <option value="-1">
+                        {audioDevicesLoading
+                          ? t('voice.loadingDevicesMsg', 'Loading devices...')
+                          : audioDeviceError
+                            ? t('voice.devicesUnavailableMsg', 'Devices unavailable')
+                            : t('voice.noInputDevicesMsg', 'No input devices found')}
+                      </option>
+                    )}
                   </select>
                 </div>
 
@@ -1563,30 +1616,60 @@ export default function VoiceWorkspace() {
                     {audioOutputs.map(dev => (
                       <option key={dev.id} value={dev.id}>{dev.name}</option>
                     ))}
-                    {audioOutputs.length === 0 && <option value="-1">{t('voice.loadingDevicesMsg', 'Loading devices...')}</option>}
+                    {audioOutputs.length === 0 && (
+                      <option value="-1">
+                        {audioDevicesLoading
+                          ? t('voice.loadingDevicesMsg', 'Loading devices...')
+                          : audioDeviceError
+                            ? t('voice.devicesUnavailableMsg', 'Devices unavailable')
+                            : t('voice.noOutputDevicesMsg', 'No output devices found')}
+                      </option>
+                    )}
                   </select>
                 </div>
 
+                {audioDeviceError && !changerRunning && (
+                  <div className="vs-error-msg">
+                    {t('voice.audioDeviceErrorPrefix', 'Audio device scan failed')}: {audioDeviceError}
+                    <button
+                      className="vs-btn-cancel"
+                      onClick={handleLoadAudioDevices}
+                      disabled={audioDevicesLoading}
+                      style={{ marginLeft: 12 }}
+                    >
+                      {audioDevicesLoading ? t('common.loading', 'Loading...') : t('common.retry', 'Retry')}
+                    </button>
+                  </div>
+                )}
+
+                {changerDemoMessage && !changerRunning && (
+                  <div className="vs-error-msg">
+                    {changerDemoMessage}
+                  </div>
+                )}
+
                 <div className="vs-field">
-                  <label className="vs-label">{t('voice.targetVoiceLabel', 'Target Voice')}</label>
+                  <label className="vs-label">{t('voice.changerDemoTargetVoiceLabel', 'Target Voice (unavailable)')}</label>
                   <select
                     className="vs-input"
                     value={changerVoice}
                     onChange={e => setChangerVoice(e.target.value)}
-                    disabled={changerRunning}
+                    disabled
                     style={{ appearance: 'auto' }}
                   >
-                    <option value="">{t('voice.selectVoicePrompt', 'Select a voice...')}</option>
+                    <option value="">{t('voice.changerDemoSelectPrompt', 'Demo passthrough only (no target voice)')}</option>
                     <optgroup label={t('voice.presetsLabel', 'Presets')}>
-                      <option value="professional">{t('voice.presetBroadcast', 'Professional Broadcast')}</option>
-                      <option value="robotic">{t('voice.presetRobotic', 'Robotic AI')}</option>
-                      <option value="deepened">{t('voice.presetDeepened', 'Deepened Pitch')}</option>
-                      <option value="brightened">{t('voice.presetBrightened', 'Brightened Pitch')}</option>
+                      <option value="professional" disabled>{t('voice.changerPresetBroadcastUnavailable', 'Unavailable - Professional Broadcast')}</option>
+                      <option value="robotic" disabled>{t('voice.changerPresetRoboticUnavailable', 'Unavailable - Robotic AI')}</option>
+                      <option value="deepened" disabled>{t('voice.changerPresetDeepenedUnavailable', 'Unavailable - Deepened Pitch')}</option>
+                      <option value="brightened" disabled>{t('voice.changerPresetBrightenedUnavailable', 'Unavailable - Brightened Pitch')}</option>
                     </optgroup>
                     {profiles.length > 0 && (
                       <optgroup label={t('voice.yourProfilesLabel', 'Your Voice Profiles')}>
                         {profiles.map(p => (
-                          <option key={p.id} value={p.id}>{p.name}</option>
+                          <option key={p.id} value={p.id} disabled>
+                            {t('voice.profileUnavailablePrefix', 'Unavailable -')} {p.name}
+                          </option>
                         ))}
                       </optgroup>
                     )}
@@ -1598,22 +1681,24 @@ export default function VoiceWorkspace() {
                     <button 
                       className="vs-btn-save" 
                       onClick={handleStartVoiceChanger}
-                      disabled={changerInputId < 0 || changerOutputId < 0}
+                      disabled={changerInputId < 0 || changerOutputId < 0 || Boolean(changerVoice.trim())}
                       style={{ background: 'var(--color-success)', borderColor: 'var(--color-success)' }}
                     >
-                      <span style={{ marginRight: 8 }}>▶</span> {t('voice.startConversionBtn', 'Start Live Voice Conversion')}
+                      <span style={{ marginRight: 8 }}>▶</span> {t('voice.changerDemoStartBtn', 'Start Demo Passthrough')}
                     </button>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', width: '100%', gap: 16 }}>
                       <div className="vs-extract-progress" style={{ background: 'rgba(var(--color-success-rgb), 0.1)', borderColor: 'var(--color-success)', marginBottom: 0 }}>
                         <div className="vs-extract-progress-header">
                           <span className="vs-extract-phase-label" style={{ color: 'var(--color-success)' }}>
-                            {t('voice.conversionActiveMsg', '● Live conversion active')}
+                            {t('voice.changerDemoActiveLabel', 'Demo passthrough active')}
                           </span>
                         </div>
                         <div style={{ fontSize: 13, color: 'var(--color-text-dim)', marginTop: 8 }}>
-                          Your microphone audio is being intercepted and transformed in real time. 
-                          Make sure you are wearing headphones to avoid feedback loops.
+                          {changerDemoMessage ||
+                            t('voice.changerDemoRunningBody', 'No RVC conversion is running. Audio is passed through with amplitude-only demo processing; no target voice is applied.')}
+                          {' '}
+                          {t('voice.headphonesReminder', 'Wear headphones to avoid feedback loops.')}
                         </div>
                       </div>
                       <button 
@@ -1621,16 +1706,16 @@ export default function VoiceWorkspace() {
                         onClick={handleStopVoiceChanger}
                         style={{ border: '1px solid var(--color-error)', color: 'var(--color-error)' }}
                       >
-                        <span style={{ marginRight: 8 }}>■</span> {t('voice.stopConversionBtn', 'Stop Conversion')}
+                        <span style={{ marginRight: 8 }}>■</span> {t('voice.changerDemoStopBtn', 'Stop Demo')}
                       </button>
                     </div>
                   )}
                 </div>
 
                 <div className="vs-info-box" style={{ marginTop: 32 }}>
-                  <div className="vs-info-box-title">{t('voice.latencyTitle', 'Latency Optimization')}</div>
+                  <div className="vs-info-box-title">{t('voice.changerDemoNotesTitle', 'Demo Passthrough Notes')}</div>
                   <div className="vs-info-box-body">
-                    {t('voice.latencyText', 'For the lowest possible latency (target < 300ms), audio runs directly in the local Python backend via PyAudio. To use in other apps (Discord, Zoom), use a virtual audio cable (VB-Audio Cable on Windows) set as the Output here, and set the virtual cable input as your mic in the other app.')}
+                    {t('voice.changerDemoNotesText', 'For real voice conversion, RVC inference still needs to be wired and reviewed. This demo uses the local Python backend via PyAudio only to test device capture, output routing, and feedback behavior.')}
                   </div>
                 </div>
 
@@ -1787,4 +1872,3 @@ export default function VoiceWorkspace() {
     </div>
   );
 }
-

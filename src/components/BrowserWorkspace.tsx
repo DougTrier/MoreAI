@@ -609,12 +609,12 @@ const BrowserWorkspace: React.FC = () => {
 
   const handleInstallPlaywright = async () => {
     setIsInstallingPlaywright(true);
-    setCurrentStatus('Installing Playwright Chromium — this may take a minute...');
+    setCurrentStatus('Checking packaged Playwright Chromium assets...');
     try {
       await invoke('browser_install_playwright');
-      setCurrentStatus('Playwright installed. You can now launch the agent.');
+      setCurrentStatus('Packaged Playwright Chromium is ready. You can now launch the agent.');
     } catch (e: any) {
-      setCurrentStatus(`Install failed: ${e}`);
+      setCurrentStatus(`Packaged browser check failed: ${e}`);
     } finally {
       setIsInstallingPlaywright(false);
     }

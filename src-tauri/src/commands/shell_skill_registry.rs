@@ -23,8 +23,13 @@
 use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
-use std::time::Instant;
+use std::collections::{HashSet, VecDeque};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
 use tauri::{command, State};
+use tokio::io::AsyncReadExt;
+use tokio::process::Command;
+use uuid::Uuid;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -82,9 +87,15 @@ pub struct ShellSkillResult {
 /// Pending approval state — stored for the next user turn
 #[derive(Debug, Clone)]
 struct PendingSkill {
+    approval_id: String,
     skill_id: String,
     skill_name: String,
     created_at: Instant,
+}
+
+#[derive(Debug)]
+struct SkillApprovalPermit {
+    skill_id: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -101,38 +112,82 @@ fn module_pool() -> Option<&'static SqlitePool> {
 }
 
 // ---------------------------------------------------------------------------
-// Pending approval state (singleton)
+// Pending approval state
 // ---------------------------------------------------------------------------
 
-static PENDING_SKILL: OnceLock<Mutex<Option<PendingSkill>>> = OnceLock::new();
+static PENDING_SKILLS: OnceLock<Mutex<VecDeque<PendingSkill>>> = OnceLock::new();
+const APPROVAL_WINDOW: Duration = Duration::from_secs(60);
+const SHELL_SKILL_TIMEOUT: Duration = Duration::from_secs(30);
 
-fn pending_skill() -> &'static Mutex<Option<PendingSkill>> {
-    PENDING_SKILL.get_or_init(|| Mutex::new(None))
+fn pending_skills() -> &'static Mutex<VecDeque<PendingSkill>> {
+    PENDING_SKILLS.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
 /// Store a skill as pending approval (expires after 60 seconds)
-pub fn set_pending_approval(skill_id: &str, skill_name: &str) {
-    let mut guard = pending_skill().lock().unwrap();
-    *guard = Some(PendingSkill {
+pub fn set_pending_approval(skill_id: &str, skill_name: &str) -> String {
+    let mut guard = pending_skills().lock().unwrap();
+    enqueue_pending(&mut guard, skill_id, skill_name)
+}
+
+fn prune_expired_pending(queue: &mut VecDeque<PendingSkill>) {
+    queue.retain(|pending| pending.created_at.elapsed() < APPROVAL_WINDOW);
+}
+
+fn enqueue_pending(queue: &mut VecDeque<PendingSkill>, skill_id: &str, skill_name: &str) -> String {
+    prune_expired_pending(queue);
+    if let Some(existing) = queue.iter().find(|pending| pending.skill_id == skill_id) {
+        return existing.approval_id.clone();
+    }
+
+    let approval_id = Uuid::new_v4().to_string();
+    queue.push_back(PendingSkill {
+        approval_id: approval_id.clone(),
         skill_id: skill_id.to_string(),
         skill_name: skill_name.to_string(),
         created_at: Instant::now(),
     });
+    approval_id
 }
 
-/// Get the pending skill if it exists and hasn't expired (60s window)
-pub fn take_pending_approval() -> Option<(String, String)> {
-    let mut guard = pending_skill().lock().unwrap();
-    if let Some(ref ps) = *guard {
-        if ps.created_at.elapsed().as_secs() < 60 {
-            let id = ps.skill_id.clone();
-            let name = ps.skill_name.clone();
-            *guard = None;
-            return Some((id, name));
-        }
-    }
-    *guard = None;
-    None
+fn approval_matches(permit: Option<&SkillApprovalPermit>, skill_id: &str) -> bool {
+    permit.is_some_and(|permit| permit.skill_id == skill_id)
+}
+
+fn take_valid_pending(
+    queue: &mut VecDeque<PendingSkill>,
+    approval_id: &str,
+) -> Option<(SkillApprovalPermit, String)> {
+    prune_expired_pending(queue);
+    let position = queue
+        .iter()
+        .position(|pending| pending.approval_id == approval_id)?;
+    let pending = queue.remove(position)?;
+    let permit = SkillApprovalPermit {
+        skill_id: pending.skill_id,
+    };
+    Some((permit, pending.skill_name))
+}
+
+fn peek_valid_pending(queue: &mut VecDeque<PendingSkill>) -> Option<(String, String, String)> {
+    prune_expired_pending(queue);
+    let pending = queue.front()?;
+    Some((
+        pending.approval_id.clone(),
+        pending.skill_id.clone(),
+        pending.skill_name.clone(),
+    ))
+}
+
+/// Consume the pending skill if it exists and hasn't expired (60s window).
+fn take_pending_approval(approval_id: &str) -> Option<(SkillApprovalPermit, String)> {
+    let mut guard = pending_skills().lock().unwrap();
+    take_valid_pending(&mut guard, approval_id)
+}
+
+/// Inspect the pending skill without consuming its one-time permit.
+pub fn peek_pending_approval() -> Option<(String, String, String)> {
+    let mut guard = pending_skills().lock().unwrap();
+    peek_valid_pending(&mut guard)
 }
 
 /// Check if the user input sounds like an approval
@@ -234,17 +289,19 @@ pub async fn seed_default_skills(pool: &SqlitePool) -> Result<(), String> {
     // Store a clone so bee.rs helpers can execute skills without AppState
     let _ = MODULE_POOL.set(pool.clone());
 
+    let entries: Vec<SkillSeedEntry> = serde_json::from_str(DEFAULT_SKILLS_JSON)
+        .map_err(|e| format!("Failed to parse shell_skills.json: {e}"))?;
+    let default_ids: HashSet<String> = entries.iter().map(|entry| entry.id.clone()).collect();
+
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM shell_skills")
         .fetch_one(pool)
         .await
         .map_err(|e| format!("shell_skills seed count: {e}"))?;
 
     if count > 0 {
+        harden_existing_custom_skills(pool, &default_ids).await?;
         return Ok(()); // already seeded
     }
-
-    let entries: Vec<SkillSeedEntry> = serde_json::from_str(DEFAULT_SKILLS_JSON)
-        .map_err(|e| format!("Failed to parse shell_skills.json: {e}"))?;
 
     for e in &entries {
         let requires_approval = e.requires_approval as i64;
@@ -271,13 +328,136 @@ pub async fn seed_default_skills(pool: &SqlitePool) -> Result<(), String> {
         .map_err(|e| format!("shell_skills seed insert: {e}"))?;
     }
 
+    harden_existing_custom_skills(pool, &default_ids).await?;
     tracing::info!("Shell skills: seeded {} default skills", entries.len());
+    Ok(())
+}
+
+fn normalize_custom_skill_tier(_requested_tier: i64) -> i64 {
+    2
+}
+
+async fn harden_existing_custom_skills(
+    pool: &SqlitePool,
+    default_ids: &HashSet<String>,
+) -> Result<(), String> {
+    let rows = sqlx::query("SELECT id, tier, requires_approval FROM shell_skills")
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("shell_skills custom hardening lookup: {e}"))?;
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+
+    for row in rows {
+        let id: String = row.get("id");
+        let tier: i64 = row.get("tier");
+        let requires_approval: i64 = row.get("requires_approval");
+        if !default_ids.contains(&id) && (tier != 2 || requires_approval != 1) {
+            sqlx::query(
+                "UPDATE shell_skills
+                 SET tier=2, requires_approval=1, updated_at=?
+                 WHERE id=?",
+            )
+            .bind(&now)
+            .bind(&id)
+            .execute(pool)
+            .await
+            .map_err(|e| format!("shell_skills custom hardening update: {e}"))?;
+        }
+    }
+
     Ok(())
 }
 
 // ---------------------------------------------------------------------------
 // Core execution
 // ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+struct ShellCommandOutput {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    exit_code: i32,
+}
+
+async fn collect_output(
+    handle: tokio::task::JoinHandle<std::io::Result<Vec<u8>>>,
+    stream_name: &str,
+) -> Result<Vec<u8>, String> {
+    handle
+        .await
+        .map_err(|e| format!("Failed to join shell skill {stream_name} reader: {e}"))?
+        .map_err(|e| format!("Failed to read shell skill {stream_name}: {e}"))
+}
+
+#[cfg(target_os = "windows")]
+async fn terminate_process_tree(pid: u32) {
+    let pid = pid.to_string();
+    let _ = tokio::time::timeout(
+        Duration::from_secs(5),
+        Command::new("taskkill")
+            .args(["/PID", &pid, "/T", "/F"])
+            .output(),
+    )
+    .await;
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn terminate_process_tree(_pid: u32) {}
+
+async fn run_shell_command(
+    command: &str,
+    max_duration: Duration,
+) -> Result<ShellCommandOutput, String> {
+    let mut child = Command::new("cmd")
+        .args(["/C", command])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("Failed to spawn shell skill: {e}"))?;
+    let pid = child.id();
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Shell skill stdout pipe was unavailable".to_string())?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "Shell skill stderr pipe was unavailable".to_string())?;
+    let stdout_reader = tokio::spawn(async move {
+        let mut output = Vec::new();
+        stdout.read_to_end(&mut output).await?;
+        Ok(output)
+    });
+    let stderr_reader = tokio::spawn(async move {
+        let mut output = Vec::new();
+        stderr.read_to_end(&mut output).await?;
+        Ok(output)
+    });
+
+    let status = match tokio::time::timeout(max_duration, child.wait()).await {
+        Ok(status) => status.map_err(|e| format!("Failed to wait for shell skill: {e}"))?,
+        Err(_) => {
+            if let Some(pid) = pid {
+                terminate_process_tree(pid).await;
+            }
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            let _ = collect_output(stdout_reader, "stdout").await;
+            let _ = collect_output(stderr_reader, "stderr").await;
+            return Err(format!(
+                "TIMEOUT: shell skill exceeded {} seconds",
+                max_duration.as_secs_f64()
+            ));
+        }
+    };
+
+    Ok(ShellCommandOutput {
+        stdout: collect_output(stdout_reader, "stdout").await?,
+        stderr: collect_output(stderr_reader, "stderr").await?,
+        exit_code: status.code().unwrap_or(-1),
+    })
+}
 
 /// Execute a shell skill. Returns Ok(ShellSkillResult) or Err with a
 /// machine-readable prefix:
@@ -286,7 +466,7 @@ pub async fn seed_default_skills(pool: &SqlitePool) -> Result<(), String> {
 ///   "BLOCKED:name"            — tier 0, permanently blocked
 async fn execute_skill(
     skill: &ShellSkill,
-    approved: bool,
+    approval_permit: Option<SkillApprovalPermit>,
     pool: &SqlitePool,
 ) -> Result<ShellSkillResult, String> {
     // Hard-block check: catch commands the DB tier system might miss
@@ -302,15 +482,15 @@ async fn execute_skill(
             // Tier 1 — proceed without approval
         }
         2 => {
-            if !approved {
-                set_pending_approval(&skill.id, &skill.name);
-                return Err(format!("APPROVAL_REQUIRED:{}", skill.name));
+            if !approval_matches(approval_permit.as_ref(), &skill.id) {
+                let approval_id = set_pending_approval(&skill.id, &skill.name);
+                return Err(format!("APPROVAL_REQUIRED:{approval_id}:{}", skill.name));
             }
         }
         3 => {
-            if !approved {
-                set_pending_approval(&skill.id, &skill.name);
-                return Err(format!("HARD_GATE_REQUIRED:{}", skill.name));
+            if !approval_matches(approval_permit.as_ref(), &skill.id) {
+                let approval_id = set_pending_approval(&skill.id, &skill.name);
+                return Err(format!("HARD_GATE_REQUIRED:{approval_id}:{}", skill.name));
             }
         }
         _ => return Err(format!("BLOCKED:{}", skill.name)),
@@ -322,35 +502,27 @@ async fn execute_skill(
 
     // Execute the command
     let start = Instant::now();
-    let output = tokio::process::Command::new("cmd")
-        .args(["/C", &skill.command])
-        .kill_on_drop(true)
-        .output()
+    let output = run_shell_command(&skill.command, SHELL_SKILL_TIMEOUT)
         .await
         .map_err(|e| format!("Failed to execute skill '{}': {e}", skill.name))?;
 
     let duration_ms = start.elapsed().as_millis() as u64;
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-    let exit_code = output.status.code().unwrap_or(-1);
+    let exit_code = output.exit_code;
 
-    let success_pattern_matched = skill
-        .success_pattern
-        .as_deref()
-        .map(|pat| stdout.contains(pat) || stderr.contains(pat))
-        .unwrap_or(true); // no pattern = success if exit code is 0
-
-    let success = exit_code == 0 || success_pattern_matched;
+    let (success, success_pattern_matched) = evaluate_skill_success(
+        exit_code,
+        skill.success_pattern.as_deref(),
+        &stdout,
+        &stderr,
+    );
 
     // Build spoken summary (short, natural language)
     let spoken_summary = build_spoken_summary(skill, &stdout, &stderr, success, exit_code);
 
     // Update last_run_at and exit_code in DB
-    let snippet = if stdout.len() > 200 {
-        &stdout[..200]
-    } else {
-        &stdout
-    };
+    let snippet = truncate_utf8(&stdout, 200);
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     sqlx::query(
         "UPDATE shell_skills SET last_run_at=?, last_exit_code=?, last_output_snippet=?,
@@ -378,6 +550,33 @@ async fn execute_skill(
     })
 }
 
+fn truncate_utf8(input: &str, max_bytes: usize) -> &str {
+    if input.len() <= max_bytes {
+        return input;
+    }
+
+    let mut end = max_bytes;
+    while !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    &input[..end]
+}
+
+fn evaluate_skill_success(
+    exit_code: i32,
+    success_pattern: Option<&str>,
+    stdout: &str,
+    stderr: &str,
+) -> (bool, bool) {
+    let success_pattern_matched =
+        success_pattern.is_some_and(|pattern| stdout.contains(pattern) || stderr.contains(pattern));
+    let pattern_requirement_met = success_pattern.is_none() || success_pattern_matched;
+    (
+        exit_code == 0 && pattern_requirement_met,
+        success_pattern_matched,
+    )
+}
+
 fn build_spoken_summary(
     skill: &ShellSkill,
     stdout: &str,
@@ -391,11 +590,7 @@ fn build_spoken_summary(
             skill.name,
             exit_code,
             if !stderr.is_empty() {
-                let short = if stderr.len() > 80 {
-                    &stderr[..80]
-                } else {
-                    stderr
-                };
+                let short = truncate_utf8(stderr, 80);
                 short.trim().to_string()
             } else {
                 "Check the output for details.".to_string()
@@ -482,10 +677,7 @@ fn row_to_skill(row: &sqlx::sqlite::SqliteRow) -> ShellSkill {
 
 /// Invoke a skill by ID without needing an AppState handle.
 /// Used by bee.rs to execute shell skill intents inline.
-pub async fn invoke_skill_no_state(
-    skill_id: &str,
-    approved: bool,
-) -> Result<ShellSkillResult, String> {
+pub async fn invoke_skill_no_state(skill_id: &str) -> Result<ShellSkillResult, String> {
     let pool = module_pool().ok_or_else(|| {
         "Shell skill pool not ready — seed_default_skills not yet called".to_string()
     })?;
@@ -501,15 +693,56 @@ pub async fn invoke_skill_no_state(
     .map_err(|e| format!("invoke_skill_no_state lookup: {e}"))?
     .ok_or_else(|| format!("Shell skill '{skill_id}' not found"))?;
     let skill = row_to_skill(&row);
-    execute_skill(&skill, approved, pool).await
+    execute_skill(&skill, None, pool).await
+}
+
+/// Execute a repair skill after a server-side Work Assist approval transition.
+pub(super) async fn invoke_work_assist_approved_skill_no_state(
+    skill_id: &str,
+) -> Result<ShellSkillResult, String> {
+    let pool = module_pool().ok_or_else(|| {
+        "Shell skill pool not ready - seed_default_skills not yet called".to_string()
+    })?;
+    let row = sqlx::query(
+        "SELECT id, name, description, tier, command, requires_approval, reversible,
+                undo_command, success_pattern, enabled, platform, category,
+                last_run_at, last_exit_code, last_output_snippet
+         FROM shell_skills WHERE id = ?",
+    )
+    .bind(skill_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("invoke_work_assist_approved_skill_no_state lookup: {e}"))?
+    .ok_or_else(|| format!("Shell skill '{skill_id}' not found"))?;
+    let skill = row_to_skill(&row);
+    let permit = SkillApprovalPermit {
+        skill_id: skill_id.to_string(),
+    };
+    execute_skill(&skill, Some(permit), pool).await
 }
 
 /// Invoke the currently-pending approval without needing an AppState handle.
 /// Used by bee.rs when the user says "yes" in the same conversation turn.
-pub async fn invoke_pending_no_state() -> Result<ShellSkillResult, String> {
-    let (skill_id, _) =
-        take_pending_approval().ok_or_else(|| "No pending skill approval".to_string())?;
-    invoke_skill_no_state(&skill_id, true).await
+pub async fn invoke_pending_no_state(approval_id: &str) -> Result<ShellSkillResult, String> {
+    let (permit, _) = take_pending_approval(approval_id)
+        .ok_or_else(|| "No pending skill approval".to_string())?;
+    let skill_id = permit.skill_id.clone();
+    let pool = module_pool().ok_or_else(|| {
+        "Shell skill pool not ready - seed_default_skills not yet called".to_string()
+    })?;
+    let row = sqlx::query(
+        "SELECT id, name, description, tier, command, requires_approval, reversible,
+                undo_command, success_pattern, enabled, platform, category,
+                last_run_at, last_exit_code, last_output_snippet
+         FROM shell_skills WHERE id = ?",
+    )
+    .bind(&skill_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("invoke_pending_no_state lookup: {e}"))?
+    .ok_or_else(|| "Pending skill not found in registry".to_string())?;
+    let skill = row_to_skill(&row);
+    execute_skill(&skill, Some(permit), pool).await
 }
 
 // ---------------------------------------------------------------------------
@@ -555,13 +788,11 @@ pub async fn shell_skill_list_by_category(
 /// Invoke a shell skill by ID.
 ///
 /// For tier-1 skills: executes immediately.
-/// For tier-2/3 skills with approved=false: stores in pending queue and
+/// For tier-2/3 skills: stores in pending queue and
 ///   returns Err("APPROVAL_REQUIRED:skill_name") which bee.rs converts to a voice prompt.
-/// For tier-2/3 with approved=true: executes.
 #[command]
 pub async fn shell_skill_invoke(
     id: String,
-    approved: bool,
     state: State<'_, AppState>,
 ) -> Result<ShellSkillResult, String> {
     let pool = &*state.pool;
@@ -577,16 +808,18 @@ pub async fn shell_skill_invoke(
     .map_err(|e| format!("shell_skill_invoke lookup: {e}"))?
     .ok_or_else(|| format!("Shell skill '{id}' not found"))?;
     let skill = row_to_skill(&row);
-    execute_skill(&skill, approved, pool).await
+    execute_skill(&skill, None, pool).await
 }
 
 /// Invoke the currently pending approval (user said "yes" after a tier-2 prompt)
 #[command]
 pub async fn shell_skill_invoke_pending(
+    approval_id: String,
     state: State<'_, AppState>,
 ) -> Result<ShellSkillResult, String> {
-    let (skill_id, _) =
-        take_pending_approval().ok_or_else(|| "No pending skill approval".to_string())?;
+    let (permit, _) = take_pending_approval(&approval_id)
+        .ok_or_else(|| "No pending skill approval".to_string())?;
+    let skill_id = permit.skill_id.clone();
     let pool = &*state.pool;
     let row = sqlx::query(
         "SELECT id, name, description, tier, command, requires_approval, reversible,
@@ -600,7 +833,7 @@ pub async fn shell_skill_invoke_pending(
     .map_err(|e| format!("invoke_pending lookup: {e}"))?
     .ok_or_else(|| "Pending skill not found in registry".to_string())?;
     let skill = row_to_skill(&row);
-    execute_skill(&skill, true, pool).await
+    execute_skill(&skill, Some(permit), pool).await
 }
 
 /// Enable or disable a shell skill
@@ -636,9 +869,9 @@ pub async fn shell_skill_add(
         return Err("This command is permanently blocked and cannot be added.".to_string());
     }
 
-    // User-added skills max at tier 2 — no user can add tier 3 via UI
-    let safe_tier = skill.tier.min(2);
-    let requires_approval = (safe_tier >= 2) as i64;
+    // User-added arbitrary commands always require the reversible repair gate.
+    let safe_tier = normalize_custom_skill_tier(skill.tier);
+    let requires_approval = 1_i64;
     let reversible = skill.reversible as i64;
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
 
@@ -711,12 +944,229 @@ pub async fn shell_skill_delete(id: String, state: State<'_, AppState>) -> Resul
 /// Check if there's a pending approval waiting
 #[command]
 pub fn shell_skill_pending_approval() -> Option<String> {
-    let guard = pending_skill().lock().unwrap();
-    guard.as_ref().and_then(|ps| {
-        if ps.created_at.elapsed().as_secs() < 60 {
-            Some(ps.skill_name.clone())
-        } else {
-            None
+    peek_pending_approval().map(|(_, _, name)| name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pending_skill_at(approval_id: &str, skill_id: &str, elapsed: Duration) -> PendingSkill {
+        PendingSkill {
+            approval_id: approval_id.to_string(),
+            skill_id: skill_id.to_string(),
+            skill_name: "Fixture skill".to_string(),
+            created_at: Instant::now() - elapsed,
         }
-    })
+    }
+
+    #[test]
+    fn pending_approval_is_bound_to_requested_skill_and_consumed_once() {
+        let mut queue = VecDeque::from([pending_skill_at(
+            "approval-1",
+            "fixture-skill",
+            Duration::ZERO,
+        )]);
+        let (permit, _) = take_valid_pending(&mut queue, "approval-1").expect("permit");
+
+        assert!(!approval_matches(None, "fixture-skill"));
+        assert!(approval_matches(Some(&permit), "fixture-skill"));
+        assert!(!approval_matches(Some(&permit), "different-skill"));
+        assert!(take_valid_pending(&mut queue, "approval-1").is_none());
+    }
+
+    #[test]
+    fn expired_pending_approval_cannot_be_consumed() {
+        let mut queue = VecDeque::from([pending_skill_at(
+            "approval-1",
+            "fixture-skill",
+            APPROVAL_WINDOW + Duration::from_secs(1),
+        )]);
+
+        assert!(take_valid_pending(&mut queue, "approval-1").is_none());
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn pending_approval_peek_does_not_consume_permit() {
+        let mut queue = VecDeque::from([pending_skill_at(
+            "approval-1",
+            "fixture-skill",
+            Duration::ZERO,
+        )]);
+
+        assert_eq!(
+            peek_valid_pending(&mut queue),
+            Some((
+                "approval-1".to_string(),
+                "fixture-skill".to_string(),
+                "Fixture skill".to_string(),
+            ))
+        );
+        assert!(take_valid_pending(&mut queue, "approval-1").is_some());
+    }
+
+    #[test]
+    fn pending_approvals_are_token_addressed_and_cannot_overwrite_each_other() {
+        let mut queue = VecDeque::new();
+        let first = enqueue_pending(&mut queue, "first-skill", "First skill");
+        let second = enqueue_pending(&mut queue, "second-skill", "Second skill");
+
+        assert_ne!(first, second);
+        let (second_permit, _) = take_valid_pending(&mut queue, &second).expect("second permit");
+        assert!(approval_matches(Some(&second_permit), "second-skill"));
+        assert!(!approval_matches(Some(&second_permit), "first-skill"));
+        assert_eq!(
+            peek_valid_pending(&mut queue).map(|(_, id, _)| id),
+            Some("first-skill".to_string())
+        );
+        assert!(take_valid_pending(&mut queue, &second).is_none());
+        assert!(take_valid_pending(&mut queue, &first).is_some());
+    }
+
+    #[test]
+    fn repeated_pending_request_reuses_its_existing_token() {
+        let mut queue = VecDeque::new();
+        let first = enqueue_pending(&mut queue, "fixture-skill", "Fixture skill");
+        let repeated = enqueue_pending(&mut queue, "fixture-skill", "Fixture skill");
+
+        assert_eq!(first, repeated);
+        assert_eq!(queue.len(), 1);
+    }
+
+    #[test]
+    fn custom_skill_tier_is_always_approval_gated() {
+        for requested in [-1, 0, 1, 2, 3, 4, i64::MAX] {
+            assert_eq!(normalize_custom_skill_tier(requested), 2);
+        }
+    }
+
+    #[test]
+    fn custom_skill_hard_block_patterns_remain_enforced() {
+        assert!(is_hard_blocked("Remove-Item -Recurse C:\\fixture"));
+    }
+
+    #[tokio::test]
+    async fn stored_custom_skills_are_hardened_without_changing_defaults() {
+        let pool = SqlitePool::connect(":memory:").await.expect("pool");
+        sqlx::query(
+            "CREATE TABLE shell_skills (
+                id TEXT PRIMARY KEY,
+                tier INTEGER NOT NULL,
+                requires_approval INTEGER NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT ''
+            )",
+        )
+        .execute(&pool)
+        .await
+        .expect("table");
+        sqlx::query(
+            "INSERT INTO shell_skills (id, tier, requires_approval)
+             VALUES ('default-read', 1, 0), ('custom-read', 1, 0), ('custom-tier3', 3, 1)",
+        )
+        .execute(&pool)
+        .await
+        .expect("fixtures");
+
+        let default_ids = HashSet::from(["default-read".to_string()]);
+        harden_existing_custom_skills(&pool, &default_ids)
+            .await
+            .expect("harden");
+
+        let rows = sqlx::query("SELECT id, tier, requires_approval FROM shell_skills ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .expect("rows");
+        let values: Vec<(String, i64, i64)> = rows
+            .iter()
+            .map(|row| (row.get("id"), row.get("tier"), row.get("requires_approval")))
+            .collect();
+
+        assert_eq!(
+            values,
+            vec![
+                ("custom-read".to_string(), 2, 1),
+                ("custom-tier3".to_string(), 2, 1),
+                ("default-read".to_string(), 1, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn result_reporting_requires_zero_exit_and_any_configured_pattern() {
+        assert_eq!(evaluate_skill_success(0, None, "ok", ""), (true, false));
+        assert_eq!(evaluate_skill_success(1, None, "ok", ""), (false, false));
+        assert_eq!(
+            evaluate_skill_success(0, Some("READY"), "READY", ""),
+            (true, true)
+        );
+        assert_eq!(
+            evaluate_skill_success(0, Some("READY"), "not ready", ""),
+            (false, false)
+        );
+        assert_eq!(
+            evaluate_skill_success(1, Some("READY"), "", "READY"),
+            (false, true)
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    fn timeout_sentinel(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("more-ai-shell-skill-{name}-{}.txt", Uuid::new_v4()))
+    }
+
+    #[cfg(target_os = "windows")]
+    #[tokio::test]
+    async fn long_running_shell_command_times_out_without_deferred_followup() {
+        let sentinel = timeout_sentinel("timeout");
+        let _ = std::fs::remove_file(&sentinel);
+        let command = format!(
+            "ping -n 3 127.0.0.1 >nul & echo orphaned > \"{}\"",
+            sentinel.display()
+        );
+
+        let error = run_shell_command(&command, Duration::from_millis(100))
+            .await
+            .expect_err("timeout");
+        assert!(error.starts_with("TIMEOUT:"));
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(!sentinel.exists());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[tokio::test]
+    async fn cancelled_shell_command_does_not_leave_deferred_followup() {
+        let sentinel = timeout_sentinel("cancel");
+        let _ = std::fs::remove_file(&sentinel);
+        let command = format!(
+            "ping -n 3 127.0.0.1 >nul & echo orphaned > \"{}\"",
+            sentinel.display()
+        );
+        let task =
+            tokio::spawn(async move { run_shell_command(&command, Duration::from_secs(30)).await });
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        task.abort();
+        let _ = task.await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(!sentinel.exists());
+    }
+
+    #[test]
+    fn output_truncation_stays_on_utf8_boundaries() {
+        let multibyte_at_snippet_limit = format!("{}é-tail", "a".repeat(199));
+        let multibyte_at_summary_limit = format!("{}é-tail", "a".repeat(79));
+
+        assert_eq!(
+            truncate_utf8(&multibyte_at_snippet_limit, 200),
+            "a".repeat(199)
+        );
+        assert_eq!(
+            truncate_utf8(&multibyte_at_summary_limit, 80),
+            "a".repeat(79)
+        );
+        assert_eq!(truncate_utf8("é", 1), "");
+        assert_eq!(truncate_utf8("é", 2), "é");
+        assert_eq!(truncate_utf8("plain", 200), "plain");
+    }
 }

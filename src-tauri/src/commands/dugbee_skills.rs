@@ -33,6 +33,7 @@ pub struct UserLocation {
     pub city: String,
     pub region: String,
     pub country: String,
+    pub zip: Option<String>,
     pub lat: f64,
     pub lon: f64,
     pub timezone: String,
@@ -45,6 +46,7 @@ struct IpApiResponse {
     #[serde(rename = "regionName")]
     region_name: Option<String>,
     country: Option<String>,
+    zip: Option<String>,
     lat: Option<f64>,
     lon: Option<f64>,
     timezone: Option<String>,
@@ -75,7 +77,7 @@ pub async fn get_user_location() -> Option<UserLocation> {
         .ok()?;
 
     let resp: IpApiResponse = client
-        .get("http://ip-api.com/json?fields=status,city,regionName,country,lat,lon,timezone")
+        .get("http://ip-api.com/json?fields=status,city,regionName,country,zip,lat,lon,timezone")
         .send()
         .await
         .ok()?
@@ -91,6 +93,7 @@ pub async fn get_user_location() -> Option<UserLocation> {
         city: resp.city.unwrap_or_default(),
         region: resp.region_name.unwrap_or_default(),
         country: resp.country.unwrap_or_default(),
+        zip: resp.zip.filter(|zip| !zip.trim().is_empty()),
         lat: resp.lat.unwrap_or(0.0),
         lon: resp.lon.unwrap_or(0.0),
         timezone: resp.timezone.unwrap_or_default(),

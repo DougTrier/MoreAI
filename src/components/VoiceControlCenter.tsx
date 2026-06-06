@@ -7,15 +7,17 @@
 // Architecture: You ↔ DugBee ↔ one agent or panel (two agents)
 //
 // Modes:
-//   Push-to-Talk   — default, safest; click mic to speak
-//   Conversation   — mic reopens after DugBee finishes speaking
-//   Wake           — "Hey DugBee" keyword activates listening
+//   Push-to-Talk   — default, safest; browser SpeechRecognition when available
+//   Conversation   — push-to-talk reopens after DugBee finishes speaking
+//   Wake           — reserved; no persistent local wake-word runtime is wired
 //   Agent Mode     — one agent routes through DugBee's voice
 //   Panel Mode     — two agents, DugBee moderates strict turn order
 //   Briefing       — DugBee reads queued agent updates one at a time
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { beeTtsJsonHeaders } from '../lib/beeTtsAuth';
+import beeVoiceContract from '../lib/beeVoiceContract.json';
 
 // ── Types (mirror voice_conductor.rs) ─────────────────────────────────────────
 
@@ -72,13 +74,13 @@ interface VoiceControlCenterProps {
   /** Whether mic is open (from parent STT state) */
   isListening: boolean;
   onClose: () => void;
-  /** Trigger push-to-talk from inside VCC (same function as strip 🎤 button) */
+  /** Trigger browser-ASR push-to-talk from inside VCC. */
   onStartListening?: () => void;
-  /** Whether conversation mode is on (mic auto-reopens after TTS) */
+  /** Whether conversation mode is on (browser-ASR mic auto-reopens after TTS) */
   isConversationMode?: boolean;
   /**
-   * Reserved for Whisper STT re-add — kept so callers don't need to change
-   * their prop list when wake word mode is restored.
+   * Reserved for future local ASR/wake-word work; no persistent wake mode is
+   * currently available in this runtime.
    */
   onVoiceModeChange?: (mode: VoiceMode) => void;
 }
@@ -131,6 +133,7 @@ export default function VoiceControlCenter({
   const [shellSkillCategory, setShellSkillCategory] = useState<string>('all');
   const [shellSkillRunning, setShellSkillRunning] = useState<string | null>(null);
   const [shellSkillLastResult, setShellSkillLastResult] = useState<string | null>(null);
+  const [shellSkillPendingApprovalId, setShellSkillPendingApprovalId] = useState<string | null>(null);
   const [showShellSkills, setShowShellSkills] = useState(false);
 
   // ── D3: Briefing Bus history ──────────────────────────────────────────────
@@ -425,9 +428,10 @@ export default function VoiceControlCenter({
     setAudioTestSpeakerStatus('testing');
     try {
       const port = await invoke<number>('bee_tts_port');
+      const headers = await beeTtsJsonHeaders();
       const resp = await fetch(`http://127.0.0.1:${port}/speak`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ text: 'DugBee speaker test. If you can hear this, your audio output is working.' }),
       });
       if (!resp.ok) throw new Error('speak failed');
@@ -593,22 +597,26 @@ export default function VoiceControlCenter({
 
   const quickRunSkill = useCallback(async (skillId: string, requiresApproval: boolean) => {
     if (requiresApproval) {
-      // Tier-2: call invoke with approved=false, registry will set PENDING_SKILL
+      // Tier-2: registry stores a one-time pending approval permit.
       // The approval prompt goes through bee_get_response voice flow; just surface it here too
-      setShellSkillLastResult(`⏳ Waiting for approval: say "yes" or click Approve`);
       try {
-        await invoke('shell_skill_invoke', { id: skillId, approved: false });
+        await invoke('shell_skill_invoke', { id: skillId });
       } catch (e: unknown) {
         const msg = typeof e === 'string' ? e : 'Approval required';
-        setShellSkillLastResult(`⚠️ ${msg}`);
+        const approvalId = msg.match(/^(?:APPROVAL_REQUIRED|HARD_GATE_REQUIRED):([^:]+):/)?.[1] ?? null;
+        setShellSkillPendingApprovalId(approvalId);
+        setShellSkillLastResult(approvalId
+          ? `⏳ Waiting for approval: say "yes" or click Approve`
+          : `⚠️ ${msg}`);
       }
       return;
     }
+    setShellSkillPendingApprovalId(null);
     setShellSkillRunning(skillId);
     setShellSkillLastResult(null);
     try {
       const result = await invoke<{ spoken_summary: string; success: boolean; exit_code: number }>(
-        'shell_skill_invoke', { id: skillId, approved: false }
+        'shell_skill_invoke', { id: skillId }
       );
       setShellSkillLastResult(`${result.success ? '✅' : '⚠️'} ${result.spoken_summary}`);
     } catch (e: unknown) {
@@ -910,20 +918,25 @@ export default function VoiceControlCenter({
   }, [loadCampaignPosts]);
 
   const approveAndRunPending = useCallback(async () => {
+    if (!shellSkillPendingApprovalId) {
+      setShellSkillLastResult('❌ No pending approval');
+      return;
+    }
     setShellSkillRunning('pending');
     setShellSkillLastResult(null);
     try {
       const result = await invoke<{ spoken_summary: string; success: boolean }>(
-        'shell_skill_invoke_pending'
+        'shell_skill_invoke_pending', { approvalId: shellSkillPendingApprovalId }
       );
       setShellSkillLastResult(`${result.success ? '✅' : '⚠️'} ${result.spoken_summary}`);
     } catch (e: unknown) {
       const msg = typeof e === 'string' ? e : 'No pending approval';
       setShellSkillLastResult(`❌ ${msg}`);
     } finally {
+      setShellSkillPendingApprovalId(null);
       setShellSkillRunning(null);
     }
-  }, []);
+  }, [shellSkillPendingApprovalId]);
 
   // Poll conductor state every 1.5 s
   const refreshState = useCallback(async () => {
@@ -1010,7 +1023,7 @@ export default function VoiceControlCenter({
     }).catch(() => {});
   }, [showAudioTest]);
 
-  // setMode removed — Voice Mode selector removed with SpeechRecognition.
+  // Voice Mode selector stays hidden until local ASR/wake-word runtime exists.
 
   const setActiveAgent = useCallback(async (agentId: string | null) => {
     await invoke('vc_set_active_agent', { agentId }).catch(() => {});
@@ -1320,7 +1333,13 @@ export default function VoiceControlCenter({
         {/* ── 🎤 Voice Input — Push-to-Talk ─────────────────────────── */}
         <section style={{ padding: '10px 14px', borderRadius: 8, border: `1px solid ${isListening ? '#22c55e55' : '#21262d'}`, background: '#0d1117', transition: 'border-color 0.2s' }}>
           <div style={{ fontSize: 11, color: '#8b949e', fontWeight: 600, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-            🎤 Voice Input
+            🎤 Voice Input (browser ASR)
+          </div>
+          <div style={{ fontSize: 11, color: '#6e7681', lineHeight: 1.5, marginBottom: 8 }}>
+            {beeVoiceContract.asr.shortHint}
+          </div>
+          <div style={{ fontSize: 11, color: '#8b949e', lineHeight: 1.5, marginBottom: 8, padding: '6px 8px', borderRadius: 6, background: '#161b22', border: '1px solid #21262d' }}>
+            <b style={{ color: '#c9d1d9' }}>{beeVoiceContract.wakeWord.statusLabel}:</b> {beeVoiceContract.wakeWord.shortHint}
           </div>
 
           {/* PTT big button */}
@@ -1340,6 +1359,11 @@ export default function VoiceControlCenter({
           >
             {isListening ? '🎙️ Listening… click to cancel' : '🎤 Push to Talk'}
           </button>
+          {!onStartListening && (
+            <div style={{ fontSize: 11, color: '#f59e0b', marginTop: 6, lineHeight: 1.5 }}>
+              {beeVoiceContract.asr.unavailableMessage}
+            </div>
+          )}
 
           {/* Status / hint */}
           {isListening ? (
@@ -1348,10 +1372,10 @@ export default function VoiceControlCenter({
             </div>
           ) : (
             <div style={{ fontSize: 11, color: '#6e7681', marginTop: 6, lineHeight: 1.5 }}>
-              Click 🎤 to speak. DugBee transcribes and responds with voice.
+              Click 🎤 to start browser speech recognition. If the API is unavailable, type to DugBee instead.
               {isConversationMode && (
                 <div style={{ marginTop: 5, padding: '4px 8px', borderRadius: 5, background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.3)', color: '#f59e0b', fontWeight: 600 }}>
-                  💬 Conversation mode ON — mic reopens after each reply
+                  💬 {beeVoiceContract.conversation.shortHint}
                 </div>
               )}
               {!isConversationMode && (

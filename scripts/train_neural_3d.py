@@ -35,6 +35,7 @@ class VoxelDecoder(nn.Module):
         return self.up4(self.up3(self.up2(self.up1(x))))
 
 def train(args):
+    print("WARNING: This is a DEMONSTRATION SCRIPT. It uses dummy random batches and will not produce a valid trained model. Pending real dataset integration.")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Training on {device}")
     

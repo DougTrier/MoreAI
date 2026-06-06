@@ -109,6 +109,18 @@ pub struct AuditMove {
 
 // ── EXIF GPS extraction ───────────────────────────────────────────────────────
 
+/// Convert a GPS rational triplet (deg, min, sec) to decimal degrees.
+/// Returns None if any denominator is zero to prevent division-by-zero panics.
+pub(crate) fn gps_rational_to_decimal(v: &[exif::Rational]) -> Option<f64> {
+    if v.len() < 3 || v[0].denom == 0 || v[1].denom == 0 || v[2].denom == 0 {
+        return None;
+    }
+    let deg = v[0].num as f64 / v[0].denom as f64;
+    let min = v[1].num as f64 / v[1].denom as f64;
+    let sec = v[2].num as f64 / v[2].denom as f64;
+    Some(deg + min / 60.0 + sec / 3600.0)
+}
+
 fn extract_gps(path: &str) -> Option<GpsCoord> {
     let file = std::fs::File::open(path).ok()?;
     let mut reader = BufReader::new(file);
@@ -116,12 +128,7 @@ fn extract_gps(path: &str) -> Option<GpsCoord> {
 
     let to_decimal = |field: &exif::Field| -> Option<f64> {
         match &field.value {
-            exif::Value::Rational(v) if v.len() >= 3 => {
-                let deg = v[0].num as f64 / v[0].denom as f64;
-                let min = v[1].num as f64 / v[1].denom as f64;
-                let sec = v[2].num as f64 / v[2].denom as f64;
-                Some(deg + min / 60.0 + sec / 3600.0)
-            }
+            exif::Value::Rational(v) => gps_rational_to_decimal(v),
             _ => None,
         }
     };
@@ -1132,4 +1139,52 @@ pub async fn compare_schematics(
         changed_devices: changed,
         moved_devices: moved,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(num: u32, denom: u32) -> exif::Rational {
+        exif::Rational { num, denom }
+    }
+
+    #[test]
+    fn test_gps_rational_zero_denom_first() {
+        assert!(
+            gps_rational_to_decimal(&[r(1, 0), r(0, 1), r(0, 1)]).is_none(),
+            "Zero denominator in degrees must return None"
+        );
+    }
+
+    #[test]
+    fn test_gps_rational_zero_denom_second() {
+        assert!(
+            gps_rational_to_decimal(&[r(40, 1), r(1, 0), r(0, 1)]).is_none(),
+            "Zero denominator in minutes must return None"
+        );
+    }
+
+    #[test]
+    fn test_gps_rational_zero_denom_third() {
+        assert!(
+            gps_rational_to_decimal(&[r(40, 1), r(30, 1), r(1, 0)]).is_none(),
+            "Zero denominator in seconds must return None"
+        );
+    }
+
+    #[test]
+    fn test_gps_rational_valid() {
+        // 40° 0' 0" = 40.0
+        let result = gps_rational_to_decimal(&[r(40, 1), r(0, 1), r(0, 1)]);
+        assert_eq!(result, Some(40.0));
+    }
+
+    #[test]
+    fn test_gps_rational_too_short() {
+        assert!(
+            gps_rational_to_decimal(&[r(40, 1), r(0, 1)]).is_none(),
+            "Fewer than 3 rationals must return None"
+        );
+    }
 }

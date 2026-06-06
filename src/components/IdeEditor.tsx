@@ -3,19 +3,125 @@
 import { useRef, useEffect } from 'react';
 import Editor, { loader, OnMount } from '@monaco-editor/react';
 import * as monacoEditor from 'monaco-editor';
+import 'monaco-editor/esm/vs/language/css/monaco.contribution';
+import 'monaco-editor/esm/vs/language/html/monaco.contribution';
+import 'monaco-editor/esm/vs/language/json/monaco.contribution';
+import 'monaco-editor/esm/vs/language/typescript/monaco.contribution';
+import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
+import CssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker';
+import HtmlWorker from 'monaco-editor/esm/vs/language/html/html.worker?worker';
+import JsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker';
+import TsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker';
 
 // Use the locally-bundled Monaco rather than the CDN — required inside Tauri's WebView
 loader.config({ monaco: monacoEditor });
 
-// Provide a no-op worker so Monaco never tries to spawn a blob/CDN worker.
-// Editing + syntax highlighting work without workers; only IntelliSense is skipped.
-if (typeof window !== 'undefined' && !(window as any).MonacoEnvironment) {
-  (window as any).MonacoEnvironment = {
-    getWorker: () => {
-      const src = 'self.onmessage=function(){};';
-      return new Worker(`data:application/javascript,${encodeURIComponent(src)}`);
+type MonacoEnvironmentHost = typeof globalThis & {
+  MonacoEnvironment?: {
+    getWorker: (_moduleId: string, label: string) => Worker;
+  };
+};
+
+// Use bundled local workers so Monaco keeps diagnostics, IntelliSense, formatting,
+// JSON/CSS/HTML validation, and large-file editor services inside the Tauri app.
+const monacoHost = globalThis as MonacoEnvironmentHost;
+if (!monacoHost.MonacoEnvironment) {
+  monacoHost.MonacoEnvironment = {
+    getWorker: (_moduleId: string, label: string) => {
+      if (label === 'json') return new JsonWorker();
+      if (label === 'css' || label === 'scss' || label === 'less') return new CssWorker();
+      if (label === 'html' || label === 'handlebars' || label === 'razor') return new HtmlWorker();
+      if (label === 'typescript' || label === 'javascript') return new TsWorker();
+      return new EditorWorker();
     },
   };
+}
+
+let monacoLanguageServicesConfigured = false;
+
+type MonacoLanguageDefaults = {
+  setCompilerOptions?: (options: Record<string, unknown>) => void;
+  setDiagnosticsOptions?: (options: Record<string, unknown>) => void;
+  setEagerModelSync?: (value: boolean) => void;
+  setOptions?: (options: Record<string, unknown>) => void;
+};
+
+type MonacoRuntime = typeof monacoEditor & {
+  languages: typeof monacoEditor.languages & {
+    css: {
+      cssDefaults: MonacoLanguageDefaults;
+      lessDefaults: MonacoLanguageDefaults;
+      scssDefaults: MonacoLanguageDefaults;
+    };
+    html: { htmlDefaults: MonacoLanguageDefaults };
+    json: { jsonDefaults: MonacoLanguageDefaults };
+    typescript: {
+      JsxEmit: { ReactJSX: unknown };
+      ModuleKind: { ESNext: unknown };
+      ModuleResolutionKind: { NodeJs: unknown };
+      ScriptTarget: { ES2020: unknown };
+      javascriptDefaults: MonacoLanguageDefaults;
+      typescriptDefaults: MonacoLanguageDefaults;
+    };
+  };
+};
+
+function configureMonacoLanguageServices(monaco: typeof monacoEditor): void {
+  if (monacoLanguageServicesConfigured) return;
+  monacoLanguageServicesConfigured = true;
+
+  const runtimeMonaco = monaco as MonacoRuntime;
+  const ts = runtimeMonaco.languages.typescript;
+
+  const tsCompilerOptions: Record<string, unknown> = {
+    allowJs: true,
+    allowNonTsExtensions: true,
+    allowSyntheticDefaultImports: true,
+    checkJs: true,
+    esModuleInterop: true,
+    jsx: ts.JsxEmit.ReactJSX,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeJs,
+    noEmit: true,
+    resolveJsonModule: true,
+    strict: true,
+    target: ts.ScriptTarget.ES2020,
+  };
+
+  ts.typescriptDefaults.setDiagnosticsOptions?.({
+    noSemanticValidation: false,
+    noSyntaxValidation: false,
+    noSuggestionDiagnostics: false,
+  });
+  ts.javascriptDefaults.setDiagnosticsOptions?.({
+    noSemanticValidation: false,
+    noSyntaxValidation: false,
+    noSuggestionDiagnostics: false,
+  });
+  ts.typescriptDefaults.setCompilerOptions?.(tsCompilerOptions);
+  ts.javascriptDefaults.setCompilerOptions?.(tsCompilerOptions);
+  ts.typescriptDefaults.setEagerModelSync?.(true);
+  ts.javascriptDefaults.setEagerModelSync?.(true);
+
+  runtimeMonaco.languages.json.jsonDefaults.setDiagnosticsOptions?.({
+    allowComments: true,
+    schemas: [],
+    validate: true,
+  });
+  runtimeMonaco.languages.css.cssDefaults.setOptions?.({ validate: true });
+  runtimeMonaco.languages.css.scssDefaults.setOptions?.({ validate: true });
+  runtimeMonaco.languages.css.lessDefaults.setOptions?.({ validate: true });
+  runtimeMonaco.languages.html.htmlDefaults.setOptions?.({
+    format: {
+      contentUnformatted: 'pre,code,textarea',
+      indentInnerHtml: true,
+      maxPreserveNewLines: 2,
+      preserveNewLines: true,
+      tabSize: 2,
+      unformatted: 'wbr',
+      wrapLineLength: 120,
+    },
+  });
 }
 
 const EXT_LANG: Record<string, string> = {
@@ -62,6 +168,7 @@ export default function IdeEditor({
 
   const handleMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
+    configureMonacoLanguageServices(monaco);
 
     // Ctrl+S / Cmd+S → save
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => onSave?.());
@@ -114,10 +221,32 @@ export default function IdeEditor({
         insertSpaces: true,
         renderWhitespace: 'selection',
         guides: { bracketPairs: true, indentation: true },
+        codeLens: true,
+        colorDecorators: true,
+        contextmenu: true,
+        find: { addExtraSpaceOnTop: false, autoFindInSelection: 'multiline' },
+        formatOnPaste: true,
+        formatOnType: true,
+        inlayHints: { enabled: 'on' },
+        lightbulb: { enabled: monacoEditor.editor.ShowLightbulbIconMode.On },
+        links: true,
+        multiCursorModifier: 'alt',
+        parameterHints: { enabled: true, cycle: true },
+        quickSuggestions: { other: true, comments: true, strings: true },
+        renderValidationDecorations: 'on',
+        selectionClipboard: true,
+        snippetSuggestions: 'inline',
+        stickyScroll: { enabled: true },
+        suggest: {
+          preview: true,
+          showDeprecated: true,
+          showInlineDetails: true,
+          showStatusBar: true,
+        },
+        suggestOnTriggerCharacters: true,
       }}
       onChange={v => onChange?.(v ?? '')}
       onMount={handleMount}
     />
   );
 }
-

@@ -1,6 +1,6 @@
 [package]
 name = "tauri-app"
-version = "1.0.7"
+version = "1.0.8"
 description = "More AI by Trier OS — Local-first multi-model AI orchestration IDE"
 authors = ["Doug Trier"]
 edition = "2021"

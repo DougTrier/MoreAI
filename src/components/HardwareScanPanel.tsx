@@ -1,15 +1,16 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright � 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
- * HardwareScanPanel.tsx — Phase 5A: Hardware Capability Scanner
+ * HardwareScanPanel.tsx � Phase 5A: Hardware Capability Scanner
  * ==============================================================
  * Shows GPU, VRAM, RAM, CPU, and disk free space, then maps that
- * hardware to a Recommended Stack — which local models fit, which
+ * hardware to a Recommended Stack � which local models fit, which
  * need a bridge or cloud. One scan call, all info in one view.
  *
  * -- TAURI COMMANDS USED --
- *   get_recommended_stack   — full scan + recommendations
- *   check_launch_requirements — pre-launch VRAM check (used by other tabs)
+ *   get_recommended_stack   � full scan + recommendations
+ *   check_launch_requirements � pre-launch VRAM check (used by other tabs)
  */
 
 import React, { useState, useCallback } from 'react';
@@ -17,7 +18,7 @@ import { invoke } from '@tauri-apps/api/core';
 import './HardwareScanPanel.css';
 import { useTranslation } from '../i18n';
 
-// ─── Types ───────────────────────────────────────────────────────────────────
+// --- Types -------------------------------------------------------------------
 
 interface GpuInfo {
   name: string;
@@ -51,10 +52,10 @@ interface RecommendedStack {
   recommendations: ModelRecommendation[];
 }
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+// --- Helpers -----------------------------------------------------------------
 
 function mb2gb(mb: number): string {
-  if (mb === 0) return '—';
+  if (mb === 0) return '�';
   if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
   return `${mb} MB`;
 }
@@ -67,7 +68,7 @@ function tierClass(tier: string): string {
   return { lite: 'hs-tier--lite', standard: 'hs-tier--standard', performance: 'hs-tier--perf', pro: 'hs-tier--pro' }[tier] ?? '';
 }
 
-// ─── Component ───────────────────────────────────────────────────────────────
+// --- Component ---------------------------------------------------------------
 
 const HardwareScanPanel: React.FC = () => {
   const { t } = useTranslation();
@@ -93,28 +94,28 @@ const HardwareScanPanel: React.FC = () => {
   return (
     <div className="hs-panel">
 
-      {/* ── Header ─────────────────────────────────────────────────────────── */}
+      {/* -- Header ----------------------------------------------------------- */}
       <div className="hs-header">
         <div className="hs-header__text">
           <h2>{t('hwscan.title', 'Hardware Scanner')}</h2>
-          <p>{t('hwscan.subtitle', 'Find out what your machine can run locally — no guessing.')}</p>
+          <p>{t('hwscan.subtitle', 'Find out what your machine can run locally � no guessing.')}</p>
         </div>
         <button
           className="hs-scan-btn"
           onClick={runScan}
           disabled={scanning}
         >
-          {scanning ? t('hwscan.scanning', 'Scanning…') : scan ? t('hwscan.scan_again', '↺ Scan Again') : t('hwscan.scan_hardware', 'Scan Hardware')}
+          {scanning ? t('hwscan.scanning', 'Scanning�') : scan ? t('hwscan.scan_again', '? Scan Again') : t('hwscan.scan_hardware', 'Scan Hardware')}
         </button>
       </div>
 
       {error && (
-        <div className="hs-error">⚠ {error}</div>
+        <div className="hs-error">? {error}</div>
       )}
 
       {!stack && !scanning && !error && (
         <div className="hs-empty">
-          <div className="hs-empty__icon">⬡</div>
+          <div className="hs-empty__icon">?</div>
           <p>{t('hwscan.empty_prompt', 'Run a scan to see what your hardware can support.')}</p>
         </div>
       )}
@@ -122,13 +123,13 @@ const HardwareScanPanel: React.FC = () => {
       {scanning && (
         <div className="hs-scanning">
           <span className="hs-spinner" />
-          {t('hwscan.detecting', 'Detecting hardware…')}
+          {t('hwscan.detecting', 'Detecting hardware�')}
         </div>
       )}
 
       {scan && (
         <>
-          {/* ── Hardware summary ─────────────────────────────────────────── */}
+          {/* -- Hardware summary ------------------------------------------- */}
           <div className="hs-summary">
             <div className={`hs-tier-badge ${tierClass(scan.capability_tier)}`}>
               {tierLabel(scan.capability_tier)} Tier
@@ -149,13 +150,13 @@ const HardwareScanPanel: React.FC = () => {
               <div className="hs-spec">
                 <span className="hs-spec__label">{t('hwscan.ram', 'RAM')}</span>
                 <span className="hs-spec__value">
-                  {mb2gb(scan.ram_total_mb)} {t('hwscan.total', 'total')} · {mb2gb(scan.ram_available_mb)} {t('hwscan.free', 'free')}
+                  {mb2gb(scan.ram_total_mb)} {t('hwscan.total', 'total')} � {mb2gb(scan.ram_available_mb)} {t('hwscan.free', 'free')}
                 </span>
               </div>
               <div className="hs-spec">
                 <span className="hs-spec__label">{t('hwscan.cpu', 'CPU')}</span>
                 <span className="hs-spec__value">
-                  {scan.cpu_name}{scan.cpu_cores > 0 ? ` · ${scan.cpu_cores} threads` : ''}
+                  {scan.cpu_name}{scan.cpu_cores > 0 ? ` � ${scan.cpu_cores} threads` : ''}
                 </span>
               </div>
               <div className="hs-spec">
@@ -165,7 +166,7 @@ const HardwareScanPanel: React.FC = () => {
             </div>
           </div>
 
-          {/* ── Recommended stack ────────────────────────────────────────── */}
+          {/* -- Recommended stack ------------------------------------------ */}
           <div className="hs-stack-section">
             <div className="hs-stack-header">
               <h3>{t('hwscan.recommended_stack', 'Recommended Local Stack')}</h3>
@@ -187,13 +188,13 @@ const HardwareScanPanel: React.FC = () => {
                   <span className="hs-stack-model">{rec.model_name}</span>
                   <span className="hs-stack-vram">{rec.vram_needed_gb} GB</span>
                   <span className={`hs-stack-status ${rec.fits_locally ? 'hs-status--fits' : 'hs-status--bridge'}`}>
-                    {rec.fits_locally ? `✅ ${t('hwscan.fits', 'Fits')}` : `⚡ ${rec.note}`}
+                    {rec.fits_locally ? `? ${t('hwscan.fits', 'Fits')}` : `? ${rec.note}`}
                   </span>
                 </div>
               ))}
             </div>
             <p className="hs-stack-note">
-              {t('hwscan.bridge_note', 'Models marked ⚡ can run on a Bridge Node or cloud API — add them in the AI tab.')}
+              {t('hwscan.bridge_note', 'Models marked ? can run on a Bridge Node or cloud API � add them in the AI tab.')}
             </p>
           </div>
 
@@ -207,4 +208,3 @@ const HardwareScanPanel: React.FC = () => {
 };
 
 export default HardwareScanPanel;
-

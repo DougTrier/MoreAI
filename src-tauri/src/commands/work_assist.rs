@@ -272,7 +272,7 @@ async fn run_gather_phase(skill_ids: &[&str], pool: &SqlitePool) -> (Vec<String>
     let mut combined = String::new();
 
     for &skill_id in skill_ids {
-        match crate::commands::shell_skill_registry::invoke_skill_no_state(skill_id, false).await {
+        match crate::commands::shell_skill_registry::invoke_skill_no_state(skill_id).await {
             Ok(result) => {
                 ran_skills.push(skill_id.to_string());
                 combined.push_str(&format!("\n--- {} ---\n{}\n", skill_id, result.output));
@@ -534,10 +534,12 @@ pub async fn work_assist_approve(
         .await
         .ok();
 
-    // Execute the repair skill (approved=true)
+    // Execute the repair skill after this server-side approval transition.
     let (result_text, success) =
-        match crate::commands::shell_skill_registry::invoke_skill_no_state(&repair_skill_id, true)
-            .await
+        match crate::commands::shell_skill_registry::invoke_work_assist_approved_skill_no_state(
+            &repair_skill_id,
+        )
+        .await
         {
             Ok(result) => (result.spoken_summary, result.success),
             Err(e) => (format!("Repair failed: {e}"), false),

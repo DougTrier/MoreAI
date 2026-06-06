@@ -261,11 +261,10 @@ export default function SoundStyleWizard({ onClose }: Props) {
   const fixEnvironment = useCallback(async () => {
     if (!pythonExe) return;
     setPyFixing(true);
-    setPyFixMsg('Installing compatible packages (this may take a few minutes)…');
+    setPyFixMsg('Preparing manual setup instructions...');
     try {
       const msg = await invoke<string>('install_training_deps', { pythonExe });
       setPyFixMsg(msg);
-      // Re-test after install
       const result = await invoke<PythonOption>('test_training_python', { pythonExe });
       setPyTested(result);
     } catch (e) {
@@ -574,8 +573,8 @@ export default function SoundStyleWizard({ onClose }: Props) {
                             disabled={pyFixing}
                           >
                             {pyFixing
-                              ? <><span className="ssw-spinner" /> Installing…</>
-                              : '⚡ Fix: Install Compatible Packages'}
+                              ? <><span className="ssw-spinner" /> Checking…</>
+                              : 'Show Manual Setup Steps'}
                           </button>
                         )}
                       </>
@@ -590,7 +589,7 @@ export default function SoundStyleWizard({ onClose }: Props) {
                 )}
 
                 <p className="ssw-settings-hint" style={{ marginTop: 4 }}>
-                  Training requires <strong>transformers 4.36–4.39</strong>. If your Python has a newer version,
+                  Training requires <strong>transformers 4.51–4.57</strong>. If your Python has an incompatible version,
                   click <em>Fix</em> to install the right version, or choose a different Python environment.
                 </p>
               </div>
@@ -804,12 +803,10 @@ export default function SoundStyleWizard({ onClose }: Props) {
                     style={{ marginTop: 10 }}
                     onClick={async () => {
                       setPyFixing(true);
-                      setPyFixMsg('Installing packages…');
+                      setPyFixMsg('Preparing manual setup instructions...');
                       try {
-                        await invoke('install_training_deps', { pythonExe });
-                        setPyFixMsg('Done! Click Start Training again.');
-                        setProgress(null);
-                        setStyleId(null);
+                        const msg = await invoke<string>('install_training_deps', { pythonExe });
+                        setPyFixMsg(msg);
                       } catch (e) {
                         setPyFixMsg(`Failed: ${String(e)}`);
                       } finally {
@@ -818,7 +815,7 @@ export default function SoundStyleWizard({ onClose }: Props) {
                     }}
                     disabled={pyFixing}
                   >
-                    {pyFixing ? <><span className="ssw-spinner" /> {t('sound.installing', 'Installing…')}</> : `⚡ ${t('sound.autoFix', 'Auto-Fix Python at:')} ${pythonExe.split(/[\\/]/).pop()}`}
+                    {pyFixing ? <><span className="ssw-spinner" /> {t('sound.checking', 'Checking…')}</> : `${t('sound.manualSetup', 'Manual setup for:')} ${pythonExe.split(/[\\/]/).pop()}`}
                   </button>
                 )}
                 {pyFixMsg && <div className="ssw-py-fix-msg">{pyFixMsg}</div>}
@@ -1050,4 +1047,3 @@ export default function SoundStyleWizard({ onClose }: Props) {
     </div>
   );
 }
-

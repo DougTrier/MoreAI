@@ -27,44 +27,7 @@ fn api_url(path: &str) -> String {
 // ── Server lifecycle ──────────────────────────────────────────────────────────
 
 async fn server_alive() -> bool {
-    super::python_sidecar::server_alive(SERVER_PORT).await
-}
-
-fn pid_on_port(port: u16) -> Option<u32> {
-    #[cfg(target_os = "windows")]
-    {
-        let out = std::process::Command::new("netstat")
-            .args(["-ano"])
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        let needle = format!(":{port} ");
-        for line in text.lines() {
-            if line.contains(&needle) && line.to_uppercase().contains("LISTENING") {
-                if let Some(pid) = line
-                    .split_whitespace()
-                    .last()
-                    .and_then(|s| s.parse::<u32>().ok())
-                {
-                    if pid != 0 {
-                        return Some(pid);
-                    }
-                }
-            }
-        }
-        None
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let out = std::process::Command::new("lsof")
-            .args(["-ti", &format!(":{port}")])
-            .output()
-            .ok()?;
-        String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .parse::<u32>()
-            .ok()
-    }
+    super::python_sidecar::server_alive(SERVER_PORT, "embedding_server").await
 }
 
 fn kill_process(pid: u32) -> bool {
@@ -82,32 +45,6 @@ fn kill_process(pid: u32) -> bool {
             .status()
             .is_ok()
     }
-}
-
-fn get_python() -> Option<std::path::PathBuf> {
-    // 1. Shared embedded python extracted by musicgen/other servers
-    let embedded = dirs::home_dir()?
-        .join(".more_ai")
-        .join("python_embed")
-        .join(if cfg!(windows) {
-            "python.exe"
-        } else {
-            "bin/python3"
-        });
-    if embedded.exists() {
-        return Some(embedded);
-    }
-    // 2. System python3 / python
-    for candidate in ["python3", "python"] {
-        if std::process::Command::new(candidate)
-            .arg("--version")
-            .output()
-            .is_ok()
-        {
-            return Some(std::path::PathBuf::from(candidate));
-        }
-    }
-    None
 }
 
 fn extract_script() -> Result<std::path::PathBuf, String> {
@@ -143,25 +80,35 @@ pub async fn start_embedding_server(app: AppHandle) -> Result<String, String> {
         ));
     }
 
-    // Kill any ghost process occupying the port
-    if let Some(pid) = pid_on_port(SERVER_PORT) {
-        kill_process(pid);
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-
-    let python =
-        get_python().ok_or("Python not found. Install Python 3.11 or let the app bootstrap it.")?;
+    let python = super::python_sidecar::get_preferred_python(&app).await?;
     let script = extract_script()?;
 
-    let child = std::process::Command::new(&python)
-        .args([script.to_str().unwrap(), "--port", &SERVER_PORT.to_string()])
+    let mut child = std::process::Command::new(&python)
+        .args([
+            script.to_str().unwrap(),
+            "--port",
+            &SERVER_PORT.to_string(),
+            "--token",
+            crate::server_auth::get_session_token(),
+        ])
         .spawn()
         .map_err(|e| format!("Failed to start embedding server: {e}"))?;
+    let pid = child.id();
 
     {
         let mut pid_slot = SERVER_PID.lock().unwrap();
-        *pid_slot = Some(child.id());
+        *pid_slot = Some(pid);
     }
+    crate::commands::port_manager::register_owned_process(SERVER_PORT, pid, "Embedding Server");
+    std::thread::spawn(move || {
+        let _ = child.wait();
+        crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
+        if let Ok(mut slot) = SERVER_PID.lock() {
+            if *slot == Some(pid) {
+                *slot = None;
+            }
+        }
+    });
 
     let _ = app.emit(
         "embedding_server:starting",
@@ -187,9 +134,8 @@ pub async fn stop_embedding_server(app: AppHandle) -> Result<(), String> {
     let pid = { *SERVER_PID.lock().unwrap() };
     if let Some(pid) = pid {
         kill_process(pid);
+        crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
         *SERVER_PID.lock().unwrap() = None;
-    } else if let Some(pid) = pid_on_port(SERVER_PORT) {
-        kill_process(pid);
     }
     let _ = app.emit(
         "embedding_server:stopped",

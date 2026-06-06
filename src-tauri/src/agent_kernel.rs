@@ -12,11 +12,11 @@
 //   - Loop-stop policy (consecutive same-call detection)
 //   - Governance posture check (tampered files → block)
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use sqlx::SqlitePool;
-use tokio::sync::Mutex;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tokio::sync::Mutex;
 
 // ── Cancellation registry ──────────────────────────────────────────────────
 
@@ -24,6 +24,31 @@ use std::collections::HashMap;
 /// execution surfaces (IDE, Orchestrate, Conductor, CLI).
 pub struct KernelCancelRegistry {
     pub flags: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+}
+
+pub struct KernelSessionCleanup {
+    session_id: String,
+    flag: Arc<AtomicBool>,
+    flags: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+}
+
+impl Drop for KernelSessionCleanup {
+    fn drop(&mut self) {
+        let session_id = self.session_id.clone();
+        let flag = Arc::clone(&self.flag);
+        let flags = Arc::clone(&self.flags);
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let mut map = flags.lock().await;
+                if map
+                    .get(&session_id)
+                    .is_some_and(|registered| Arc::ptr_eq(registered, &flag))
+                {
+                    map.remove(&session_id);
+                }
+            });
+        }
+    }
 }
 
 impl KernelCancelRegistry {
@@ -39,6 +64,39 @@ impl KernelCancelRegistry {
         let mut map = self.flags.lock().await;
         map.insert(session_id.to_string(), Arc::clone(&flag));
         flag
+    }
+
+    /// Return the existing flag or register a fresh one for a new surface.
+    pub async fn get_or_register(&self, session_id: &str) -> Arc<AtomicBool> {
+        let mut map = self.flags.lock().await;
+        if let Some(flag) = map.get(session_id) {
+            return Arc::clone(flag);
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        map.insert(session_id.to_string(), Arc::clone(&flag));
+        flag
+    }
+
+    pub async fn get(&self, session_id: &str) -> Option<Arc<AtomicBool>> {
+        self.flags.lock().await.get(session_id).cloned()
+    }
+
+    pub fn cleanup_guard(&self, session_id: &str, flag: Arc<AtomicBool>) -> KernelSessionCleanup {
+        KernelSessionCleanup {
+            session_id: session_id.to_string(),
+            flag,
+            flags: Arc::clone(&self.flags),
+        }
+    }
+
+    pub async fn deregister_matching(&self, session_id: &str, flag: &Arc<AtomicBool>) {
+        let mut map = self.flags.lock().await;
+        if map
+            .get(session_id)
+            .is_some_and(|registered| Arc::ptr_eq(registered, flag))
+        {
+            map.remove(session_id);
+        }
     }
 
     /// Signal cancellation for a session.
@@ -78,9 +136,9 @@ pub struct ExecutionBudget {
 impl Default for ExecutionBudget {
     fn default() -> Self {
         ExecutionBudget {
-            max_turns:          50,
-            max_tool_calls:     500,
-            max_cost_usd:       None, // no cost cap by default
+            max_turns: 50,
+            max_tool_calls: 500,
+            max_cost_usd: None, // no cost cap by default
             max_tokens_per_turn: 4096,
         }
     }
@@ -90,9 +148,9 @@ impl ExecutionBudget {
     /// Strict budget for untrusted or unknown sessions.
     pub fn conservative() -> Self {
         ExecutionBudget {
-            max_turns:          10,
-            max_tool_calls:     50,
-            max_cost_usd:       Some(0.10),
+            max_turns: 10,
+            max_tool_calls: 50,
+            max_cost_usd: Some(0.10),
             max_tokens_per_turn: 2048,
         }
     }
@@ -139,7 +197,7 @@ pub async fn check_governance_posture(pool: &SqlitePool) -> Result<(), String> {
     )
     .fetch_all(pool)
     .await
-    .unwrap_or_default()
+    .map_err(|e| format!("Governance posture check failed: {e}"))?
     .into_iter()
     .filter_map(|r| {
         use sqlx::Row;
@@ -155,7 +213,11 @@ pub async fn check_governance_posture(pool: &SqlitePool) -> Result<(), String> {
         "Execution blocked: {} governance file(s) tampered:\n{}\n\
          Go to Settings → Governance → Recalculate Hashes to restore posture.",
         tampered.len(),
-        tampered.iter().map(|f| format!("  • {f}")).collect::<Vec<_>>().join("\n")
+        tampered
+            .iter()
+            .map(|f| format!("  • {f}"))
+            .collect::<Vec<_>>()
+            .join("\n")
     ))
 }
 
@@ -202,4 +264,57 @@ pub async fn kernel_session_is_cancelled(
     session_id: String,
 ) -> Result<bool, String> {
     Ok(registry.is_cancelled(&session_id).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn kernel_registry_shares_cancellation_across_surfaces() {
+        let registry = KernelCancelRegistry::new();
+        let ide_flag = registry.register("shared-session").await;
+        let orchestration_flag = registry.get_or_register("shared-session").await;
+
+        assert!(Arc::ptr_eq(&ide_flag, &orchestration_flag));
+        registry.cancel("shared-session").await;
+        assert!(ide_flag.load(Ordering::Relaxed));
+        assert!(orchestration_flag.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn kernel_registry_deregisters_terminal_sessions() {
+        let registry = KernelCancelRegistry::new();
+        registry.register("terminal-session").await;
+
+        registry.deregister("terminal-session").await;
+
+        assert!(registry.get("terminal-session").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn cleanup_guard_deregisters_completed_session() {
+        let registry = KernelCancelRegistry::new();
+        let flag = registry.register("guarded-session").await;
+        let guard = registry.cleanup_guard("guarded-session", flag);
+
+        drop(guard);
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+
+        assert!(registry.get("guarded-session").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn stale_cleanup_guard_cannot_remove_a_repeated_session() {
+        let registry = KernelCancelRegistry::new();
+        let stale_flag = registry.register("repeated-session").await;
+        let stale_guard = registry.cleanup_guard("repeated-session", stale_flag);
+        let fresh_flag = registry.register("repeated-session").await;
+
+        drop(stale_guard);
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+
+        let registered = registry.get("repeated-session").await.expect("fresh flag");
+        assert!(Arc::ptr_eq(&fresh_flag, &registered));
+    }
 }

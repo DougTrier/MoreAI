@@ -1,4 +1,5 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright � 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useRef, useEffect } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
@@ -85,10 +86,10 @@ export default function StemMixer({ stems, onClose }: Props) {
         <h3 className="sm-title">{t('stem.title', 'Stem Mixer')}</h3>
         <div className="sm-controls">
           <button className="sm-play-btn" onClick={togglePlay}>
-            {playing ? t('stem.pause', '⏸ Pause') : t('stem.play', '▶ Play Stems')}
+            {playing ? t('stem.pause', '? Pause') : t('stem.play', '? Play Stems')}
           </button>
         </div>
-        {onClose && <button className="sm-close-btn" onClick={onClose} aria-label={t('stem.closeAriaLabel', 'Close')}>✕</button>}
+        {onClose && <button className="sm-close-btn" onClick={onClose} aria-label={t('stem.closeAriaLabel', 'Close')}>?</button>}
       </div>
 
       <div className="sm-progress-row">

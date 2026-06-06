@@ -1,0 +1,10 @@
+# Chatterbox is not a bundled release capability yet. chatterbox-tts 0.1.7
+# pins torch 2.6.0 and must not be installed into the shared or XTTS runtime.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.6.0+cpu
+torchaudio==2.6.0+cpu
+chatterbox-tts==0.1.7
+fastapi==0.136.1
+uvicorn==0.46.0
+pydantic==2.13.4
+

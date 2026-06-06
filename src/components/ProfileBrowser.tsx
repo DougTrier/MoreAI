@@ -1,5 +1,6 @@
-ï»¿// Copyright Â© 2026 Doug Trier / Trier OS. All Rights Reserved.
-// DORMANT COMPONENT â€” Phase 12.1
+// Intentionally retained: dormant component pending future phase.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// DORMANT COMPONENT — Phase 12.1
 // Uses default mock peer and calls fake P2P knowledge backend.
 // Backend commands remain registered but return unavailable (Phase 1.11).
 // Do not add an app route until real P2P transport is implemented.
@@ -58,7 +59,7 @@ export default function ProfileBrowser() {
         <div>
           <h2>{t('profbrow.title', 'P2P Knowledge Discovery')}</h2>
           <p>
-            {t('profbrow.description', 'Learn from peers on your LAN.')} <strong>{t('profbrow.noPrivateData', 'Zero private data')}</strong> {t('profbrow.descriptionSuffix', 'is transmittedâ€”only model selections, temperature curves, and pipeline structures.')}
+            {t('profbrow.description', 'Learn from peers on your LAN.')} <strong>{t('profbrow.noPrivateData', 'Zero private data')}</strong> {t('profbrow.descriptionSuffix', 'is transmitted—only model selections, temperature curves, and pipeline structures.')}
           </p>
         </div>
         <div className="peer-connection">
@@ -115,7 +116,7 @@ export default function ProfileBrowser() {
               </div>
 
               <div className="profile-card-footer">
-                <span className="contributors">ðŸ‘¥ {profile.contributor_count} {t('profbrow.contributors', 'Contributors')}</span>
+                <span className="contributors">?? {profile.contributor_count} {t('profbrow.contributors', 'Contributors')}</span>
                 <button className="btn-import" onClick={() => importProfile(profile)}>{t('profbrow.importPreset', 'Import Preset')}</button>
               </div>
             </div>

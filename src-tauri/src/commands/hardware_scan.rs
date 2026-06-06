@@ -69,6 +69,21 @@ fn read_disk_free_gb() -> u32 {
 /// Read GPU VRAM via nvidia-smi (primary) or WMI powershell fallback.
 /// Returns (vram_total_mb, vram_available_mb, has_gpu, gpu_name).
 /// Never panics: returns (0, 0, false, None) when no GPU is found.
+fn parse_wmi_gpu_info(line: &str) -> Option<(u32, u32, bool, Option<String>)> {
+    let mut parts = line.splitn(2, '|');
+    let name = parts.next()?.trim().to_string();
+    let bytes: u64 = parts.next()?.trim().parse().ok()?;
+    let mb = (bytes / 1024 / 1024) as u32;
+    let nl = name.to_lowercase();
+    let is_discrete = mb >= 512 && !nl.contains("microsoft") && !nl.contains("basic display");
+    if mb > 0 && !name.is_empty() && is_discrete {
+        // WMI reports adapter total only. Used/free VRAM is unknown for this path.
+        Some((mb, 0, true, Some(name)))
+    } else {
+        None
+    }
+}
+
 pub fn read_gpu_info() -> (u32, u32, bool, Option<String>) {
     // Try nvidia-smi for NVIDIA GPUs — most accurate VRAM reporting
     if let Ok(out) = std::process::Command::new("nvidia-smi")
@@ -116,20 +131,8 @@ pub fn read_gpu_info() -> (u32, u32, bool, Option<String>) {
         if out.status.success() {
             let text = String::from_utf8_lossy(&out.stdout);
             let line = text.lines().next().unwrap_or("").trim().to_string();
-            let mut parts = line.splitn(2, '|');
-            if let (Some(name), Some(bytes_str)) = (parts.next(), parts.next()) {
-                let name = name.trim().to_string();
-                let bytes: u64 = bytes_str.trim().parse().unwrap_or(0);
-                let mb = (bytes / 1024 / 1024) as u32;
-                // Filter out Microsoft Basic Display and Intel integrated
-                let nl = name.to_lowercase();
-                let is_discrete =
-                    mb >= 512 && !nl.contains("microsoft") && !nl.contains("basic display");
-                if mb > 0 && !name.is_empty() && is_discrete {
-                    // WMI doesn't report free VRAM reliably — approximate as 80% of total
-                    let free_approx = (mb as f32 * 0.8) as u32;
-                    return (mb, free_approx, true, Some(name));
-                }
+            if let Some(info) = parse_wmi_gpu_info(&line) {
+                return info;
             }
         }
     }
@@ -210,4 +213,25 @@ pub async fn scan_hardware(
         gpu_name,
         scanned_at,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amd_wmi_fallback_reports_total_but_not_unmeasured_free_vram() {
+        let info = parse_wmi_gpu_info("AMD Radeon RX 7900 XTX|25769803776").expect("AMD fixture");
+        assert_eq!(info.0, 24_576);
+        assert_eq!(info.1, 0);
+        assert!(info.2);
+    }
+
+    #[test]
+    fn intel_wmi_fallback_reports_total_but_not_unmeasured_free_vram() {
+        let info = parse_wmi_gpu_info("Intel Arc A770|17179869184").expect("Intel Arc fixture");
+        assert_eq!(info.0, 16_384);
+        assert_eq!(info.1, 0);
+        assert!(info.2);
+    }
 }

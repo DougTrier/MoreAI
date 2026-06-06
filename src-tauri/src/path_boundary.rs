@@ -32,13 +32,17 @@ fn canonical_root(root: &Path) -> Result<PathBuf, String> {
 
 fn candidate_within_root(root: &Path, requested: &Path) -> Result<(PathBuf, PathBuf), String> {
     let root = canonical_root(root)?;
-    let candidate = if requested.is_absolute() {
+    let requested_is_absolute = requested.is_absolute();
+    let candidate = if requested_is_absolute {
         requested.to_path_buf()
     } else {
         root.join(requested)
     };
     let normalized = normalize_lexically(&candidate);
-    if !normalized.starts_with(&root) {
+    // Windows canonical roots use the extended-path prefix (`\\?\`) while a
+    // caller-provided absolute path may not. Absolute paths are proven against
+    // the canonical root below after resolving the existing file or parent.
+    if !requested_is_absolute && !normalized.starts_with(&root) {
         return Err(format!(
             "Path boundary violation: '{}' is outside the approved workspace",
             requested.display()
@@ -104,6 +108,15 @@ mod tests {
         let resolved = resolve_write_within_root(&root, Path::new("nested/new.txt")).unwrap();
         assert!(resolved.starts_with(root.canonicalize().unwrap()));
         assert!(resolved.ends_with(Path::new("nested/new.txt")));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn write_path_allows_absolute_new_file_inside_root() {
+        let root = temp_root();
+        let resolved = resolve_write_within_root(&root, &root.join("absolute.txt")).unwrap();
+        assert!(resolved.starts_with(root.canonicalize().unwrap()));
+        assert!(resolved.ends_with("absolute.txt"));
         std::fs::remove_dir_all(root).unwrap();
     }
 

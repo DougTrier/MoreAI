@@ -378,7 +378,9 @@ pub async fn export_audit_chain(
 
 // ── Internal ──────────────────────────────────────────────────────────────────
 
-async fn verify_internal(pool: &sqlx::SqlitePool) -> Result<ChainVerificationResult, String> {
+pub(crate) async fn verify_internal(
+    pool: &sqlx::SqlitePool,
+) -> Result<ChainVerificationResult, String> {
     // AUDIT-CRIT-010: Fetch all fields needed for the expanded hash formula.
     let rows = sqlx::query(
         "SELECT chain_position, previous_hash, entry_hash, session_id, actor, \

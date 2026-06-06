@@ -32,6 +32,10 @@
 
 use sqlx::SqlitePool;
 use std::path::PathBuf;
+use std::time::Duration;
+
+use eventsource_stream::Eventsource;
+use futures::StreamExt;
 
 use crate::commands::executor::{StepNode, WorkerResult};
 use crate::commands::micro_cache;
@@ -53,20 +57,93 @@ pub async fn dispatch(
     idempotency_key: &str,
     app_data_dir: PathBuf,
 ) -> Result<WorkerResult, String> {
-    match step.worker.as_str() {
-        "generate_text"  => dispatch_generate_text(pool, run_id, step, idempotency_key).await,
-        "read_file"      => dispatch_read_file(run_id, step, &app_data_dir).await,
-        "write_file"     => dispatch_write_file(step, &app_data_dir).await,
-        "generate_image" => dispatch_local_server(run_id, step, idempotency_key, 7863, "generate").await,
-        "generate_voice" => dispatch_local_server(run_id, step, idempotency_key, 7864, "generate").await,
-        "generate_music" => dispatch_local_server(run_id, step, idempotency_key, 7861, "generate").await,
-        "generate_video" => dispatch_local_server(run_id, step, idempotency_key, 7862, "generate").await,
+    // Older compiled artifacts used a `builtin:` namespace that the dispatcher
+    // never understood. Accept it during migration while newly compiled
+    // artifacts use canonical action IDs.
+    let worker = step.worker.strip_prefix("builtin:").unwrap_or(&step.worker);
+    match worker {
+        "generate_text" => dispatch_generate_text(pool, run_id, step, idempotency_key).await,
+        "summarize_text" | "generate_blog_post" => {
+            dispatch_generate_text(pool, run_id, step, idempotency_key).await
+        }
+        "read_file" => dispatch_read_file(run_id, step, &app_data_dir).await,
+        "write_file" => dispatch_write_file(step, &app_data_dir).await,
+        "generate_voice" => dispatch_voice_server(run_id, step, idempotency_key).await,
+        "generate_music" => dispatch_music_server(run_id, step, idempotency_key).await,
+        "generate_video" => dispatch_video_server(run_id, step, idempotency_key).await,
+        "generate_image" => Err(capability_unavailable(
+            "generate_image",
+            "the installed image service supports editing only",
+        )),
+        "web_search" | "fetch_video_metadata" | "generate_audio" | "transcribe_audio"
+        | "extract_vocals" | "sanitize_content" => Err(capability_unavailable(
+            worker,
+            "no executable skill worker is installed",
+        )),
         // generate_3d removed — 3D Studio is permanently removed per CLAUDE.md (STUB-004)
         other => Err(format!(
             "EXC-E-004: unknown worker '{}' — not registered in worker_dispatch; check compiled skill",
             other
         )),
     }
+}
+
+fn capability_unavailable(worker: &str, reason: &str) -> String {
+    format!("EXC-E-UNAVAILABLE: worker '{worker}' is unavailable: {reason}")
+}
+
+#[cfg(test)]
+pub(crate) fn is_known_worker_id(worker: &str) -> bool {
+    matches!(
+        worker.strip_prefix("builtin:").unwrap_or(worker),
+        "generate_text"
+            | "summarize_text"
+            | "generate_blog_post"
+            | "read_file"
+            | "write_file"
+            | "generate_voice"
+            | "generate_music"
+            | "generate_video"
+            | "generate_image"
+            | "web_search"
+            | "fetch_video_metadata"
+            | "generate_audio"
+            | "transcribe_audio"
+            | "extract_vocals"
+            | "sanitize_content"
+    )
+}
+
+async fn dispatch_voice_server(
+    run_id: &str,
+    step: &StepNode,
+    idempotency_key: &str,
+) -> Result<WorkerResult, String> {
+    dispatch_sse_local_server(run_id, step, idempotency_key, 7864, "clone", "audio_path").await
+}
+
+async fn dispatch_music_server(
+    run_id: &str,
+    step: &StepNode,
+    idempotency_key: &str,
+) -> Result<WorkerResult, String> {
+    dispatch_local_server(run_id, step, idempotency_key, 7861, "generate").await
+}
+
+async fn dispatch_video_server(
+    run_id: &str,
+    step: &StepNode,
+    idempotency_key: &str,
+) -> Result<WorkerResult, String> {
+    dispatch_sse_local_server(
+        run_id,
+        step,
+        idempotency_key,
+        7862,
+        "generate",
+        "video_path",
+    )
+    .await
 }
 
 // ─────────────────────────────────────────────
@@ -161,7 +238,8 @@ async fn dispatch_generate_text(
     };
     // Resolve through credential resolver (handles legacy aliases); direct fallback for uncatalogued models.
     let api_key = {
-        let cred = crate::phase2_credential_resolver::CredentialResolver::resolve(pool, &key_ref).await;
+        let cred =
+            crate::phase2_credential_resolver::CredentialResolver::resolve(pool, &key_ref).await;
         match cred {
             Ok(c) if !c.secret.is_empty() => c.secret,
             _ => retrieve_key(&key_ref).await.unwrap_or_default(),
@@ -522,6 +600,8 @@ async fn dispatch_local_server(
     struct LocalServerResponse {
         output_path: Option<String>,
         output_file: Option<String>, // some servers use this key
+        mp3_path: Option<String>,
+        wav_path: Option<String>,
         error: Option<String>,
     }
 
@@ -566,10 +646,7 @@ async fn dispatch_local_server(
 
     let url = format!("http://127.0.0.1:{}/{}", port, endpoint);
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(600))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::commands::python_sidecar::auth_client(Duration::from_secs(600))?;
 
     let resp = client
         .post(&url)
@@ -599,6 +676,8 @@ async fn dispatch_local_server(
     let output_path = result
         .output_path
         .or(result.output_file)
+        .or(result.mp3_path)
+        .or(result.wav_path)
         .ok_or_else(|| "local server returned no output_path".to_string())?;
 
     // Hash the output file
@@ -630,6 +709,114 @@ async fn dispatch_local_server(
     })
 }
 
+/// Dispatch a token-authenticated sidecar request that returns server-sent
+/// events and finish with a `done` event containing an output file path.
+async fn dispatch_sse_local_server(
+    run_id: &str,
+    step: &StepNode,
+    idempotency_key: &str,
+    port: u16,
+    endpoint: &str,
+    output_field: &str,
+) -> Result<WorkerResult, String> {
+    let mut payload = step.inputs.clone();
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert(
+            "idempotency_key".into(),
+            serde_json::Value::String(idempotency_key.into()),
+        );
+        obj.insert(
+            "step_id".into(),
+            serde_json::Value::String(step.step_id.clone()),
+        );
+    }
+
+    let client = crate::commands::python_sidecar::auth_client(Duration::from_secs(3600))?;
+    let response = client
+        .post(format!("http://127.0.0.1:{port}/{endpoint}"))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("local server dispatch error (port {port}): {e}"))?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!(
+            "local server (port {port}) returned {status}: {body}"
+        ));
+    }
+
+    let mut stream = response.bytes_stream().eventsource();
+    while let Some(event) = stream.next().await {
+        let event = event.map_err(|e| format!("local server SSE error (port {port}): {e}"))?;
+        if event.data.trim().is_empty() {
+            continue;
+        }
+        let data: serde_json::Value = serde_json::from_str(&event.data)
+            .map_err(|e| format!("local server SSE parse error (port {port}): {e}"))?;
+        match data["type"].as_str() {
+            Some("done") => {
+                let output_path = data[output_field]
+                    .as_str()
+                    .ok_or_else(|| {
+                        format!("local server done event missing '{output_field}' (port {port})")
+                    })?
+                    .to_string();
+                return finalize_local_output(run_id, step, port, output_path);
+            }
+            Some("error") => {
+                return Err(data["message"]
+                    .as_str()
+                    .unwrap_or("local server returned an unspecified error")
+                    .to_string());
+            }
+            _ => {}
+        }
+    }
+
+    Err(format!(
+        "local server SSE stream ended without a result (port {port})"
+    ))
+}
+
+fn finalize_local_output(
+    run_id: &str,
+    step: &StepNode,
+    port: u16,
+    output_path: String,
+) -> Result<WorkerResult, String> {
+    let file_bytes = std::fs::read(&output_path).map_err(|e| {
+        format!(
+            "local server: could not read output file '{}': {e}",
+            output_path
+        )
+    })?;
+    let output_hash = sha256_hex(&file_bytes);
+    let size = file_bytes.len() as i64;
+    let inputs_for_key = serde_json::to_string(&step.inputs).unwrap_or_default();
+    let op_key = make_op_key("local_server", &format!("{port}|{inputs_for_key}"));
+    cache_put(
+        run_id,
+        &op_key,
+        serde_json::json!({
+            "output_path": output_path,
+            "size_bytes": size,
+            "output_hash": output_hash,
+        })
+        .to_string(),
+    );
+
+    Ok(WorkerResult {
+        artifact_key: format!("{}_output", step.step_id),
+        file_path: Some(output_path),
+        size_bytes: Some(size),
+        output_hash,
+        quality_score: None,
+        artifact_data: None,
+    })
+}
+
 // ─────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────
@@ -637,4 +824,218 @@ async fn dispatch_local_server(
 fn sha256_hex(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(Sha256::digest(data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::executor::{FailureHandling, ResourceRequirements};
+    use sqlx::sqlite::SqlitePoolOptions;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn step(worker: &str, inputs: serde_json::Value) -> StepNode {
+        StepNode {
+            step_id: format!("step-{}", uuid::Uuid::new_v4()),
+            action: worker.to_string(),
+            depends_on: vec![],
+            idempotency_class: "idempotent".to_string(),
+            execution_context: "test".to_string(),
+            worker: worker.to_string(),
+            inputs,
+            failure_handling: FailureHandling {
+                retry: 0,
+                fallback: None,
+            },
+            quality_gate: None,
+            resource_requirements: ResourceRequirements { vram_gb: 0 },
+        }
+    }
+
+    fn lazy_pool() -> SqlitePool {
+        SqlitePoolOptions::new()
+            .connect_lazy("sqlite::memory:")
+            .expect("lazy sqlite pool")
+    }
+
+    fn temp_root() -> PathBuf {
+        let root = std::env::temp_dir().join(format!("more-ai-worker-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).expect("create temp root");
+        root
+    }
+
+    async fn spawn_http_response(
+        body: String,
+        content_type: &str,
+    ) -> (u16, tokio::task::JoinHandle<String>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock server");
+        let port = listener.local_addr().expect("mock local address").port();
+        let content_type = content_type.to_string();
+        let handle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept mock request");
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            loop {
+                let read = socket.read(&mut chunk).await.expect("read mock request");
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..read]);
+                let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    continue;
+                };
+                let headers = String::from_utf8_lossy(&request[..header_end + 4]);
+                let content_length = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                if request.len() >= header_end + 4 + content_length {
+                    break;
+                }
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket
+                .write_all(response.as_bytes())
+                .await
+                .expect("write mock response");
+            String::from_utf8_lossy(&request).into_owned()
+        });
+        (port, handle)
+    }
+
+    #[tokio::test]
+    async fn read_and_write_file_workers_execute_with_canonical_and_legacy_ids() {
+        let root = temp_root();
+        let pool = lazy_pool();
+        let write = step(
+            "write_file",
+            serde_json::json!({"file_path": "nested/result.txt", "content": "verified"}),
+        );
+        let write_result = dispatch(&pool, "run-write", &write, "idempotency", root.clone())
+            .await
+            .expect("write worker");
+        assert_eq!(write_result.size_bytes, Some(8));
+
+        let read = step(
+            "builtin:read_file",
+            serde_json::json!({"file_path": "nested/result.txt"}),
+        );
+        let read_result = dispatch(&pool, "run-read", &read, "idempotency", root.clone())
+            .await
+            .expect("legacy read worker");
+        assert_eq!(read_result.size_bytes, Some(8));
+        std::fs::remove_dir_all(root).expect("remove temp root");
+    }
+
+    #[tokio::test]
+    async fn text_aliases_route_to_the_text_worker() {
+        let pool = lazy_pool();
+        let root = temp_root();
+        for worker in ["generate_text", "summarize_text", "generate_blog_post"] {
+            let err = dispatch(
+                &pool,
+                "run-text",
+                &step(worker, serde_json::json!({})),
+                "idempotency",
+                root.clone(),
+            )
+            .await
+            .expect_err("missing prompt must fail");
+            assert!(err.contains("generate_text: missing 'prompt'"));
+        }
+        std::fs::remove_dir_all(root).expect("remove temp root");
+    }
+
+    #[tokio::test]
+    async fn unavailable_workers_fail_truthfully() {
+        let pool = lazy_pool();
+        let root = temp_root();
+        for worker in ["web_search", "sanitize_content", "generate_image"] {
+            let err = dispatch(
+                &pool,
+                "run-unavailable",
+                &step(worker, serde_json::json!({})),
+                "idempotency",
+                root.clone(),
+            )
+            .await
+            .expect_err("unavailable capability must fail");
+            assert!(err.starts_with("EXC-E-UNAVAILABLE:"));
+        }
+        std::fs::remove_dir_all(root).expect("remove temp root");
+    }
+
+    #[tokio::test]
+    async fn music_json_contract_uses_auth_and_real_response_shape() {
+        let root = temp_root();
+        let output = root.join("track.mp3");
+        std::fs::write(&output, b"music").expect("write mock music");
+        let response = serde_json::json!({
+            "mp3_path": output.to_string_lossy(),
+            "wav_path": root.join("track.wav").to_string_lossy()
+        })
+        .to_string();
+        let (port, request) = spawn_http_response(response, "application/json").await;
+        let result = dispatch_local_server(
+            "run-music",
+            &step("generate_music", serde_json::json!({"inputs": "test"})),
+            "idempotency",
+            port,
+            "generate",
+        )
+        .await
+        .expect("music JSON contract");
+        assert_eq!(
+            result.file_path,
+            Some(output.to_string_lossy().into_owned())
+        );
+        let request = request.await.expect("join music server");
+        assert!(request.to_ascii_lowercase().contains("x-more-ai-token:"));
+        assert!(request.contains(crate::server_auth::get_session_token()));
+        std::fs::remove_dir_all(root).expect("remove temp root");
+    }
+
+    #[tokio::test]
+    async fn voice_and_video_sse_contracts_use_auth_and_real_response_shapes() {
+        let root = temp_root();
+        for (worker, output_field, filename) in [
+            ("generate_voice", "audio_path", "voice.wav"),
+            ("generate_video", "video_path", "video.mp4"),
+        ] {
+            let output = root.join(filename);
+            std::fs::write(&output, worker.as_bytes()).expect("write mock media");
+            let body = format!(
+                "data: {}\n\n",
+                serde_json::json!({"type": "done", output_field: output.to_string_lossy()})
+            );
+            let (port, request) = spawn_http_response(body, "text/event-stream").await;
+            let result = dispatch_sse_local_server(
+                "run-sse",
+                &step(worker, serde_json::json!({"prompt": "test"})),
+                "idempotency",
+                port,
+                "generate",
+                output_field,
+            )
+            .await
+            .expect("SSE contract");
+            assert_eq!(
+                result.file_path,
+                Some(output.to_string_lossy().into_owned())
+            );
+            let request = request.await.expect("join SSE server");
+            assert!(request.to_ascii_lowercase().contains("x-more-ai-token:"));
+            assert!(request.contains(crate::server_auth::get_session_token()));
+        }
+        std::fs::remove_dir_all(root).expect("remove temp root");
+    }
 }

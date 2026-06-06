@@ -1,4 +1,5 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright � 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect, useRef } from 'react';
 import './GlobalSearchModal.css';
@@ -29,7 +30,6 @@ export default function GlobalSearchModal({ isOpen, onClose, onNavigate }: Props
     { id: 't_chat', type: 'tab', title: t('gsearch.tab_chat', 'Chat Workspace'), subtitle: t('gsearch.tab_chat_sub', 'Multi-model conversation'), action: () => onNavigate('chat') },
     { id: 't_ide', type: 'tab', title: t('gsearch.tab_ide', 'Code IDE'), subtitle: t('gsearch.tab_ide_sub', 'Write code with AI'), action: () => onNavigate('ide') },
     { id: 't_music', type: 'tab', title: t('gsearch.tab_music', 'Music Studio'), subtitle: t('gsearch.tab_music_sub', 'Generate audio'), action: () => onNavigate('music') },
-    { id: 't_workflow', type: 'tab', title: t('gsearch.tab_workflow', 'Workflows'), subtitle: t('gsearch.tab_workflow_sub', 'Pipeline builder'), action: () => onNavigate('workflow') },
     { id: 't_settings', type: 'tab', title: t('gsearch.tab_settings', 'Settings'), subtitle: t('gsearch.tab_settings_sub', 'Application preferences'), action: () => onNavigate('settings') },
     { id: 's_models', type: 'setting', title: t('gsearch.setting_models', 'Model Registry'), subtitle: t('gsearch.setting_models_sub', 'Configure local & API models'), action: () => onNavigate('ai') },
   ];
@@ -94,7 +94,7 @@ export default function GlobalSearchModal({ isOpen, onClose, onNavigate }: Props
         onClick={e => e.stopPropagation()}
       >
         <div className="gsm-search-bar">
-          <span className="gsm-search-icon">🔍</span>
+          <span className="gsm-search-icon">??</span>
           <input
             ref={inputRef}
             type="text"
@@ -117,20 +117,20 @@ export default function GlobalSearchModal({ isOpen, onClose, onNavigate }: Props
                 onClick={() => { r.action(); onClose(); }}
               >
                 <div className="gsm-result-icon">
-                  {r.type === 'tab' ? '🖥️' : r.type === 'setting' ? '⚙️' : r.type === 'chat' ? '💬' : r.type === 'file' ? '📄' : '📦'}
+                  {r.type === 'tab' ? '???' : r.type === 'setting' ? '??' : r.type === 'chat' ? '??' : r.type === 'file' ? '??' : '??'}
                 </div>
                 <div className="gsm-result-text">
                   <div className="gsm-result-title">{r.title}</div>
                   {r.subtitle && <div className="gsm-result-subtitle">{r.subtitle}</div>}
                 </div>
-                {i === selectedIndex && <div className="gsm-result-hint">{t('gsearch.hint_select', '↵ to select')}</div>}
+                {i === selectedIndex && <div className="gsm-result-hint">{t('gsearch.hint_select', '? to select')}</div>}
               </div>
             ))
           )}
         </div>
         <div className="gsm-footer">
-          <span><kbd className="gsm-kbd">↑</kbd> <kbd className="gsm-kbd">↓</kbd> {t('gsearch.footer_navigate', 'Navigate')}</span>
-          <span><kbd className="gsm-kbd">↵</kbd> {t('gsearch.footer_select', 'Select')}</span>
+          <span><kbd className="gsm-kbd">?</kbd> <kbd className="gsm-kbd">?</kbd> {t('gsearch.footer_navigate', 'Navigate')}</span>
+          <span><kbd className="gsm-kbd">?</kbd> {t('gsearch.footer_select', 'Select')}</span>
           <span><kbd className="gsm-kbd">Esc</kbd> {t('gsearch.footer_close', 'Close')}</span>
         </div>
       </div>

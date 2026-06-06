@@ -22,11 +22,19 @@ static SERVER_PID: Mutex<Option<u32>> = Mutex::new(None);
 // AUDIT-MED-012: Mutex<u32> → AtomicU32 — single numeric value, no composite struct.
 // pub(crate) so colosseum_engine can read the current parallelism setting.
 pub(crate) static NUM_PARALLEL: AtomicU32 = AtomicU32::new(1);
+const MIN_NUM_PARALLEL: u32 = 1;
+const MAX_NUM_PARALLEL: u32 = 8;
 // Starts true — Ollama never auto-restarts unless the user explicitly starts it.
 // Cleared only when the user clicks Start. Set again when the user clicks Stop.
 static USER_STOPPED: AtomicBool = AtomicBool::new(true);
 
 pub const OLLAMA_BASE: &str = "http://localhost:11434";
+
+fn supported_num_parallel(requested: Option<u32>) -> u32 {
+    requested
+        .unwrap_or(MIN_NUM_PARALLEL)
+        .clamp(MIN_NUM_PARALLEL, MAX_NUM_PARALLEL)
+}
 
 fn emit_log(app: &tauri::AppHandle, line: impl Into<String>) {
     let _ = app.emit("ollama:log", serde_json::json!({ "line": line.into() }));
@@ -58,7 +66,7 @@ pub async fn start_ollama_server(
         return Ok(());
     }
 
-    let parallel = num_parallel.unwrap_or(1).max(1);
+    let parallel = supported_num_parallel(num_parallel);
     NUM_PARALLEL.store(parallel, Ordering::Relaxed);
 
     emit_log(
@@ -569,5 +577,32 @@ pub async fn download_and_install_ollama(app: tauri::AppHandle) -> Result<(), St
         // Installed but not yet running — user can start manually from the UI
         emit_progress("Installed — click Start Ollama to begin", 100);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ollama_parallelism_defaults_to_one_when_missing() {
+        assert_eq!(supported_num_parallel(None), 1);
+    }
+
+    #[test]
+    fn ollama_parallelism_floors_zero_to_one() {
+        assert_eq!(supported_num_parallel(Some(0)), 1);
+    }
+
+    #[test]
+    fn ollama_parallelism_preserves_supported_values() {
+        assert_eq!(supported_num_parallel(Some(4)), 4);
+        assert_eq!(supported_num_parallel(Some(8)), 8);
+    }
+
+    #[test]
+    fn ollama_parallelism_caps_excessive_direct_ipc_values() {
+        assert_eq!(supported_num_parallel(Some(9)), 8);
+        assert_eq!(supported_num_parallel(Some(u32::MAX)), 8);
     }
 }

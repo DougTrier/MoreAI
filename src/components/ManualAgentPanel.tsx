@@ -101,10 +101,14 @@ export default function ManualAgentPanel({ onNavigate, activeTabContext = 'manua
 
   const executeAction = (action: AgentAction) => {
     if (action.action_type === 'OPEN_TAB') {
-      onNavigate(action.payload);
+      const validTabs = ['p2p', 'webview', 'colosseum', 'journal', 'briefing', 'chat', 'ide', 'ai', 'music', 'voice', 'skills', 'growth', 'knowledge', 'translation', 'bridge', 'mcp', 'metrics', 'settings', 'manual', 'openrouter', 'orchestra', 'swarm', 'execution', 'scheduler', 'agent', 'apps', 'multiapp', 'adversary', 'webagent', 'docextractor', 'doccreator', 'piceditor', 'emailrep', 'folderwatchers', 'playbooks', 'agents', 'catalog', 'editor'];
+      if (validTabs.includes(action.payload)) {
+        onNavigate(action.payload);
+      } else {
+        alert(`Cannot open tab '${action.payload}': feature unavailable.`);
+      }
     } else if (action.action_type === 'BUILD_PIPELINE') {
-      onNavigate('workflow');
-      alert(`Agent initiated BUILD_PIPELINE payload: ${action.payload}`);
+      alert(`Agent initiated BUILD_PIPELINE payload: ${action.payload} (Pipeline builder is currently unavailable)`);
     } else if (action.action_type === 'RUN_PIPELINE') {
       alert(`Agent initiated RUN_PIPELINE payload: ${action.payload}`);
     }

@@ -61,18 +61,6 @@ lazy_static! {
             },
         );
         m.insert(
-            "generate_3d".to_string(),
-            WorkerRegistration {
-                id: "generate_3d".to_string(),
-                name: "ThreeDWorker".to_string(),
-                endpoint_port: Some(7865),
-                required_vram_gb: 8.0,
-                timeout_seconds: 300,
-                retry_policy_count: 1,
-                worker_type: "3d".to_string(),
-            },
-        );
-        m.insert(
             "generate_text".to_string(),
             WorkerRegistration {
                 id: "generate_text".to_string(),
@@ -82,18 +70,6 @@ lazy_static! {
                 timeout_seconds: 60,
                 retry_policy_count: 3,
                 worker_type: "text".to_string(),
-            },
-        );
-        m.insert(
-            "research_web".to_string(),
-            WorkerRegistration {
-                id: "research_web".to_string(),
-                name: "ResearchWorker".to_string(),
-                endpoint_port: None,
-                required_vram_gb: 0.0,
-                timeout_seconds: 30,
-                retry_policy_count: 3,
-                worker_type: "research".to_string(),
             },
         );
         m

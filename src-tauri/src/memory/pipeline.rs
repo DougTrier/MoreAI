@@ -14,41 +14,9 @@ pub struct LearningReport {
 
 #[tauri::command]
 pub async fn run_learning_pipeline(
-    state: tauri::State<'_, AppState>,
+    _state: tauri::State<'_, AppState>,
 ) -> Result<LearningReport, String> {
-    let pool = &*state.memory_pool;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
-
-    // Stage 1: INGESTION (Stubbed)
-    // Stage 2: EXTRACTION (Stubbed)
-    // Stage 3: GOVERNANCE VALIDATION (Stubbed)
-    // Stage 4: CONFIDENCE SCORING (Stubbed)
-    // Stage 5: MEMORY WRITE (Stubbed)
-
-    // Auto-archive PENDING entries older than 7 days
-    let seven_days_ago = now - (7 * 24 * 60 * 60);
-    // created_at is stored as TEXT in personal_workflow_memory
-    sqlx::query(
-        "UPDATE personal_workflow_memory 
-         SET status = 'ARCHIVED', updated_at = ?
-         WHERE status = 'PENDING' AND CAST(created_at AS INTEGER) < ?",
-    )
-    .bind(now.to_string())
-    .bind(seven_days_ago)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
-
-    Ok(LearningReport {
-        events_processed: 0,
-        candidates_extracted: 0,
-        governance_blocked: 0,
-        awaiting_review: 0,
-        timestamp: now.to_string(),
-    })
+    Err("Learning pipeline is temporarily unavailable pending backend integration.".to_string())
 }
 
 #[tauri::command]

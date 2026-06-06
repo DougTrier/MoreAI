@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 use uuid::Uuid;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -143,62 +142,13 @@ pub async fn save_solution_cache(
 // 3. Project DNA Profiling
 #[tauri::command]
 pub async fn scan_project_dna(
-    state: tauri::State<'_, crate::AppState>,
-    project_path: String,
+    _state: tauri::State<'_, crate::AppState>,
+    _project_path: String,
 ) -> Result<ProjectDnaProfile, String> {
-    let pool = &*state.pool;
-
-    // In a real implementation, we would read the directory (e.g., package.json, Cargo.toml)
-    // For now, we mock the DNA extraction:
-    let path = PathBuf::from(&project_path);
-    let mut primary_framework = None;
-    let mut language = None;
-
-    if path.join("package.json").exists() {
-        language = Some("TypeScript".to_string());
-        // E.g., if we read package.json and found react:
-        primary_framework = Some("React".to_string());
-    } else if path.join("Cargo.toml").exists() {
-        language = Some("Rust".to_string());
-        primary_framework = Some("Tauri".to_string());
-    }
-
-    // AUD-HIGH-009: do not hardcode React 18.2.0 or dominant patterns.
-    // Only persist what was actually detected from the filesystem above.
-    let package_versions: Option<String> = None;
-    let dominant_patterns: Option<String> = None;
-
-    let id = Uuid::new_v4().to_string();
-
-    sqlx::query(
-        "INSERT INTO project_dna_profiles (
-            id, project_path, primary_framework, language, package_versions, dominant_patterns
-        ) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(project_path) DO UPDATE SET
-            primary_framework = excluded.primary_framework,
-            language = excluded.language,
-            package_versions = excluded.package_versions,
-            dominant_patterns = excluded.dominant_patterns,
-            last_scanned_at = CURRENT_TIMESTAMP",
-    )
-    .bind(&id)
-    .bind(&project_path)
-    .bind(&primary_framework)
-    .bind(&language)
-    .bind(&package_versions)
-    .bind(&dominant_patterns)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
-
-    Ok(ProjectDnaProfile {
-        id,
-        project_path,
-        primary_framework,
-        language,
-        package_versions,
-        dominant_patterns,
-    })
+    // AUD-MED-003 containment: previous implementation generated fake DNA profiles based
+    // on shallow file presence checks and persisted them without real LLM analysis.
+    // Disabled until Phase 10 implements true Code Brain repository scanning.
+    Err("unavailable: Code Brain Project DNA scanning is not yet implemented.".to_string())
 }
 
 // 4. Solution lifecycle states

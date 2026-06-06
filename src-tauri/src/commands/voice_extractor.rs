@@ -58,26 +58,6 @@ fn write_extract_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(p)
 }
 
-fn find_python(app: &tauri::AppHandle) -> PathBuf {
-    for cmd in ["python", "python3", "python.exe"] {
-        if std::process::Command::new(cmd)
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-        {
-            return PathBuf::from(cmd);
-        }
-    }
-    if let Ok(data) = app.path().app_data_dir() {
-        let embedded = data.join("python_embed").join("python.exe");
-        if embedded.exists() {
-            return embedded;
-        }
-    }
-    PathBuf::from("python")
-}
-
 // ── Commands ──────────────────────────────────────────────────────────────────
 
 /// Returns which of the given model filenames are already cached locally.
@@ -128,9 +108,10 @@ pub fn extract_vocals(
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "vocals".to_string());
 
-    let py = python_exe
-        .map(PathBuf::from)
-        .unwrap_or_else(|| find_python(&app));
+    let py = match python_exe {
+        Some(path) => PathBuf::from(path),
+        None => crate::commands::python_sidecar::get_preferred_python_sync(&app)?,
+    };
     let model = model_file.unwrap_or_else(|| "vocals_mel_band_roformer.ckpt".to_string());
 
     let stderr_log = job_dir.join("stderr.log");
