@@ -856,6 +856,7 @@ pub fn run() {
             commands::ollama_server::download_and_install_ollama,
             commands::port_manager::check_all_ports,
             commands::port_manager::kill_port,
+            commands::port_manager::force_kill_managed_port,
             commands::port_manager::kill_all_servers,
             commands::style_trainer::analyze_audio_files,
             commands::style_trainer::start_style_training,
