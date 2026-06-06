@@ -5,6 +5,26 @@
 
 ---
 
+## Governing Rules
+
+These three rules govern every design decision in this document.
+When in doubt, refer back to them.
+
+> **Intent Persistence Rule**
+> Once the user declares intent (Generate), the system owns all setup work required
+> to fulfill that intent. Downloads, model loading, API configuration, verification,
+> and recovery should never require the user to repeat their original action.
+
+> **Sovereign Rule**
+> Manual choices are authoritative. Automatic defaults are advisory.
+> This applies to: model, resolution, sampler, steps, CFG, output format, seed — all parameters.
+> COE may recommend. COE may not override.
+
+> **"The user should feel like they never left."**
+> This is the acceptance test for every state transition in the generation pipeline.
+
+---
+
 ## Vision
 
 The Picture Editor gets a first-class AI generation bar spanning the top of the canvas
@@ -14,6 +34,8 @@ editable layer — no file hunting, no model setup, no separate window.
 
 **The killer feature:** Speech → COE prompt cleanup → best-available local model → canvas
 layer insert → full editing pipeline.
+
+**The user chooses. The system orchestrates.**
 
 ---
 
@@ -172,26 +194,38 @@ Prove the end-to-end loop with one backend before adding more.
   Every model in the dropdown has a computed readiness state. The Generate button behavior
   is driven entirely by that state — the user never has to diagnose setup themselves.
 
+  **Full lifecycle state machine** — all states surface in the single progress bar from Phase 1-6.
+  Users are patient when they can see progress. Users hate silent waits.
+
+  ```
+  [Ready] → [Downloading 45%] → [Verifying] → [Installing] → [Loading / Warming Up]
+         → [Ready] → [Generating step 14/25] → [Complete]
+  ```
+
   | State | What the user sees | What happens on Generate |
   |-------|-------------------|--------------------------|
-  | **Ready** | Green dot, normal | Generate immediately |
-  | **Installed, not loaded** | Yellow dot, `Warming up…` | Load model (~5-30s), show progress, then auto-generate |
-  | **Download required** | Cloud icon + size | Ask once: "Download FLUX Schnell GGUF — 3.8 GB?" → confirm → download → hash verify → load → auto-generate |
-  | **API key required** | Lock icon | "OpenAI Image requires an API key." + "Open Settings" → preserve pending prompt → return to Paint → auto-generate |
-  | **Provider unavailable** | Red dot | "OpenAI is not responding. Try another model." — do not generate |
-  | **Incompatible hardware** | Dimmed + warning | Block generation, show recommended alternative — do not silently override |
+  | **Ready** | Green dot | Generate immediately |
+  | **Installed, not loaded** | Yellow `Warming up…` | Load model, show `Loading FLUX Schnell… 8s`, then auto-generate |
+  | **Downloading** | Progress bar `Downloading… 45%` | After confirm-once: download in progress bar, then continues to verify |
+  | **Verifying** | `Verifying…` | Hash check after download, then load, then generate |
+  | **Download required** | Cloud icon + size | Ask once: "Download FLUX Schnell GGUF — 3.8 GB?" → full pipeline runs automatically after confirm |
+  | **API key required** | Lock icon | "OpenAI Image requires an API key." + "Open Settings" → prompt preserved → return to Paint → auto-generate |
+  | **Provider unavailable** | Red dot | "OpenAI is not responding. Try another model." — block generation |
+  | **Incompatible hardware** | Dimmed + warning | Block, show recommended alternative — do not silently override |
   | **Verification failed** | Error icon | "Model file is corrupted. Re-download?" — quarantine until resolved |
-  | **Update available** | Badge | Generate still works with current version; update is optional, not blocking |
+  | **Update available** | Badge | Generate still works with current version; update is never blocking |
 
-  **Pending generation is preserved through the entire readiness flow.**
-  If a download or key setup is required, the user's prompt + seed + settings are held.
-  When setup completes, generation fires automatically — no re-typing, no re-clicking.
+  **Every state transition preserves the pending prompt + seed + settings.**
+  The user declared intent once. The system fulfills it — however long setup takes.
+  *Intent Persistence Rule applies to the speech path too: a spoken prompt is preserved
+  exactly like a typed one through downloads, key setup, or model load.*
 
-  *My addition: "Warming up" state for model load time. A 15-second model load should show
-  `Loading FLUX Schnell… 8s remaining` — not a silent hang. Transparent delay is not frustrating.*
+  *Progress bar unification: all states (Downloading, Verifying, Loading, Generating) flow
+  through the same Phase 1-6 progress bar. One unified experience, not multiple UI components.*
 
-  *My addition: On model load, silently snap resolution to model's safe default (e.g. FLUX → 512×512,
-  SDXL → 1024×1024) unless the user has manually pinned a resolution. Prevents VRAM OOM silently.*
+  *Safe-resolution snap: on model activate, silently use model's recommended resolution unless
+  the user has manually pinned one. Automatic defaults are advisory — if the user set 1024×1024
+  and the model recommends 512×512, the manual choice wins and a warning is shown instead.*
 
 ---
 
