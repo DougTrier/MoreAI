@@ -170,6 +170,49 @@ function cleanPromptPreview(text: string): string {
     .trim();
 }
 
+function stripDugBeeVoiceAddress(text: string): string {
+  const cleaned = text
+    .trim()
+    .replace(/^(?:hey|hi|hello|ok|okay)\s+(?:dug\s*bee|dugbee|duck\s*bee|duckbee)[\s,;:.-]+/i, '')
+    .replace(/^(?:dug\s*bee|dugbee|duck\s*bee|duckbee)[\s,;:.-]+/i, '')
+    .trim();
+  return cleaned || text.trim();
+}
+
+function buildChatSystemPrompt(isVoiceTrigger: boolean): string {
+  const base = `You are a helpful AI assistant running inside More AI by Trier OS — a local-first AI desktop application installed on the user's computer. If asked what application you are in, the answer is "More AI by Trier OS".${buildUIAwarenessBlock('chat')}`;
+  if (!isVoiceTrigger) return base;
+
+  return `${base}
+
+You are answering through DugBee, the user's voice interface. The user may address DugBee by name because DugBee is the microphone, voice, and routing layer. Do not say "I am not DugBee" or correct the user for calling the interface DugBee, Duckbee, or the bee. Answer the user's actual question directly. If the user explicitly asks who you are, say briefly that you are the selected AI model speaking through DugBee. For voice replies, keep the first response concise, natural, and immediately useful. Avoid markdown unless the user asks for structured text.`;
+}
+
+function splitEarlyVoiceSegment(buffer: string): { segment: string; remainder: string } | null {
+  if (buffer.trim().length < 90) return null;
+
+  const min = 55;
+  const max = Math.min(buffer.length, 160);
+  const windowText = buffer.slice(0, max);
+  const boundaries = [...windowText.matchAll(/[,;:]\s+|\s+[—-]\s+|\n+/g)]
+    .filter(match => (match.index ?? 0) >= min);
+  let cut = -1;
+
+  if (boundaries.length > 0) {
+    const last = boundaries[boundaries.length - 1];
+    cut = (last.index ?? 0) + last[0].length;
+  } else if (buffer.length >= 140) {
+    const whitespace = windowText.lastIndexOf(' ');
+    if (whitespace >= min) cut = whitespace + 1;
+  }
+
+  if (cut <= 0) return null;
+  const segment = buffer.slice(0, cut).trim();
+  const remainder = buffer.slice(cut).trimStart();
+  if (segment.length < 20 || !remainder) return null;
+  return { segment, remainder };
+}
+
 interface ConversationEntry {
   role: 'user' | 'assistant';
   content: string;
@@ -433,6 +476,9 @@ export default function ChatWorkspace({
   // Set to true by bee:send-to-chat handler; read + cleared at the top of handleSubmitWithPrompt
   // so stream:done listeners know to emit bee:chat-response-ready for TTS read-back.
   const voiceSendPendingRef = useRef(false);
+  // Optional per-turn override set by bee:send-to-chat. This keeps voice prompts
+  // pinned to the selected TALK TO model even before React selection state rerenders.
+  const voiceTargetModelIdsRef = useRef<string[] | null>(null);
   // The model currently acting as voice Spokesperson (added via TALK TO selector).
   // Only one model can be the spokesperson at a time; selecting a new one removes the old.
   // Persisted to localStorage so selection survives page refresh.
@@ -681,6 +727,66 @@ export default function ChatWorkspace({
   })();
 
   const activeModels = models.filter(m => activeModelIds.includes(m.id));
+
+  const findTalkToChatModel = useCallback((talkToId: string | null | undefined): ModelRecord | undefined => {
+    const id = talkToId?.trim();
+    if (!id || id === 'dugbee_local') return undefined;
+
+    const providerMap: Record<string, string> = {
+      'anthropic_api':  'anthropic',
+      'openai_api':     'openai',
+      'google_api':     'google',
+      'deepseek_api':   'deepseek',
+      'groq_api':       'groq',
+      'mistral_api':    'mistral',
+      'xai_api':        'xai',
+      'openrouter_api': 'openrouter',
+    };
+
+    if (providerMap[id]) {
+      return models.find(m => m.provider_type === providerMap[id] && m.enabled);
+    }
+
+    if (id === 'bitnet') {
+      return models.find(m => m.provider_type === 'llama_cpp' && m.enabled);
+    }
+
+    if (id.startsWith('ollama_')) {
+      const encodedName = id.slice('ollama_'.length);
+      const legacyDecodedName = encodedName.replace(/_/g, ':');
+      return models.find(m => {
+        if (!m.enabled) return false;
+        const isOllama = m.provider_type === 'ollama' || m.source_class === 'local_llm';
+        if (!isOllama) return false;
+        return (
+          m.model_name === encodedName ||
+          m.model_name === legacyDecodedName ||
+          m.model_name.replace(/:/g, '_') === encodedName
+        );
+      });
+    }
+
+    return models.find(m => m.id === id && m.enabled);
+  }, [models]);
+
+  const activateTalkToModelInChat = useCallback((found: ModelRecord) => {
+    const isLocal = found.source_class?.startsWith('local_') ?? false;
+    const prevSpoke = spokespersonModelIdRef.current;
+
+    if (prevSpoke && prevSpoke !== found.id) {
+      setSelectedLocalIds(prev => { const n = new Set(prev); n.delete(prevSpoke); return n; });
+      setSelectedOnlineIds(prev => { const n = new Set(prev); n.delete(prevSpoke); return n; });
+    }
+
+    if (isLocal) {
+      // Local engines are single-lane in practice; selecting a TALK TO local
+      // model should replace stale local Chat selections that would steal voice turns.
+      setSelectedLocalIds(new Set([found.id]));
+    } else {
+      setSelectedOnlineIds(prev => new Set([...prev, found.id]));
+    }
+    setSpokespersonModelId(found.id);
+  }, []);
 
   // ── Named Swarm Presets ──
   interface SwarmPresetSummary { id: string; name: string; member_count: number; created_at: string; updated_at: string; }
@@ -1214,15 +1320,22 @@ export default function ChatWorkspace({
   // all selected Chat models — DugBee is the voice input, Chat is the response.
   useEffect(() => {
     const handler = (e: Event) => {
-      const detail = (e as CustomEvent<{ text: string }>).detail;
+      const detail = (e as CustomEvent<{ text: string; talkToId?: string }>).detail;
       if (detail?.text?.trim()) {
+        const promptText = stripDugBeeVoiceAddress(detail.text);
+        const talkToId = detail.talkToId ?? (() => {
+          try { return localStorage.getItem('bee_talk_to_active'); } catch { return null; }
+        })();
+        const target = findTalkToChatModel(talkToId);
+        voiceTargetModelIdsRef.current = target ? [target.id] : null;
+        if (target) activateTalkToModelInChat(target);
         voiceSendPendingRef.current = true; // signal handleSubmitWithPrompt to enable TTS read-back
-        handleSubmitWithPromptRef.current(detail.text.trim());
+        handleSubmitWithPromptRef.current(promptText);
       }
     };
     window.addEventListener('bee:send-to-chat', handler);
     return () => window.removeEventListener('bee:send-to-chat', handler);
-  }, []); // refs never change identity — safe to omit from deps
+  }, [activateTalkToModelInChat, findTalkToChatModel]);
 
   // ── DugBee TALK TO → Chat model selection ─────────────────────────────────
   // When the user picks a model in the TALK TO dropdown, it gets added to
@@ -1252,14 +1365,22 @@ export default function ChatWorkspace({
         found = models.find(m => m.provider_type === 'llama_cpp' && m.enabled);
       } else if (talkToId.startsWith('ollama_')) {
         const ollamaName = talkToId.slice('ollama_'.length);
-        found = models.find(m => m.source_class === 'local_llm' && m.model_name === ollamaName && m.enabled);
+        const ollamaDecodedName = ollamaName.replace(/_/g, ':');
+        found = models.find(m =>
+          (m.provider_type === 'ollama' || m.source_class === 'local_llm') &&
+          m.enabled &&
+          (
+            m.model_name === ollamaName ||
+            m.model_name === ollamaDecodedName ||
+            m.model_name.replace(/:/g, '_') === ollamaName
+          )
+        );
       }
 
       if (found) {
         const isLocal = found.source_class?.startsWith('local_') ?? false;
         if (isLocal) {
-          const conflict = findLocalModelConflict(found.id, 'spokesperson');
-          if (conflict) { setLocalConflictMsg(localConflictMessage(conflict)); return; }
+          setLocalConflictMsg(null);
         }
         // Remove the previous spokesperson before adding the new one so
         // only one voice model is in Chat at a time.
@@ -1269,7 +1390,7 @@ export default function ChatWorkspace({
           setSelectedOnlineIds(prev => { const n = new Set(prev); n.delete(prevSpoke); return n; });
         }
         if (isLocal) {
-          setSelectedLocalIds(prev => new Set([...prev, found!.id]));
+          setSelectedLocalIds(new Set([found.id]));
         } else {
           setSelectedOnlineIds(prev => new Set([...prev, found!.id]));
         }
@@ -1710,13 +1831,16 @@ export default function ChatWorkspace({
   const handleSubmitWithPrompt = async (overridePrompt: string) => {
     const isContinue = overridePrompt === '__CONTINUE__';
     if (!isContinue && (!overridePrompt.trim() && attachments.length === 0)) return;
-    if (activeModelIds.length === 0) return; // agents running is fine — new sends are allowed
 
     // Voice bridge — capture flag before any awaits so closures see the right value.
     // When true, the first model's completed response is dispatched as bee:chat-response-ready
     // so DugBee's TTS can speak it back to the user.
     const isVoiceTrigger = voiceSendPendingRef.current;
     if (isVoiceTrigger) voiceSendPendingRef.current = false;
+    const voiceTargetModelIds = isVoiceTrigger ? voiceTargetModelIdsRef.current : null;
+    if (isVoiceTrigger) voiceTargetModelIdsRef.current = null;
+    const modelIdsForThisTurn = voiceTargetModelIds?.length ? voiceTargetModelIds : activeModelIds;
+    if (modelIdsForThisTurn.length === 0) return; // agents running is fine — new sends are allowed
     let voiceResponseSent = false; // shared across all model listeners; first wins
 
     // I12 — Intent Clarity Gate (skip for __CONTINUE__ and when user already bypassed once)
@@ -1754,15 +1878,17 @@ export default function ChatWorkspace({
     setHistoricalTurns([]);
     setConsensusResult(null);
 
-    const modelsToRun = models.filter(m => activeModelIds.includes(m.id));
+    const modelsToRun = models.filter(m => modelIdsForThisTurn.includes(m.id));
     const videoModels = modelsToRun.filter(m => m.source_class === 'local_video');
     // In voice mode with a spokesperson, exclude them from the initial parallel run.
     // They only speak after all other models respond (synthesis step below).
     // If the spokesperson is the ONLY model, they respond directly (no synthesis needed).
-    const spokeId = isVoiceTrigger ? spokespersonModelIdRef.current : null;
+    const selectedSpokeId = isVoiceTrigger ? spokespersonModelIdRef.current : null;
     const allChatModels = modelsToRun.filter(m => m.source_class !== 'local_video');
-    const chatModels = (spokeId && allChatModels.length > 1)
-      ? allChatModels.filter(m => m.id !== spokeId)
+    const shouldSynthesizeVoice = Boolean(selectedSpokeId && allChatModels.length > 1);
+    const spokeId = shouldSynthesizeVoice ? selectedSpokeId : null;
+    const chatModels = (shouldSynthesizeVoice && selectedSpokeId)
+      ? allChatModels.filter(m => m.id !== selectedSpokeId)
       : allChatModels;
 
     let executionPrompt = isContinue
@@ -1812,6 +1938,7 @@ export default function ChatWorkspace({
 
     // Declare sessionId before try so the catch block can call setSessionDone(sessionId)
     const sessionId = crypto.randomUUID();
+    let executePromptInput: Record<string, unknown> | null = null;
     // Register this session as running immediately — allows new sends to proceed concurrently.
     setSessionRunning(sessionId);
 
@@ -1867,7 +1994,7 @@ export default function ChatWorkspace({
       }
 
       // ── Chat models: parallel or chain execution ──────────────────────────────
-      const chatSystemPrompt = `You are a helpful AI assistant running inside More AI by Trier OS — a local-first AI desktop application installed on the user's computer. If asked what application you are in, the answer is "More AI by Trier OS".${buildUIAwarenessBlock('chat')}`;
+      const chatSystemPrompt = buildChatSystemPrompt(isVoiceTrigger);
 
       if (chatModels.length > 0) {
         if (chainMode && chatModels.length > 1 && !isContinue) {
@@ -2053,22 +2180,20 @@ export default function ChatWorkspace({
             // caps.allVision → send normally, no bridge needed
           }
 
-          await invoke<string>('execute_prompt', {
-            input: {
-              prompt: executionPrompt,
-              model_ids: chatModels.map(m => m.id),
-              model_instances: modelInstances,
-              context_files: finalContextFiles.length > 0 ? finalContextFiles : null,
-              images: finalImages,
-              session_id: sessionId,
-              compliance_block: complianceBlock,
-              conversation_id: conversationIdRef.current,
-              system_prompt_override: chatSystemPrompt,
-              project_id: activeProjectId,
-              referenced_conversation_ids: referencedChatIds.length > 0 ? referencedChatIds : null,
-              history_depth_override: historyDepthOverride,
-            }
-          });
+          executePromptInput = {
+            prompt: executionPrompt,
+            model_ids: chatModels.map(m => m.id),
+            model_instances: modelInstances,
+            context_files: finalContextFiles.length > 0 ? finalContextFiles : null,
+            images: finalImages,
+            session_id: sessionId,
+            compliance_block: complianceBlock,
+            conversation_id: conversationIdRef.current,
+            system_prompt_override: chatSystemPrompt,
+            project_id: activeProjectId,
+            referenced_conversation_ids: referencedChatIds.length > 0 ? referencedChatIds : null,
+            history_depth_override: historyDepthOverride,
+          };
         }
       }
 
@@ -2090,8 +2215,6 @@ export default function ChatWorkspace({
       }]);
       setActiveSessionId(sessionId);
       if (!isContinue) { setPrompt(''); setAttachments([]); }
-      await loadSessions();
-
       // ── Chat model response listeners ─────────────────────────────────────────
       if (chatModels.length > 0) {
         // Expand chatModels by instance counts — each instance gets its own listener
@@ -2107,6 +2230,7 @@ export default function ChatWorkspace({
         const totalChatModels = expandedInstances.length;
         let doneCount = 0;
         let voiceSentencesStreamed = false; // true once first sentence dispatched via bee:chat-sentence
+        const streamUnsubs: Array<Promise<() => void>> = [];
 
         for (const [modelIdx, model] of expandedInstances.entries()) {
           let acc = '';
@@ -2131,6 +2255,13 @@ export default function ChatWorkspace({
                 }
               }
               if (lastIdx > 0) sentBuf = sentBuf.slice(lastIdx);
+              let early = splitEarlyVoiceSegment(sentBuf);
+              while (early) {
+                window.dispatchEvent(new CustomEvent('bee:chat-sentence', { detail: { text: early.segment } }));
+                voiceSentencesStreamed = true;
+                sentBuf = early.remainder;
+                early = splitEarlyVoiceSegment(sentBuf);
+              }
             }
           });
           // Must be declared before use in the callbacks below.
@@ -2255,6 +2386,16 @@ export default function ChatWorkspace({
             unsubDone.then(f => f());
             unsubError.then(f => f());
           });
+          streamUnsubs.push(unsubChunk, unsubDone, unsubError);
+        }
+
+        try {
+          if (!executePromptInput) throw new Error('Prompt execution was not prepared.');
+          await invoke<string>('execute_prompt', { input: executePromptInput });
+          await loadSessions();
+        } catch (e) {
+          streamUnsubs.forEach(p => p.then(f => f()).catch(() => {}));
+          throw e;
         }
 
         // ── Catch-up for fast models ───────────────────────────────────────────

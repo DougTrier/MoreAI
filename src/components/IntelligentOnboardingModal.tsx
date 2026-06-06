@@ -1,4 +1,5 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright � 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useTranslation } from '../i18n';
 
@@ -13,10 +14,10 @@ export default function IntelligentOnboardingModal({ isOpen, onSelect, onDismiss
   if (!isOpen) return null;
 
   const recipes = [
-    { id: 'app', title: t('onboard.recipe.app.title', 'Build a Web App'), desc: t('onboard.recipe.app.desc', 'AI-assisted coding with hot-reload'), tab: 'ide', icon: '💻' },
-    { id: 'song', title: t('onboard.recipe.song.title', 'Make a Song'), desc: t('onboard.recipe.song.desc', 'Generate stems and mix tracks'), tab: 'music', icon: '🎵' },
-    { id: 'research', title: t('onboard.recipe.research.title', 'Automate Research'), desc: t('onboard.recipe.research.desc', 'Deep dive into local documents'), tab: 'knowledge', icon: '📚' },
-    { id: 'pipeline', title: t('onboard.recipe.pipeline.title', 'Automate Work'), desc: t('onboard.recipe.pipeline.desc', 'Build a visual node pipeline'), tab: 'workflow', icon: '⚙️' },
+    { id: 'app', title: t('onboard.recipe.app.title', 'Build a Web App'), desc: t('onboard.recipe.app.desc', 'AI-assisted coding with hot-reload'), tab: 'ide', icon: '??' },
+    { id: 'song', title: t('onboard.recipe.song.title', 'Make a Song'), desc: t('onboard.recipe.song.desc', 'Generate stems and mix tracks'), tab: 'music', icon: '??' },
+    { id: 'research', title: t('onboard.recipe.research.title', 'Automate Research'), desc: t('onboard.recipe.research.desc', 'Deep dive into local documents'), tab: 'knowledge', icon: '??' },
+    { id: 'pipeline', title: t('onboard.recipe.pipeline.title', 'Automate Work'), desc: t('onboard.recipe.pipeline.desc', 'Build a visual node pipeline'), tab: 'workflow', icon: '??' },
   ];
 
   return (

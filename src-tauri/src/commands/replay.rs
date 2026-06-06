@@ -22,24 +22,28 @@ pub struct ContextFileHash {
 }
 
 #[tauri::command]
-pub fn create_replay_scenario(session_id: String) -> Result<ReplaySession, String> {
-    // In a full implementation, this reads the session state and context hashes
-    // from the SQLite database. Scaffolded for Phase 8.
-    Ok(ReplaySession {
-        original_session_id: session_id.clone(),
-        prompt: "Analyze the security vulnerabilities in this module.".to_string(),
-        model_id: "local-llama3-8b".to_string(),
-        context_files: vec![ContextFileHash {
-            path: "src/main.rs".to_string(),
-            sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string(),
-        }],
-    })
+pub fn create_replay_scenario(_session_id: String) -> Result<ReplaySession, String> {
+    Err(
+        "Replay scenario creation is temporarily disabled pending deterministic context logging."
+            .to_string(),
+    )
 }
 
 #[tauri::command]
-pub fn execute_replay(session_id: String) -> Result<String, String> {
-    Ok(format!(
-        "Replay executed successfully for session {}.",
-        session_id
-    ))
+pub fn execute_replay(_session_id: String) -> Result<String, String> {
+    Err(
+        "Replay execution is temporarily disabled pending deterministic runtime integration."
+            .to_string(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_replay_unavailable() {
+        assert!(create_replay_scenario("test".into()).is_err());
+        assert!(execute_replay("test".into()).is_err());
+    }
 }

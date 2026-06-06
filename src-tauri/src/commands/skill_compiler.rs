@@ -152,7 +152,9 @@ fn builtin_worker(action: &str) -> WorkerBinding {
         _ => (0.0, 60, 1, "builtin"),
     };
     WorkerBinding {
-        worker_id: format!("builtin:{action}"),
+        // Worker IDs are action IDs everywhere. The dispatcher decides whether
+        // an action runs in-process or through a registered sidecar.
+        worker_id: action.to_string(),
         worker_name: format!("Builtin:{}", capitalize_first(action)),
         endpoint_port: None,
         required_vram_gb: vram,
@@ -444,12 +446,8 @@ Schema:
 }
 
 Allowed actions (ONLY these — no others):
-generate_text, generate_image, generate_video, generate_audio, generate_voice,
-transcribe_audio, summarize_text, generate_blog_post, fetch_video_metadata,
-web_search, extract_vocals, read_file, write_file, sanitize_content
-
-CRITICAL RULE: Any step using web_search or fetch_video_metadata MUST be
-immediately followed by a sanitize_content step before any generate_* step.
+generate_text, generate_video, generate_voice, summarize_text,
+generate_blog_post, read_file, write_file
 
 Output raw JSON only."#;
 
@@ -560,4 +558,46 @@ pub async fn generate_skill_plan(
         .map_err(|e| format!("Model returned invalid JSON: {e}\n\nRaw output:\n{cleaned}"))?;
 
     Ok(cleaned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_allowed_action_compiles_to_a_known_canonical_worker_id() {
+        for action in ALLOWED_ACTIONS {
+            let worker = resolve_worker(action).expect("allowlisted action must resolve");
+            assert_eq!(worker.worker_id, *action);
+            assert!(
+                crate::commands::worker_dispatch::is_known_worker_id(&worker.worker_id),
+                "dispatcher does not classify compiler-emitted worker '{}'",
+                worker.worker_id
+            );
+        }
+    }
+
+    #[test]
+    fn removed_and_mismatched_workers_are_not_advertised() {
+        assert!(registry_lookup("generate_3d").is_none());
+        assert!(registry_lookup("research_web").is_none());
+    }
+
+    #[test]
+    fn unavailable_actions_are_rejected_during_compilation() {
+        for action in [
+            "generate_image",
+            "generate_audio",
+            "transcribe_audio",
+            "fetch_video_metadata",
+            "web_search",
+            "extract_vocals",
+            "sanitize_content",
+        ] {
+            assert!(
+                resolve_worker(action).is_none(),
+                "{action} must not compile"
+            );
+        }
+    }
 }

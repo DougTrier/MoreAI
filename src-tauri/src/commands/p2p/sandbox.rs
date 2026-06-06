@@ -5,13 +5,36 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
+use uuid::Uuid;
 
-fn get_sandbox_dir(app: &AppHandle, session_id: &str) -> Result<PathBuf, String> {
+fn validated_session_child(root: &Path, session_id: &str) -> Result<PathBuf, String> {
+    let parsed = Uuid::parse_str(session_id).map_err(|_| "Invalid P2P session ID".to_string())?;
+    let normalized = parsed.to_string();
+    if normalized != session_id {
+        return Err("Invalid P2P session ID".to_string());
+    }
+
+    let child = root.join(&normalized);
+    if child.parent() != Some(root) {
+        return Err("P2P session path escaped its storage root".to_string());
+    }
+    Ok(child)
+}
+
+fn sandbox_dir_from_data_root(data_dir: &Path, session_id: &str) -> Result<PathBuf, String> {
+    validated_session_child(&data_dir.join("p2p_workspaces"), session_id)
+}
+
+fn archive_dir_from_data_root(data_dir: &Path, session_id: &str) -> Result<PathBuf, String> {
+    validated_session_child(&data_dir.join("p2p_archive"), session_id)
+}
+
+pub(super) fn get_sandbox_dir(app: &AppHandle, session_id: &str) -> Result<PathBuf, String> {
     let data_dir = app
         .path()
         .app_data_dir()
         .map_err(|e| format!("Failed to get app_data_dir: {}", e))?;
-    Ok(data_dir.join("p2p_workspaces").join(session_id))
+    sandbox_dir_from_data_root(&data_dir, session_id)
 }
 
 fn get_archive_dir(app: &AppHandle, session_id: &str) -> Result<PathBuf, String> {
@@ -19,7 +42,16 @@ fn get_archive_dir(app: &AppHandle, session_id: &str) -> Result<PathBuf, String>
         .path()
         .app_data_dir()
         .map_err(|e| format!("Failed to get app_data_dir: {}", e))?;
-    Ok(data_dir.join("p2p_archive").join(session_id))
+    archive_dir_from_data_root(&data_dir, session_id)
+}
+
+fn remove_sandbox_at_data_root(data_dir: &Path, session_id: &str) -> Result<(), String> {
+    let sandbox_path = sandbox_dir_from_data_root(data_dir, session_id)?;
+    if sandbox_path.exists() {
+        fs::remove_dir_all(&sandbox_path)
+            .map_err(|e| format!("Failed to delete sandbox: {}", e))?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -147,12 +179,11 @@ pub async fn list_sandbox_files(
 
 #[tauri::command]
 pub async fn destroy_sandbox(app: AppHandle, session_id: String) -> Result<(), String> {
-    let sandbox_path = get_sandbox_dir(&app, &session_id)?;
-    if sandbox_path.exists() {
-        fs::remove_dir_all(&sandbox_path)
-            .map_err(|e| format!("Failed to delete sandbox: {}", e))?;
-    }
-    Ok(())
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to get app_data_dir: {}", e))?;
+    remove_sandbox_at_data_root(&data_dir, &session_id)
 }
 
 #[tauri::command]
@@ -175,4 +206,54 @@ pub async fn archive_sandbox(app: AppHandle, session_id: String) -> Result<Strin
         .map_err(|e| format!("Failed to move sandbox to archive: {}", e))?;
 
     Ok(archive_target.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sandbox_path_accepts_only_canonical_uuid_children() {
+        let root = std::env::temp_dir().join(format!("more-ai-p2p-path-test-{}", Uuid::new_v4()));
+        let session_id = Uuid::new_v4().to_string();
+        let path = sandbox_dir_from_data_root(&root, &session_id).unwrap();
+
+        assert_eq!(path, root.join("p2p_workspaces").join(&session_id));
+        assert!(sandbox_dir_from_data_root(&root, "../escape").is_err());
+        assert!(sandbox_dir_from_data_root(&root, r"C:\escape").is_err());
+        assert!(sandbox_dir_from_data_root(&root, "not-a-uuid").is_err());
+        assert!(sandbox_dir_from_data_root(&root, &session_id.to_uppercase()).is_err());
+    }
+
+    #[test]
+    fn sandbox_removal_cannot_delete_its_storage_root() {
+        let root = std::env::temp_dir().join(format!("more-ai-p2p-delete-test-{}", Uuid::new_v4()));
+        let session_id = Uuid::new_v4().to_string();
+        let sandbox = root.join("p2p_workspaces").join(&session_id);
+        fs::create_dir_all(&sandbox).unwrap();
+        fs::write(sandbox.join("fixture.txt"), b"fixture").unwrap();
+        fs::write(root.join("sentinel.txt"), b"keep").unwrap();
+
+        remove_sandbox_at_data_root(&root, &session_id).unwrap();
+
+        assert!(!sandbox.exists());
+        assert!(root.join("sentinel.txt").exists());
+        assert!(remove_sandbox_at_data_root(&root, "../escape").is_err());
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn archive_path_rejects_traversal_and_absolute_paths() {
+        let root =
+            std::env::temp_dir().join(format!("more-ai-p2p-archive-test-{}", Uuid::new_v4()));
+        let session_id = Uuid::new_v4().to_string();
+
+        assert_eq!(
+            archive_dir_from_data_root(&root, &session_id).unwrap(),
+            root.join("p2p_archive").join(session_id)
+        );
+        assert!(archive_dir_from_data_root(&root, "../../escape").is_err());
+        assert!(archive_dir_from_data_root(&root, r"C:\escape").is_err());
+    }
 }

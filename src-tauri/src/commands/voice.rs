@@ -237,22 +237,12 @@ const SERVER_PORT: u16 = 7864;
 
 static SERVER_PID: Mutex<Option<u32>> = Mutex::new(None);
 
-fn health_url() -> String {
-    format!("http://127.0.0.1:{}/", SERVER_PORT)
-}
-
 fn clone_url() -> String {
     format!("http://127.0.0.1:{}/clone", SERVER_PORT)
 }
 
 async fn server_alive() -> bool {
-    let Ok(c) = reqwest::Client::builder()
-        .timeout(Duration::from_secs(3))
-        .build()
-    else {
-        return false;
-    };
-    c.get(health_url()).send().await.is_ok()
+    super::python_sidecar::server_alive(SERVER_PORT, "voice_server").await
 }
 
 fn emit_progress(app: &tauri::AppHandle, session_id: &str, msg: &str) {
@@ -260,29 +250,6 @@ fn emit_progress(app: &tauri::AppHandle, session_id: &str, msg: &str) {
         &format!("voice:progress:{}", session_id),
         serde_json::json!({ "status": msg }),
     );
-}
-
-fn pid_on_port(port: u16) -> Option<u32> {
-    let out = std::process::Command::new("netstat")
-        .args(["-ano"])
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let needle = format!(":{port} ");
-    for line in text.lines() {
-        if line.contains(&needle) && line.to_uppercase().contains("LISTENING") {
-            if let Some(pid) = line
-                .split_whitespace()
-                .last()
-                .and_then(|s| s.parse::<u32>().ok())
-            {
-                if pid != 0 {
-                    return Some(pid);
-                }
-            }
-        }
-    }
-    None
 }
 
 fn kill_process(pid: u32) -> Result<(), String> {
@@ -297,10 +264,8 @@ fn kill_server() {
     if let Ok(mut g) = SERVER_PID.lock() {
         if let Some(pid) = g.take() {
             let _ = kill_process(pid);
+            crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
         }
-    }
-    if let Some(pid) = pid_on_port(SERVER_PORT) {
-        let _ = kill_process(pid);
     }
 }
 
@@ -313,105 +278,24 @@ fn extract_server_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(p)
 }
 
-async fn runs_ok(cmd: &str, args: &[&str]) -> bool {
-    tokio::process::Command::new(cmd)
-        .args(args)
-        .output()
-        .await
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
-async fn runs_ok_args(cmd: &Path, args: &[&str]) -> bool {
-    tokio::process::Command::new(cmd)
-        .args(args)
-        .output()
-        .await
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
 async fn get_python(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    for cmd in ["python", "python3"] {
-        if runs_ok(cmd, &["--version"]).await {
-            return Ok(PathBuf::from(cmd));
-        }
-    }
-    let embedded = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("python_embed")
-        .join("python.exe");
-    if embedded.exists() {
-        return Ok(embedded);
-    }
-    Err("Python 3.10+ is required.".to_string())
+    crate::commands::python_sidecar::get_preferred_python(app).await
 }
 
-async fn pip_install(py: &Path, packages: &[&str]) -> Result<(), String> {
-    let mut args = vec!["-m", "pip", "install", "--quiet"];
-    args.extend_from_slice(packages);
-    let ok = tokio::process::Command::new(py)
-        .args(&args)
-        .env("PYTHONUTF8", "1")
-        .status()
-        .await
-        .map_err(|e| format!("pip error: {e}"))?
-        .success();
-    if ok {
-        Ok(())
-    } else {
-        Err("pip install failed".to_string())
-    }
-}
-
-async fn ensure_voice_deps(app: &tauri::AppHandle, py: &Path) -> Result<(), String> {
-    let has_nvidia = runs_ok("nvidia-smi", &[]).await;
-
-    let check = r#"import TTS; import fastapi; import uvicorn"#;
-    if runs_ok_args(py, &["-c", check]).await {
-        return Ok(());
-    }
-
-    let (torch_label, torch_idx) = if has_nvidia {
-        ("PyTorch CUDA", "https://download.pytorch.org/whl/cu121")
-    } else {
-        ("PyTorch CPU", "https://download.pytorch.org/whl/cpu")
-    };
-
-    let torch_ok = runs_ok_args(py, &["-c", "import torch"]).await;
-    let cuda_ok = !has_nvidia
-        || runs_ok_args(
-            py,
-            &["-c", "import torch; assert torch.cuda.is_available()"],
-        )
-        .await;
-
-    if !torch_ok || (has_nvidia && !cuda_ok) {
-        let _ = app.emit(
-            "voice:install",
-            serde_json::json!({ "msg": format!("Downloading {torch_label}…") }),
-        );
-        pip_install(py, &["torch", "torchaudio", "--index-url", torch_idx])
-            .await
-            .map_err(|e| format!("PyTorch install: {e}"))?;
-    }
-
-    let _ = app.emit(
-        "voice:install",
-        serde_json::json!({ "msg": "Installing TTS and FastAPI…" }),
-    );
-    pip_install(py, &["TTS", "fastapi", "uvicorn"])
-        .await
-        .map_err(|e| format!("Package install: {e}"))?;
-
-    Ok(())
+async fn ensure_voice_deps(py: &Path) -> Result<(), String> {
+    crate::commands::python_sidecar::require_python_imports(
+        py,
+        "XTTS voice cloning",
+        &["TTS", "torch", "torchaudio", "fastapi", "uvicorn"],
+    )
+    .await
 }
 
 fn launch_server(script: &Path, py: &Path) -> Result<(), String> {
     let mut child = std::process::Command::new(py)
         .arg(script)
+        .arg("--token")
+        .arg(crate::server_auth::get_session_token()) // CAT-5-002
         .spawn()
         .map_err(|e| format!("Cannot start voice server: {e}"))?;
     let pid = child.id();
@@ -419,9 +303,16 @@ fn launch_server(script: &Path, py: &Path) -> Result<(), String> {
         eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
         e.into_inner()
     }) = Some(pid);
+    crate::commands::port_manager::register_owned_process(SERVER_PORT, pid, "Voice Server");
     // AUDIT-CRIT-012: Reap on exit — prevents zombie/orphan accumulation
     std::thread::spawn(move || {
         let _ = child.wait();
+        crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
+        if let Ok(mut slot) = SERVER_PID.lock() {
+            if *slot == Some(pid) {
+                *slot = None;
+            }
+        }
     });
     Ok(())
 }
@@ -457,7 +348,7 @@ pub async fn generate_voice_clone(
 
         let py = get_python(&app).await?;
         emit_progress(&app, &session_id, "Checking voice packages (TTS)…");
-        ensure_voice_deps(&app, &py).await?;
+        ensure_voice_deps(&py).await?;
 
         let script = extract_server_script(&app)?;
         emit_progress(&app, &session_id, "Launching voice server…");
@@ -487,10 +378,7 @@ pub async fn generate_voice_clone(
 
     emit_progress(&app, &session_id, "Generating voice clone…");
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(3600))
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let client = crate::commands::python_sidecar::auth_client(Duration::from_secs(3600))?;
 
     let body = serde_json::json!({
         "text": text,
@@ -550,9 +438,11 @@ pub async fn generate_voice_clone(
 
 // ── Gate 13.5: Chatterbox TTS ─────────────────────────────────────────────────
 
-/// Generate speech using Chatterbox TTS (Resemble AI, MIT license).
-/// Calls the /chatterbox_clone endpoint on the voice server.
-/// Falls back to XTTSv2 (/clone) if Chatterbox is not available on the server.
+pub(crate) fn chatterbox_unavailable_message() -> &'static str {
+    "Chatterbox TTS is not packaged in this release. chatterbox-tts 0.1.7 pins PyTorch 2.6.0 and requires a separately reviewed runtime before it can be enabled."
+}
+
+/// Chatterbox is intentionally unavailable until its isolated runtime is reviewed.
 #[tauri::command]
 pub async fn generate_chatterbox_clone(
     app: tauri::AppHandle,
@@ -563,108 +453,26 @@ pub async fn generate_chatterbox_clone(
     cfg_weight: Option<f64>,
     auto_fallback: Option<bool>,
 ) -> Result<String, String> {
-    let dir = voice_profiles_dir(&app)?;
-    let profile_path = dir.join(&profile_id).join("profile.json");
+    let _ = (
+        &app,
+        &session_id,
+        &text,
+        &profile_id,
+        &exaggeration,
+        &cfg_weight,
+        &auto_fallback,
+    );
+    Err(chatterbox_unavailable_message().to_string())
+}
 
-    if !profile_path.exists() {
-        return Err("Voice profile not found".to_string());
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chatterbox_is_truthfully_unavailable_for_this_release() {
+        let message = chatterbox_unavailable_message();
+        assert!(message.contains("not packaged"));
+        assert!(message.contains("separately reviewed runtime"));
     }
-
-    let profile_data = std::fs::read_to_string(&profile_path).map_err(|e| e.to_string())?;
-    let profile: VoiceProfile = serde_json::from_str(&profile_data).map_err(|e| e.to_string())?;
-    let audio_path = profile.audio_path.clone();
-
-    if !server_alive().await {
-        emit_progress(&app, &session_id, "Starting voice engine…");
-        let py = get_python(&app).await?;
-        emit_progress(&app, &session_id, "Checking voice packages…");
-        ensure_voice_deps(&app, &py).await?;
-        let script = extract_server_script(&app)?;
-        emit_progress(&app, &session_id, "Launching voice server…");
-        launch_server(&script, &py)?;
-
-        emit_progress(&app, &session_id, "Loading voice engine weights…");
-        for i in 0..120 {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            if server_alive().await {
-                break;
-            }
-            if i == 119 {
-                return Err("Voice server did not start in 2 minutes.".to_string());
-            }
-        }
-        emit_progress(&app, &session_id, "Voice engine ready ✓");
-    }
-
-    // Check which backend to use: prefer Chatterbox, respect auto_fallback flag
-    let use_auto = auto_fallback.unwrap_or(true);
-    let endpoint = if use_auto {
-        format!("http://127.0.0.1:{}/auto_clone", SERVER_PORT)
-    } else {
-        format!("http://127.0.0.1:{}/chatterbox_clone", SERVER_PORT)
-    };
-
-    emit_progress(&app, &session_id, "Generating speech with Chatterbox TTS…");
-
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(3600))
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
-
-    let body = serde_json::json!({
-        "text":               text,
-        "voice_profile_path": audio_path,
-        "exaggeration":       exaggeration.unwrap_or(0.5),
-        "cfg_weight":         cfg_weight.unwrap_or(0.5),
-        "language":           "en"
-    });
-
-    let response = client
-        .post(&endpoint)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Voice server unreachable: {e}"))?;
-
-    if !response.status().is_success() {
-        let msg = response.text().await.unwrap_or_default();
-        return Err(format!("Voice server error: {msg}"));
-    }
-
-    let mut stream = response.bytes_stream().eventsource();
-
-    while let Some(event) = stream.next().await {
-        let event = event.map_err(|e| format!("SSE stream error: {e}"))?;
-        if event.data.trim().is_empty() {
-            continue;
-        }
-
-        let data: serde_json::Value =
-            serde_json::from_str(&event.data).unwrap_or(serde_json::json!({ "raw": event.data }));
-
-        match data["type"].as_str() {
-            Some("progress") => {
-                let _ = app.emit(&format!("voice:progress:{}", session_id), &data);
-            }
-            Some("done") => {
-                let out_path = data["audio_path"].as_str().unwrap_or("").to_string();
-                let _ = app.emit(&format!("voice:done:{}", session_id), &data);
-                return Ok(out_path);
-            }
-            Some("error") => {
-                let msg = data["message"]
-                    .as_str()
-                    .unwrap_or("Unknown error")
-                    .to_string();
-                let _ = app.emit(
-                    &format!("voice:error:{}", session_id),
-                    serde_json::json!({ "error": &msg }),
-                );
-                return Err(msg);
-            }
-            _ => {}
-        }
-    }
-
-    Err("Chatterbox voice generation stream ended without a result.".to_string())
 }

@@ -23,11 +23,7 @@ fn api_url(path: &str) -> String {
 // ── Server lifecycle ──────────────────────────────────────────────────────────
 
 async fn server_alive() -> bool {
-    super::python_sidecar::server_alive(SERVER_PORT).await
-}
-
-fn find_python() -> Option<String> {
-    super::python_sidecar::find_python()
+    super::python_sidecar::server_alive(SERVER_PORT, "image_server").await
 }
 
 async fn write_script(app: &AppHandle) -> Result<PathBuf, String> {
@@ -53,7 +49,7 @@ pub async fn start_image_server(app: AppHandle) -> Result<(), String> {
         serde_json::json!({ "msg": "Starting Image server…" }),
     );
 
-    let python = find_python().ok_or("Python not found. Install Python 3.10+.")?;
+    let python = super::python_sidecar::get_preferred_python(&app).await?;
     let script = write_script(&app).await?;
 
     // In dev: auto-install if missing. In production these are bundled in python_env.zip.
@@ -79,7 +75,7 @@ pub async fn start_image_server(app: AppHandle) -> Result<(), String> {
     }
 
     #[cfg(target_os = "windows")]
-    let child = {
+    let mut child = {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         std::process::Command::new(&python)
@@ -91,16 +87,27 @@ pub async fn start_image_server(app: AppHandle) -> Result<(), String> {
             .map_err(|e| e.to_string())?
     };
     #[cfg(not(target_os = "windows"))]
-    let child = std::process::Command::new(&python)
+    let mut child = std::process::Command::new(&python)
         .arg(&script)
         .arg("--token")
         .arg(crate::server_auth::get_session_token()) // CAT-5-002
         .spawn()
         .map_err(|e| e.to_string())?;
 
+    let pid = child.id();
     if let Ok(mut g) = SERVER_PID.lock() {
-        *g = Some(child.id());
+        *g = Some(pid);
     }
+    crate::commands::port_manager::register_owned_process(SERVER_PORT, pid, "Image Server");
+    std::thread::spawn(move || {
+        let _ = child.wait();
+        crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
+        if let Ok(mut slot) = SERVER_PID.lock() {
+            if *slot == Some(pid) {
+                *slot = None;
+            }
+        }
+    });
 
     for i in 0..60u32 {
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -147,6 +154,7 @@ pub async fn stop_image_server() -> Result<(), String> {
                 .args(["-9", &pid.to_string()])
                 .output()
                 .ok();
+            crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
         }
     }
     Ok(())
@@ -415,7 +423,7 @@ pub async fn capture_screen_to_temp(app: AppHandle) -> Result<String, String> {
         ));
 
     // Use Python with PIL/Pillow for cross-platform screenshot
-    let python = find_python().ok_or("Python not found")?;
+    let python = super::python_sidecar::get_preferred_python(&app).await?;
     let script = format!(
         "from PIL import ImageGrab; ImageGrab.grab(all_screens=True).save(r'{}')",
         temp_path.to_string_lossy().replace('\\', "/")
@@ -461,7 +469,7 @@ pub async fn capture_app_window(app: AppHandle) -> Result<String, String> {
             chrono::Local::now().format("%Y%m%d_%H%M%S")
         ));
 
-    let python = find_python().ok_or("Python not found")?;
+    let python = super::python_sidecar::get_preferred_python(&app).await?;
     let script = format!(
         "from PIL import ImageGrab; img = ImageGrab.grab(bbox=({},{},{},{}), all_screens=True); img.save(r'{}')",
         pos.x, pos.y, pos.x + size.width as i32, pos.y + size.height as i32,

@@ -21,20 +21,6 @@ impl DmarcServerState {
     }
 }
 
-fn find_python() -> Option<String> {
-    for candidate in &["python3", "python", "py"] {
-        if std::process::Command::new(candidate)
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-        {
-            return Some(candidate.to_string());
-        }
-    }
-    None
-}
-
 async fn write_dmarc_script(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     tokio::fs::create_dir_all(&dir)
@@ -78,10 +64,12 @@ pub async fn ensure_dmarc_server(app_handle: AppHandle) -> Result<(), String> {
     }
 
     if let Some(mut child) = process_guard.take() {
+        let pid = child.id();
         let _ = child.kill();
+        crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
     }
 
-    let python = find_python().ok_or("Python not found on PATH — install Python 3.10+")?;
+    let python = crate::commands::python_sidecar::get_preferred_python(&app_handle).await?;
     let script = write_dmarc_script(&app_handle).await?;
 
     #[cfg(target_os = "windows")]
@@ -100,6 +88,8 @@ pub async fn ensure_dmarc_server(app_handle: AppHandle) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("Failed to start dmarc_server.py: {e}"))?;
 
+    let pid = child.id();
+    crate::commands::port_manager::register_owned_process(SERVER_PORT, pid, "DMARC Server");
     *process_guard = Some(child);
 
     let client = reqwest::Client::new();
@@ -122,7 +112,9 @@ pub async fn ensure_dmarc_server(app_handle: AppHandle) -> Result<(), String> {
 pub async fn stop_dmarc_server(state: State<'_, DmarcServerState>) -> Result<(), String> {
     let mut process_guard = state.process.lock().await;
     if let Some(mut child) = process_guard.take() {
+        let pid = child.id();
         let _ = child.kill();
+        crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
     }
     Ok(())
 }

@@ -1,0 +1,9 @@
+# ACE-Step 1.5 style training uses a user-selected external environment.
+# It is intentionally not merged into the embedded runtime.
+transformers==4.57.3
+peft==0.19.1
+lightning==2.6.1
+diffusers==0.38.0
+accelerate==1.12.0
+lycoris-lora==1.8.3
+

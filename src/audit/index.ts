@@ -1,3 +1,4 @@
+// Intentionally retained: Dormant audit framework components.
 /**
  * Self-Audit Module — INTERNAL SCAFFOLD (AUD-HIGH-015)
  * ======================================================

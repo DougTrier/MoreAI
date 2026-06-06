@@ -3060,7 +3060,7 @@ pub async fn retry_prompt(
 
         // Streaming gateway path for retry/governance dispatch
         let offering_id_gw2: Option<String> = sqlx::query_scalar(
-            "SELECT offering_id FROM model_aliases WHERE alias_value = ? LIMIT 1"
+            "SELECT offering_id FROM model_aliases WHERE alias_value = ? LIMIT 1",
         )
         .bind(&m_id_adapter)
         .fetch_optional(&_pool_adapter)
@@ -3071,7 +3071,9 @@ pub async fn retry_prompt(
         if let Some(oid) = offering_id_gw2 {
             let msgs2 = vec![crate::phase6_execution_gateway::Message {
                 role: "user".to_string(),
-                content: vec![crate::phase6_execution_gateway::ContentBlock::Text { text: prompt_adapter.clone() }],
+                content: vec![crate::phase6_execution_gateway::ContentBlock::Text {
+                    text: prompt_adapter.clone(),
+                }],
             }];
             let gw_req2 = crate::phase6_execution_gateway::ExecutionRequest {
                 offering_id: oid,
@@ -3087,12 +3089,15 @@ pub async fn retry_prompt(
                 tools: None,
                 response_format: None,
             };
-            if let Err(e) = crate::phase6_execution_gateway::ModelExecutionGateway::execute_streaming(
-                &_pool_adapter,
-                &gw_req2,
-                tx_adapter.clone(),
-                ct_adapter,
-            ).await {
+            if let Err(e) =
+                crate::phase6_execution_gateway::ModelExecutionGateway::execute_streaming(
+                    &_pool_adapter,
+                    &gw_req2,
+                    tx_adapter.clone(),
+                    ct_adapter,
+                )
+                .await
+            {
                 let _ = tx_adapter.send(AdapterEvent::Error(e.message)).await;
             }
             return;
@@ -3115,12 +3120,18 @@ pub async fn retry_prompt(
             }
         };
 
-        let key_lookup = if !api_key_ref_adapter.is_empty() { &api_key_ref_adapter } else { &m_id_adapter };
+        let key_lookup = if !api_key_ref_adapter.is_empty() {
+            &api_key_ref_adapter
+        } else {
+            &m_id_adapter
+        };
         let api_key = match retrieve_key(key_lookup).await {
             Ok(k) if !k.is_empty() => Some(k),
             Ok(_) => None,
             Err(e) => {
-                let _ = tx_adapter.send(AdapterEvent::Error(format!("API key error: {e}"))).await;
+                let _ = tx_adapter
+                    .send(AdapterEvent::Error(format!("API key error: {e}")))
+                    .await;
                 return;
             }
         };

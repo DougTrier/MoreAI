@@ -4324,9 +4324,7 @@ Return ONLY valid JSON with those 8 keys. No prose outside the JSON.`;
       });
 
       if (!raw) {
-        // If no AI command is available, generate a structural scaffold offline.
-        const scaffold = generatePluginScaffold(gameName.trim());
-        setResult(`✅ Plugin scaffold generated for "${gameName.trim()}".\n\nFiles ready:\n• rules.json\n• state_schema.json\n• actions.json\n• cognitive_profile.json\n• prompt_template.md\n• scoring.json\n• Roadmap.md\n• Tasklist.md\n\nDrop the folder into ~/.more_ai/colosseum/games/${gameName.toLowerCase().replace(/\s+/g, '_')}/ to activate it.\n\n${scaffold}`);
+        setResult(`❌ AI generation for Colosseum plugins is currently unavailable. Ensure the backend models are connected or wait for a future update.`);
       } else {
         setResult(`✅ Plugin scaffold generated for "${gameName.trim()}".\n\nThe agent has researched the rules and generated all 8 plugin files.\nOpen the IDE to find "${gameName.trim()} Colosseum Plugin — Roadmap.md" and "…Tasklist.md" ready for swarm assignment.`);
       }
@@ -4335,19 +4333,6 @@ Return ONLY valid JSON with those 8 keys. No prose outside the JSON.`;
     } finally {
       setBuilding(false);
     }
-  };
-
-  // Structural scaffold generator (used when no AI backend is available).
-  const generatePluginScaffold = (name: string): string => {
-    const id = name.toLowerCase().replace(/\s+/g, '_');
-    return `Scaffold for ${name} (${id}):
-rules.json: { "game": "${id}", "players": 2, "win_condition": "describe here", "legal_actions": [] }
-state_schema.json: { "game": "${id}", "fields": [] }
-actions.json: { "actions": [] }
-cognitive_profile.json: { "game": "${id}", "tier": 2, "primary_trait": "rule_retention", "secondary_traits": [], "min_turns_for_signal": 10 }
-prompt_template.md: "# ${name} — Agent Prompt\nGame state: {state}\nLegal actions: {actions}\nWhat do you do?"
-scoring.json: { "win_score": 1.0, "loss_score": 0.0, "illegal_penalty": 0.1 }
-Roadmap.md and Tasklist.md: ready in IDE workspace.`;
   };
 
   if (!open) {

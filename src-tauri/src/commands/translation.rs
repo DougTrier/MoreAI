@@ -4,7 +4,7 @@
 //! ============================================================
 //! Zero-setup offline translation via argostranslate (Python).
 //!   1. Embeds translation_server.py in the binary.
-//!   2. Auto-installs argostranslate + langdetect via pip (one-time).
+//!   2. Verifies the packaged Python runtime contains argostranslate + langdetect.
 //!   3. Launches the server on port 7868 and keeps it running.
 //!   4. Language packs download on demand and cache to AppData.
 //! All translation runs fully offline after pack installation.
@@ -59,43 +59,6 @@ async fn server_alive() -> bool {
     c.get(health_url()).send().await.is_ok()
 }
 
-fn pid_on_port(port: u16) -> Option<u32> {
-    #[cfg(target_os = "windows")]
-    {
-        let out = std::process::Command::new("netstat")
-            .args(["-ano"])
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        let needle = format!(":{port} ");
-        for line in text.lines() {
-            if line.contains(&needle) && line.to_uppercase().contains("LISTENING") {
-                if let Some(pid) = line
-                    .split_whitespace()
-                    .last()
-                    .and_then(|s| s.parse::<u32>().ok())
-                {
-                    if pid != 0 {
-                        return Some(pid);
-                    }
-                }
-            }
-        }
-        None
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let out = std::process::Command::new("lsof")
-            .args(["-ti", &format!(":{port}")])
-            .output()
-            .ok()?;
-        String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .parse::<u32>()
-            .ok()
-    }
-}
-
 fn kill_process(pid: u32) -> bool {
     #[cfg(target_os = "windows")]
     {
@@ -119,88 +82,28 @@ fn kill_server() {
     if let Ok(mut g) = SERVER_PID.lock() {
         if let Some(pid) = g.take() {
             let _ = kill_process(pid);
+            crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
         }
     }
-    if let Some(pid) = pid_on_port(SERVER_PORT) {
-        let _ = kill_process(pid);
-    }
-}
-
-async fn runs_ok(cmd: &str, args: &[&str]) -> bool {
-    tokio::process::Command::new(cmd)
-        .args(args)
-        .status()
-        .await
-        .map_or(false, |s| s.success())
-}
-
-async fn runs_ok_path(cmd: &Path, args: &[&str]) -> bool {
-    tokio::process::Command::new(cmd)
-        .args(args)
-        .status()
-        .await
-        .map_or(false, |s| s.success())
 }
 
 async fn get_python(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    for cmd in ["python", "python3"] {
-        if runs_ok(cmd, &["--version"]).await {
-            return Ok(PathBuf::from(cmd));
-        }
-    }
-    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    #[cfg(target_os = "windows")]
-    {
-        let embedded = data.join("python_embed").join("python.exe");
-        if embedded.exists() {
-            return Ok(embedded);
-        }
-    }
-    Err("Python 3.10+ is required. Install it from https://python.org".to_string())
+    crate::commands::python_sidecar::get_preferred_python(app).await
 }
 
-async fn pip(py: &Path, args: &[&str]) -> Result<(), String> {
-    let mut cmd_args = vec!["-m", "pip"];
-    cmd_args.extend_from_slice(args);
-    let ok = tokio::process::Command::new(py)
-        .args(&cmd_args)
-        .env("PYTHONUTF8", "1")
-        .status()
-        .await
-        .map_err(|e| format!("pip launch failed: {e}"))?
-        .success();
-    if ok {
-        Ok(())
-    } else {
-        Err("pip non-zero exit".to_string())
-    }
-}
-
-async fn auto_pip_install(app: &tauri::AppHandle, py: &Path) -> Result<(), String> {
-    let fast_check =
-        "import argostranslate.translate; import langdetect; import fastapi; import uvicorn";
-    if runs_ok_path(py, &["-c", fast_check]).await {
-        emit(app, "Translation packages ready ✓");
-        return Ok(());
-    }
-    emit(
-        app,
-        "Installing translation packages (argostranslate, ~50 MB, one-time)…",
-    );
-    pip(
+async fn ensure_translation_deps(app: &tauri::AppHandle, py: &Path) -> Result<(), String> {
+    crate::commands::python_sidecar::require_python_imports(
         py,
+        "translation sidecar",
         &[
-            "install",
-            "--quiet",
-            "argostranslate",
+            "argostranslate.translate",
             "langdetect",
             "fastapi",
             "uvicorn",
         ],
     )
-    .await
-    .map_err(|e| format!("Translation package install failed: {e}"))?;
-    emit(app, "Translation packages installed ✓");
+    .await?;
+    emit(app, "Translation packages ready");
     Ok(())
 }
 
@@ -223,9 +126,16 @@ fn launch_server(script: &Path, py: &Path) -> Result<(), String> {
         eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
         e.into_inner()
     }) = Some(pid);
+    crate::commands::port_manager::register_owned_process(SERVER_PORT, pid, "Translation");
     // AUDIT-CRIT-012: Reap on exit — prevents zombie/orphan accumulation
     std::thread::spawn(move || {
         let _ = child.wait();
+        crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
+        if let Ok(mut slot) = SERVER_PID.lock() {
+            if *slot == Some(pid) {
+                *slot = None;
+            }
+        }
     });
     Ok(())
 }
@@ -241,7 +151,7 @@ pub async fn ensure_translation_server(app: tauri::AppHandle) -> Result<(), Stri
     emit(&app, "Preparing translation engine…");
     let script = extract_script(&app)?;
     let py = get_python(&app).await?;
-    auto_pip_install(&app, &py).await?;
+    ensure_translation_deps(&app, &py).await?;
     emit(&app, "Starting translation server…");
     launch_server(&script, &py)?;
     for i in 0..60u32 {

@@ -259,7 +259,7 @@ fn probe_python(py: &Path) -> PythonOption {
     } else if !has_torch {
         "PyTorch not installed".to_string()
     } else if !has_peft {
-        "peft not installed (will be installed at training time)".to_string()
+        "peft not installed (prepare this external environment before training)".to_string()
     } else {
         String::new()
     };
@@ -305,37 +305,16 @@ pub fn test_training_python(python_exe: String) -> PythonOption {
     probe_python(&PathBuf::from(&python_exe))
 }
 
-/// Install compatible transformers into a Python env (pip install transformers<4.40).
+/// Return manual setup guidance for an explicitly selected training environment.
 #[tauri::command]
 pub async fn install_training_deps(python_exe: String) -> Result<String, String> {
     let py = PathBuf::from(&python_exe);
-    let packages = [
-        "\"transformers>=4.36,<4.40\"",
-        "\"peft>=0.18.0\"",
-        "\"lightning>=2.0.0\"",
-        "\"diffusers>=0.37.0\"",
-        "accelerate",
-        "lycoris-lora",
-    ];
-    let mut args = vec!["-m", "pip", "install", "--quiet"];
-    args.extend_from_slice(&packages);
-
-    let out = tokio::process::Command::new(&py)
-        .args(&args)
-        .env("PYTHONIOENCODING", "utf-8")
-        .output()
-        .await
-        .map_err(|e| format!("pip launch failed: {e}"))?;
-
-    if out.status.success() {
-        Ok("Dependencies installed successfully".to_string())
-    } else {
-        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-        Err(format!(
-            "pip failed:\n{}",
-            &stderr[..stderr.len().min(2000)]
-        ))
-    }
+    Ok(format!(
+        "Runtime dependency installation is disabled for offline-first operation.\n\n\
+         Prepare the selected ACE-Step training environment outside More AI, then click Test again:\n\
+         \"{}\" -m pip install \"transformers==4.57.3\" \"peft==0.19.1\" \"lightning==2.6.1\" \"diffusers==0.38.0\" \"accelerate==1.12.0\" \"lycoris-lora==1.8.3\"",
+        py.display()
+    ))
 }
 
 fn read_style_meta(style_dir: &Path) -> Option<SoundStyleInfo> {

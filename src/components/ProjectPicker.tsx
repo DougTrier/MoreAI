@@ -1,4 +1,5 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright � 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useRef, useEffect } from 'react';
 import { useProject } from '../lib/projectContext';
@@ -42,11 +43,11 @@ export default function ProjectPicker() {
   return (
     <div className="project-picker-container" ref={containerRef}>
       <button className="project-picker-btn" onClick={() => setIsOpen(!isOpen)}>
-        <span className="project-picker-btn-icon">📁</span>
+        <span className="project-picker-btn-icon">??</span>
         <span className="project-picker-btn-label">
           {activeProject ? activeProject.name : t('project.select', 'Select Project')}
         </span>
-        <span className="project-picker-btn-chevron">▾</span>
+        <span className="project-picker-btn-chevron">?</span>
       </button>
 
       {isOpen && (
@@ -82,4 +83,3 @@ export default function ProjectPicker() {
     </div>
   );
 }
-

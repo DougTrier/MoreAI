@@ -1,22 +1,21 @@
 """
-More AI — Real-Time Voice Changer Server
-========================================
-Supports low-latency microphone-to-speaker voice conversion using RVC or similar.
+More AI - Voice Changer Demo Server
+===================================
+RVC voice conversion is not implemented in this build. This sidecar only
+supports an explicit amplitude-only passthrough demo with no target voice.
 Runs on port 7865. Auto-started by the More AI app.
 
 Endpoints:
   GET  /          health check
   GET  /devices   list available audio input/output devices
-  POST /start     start the real-time conversion stream (PyAudio)
+  POST /start     start the demo passthrough stream (PyAudio)
   POST /stop      stop the conversion stream
 """
 
 import argparse
-import json
 import logging
-import os
+import secrets
 import threading
-import time
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("voice_changer")
@@ -25,17 +24,18 @@ PORT = 7865
 
 ap = argparse.ArgumentParser(add_help=False)
 ap.add_argument("--model-dir", default="", help="Local path to model weights directory")
+ap.add_argument("--token", default="", help=argparse.SUPPRESS)
 args, _ = ap.parse_known_args()
 
 MODEL_DIR = args.model_dir.strip()
 
-# ── Global State ──────────────────────────────────────────────────────────────
+# Global state
 
 _stream_active = False
 _stream_thread = None
 _current_model = None
 
-# ── Mock Pipeline for Scaffold ────────────────────────────────────────────────
+# Demo pipeline boundary
 
 def get_devices():
     try:
@@ -53,7 +53,7 @@ def get_devices():
         return {"inputs": inputs, "outputs": outputs}
     except Exception as e:
         log.error(f"Failed to get audio devices: {e}")
-        return {"inputs": [{"id": 0, "name": "Default Microphone"}], "outputs": [{"id": 0, "name": "Default Speaker"}]}
+        return {"inputs": [], "outputs": [], "error": str(e)}
 
 def _run_audio_stream(input_idx, output_idx, voice_profile_path):
     global _stream_active
@@ -78,8 +78,8 @@ def _run_audio_stream(input_idx, output_idx, voice_profile_path):
         log.info("Audio stream started.")
         while _stream_active:
             data = in_stream.read(CHUNK, exception_on_overflow=False)
-            # In a real implementation, we would pass 'data' through RVC inference here.
-            # For now, we'll just pass it through with a slight volume change to simulate processing.
+            # DEMO ONLY: no RVC inference or target voice is applied here.
+            # This amplitude change proves the audio loop, not voice conversion.
             audio_data = np.frombuffer(data, dtype=np.float32)
             processed = audio_data * 0.8
             out_stream.write(processed.tobytes())
@@ -101,42 +101,43 @@ def _run_audio_stream(input_idx, output_idx, voice_profile_path):
 
 # ── FastAPI app ───────────────────────────────────────────────────────────────
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="More AI Voice Changer", version="1.0.0")
+app = FastAPI(title="More AI Voice Changer Demo", version="1.0.0")
 
-# GCAT-3: Session token auth — same pattern as all other More AI sidecars
-_SESSION_TOKEN = ""
-for _i, _a in enumerate(args.__dict__.get("_remaining", [])):
-    pass  # handled below via sys.argv
-import sys as _sys
-for _i, _a in enumerate(_sys.argv):
-    if _a == "--token" and _i + 1 < len(_sys.argv):
-        _SESSION_TOKEN = _sys.argv[_i + 1]
-        break
+# Session token auth - same boundary as other More AI sidecars.
+_SESSION_TOKEN = args.token.strip()
 
 try:
     from starlette.middleware.base import BaseHTTPMiddleware
     from starlette.responses import Response as _SR
     class _TokenAuth(BaseHTTPMiddleware):
         async def dispatch(self, request, call_next):
-            if _SESSION_TOKEN and request.headers.get("x-more-ai-token", "") != _SESSION_TOKEN:
-                return _SR("Unauthorized", status_code=401)
+            if request.method == "OPTIONS":
+                return await call_next(request)
+            provided = request.headers.get("x-more-ai-token", "")
+            if not _SESSION_TOKEN:
+                return _SR("Voice changer auth token is not configured", status_code=503)
+            if not provided:
+                return _SR("Missing voice changer auth token", status_code=401)
+            if not secrets.compare_digest(provided, _SESSION_TOKEN):
+                return _SR("Invalid or stale voice changer auth token", status_code=401)
             return await call_next(request)
     app.add_middleware(_TokenAuth)
 except Exception:
-    pass
+    raise RuntimeError("Voice changer auth middleware is required")
 
 @app.get("/")
 def health():
     # AUD-HIGH-011: report real inference backend availability.
-    # RVC inference is not yet wired — the stream only multiplies amplitude by 0.8.
+    # RVC inference is not wired; the stream only multiplies amplitude by 0.8.
     return {
         "status": "ok",
         "active": _stream_active,
         "inference_backend": "unavailable",
-        "inference_note": "Voice profile is not applied. Stream passes audio at reduced amplitude only. RVC inference will be wired in Phase 6.",
+        "demo_mode": True,
+        "inference_note": "DEMO MODE: RVC inference is not implemented. No target voice is applied; audio is amplitude-only passthrough.",
     }
 
 @app.get("/devices")
@@ -164,7 +165,7 @@ def start_stream(req: StartRequest):
             "status": "unavailable",
             "error": "Voice profile requested but RVC inference is not yet implemented. "
                      "The stream would only reduce amplitude without applying the selected voice. "
-                     "Real inference will be wired in Phase 6."
+                     "Start without a target voice only for the explicit demo passthrough."
         })
 
     _stream_active = True
@@ -173,7 +174,12 @@ def start_stream(req: StartRequest):
     ), daemon=True)
     _stream_thread.start()
 
-    return {"status": "started", "inference_backend": "unavailable", "note": "amplitude-only passthrough"}
+    return {
+        "status": "started",
+        "inference_backend": "unavailable",
+        "demo_mode": True,
+        "message": "DEMO MODE: amplitude-only passthrough is active. No voice profile, preset, or RVC conversion is applied.",
+    }
 
 @app.post("/stop")
 def stop_stream():

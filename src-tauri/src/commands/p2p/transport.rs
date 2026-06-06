@@ -17,8 +17,10 @@ use webrtc::data_channel::data_channel_init::RTCDataChannelInit;
 use webrtc::data_channel::data_channel_message::DataChannelMessage;
 use webrtc::data_channel::RTCDataChannel;
 use webrtc::ice_transport::ice_candidate::{RTCIceCandidate, RTCIceCandidateInit};
+use webrtc::ice_transport::ice_connection_state::RTCIceConnectionState;
 use webrtc::ice_transport::ice_server::RTCIceServer;
 use webrtc::peer_connection::configuration::RTCConfiguration;
+use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
 use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 use webrtc::peer_connection::RTCPeerConnection;
 use webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecCapability;
@@ -36,6 +38,140 @@ struct PeerInferenceMsg {
     session_id: String,
     model_id: String,
     prompt: String,
+}
+
+const STUN_SERVER_URL: &str = "stun:stun.l.google.com:19302";
+const WAN_MODE: &str = "stun_only_direct_webrtc_no_turn";
+const WAN_STATUS_TEXT: &str = "WAN mode is STUN-only direct WebRTC. LAN and many ordinary home WANs can connect directly, but symmetric NAT, carrier-grade NAT, corporate networks, VPN lockdowns, and restrictive firewalls require TURN relay support, which is not configured in this build.";
+const WAN_FAILURE_TEXT: &str = "WebRTC could not establish a direct peer-to-peer path with STUN only. This network likely requires a TURN relay or less restrictive firewall/NAT settings. More AI does not currently relay session traffic through TURN.";
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct WanNetworkScenario {
+    pub scenario: String,
+    pub supported: bool,
+    pub requires_turn: bool,
+    pub expected_behavior: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct P2PWanNatStatus {
+    pub mode: String,
+    pub stun_servers: Vec<String>,
+    pub turn_configured: bool,
+    pub supported_summary: String,
+    pub failure_summary: String,
+    pub scenarios: Vec<WanNetworkScenario>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct P2PWanTraversalFailure {
+    pub mode: String,
+    pub ice_state: String,
+    pub peer_connection_state: Option<String>,
+    pub turn_required: bool,
+    pub message: String,
+}
+
+fn wan_network_scenarios() -> Vec<WanNetworkScenario> {
+    vec![
+        WanNetworkScenario {
+            scenario: "LAN / same subnet".to_string(),
+            supported: true,
+            requires_turn: false,
+            expected_behavior: "Supported through mDNS discovery plus direct WebRTC candidates.".to_string(),
+        },
+        WanNetworkScenario {
+            scenario: "Ordinary WAN with endpoint-independent or port-preserving NAT".to_string(),
+            supported: true,
+            requires_turn: false,
+            expected_behavior: "Best-effort support through STUN-discovered direct candidates; connection may still fail if UDP is blocked.".to_string(),
+        },
+        WanNetworkScenario {
+            scenario: "Symmetric NAT / carrier-grade NAT".to_string(),
+            supported: false,
+            requires_turn: true,
+            expected_behavior: "Unsupported until TURN relay credentials and relay routing are configured.".to_string(),
+        },
+        WanNetworkScenario {
+            scenario: "Restrictive firewall, blocked UDP, or locked-down VPN".to_string(),
+            supported: false,
+            requires_turn: true,
+            expected_behavior: "Unsupported until TURN over an allowed transport is configured.".to_string(),
+        },
+    ]
+}
+
+fn current_wan_nat_status() -> P2PWanNatStatus {
+    P2PWanNatStatus {
+        mode: WAN_MODE.to_string(),
+        stun_servers: vec![STUN_SERVER_URL.to_string()],
+        turn_configured: false,
+        supported_summary: WAN_STATUS_TEXT.to_string(),
+        failure_summary: WAN_FAILURE_TEXT.to_string(),
+        scenarios: wan_network_scenarios(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scenario(name: &str) -> WanNetworkScenario {
+        wan_network_scenarios()
+            .into_iter()
+            .find(|s| s.scenario == name)
+            .expect("expected WAN scenario")
+    }
+
+    #[test]
+    fn wan_nat_status_is_stun_only_without_turn() {
+        let status = current_wan_nat_status();
+        assert_eq!(status.mode, WAN_MODE);
+        assert_eq!(status.stun_servers, vec![STUN_SERVER_URL.to_string()]);
+        assert!(!status.turn_configured);
+        assert!(status.failure_summary.contains("TURN"));
+    }
+
+    #[test]
+    fn wan_nat_matrix_covers_required_network_scenarios() {
+        let lan = scenario("LAN / same subnet");
+        assert!(lan.supported);
+        assert!(!lan.requires_turn);
+
+        let ordinary_wan =
+            scenario("Ordinary WAN with endpoint-independent or port-preserving NAT");
+        assert!(ordinary_wan.supported);
+        assert!(!ordinary_wan.requires_turn);
+        assert!(ordinary_wan.expected_behavior.contains("Best-effort"));
+
+        let symmetric_nat = scenario("Symmetric NAT / carrier-grade NAT");
+        assert!(!symmetric_nat.supported);
+        assert!(symmetric_nat.requires_turn);
+
+        let firewall = scenario("Restrictive firewall, blocked UDP, or locked-down VPN");
+        assert!(!firewall.supported);
+        assert!(firewall.requires_turn);
+    }
+}
+
+#[tauri::command]
+pub async fn get_p2p_wan_nat_status() -> Result<P2PWanNatStatus, String> {
+    Ok(current_wan_nat_status())
+}
+
+fn emit_wan_failure(
+    app: &AppHandle,
+    ice_state: RTCIceConnectionState,
+    peer_connection_state: Option<RTCPeerConnectionState>,
+) {
+    let payload = P2PWanTraversalFailure {
+        mode: WAN_MODE.to_string(),
+        ice_state: ice_state.to_string(),
+        peer_connection_state: peer_connection_state.map(|state| state.to_string()),
+        turn_required: true,
+        message: WAN_FAILURE_TEXT.to_string(),
+    };
+    let _ = app.emit("p2p:wan_nat_traversal_failed", payload);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -389,7 +525,7 @@ async fn create_peer_connection() -> Result<Arc<RTCPeerConnection>, String> {
     let api = APIBuilder::new().build();
     let config = RTCConfiguration {
         ice_servers: vec![RTCIceServer {
-            urls: vec!["stun:stun.l.google.com:19302".to_owned()],
+            urls: vec![STUN_SERVER_URL.to_owned()],
             ..Default::default()
         }],
         ..Default::default()
@@ -398,6 +534,28 @@ async fn create_peer_connection() -> Result<Arc<RTCPeerConnection>, String> {
         .await
         .map(Arc::new)
         .map_err(|e| e.to_string())
+}
+
+fn install_wan_state_handlers(pc: &Arc<RTCPeerConnection>, app: AppHandle) {
+    let app_ice = app.clone();
+    pc.on_ice_connection_state_change(Box::new(move |state: RTCIceConnectionState| {
+        let app = app_ice.clone();
+        Box::pin(async move {
+            if state == RTCIceConnectionState::Failed {
+                emit_wan_failure(&app, state, None);
+            }
+        })
+    }));
+
+    let app_peer = app;
+    pc.on_peer_connection_state_change(Box::new(move |state: RTCPeerConnectionState| {
+        let app = app_peer.clone();
+        Box::pin(async move {
+            if state == RTCPeerConnectionState::Failed {
+                emit_wan_failure(&app, RTCIceConnectionState::Failed, Some(state));
+            }
+        })
+    }));
 }
 
 fn make_audio_track() -> Arc<TrackLocalStaticSample> {
@@ -418,6 +576,7 @@ pub async fn webrtc_create_offer(
 ) -> Result<String, String> {
     let ts_arc = Arc::clone(&*ts);
     let pc = create_peer_connection().await?;
+    install_wan_state_handlers(&pc, app.clone());
 
     // Control channel — reliable, ordered
     let control_dc = pc
@@ -587,6 +746,7 @@ pub async fn webrtc_create_answer(
 ) -> Result<String, String> {
     let ts_arc = Arc::clone(&*ts);
     let pc = create_peer_connection().await?;
+    install_wan_state_handlers(&pc, app.clone());
 
     // Audio track for the answerer
     let audio_track = make_audio_track();

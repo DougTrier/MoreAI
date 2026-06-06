@@ -34,6 +34,7 @@ except AttributeError:
 import asyncio
 import json
 import platform
+import secrets
 import shutil
 import struct
 import subprocess
@@ -558,12 +559,19 @@ try:
     from starlette.responses import Response as _SR
     class _TokenAuth(BaseHTTPMiddleware):
         async def dispatch(self, request, call_next):
-            if _SESSION_TOKEN and request.headers.get("x-more-ai-token","") != _SESSION_TOKEN:
-                return _SR("Unauthorized", status_code=401)
+            if request.method == "OPTIONS":
+                return await call_next(request)
+            provided = request.headers.get("x-more-ai-token", "")
+            if not _SESSION_TOKEN:
+                return _SR("Bee TTS auth token is not configured", status_code=503)
+            if not provided:
+                return _SR("Missing Bee TTS auth token", status_code=401)
+            if not secrets.compare_digest(provided, _SESSION_TOKEN):
+                return _SR("Invalid or stale Bee TTS auth token", status_code=401)
             return await call_next(request)
     app.add_middleware(_TokenAuth)
 except Exception:
-    pass  # If starlette not available, skip auth
+    raise RuntimeError("Bee TTS auth middleware is required")
 
 # CORS — required so the Tauri WebView (tauri://localhost in production,
 # http://localhost:1420 in dev) can make fetch() calls to this sidecar.
@@ -802,6 +810,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Bee TTS Server")
     parser.add_argument("--port", type=int, default=PORT,
                         help="TCP port to listen on (default: 7874)")
+    parser.add_argument("--token", default="", help=argparse.SUPPRESS)
     args = parser.parse_args()
     actual_port = args.port if args.port > 0 else PORT
 

@@ -90,7 +90,7 @@ function brainForEntry(id: string, catalogModels: ModelRecord[]): Record<string,
     case 'bitnet':         return { type: 'bit_net',     model: 'bitnet' };
   }
   if (id.startsWith('ollama_')) {
-    const model = id.slice('ollama_'.length).replace(/_(\d)/, ':$1');
+    const model = id.slice('ollama_'.length).replace(/_/g, ':');
     return { type: 'ollama', model };
   }
   return { type: 'desktop_bridge', app: id };

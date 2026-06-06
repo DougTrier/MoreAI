@@ -1,4 +1,5 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright � 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useRef, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -17,10 +18,10 @@ export default function ExecutionModePicker() {
   const [activeModeId, setActiveModeId] = useState<string>('private');
 
   const MODES: ExecMode[] = [
-    { id: 'private', label: t('execMode.private.label', 'Private Mode'), icon: '🔒', desc: t('execMode.private.desc', 'All execution forced local. No network calls permitted.') },
-    { id: 'hybrid', label: t('execMode.hybrid.label', 'Hybrid Mode'), icon: '⚖️', desc: t('execMode.hybrid.desc', 'Local for sensitive data. Cloud for standard data.') },
-    { id: 'performance', label: t('execMode.performance.label', 'Performance Mode'), icon: '⚡', desc: t('execMode.performance.desc', 'Best available model (cloud or local) for fastest speed.') },
-    { id: 'governed', label: t('execMode.governed.label', 'Governed Mode'), icon: '🛡️', desc: t('execMode.governed.desc', 'Every call logged, hash-traced, and budgeted strictly.') },
+    { id: 'private', label: t('execMode.private.label', 'Private Mode'), icon: '??', desc: t('execMode.private.desc', 'All execution forced local. No network calls permitted.') },
+    { id: 'hybrid', label: t('execMode.hybrid.label', 'Hybrid Mode'), icon: '??', desc: t('execMode.hybrid.desc', 'Local for sensitive data. Cloud for standard data.') },
+    { id: 'performance', label: t('execMode.performance.label', 'Performance Mode'), icon: '?', desc: t('execMode.performance.desc', 'Best available model (cloud or local) for fastest speed.') },
+    { id: 'governed', label: t('execMode.governed.label', 'Governed Mode'), icon: '???', desc: t('execMode.governed.desc', 'Every call logged, hash-traced, and budgeted strictly.') },
   ];
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -55,7 +56,7 @@ export default function ExecutionModePicker() {
       <button className="exec-mode-picker-btn" onClick={() => setIsOpen(!isOpen)}>
         <span className="exec-mode-picker-btn-icon">{activeMode.icon}</span>
         <span className="exec-mode-picker-btn-label">{activeMode.label}</span>
-        <span className="exec-mode-picker-btn-chevron">▾</span>
+        <span className="exec-mode-picker-btn-chevron">?</span>
       </button>
 
       {isOpen && (
@@ -77,4 +78,3 @@ export default function ExecutionModePicker() {
     </div>
   );
 }
-

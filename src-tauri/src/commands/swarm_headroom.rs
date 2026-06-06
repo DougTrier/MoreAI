@@ -40,6 +40,10 @@ const RAM_RESERVE_MB: u64 = 8192;
 /// CPU logical cores reserved for the OS and UI thread. Non-negotiable.
 const CPU_RESERVE_CORES: u32 = 2;
 
+/// Hold back a fraction of scanned free VRAM for allocator fragmentation and
+/// runtime buffers that are not represented by model weights alone.
+const VRAM_FRAGMENTATION_RESERVE_PERCENT: u32 = 10;
+
 // ─── Struct ───────────────────────────────────────────────────────────────────
 
 /// The result of a headroom calculation for a given hardware profile + intent.
@@ -57,9 +61,24 @@ pub struct SwarmHeadroom {
     pub ram_model_slots: Vec<String>,
     /// Whether a GPU was detected on this machine.
     pub has_gpu: bool,
+    /// Describes whether the budget came from scanned availability or an unmeasured fallback.
+    pub vram_availability_basis: String,
 }
 
 // ─── Core Calculator ─────────────────────────────────────────────────────────
+
+fn conservative_usable_vram(vram_total_mb: u32, vram_available_mb: u32) -> (u32, String) {
+    if vram_available_mb == 0 {
+        return (0, "unmeasured_or_unavailable".to_string());
+    }
+    let after_system_reserve = vram_total_mb.saturating_sub(VRAM_RESERVE_MB);
+    let after_fragmentation_reserve =
+        vram_available_mb.saturating_mul(100 - VRAM_FRAGMENTATION_RESERVE_PERCENT) / 100;
+    (
+        after_system_reserve.min(after_fragmentation_reserve),
+        "scanned_available_with_10_percent_fragmentation_reserve".to_string(),
+    )
+}
 
 /// Calculate the usable headroom and select best-fit models for the given intent.
 ///
@@ -80,7 +99,8 @@ pub fn run_headroom_calculation(
     intent: &str,
 ) -> SwarmHeadroom {
     // ── Compute usable budgets (enforce floor at 0 — never negative) ─────────
-    let usable_vram_mb = profile.vram_total_mb.saturating_sub(VRAM_RESERVE_MB);
+    let (usable_vram_mb, vram_availability_basis) =
+        conservative_usable_vram(profile.vram_total_mb, profile.vram_available_mb);
 
     let usable_ram_mb = (profile.ram_total_mb as u64).saturating_sub(RAM_RESERVE_MB);
 
@@ -99,6 +119,7 @@ pub fn run_headroom_calculation(
                     usable_vram_mb,
                     usable_ram_mb,
                     usable_cpu_cores,
+                    &vram_availability_basis,
                 ),
                 None => SwarmHeadroom {
                     usable_vram_mb,
@@ -107,6 +128,7 @@ pub fn run_headroom_calculation(
                     gpu_model_slots: vec![],
                     ram_model_slots: vec![],
                     has_gpu: profile.has_gpu,
+                    vram_availability_basis,
                 },
             };
         }
@@ -119,6 +141,7 @@ pub fn run_headroom_calculation(
         usable_vram_mb,
         usable_ram_mb,
         usable_cpu_cores,
+        &vram_availability_basis,
     )
 }
 
@@ -129,6 +152,7 @@ fn calculate_headroom_with_candidates(
     usable_vram_mb: u32,
     usable_ram_mb: u64,
     usable_cpu_cores: u32,
+    vram_availability_basis: &str,
 ) -> SwarmHeadroom {
     // ── GPU model selection ───────────────────────────────────────────────────
     let mut gpu_model_slots: Vec<String> = Vec::new();
@@ -173,6 +197,7 @@ fn calculate_headroom_with_candidates(
         gpu_model_slots,
         ram_model_slots,
         has_gpu: profile.has_gpu,
+        vram_availability_basis: vram_availability_basis.to_string(),
     }
 }
 
@@ -388,7 +413,14 @@ pub async fn get_conductor_team_recommendation(
         })
         .unwrap_or((0, 0, 8192, false, None));
 
-    let hardware_note = if has_gpu && vram_mb > 0 {
+    let hardware_note = if has_gpu && vram_mb > 0 && vram_avail_mb == 0 {
+        let gb = vram_mb / 1024;
+        format!(
+            "{} GB VRAM ({}) — available VRAM is unmeasured; GPU fit is not confirmed",
+            gb,
+            gpu_name.as_deref().unwrap_or("GPU"),
+        )
+    } else if has_gpu && vram_mb > 0 {
         let gb = vram_mb / 1024;
         let max_param_b = if gb >= 24 {
             70
@@ -469,22 +501,13 @@ pub async fn get_conductor_team_recommendation(
         let cost_tier: String = r.try_get("cost_tier").unwrap_or_else(|_| "free".into());
         let provider: String = r.try_get("provider_type").unwrap_or_default();
 
-        // Rough VRAM check for ollama models (heuristic from tag)
-        let estimated_vram: u32 = if model_name.contains("70b") {
-            40_000
-        } else if model_name.contains("34b") || model_name.contains("32b") {
-            20_000
-        } else if model_name.contains("13b") || model_name.contains("14b") {
-            8_000
-        } else if model_name.contains("7b") || model_name.contains("8b") {
-            4_500
-        } else if model_name.contains("3b") || model_name.contains("3.8b") {
-            2_500
-        } else {
-            3_000
-        };
+        // Estimate from tag evidence. The helper accounts for quantization and
+        // includes a baseline KV/context and fragmentation allowance.
+        let estimated_vram =
+            crate::commands::p2p::pooling::estimate_vram_mb(&model_name, &provider);
 
-        let fits_gpu = has_gpu && vram_avail_mb >= estimated_vram;
+        let fits_gpu =
+            has_gpu && conservative_usable_vram(vram_mb, vram_avail_mb).0 >= estimated_vram;
         let fits_cpu = !fits_gpu && ram_mb >= (estimated_vram / 2);
         if !fits_gpu && !fits_cpu {
             continue;
@@ -733,10 +756,19 @@ mod tests {
     }
 
     fn mock_profile(vram_mb: u32, ram_mb: u32, has_gpu: bool) -> SystemProfile {
+        mock_profile_with_available(vram_mb, vram_mb, ram_mb, has_gpu)
+    }
+
+    fn mock_profile_with_available(
+        vram_total_mb: u32,
+        vram_available_mb: u32,
+        ram_mb: u32,
+        has_gpu: bool,
+    ) -> SystemProfile {
         SystemProfile {
             id: None,
-            vram_total_mb: vram_mb,
-            vram_available_mb: vram_mb,
+            vram_total_mb,
+            vram_available_mb,
             ram_total_mb: ram_mb,
             cpu_cores: 16,
             disk_free_gb: 500,
@@ -854,5 +886,30 @@ mod tests {
             "VRAM below reserve — expected 0 GPU slots"
         );
         assert_eq!(result.usable_vram_mb, 0);
+    }
+
+    #[test]
+    fn already_loaded_models_reduce_confirmed_headroom() {
+        let registry = mock_registry();
+        let profile = mock_profile_with_available(16_384, 5_000, 32_768, true);
+        let result = calculate_headroom_pure(&profile, &registry, "general");
+
+        assert_eq!(result.usable_vram_mb, 4_500);
+        assert!(result.gpu_model_slots.is_empty());
+        assert_eq!(
+            result.vram_availability_basis,
+            "scanned_available_with_10_percent_fragmentation_reserve"
+        );
+    }
+
+    #[test]
+    fn unmeasured_gpu_availability_does_not_create_confirmed_slots() {
+        let registry = mock_registry();
+        let profile = mock_profile_with_available(16_384, 0, 32_768, true);
+        let result = calculate_headroom_pure(&profile, &registry, "general");
+
+        assert_eq!(result.usable_vram_mb, 0);
+        assert!(result.gpu_model_slots.is_empty());
+        assert_eq!(result.vram_availability_basis, "unmeasured_or_unavailable");
     }
 }

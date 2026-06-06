@@ -378,6 +378,103 @@ fn build_situation_prompt(packet: &AmbientContextPacket) -> Option<String> {
     ))
 }
 
+fn truncate_for_ambient(input: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for (idx, ch) in input.chars().enumerate() {
+        if idx >= max_chars {
+            out.push_str("...");
+            return out;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn deterministic_situation_summary(packet: &AmbientContextPacket) -> String {
+    let mut parts: Vec<String> = Vec::new();
+
+    if let Some(screen) = &packet.screen {
+        if !screen.window_title.trim().is_empty() {
+            parts.push(format!(
+                "You are in {} with \"{}\" active.",
+                screen.app_name,
+                truncate_for_ambient(&screen.window_title, 80)
+            ));
+        } else {
+            parts.push(format!("You are in {}.", screen.app_name));
+        }
+    }
+
+    if let Some(meeting) = &packet.active_meeting {
+        let agents = if meeting.agents.is_empty() {
+            "no listed agents".to_string()
+        } else {
+            meeting.agents.join(" and ")
+        };
+        parts.push(format!(
+            "Active meeting: \"{}\" with {}, {} turns in, status {}.",
+            truncate_for_ambient(&meeting.objective, 80),
+            agents,
+            meeting.turn_count,
+            meeting.status
+        ));
+    }
+
+    if let Some(work) = &packet.last_work_assist {
+        let outcome = match work.repair_success {
+            Some(true) => "repair succeeded".to_string(),
+            Some(false) => "repair was attempted but did not finish successfully".to_string(),
+            None => format!("status {}", work.status),
+        };
+        parts.push(format!(
+            "Last diagnostic: {} was {}.",
+            work.category, outcome
+        ));
+    }
+
+    if let Some(top) = packet.unread_briefings.first() {
+        let count = packet
+            .unread_count
+            .max(packet.unread_briefings.len() as i64);
+        let plural = if count == 1 { "" } else { "s" };
+        let action = if top.action_needed {
+            " Action is needed."
+        } else {
+            ""
+        };
+        parts.push(format!(
+            "You have {count} unread briefing{plural}; {} says: {}.{}",
+            top.role,
+            truncate_for_ambient(&top.summary, 100),
+            action
+        ));
+    }
+
+    if parts.is_empty() {
+        "Nothing active to report right now - no screen context, active meeting, recent diagnostic, or unread briefings.".to_string()
+    } else {
+        format!(
+            "DugBee's brain is not available, so here is the local context summary: {}",
+            parts.join(" ")
+        )
+    }
+}
+
+fn is_no_brain_configured_error(err: &str) -> bool {
+    err.to_ascii_lowercase().contains("no brain configured")
+}
+
+async fn synthesize_situation_or_fallback(packet: &AmbientContextPacket, prompt: String) -> String {
+    let fallback = deterministic_situation_summary(packet);
+    let brain = crate::commands::dugbee_brain::select_brain_for_input(&prompt);
+    match crate::commands::dugbee_brain::query_brain(&prompt, &brain).await {
+        Ok(summary) if !summary.trim().is_empty() => summary,
+        Ok(_) => fallback,
+        Err(err) if is_no_brain_configured_error(&err) => fallback,
+        Err(err) => format!("I could not reach the selected DugBee brain ({err}). {fallback}"),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Pool-free helper for bee.rs voice intents
 // ---------------------------------------------------------------------------
@@ -399,11 +496,7 @@ pub async fn get_situation_summary_no_state() -> String {
 
     match build_situation_prompt(&packet) {
         None => "Nothing active to report — no screen context, meeting, recent diagnostic, or briefings detected.".to_string(),
-        Some(prompt) => {
-            let brain = crate::commands::dugbee_brain::select_brain_for_input(&prompt);
-            crate::commands::dugbee_brain::query_brain(&prompt, &brain).await
-                .unwrap_or_else(|e| format!("Could not synthesize situation: {e}"))
-        }
+        Some(prompt) => synthesize_situation_or_fallback(&packet, prompt).await,
     }
 }
 
@@ -482,9 +575,51 @@ pub async fn ambient_get_situation(state: State<'_, AppState>) -> Result<String,
 
     match build_situation_prompt(&packet) {
         None => Ok("Nothing active to report right now — no screen context, active meeting, recent diagnostic, or unread briefings.".to_string()),
-        Some(prompt) => {
-            let brain = crate::commands::dugbee_brain::select_brain_for_input(&prompt);
-            crate::commands::dugbee_brain::query_brain(&prompt, &brain).await
+        Some(prompt) => Ok(synthesize_situation_or_fallback(&packet, prompt).await),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packet_with_context() -> AmbientContextPacket {
+        AmbientContextPacket {
+            config: AmbientConfig::default(),
+            screen: Some(ScreenContextSummary {
+                app_name: "Chat".to_string(),
+                window_title: "More AI".to_string(),
+                playbook_id: None,
+                observe_mode: "observe".to_string(),
+            }),
+            active_meeting: None,
+            last_work_assist: None,
+            unread_briefings: vec![BriefingSummary {
+                agent_id: "agent-1".to_string(),
+                role: "Builder".to_string(),
+                summary: "LAN SDP hardening finished".to_string(),
+                priority: "high".to_string(),
+                action_needed: false,
+            }],
+            unread_count: 1,
         }
+    }
+
+    #[test]
+    fn deterministic_fallback_does_not_surface_brain_error() {
+        let summary = deterministic_situation_summary(&packet_with_context());
+        assert!(summary.contains("DugBee's brain is not available"));
+        assert!(summary.contains("Chat"));
+        assert!(summary.contains("LAN SDP hardening finished"));
+        assert!(!summary.contains("Could not synthesize situation"));
+        assert!(!summary.contains("No brain configured"));
+    }
+
+    #[test]
+    fn ambient_truncation_is_utf8_safe() {
+        let text = "audio context ready";
+        let truncated = truncate_for_ambient(text, 8);
+        assert!(truncated.is_char_boundary(truncated.len()));
+        assert!(truncated.ends_with("..."));
     }
 }

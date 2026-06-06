@@ -1,4 +1,5 @@
-ï»¿// Copyright Â© 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState } from 'react';
 import './CriticToggle.css';
@@ -14,7 +15,7 @@ export interface CriticToggleProps {
 }
 
 /**
- * CriticToggle.tsx â€” Agent Chatter Protocol
+ * CriticToggle.tsx — Agent Chatter Protocol
  * =========================================
  * Floating action toggle to wrap an outgoing prompt with a critic role pass.
  */
@@ -82,11 +83,10 @@ export function CriticToggle({
         {enabled ? `${t('critog.critic_label', 'Critic')}: ${mode}` : `+ ${t('critog.add_critic', 'Add Critic')}`}
         {enabled && (
             <span className="critic-dismiss-hint" onClick={(e) => { e.stopPropagation(); onToggle(false); setShowOptions(false); }}>
-                (Ã—)
+                (×)
             </span>
         )}
       </button>
     </div>
   );
 }
-

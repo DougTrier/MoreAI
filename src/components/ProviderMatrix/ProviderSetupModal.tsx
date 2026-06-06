@@ -1,11 +1,12 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * ProviderSetupModal.tsx — Setup wizard for hosted providers.
  * ============================================================
  * Driven by WizardConfig from get_setup_wizard(provider). Walks the
- * user through account creation → license acceptance → token paste
- * → verification. Modeled on AboutModal.tsx patterns.
+ * user through account creation ? license acceptance ? token paste
+ * ? verification. Modeled on AboutModal.tsx patterns.
  */
 
 import { useEffect, useState, useCallback } from 'react';
@@ -81,7 +82,7 @@ export default function ProviderSetupModal({ provider, onClose, onComplete }: Pr
     setSavingToken(true);
     setErrMsg(null);
     try {
-      await invoke('store_key', { modelId, key: tokenValue.trim() });
+      await invoke('save_direct_provider_key', { providerType: modelId, key: tokenValue.trim() });
       setStepIdx(stepIdx + 1);
     } catch (e) {
       setErrMsg(`${t('provsetup.failed_store_key', 'Failed to store key')}: ${e}`);
@@ -116,7 +117,7 @@ export default function ProviderSetupModal({ provider, onClose, onComplete }: Pr
     return (
       <div className="psm-backdrop" onClick={onClose}>
         <div className="psm-modal" onClick={(e) => e.stopPropagation()}>
-          <button className="psm-close" onClick={onClose} aria-label={t('provsetup.close', 'Close')}>✕</button>
+          <button className="psm-close" onClick={onClose} aria-label={t('provsetup.close', 'Close')}>?</button>
           <h2>{t('provsetup.setup_unavailable', 'Setup unavailable')}</h2>
           <p className="psm-error">{errMsg}</p>
         </div>
@@ -137,7 +138,7 @@ export default function ProviderSetupModal({ provider, onClose, onComplete }: Pr
   return (
     <div className="psm-backdrop" onClick={onClose} data-testid="provider-setup-modal">
       <div className="psm-modal" onClick={(e) => e.stopPropagation()}>
-        <button className="psm-close" onClick={onClose} aria-label={t('provsetup.close', 'Close')}>✕</button>
+        <button className="psm-close" onClick={onClose} aria-label={t('provsetup.close', 'Close')}>?</button>
 
         <div className="psm-header">
           <h2 className="psm-title">{t('provsetup.set_up', 'Set up')} {config.display_name}</h2>
@@ -145,7 +146,7 @@ export default function ProviderSetupModal({ provider, onClose, onComplete }: Pr
           <div className="psm-meta">
             <span className="psm-meta-item">{t('provsetup.free_tier', 'Free tier')}: <strong>{config.free_tier}</strong></span>
             <button className="psm-link" onClick={() => openUrl(config.pricing_page)}>
-              {t('provsetup.view_pricing', 'View pricing →')}
+              {t('provsetup.view_pricing', 'View pricing ?')}
             </button>
             <span className="psm-meta-item psm-pricing-date">
               {t('provsetup.pricing_verified', 'Pricing verified')} {config.pricing_verified_at}
@@ -177,7 +178,7 @@ export default function ProviderSetupModal({ provider, onClose, onComplete }: Pr
                 {t('provsetup.open_in_browser', 'Open in browser')}
               </button>
               <button className="psm-btn" onClick={() => setStepIdx(stepIdx + 1)} data-testid="psm-advance">
-                {t('provsetup.done_this', "I've done this →")}
+                {t('provsetup.done_this', "I've done this ?")}
               </button>
             </div>
           )}
@@ -220,18 +221,18 @@ export default function ProviderSetupModal({ provider, onClose, onComplete }: Pr
               {report && (
                 <div className="psm-report">
                   <div>{t('provsetup.total_models', 'Total models')}: <strong>{report.models_total}</strong></div>
-                  <div className="psm-h-ok">✅ {t('provsetup.verified', 'Verified')}: {report.models_verified}</div>
+                  <div className="psm-h-ok">? {t('provsetup.verified', 'Verified')}: {report.models_verified}</div>
                   {report.models_tier_required > 0 && (
-                    <div className="psm-h-warn">💰 {t('provsetup.tier_required', 'Tier required')}: {report.models_tier_required}</div>
+                    <div className="psm-h-warn">?? {t('provsetup.tier_required', 'Tier required')}: {report.models_tier_required}</div>
                   )}
                   {report.models_denied > 0 && (
-                    <div className="psm-h-bad">🔒 {t('provsetup.access_denied', 'Access denied')}: {report.models_denied}</div>
+                    <div className="psm-h-bad">?? {t('provsetup.access_denied', 'Access denied')}: {report.models_denied}</div>
                   )}
                   {report.models_deprecated > 0 && (
-                    <div className="psm-h-bad">💀 {t('provsetup.deprecated', 'Deprecated')}: {report.models_deprecated}</div>
+                    <div className="psm-h-bad">?? {t('provsetup.deprecated', 'Deprecated')}: {report.models_deprecated}</div>
                   )}
                   {report.models_errored > 0 && (
-                    <div className="psm-h-bad">❌ {t('provsetup.errored', 'Errored')}: {report.models_errored}</div>
+                    <div className="psm-h-bad">? {t('provsetup.errored', 'Errored')}: {report.models_errored}</div>
                   )}
                 </div>
               )}
@@ -240,7 +241,7 @@ export default function ProviderSetupModal({ provider, onClose, onComplete }: Pr
 
           {step.kind === 'done' && (
             <div className="psm-step-actions">
-              <p className="psm-success">✓ {config.display_name} {t('provsetup.now_configured', 'is now configured. Models will appear in the matrix.')}</p>
+              <p className="psm-success">? {config.display_name} {t('provsetup.now_configured', 'is now configured. Models will appear in the matrix.')}</p>
               <button className="psm-btn psm-btn-primary" onClick={onComplete} data-testid="psm-done">
                 {t('provsetup.done', 'Done')}
               </button>
@@ -253,7 +254,7 @@ export default function ProviderSetupModal({ provider, onClose, onComplete }: Pr
         <div className="psm-footer">
           {stepIdx > 0 && step.kind !== 'done' && (
             <button className="psm-btn" onClick={() => setStepIdx(stepIdx - 1)}>
-              {t('provsetup.back', '← Back')}
+              {t('provsetup.back', '? Back')}
             </button>
           )}
         </div>

@@ -136,11 +136,6 @@ export default function SocialPanel() {
     setBuildingProfile(true);
     setError(null);
 
-    // Build a source hash from the post content
-    const sourceText = allPosts.join('\n');
-    const hashBuffer = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sourceText));
-    const sourceHash = Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
-
     // Style extraction prompt
     const prompt = `Analyze the following social media posts and produce a JSON StyleProfile.
 Return ONLY valid JSON matching this schema exactly:
@@ -168,43 +163,11 @@ Return ONLY valid JSON matching this schema exactly:
 Posts to analyze:
 ${allPosts.slice(0, 80).map((p, i) => `[${i + 1}] ${p}`).join('\n')}`;
 
-    // Save a placeholder — the AI call happens client-side via the existing chat invoke
-    // For now, store the prompt result after the user reviews it
-    // Full Skill Builder integration ships with Phase 12
-    try {
-      // Store the generated profile using a best-effort extraction
-      // The user will review and can edit
-      const profileJson = JSON.stringify({
-        tone: { directness: 0.5, technical_depth: 0.5, formality: 0.5, humor: 0.5 },
-        patterns: {
-          opening_style: "Varies",
-          avg_sentence_length: "medium",
-          use_of_lists: "sometimes",
-          use_of_questions: "sometimes",
-          emoji_usage: "minimal"
-        },
-        content_preferences: { topics: [], avoid: [] },
-        voice_summary: "Style profile pending — paste AI analysis result below.",
-        _extraction_prompt: prompt,
-        _post_count: allPosts.length,
-      });
-
-      const id = await invoke<string>('save_style_profile', {
-        name: profileName,
-        accountIds: JSON.stringify(accountIds),
-        profileJson,
-        sourceHash,
-        userNotes: `Built from ${allPosts.length} posts. Use the extraction prompt in profile_json._extraction_prompt to refine with your AI model.`,
-      });
-
-      await invoke('set_active_style_profile', { id });
-      await load();
-      setExpandedProfile(id);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBuildingProfile(false);
-    }
+    // Placeholder AI style extraction until Phase 12 Skill Builder ships
+    // We prevent the hardcoded 0.5 profile from saving and setting itself active.
+    alert("AI Style Profile extraction is currently in preview. The extraction prompt has been generated, but the profile has not been saved or activated. Wait for a future update.");
+    console.log("Extraction Prompt Preview:\n", prompt);
+    setBuildingProfile(false);
   };
 
   const handleSetActive = async (id: string) => {

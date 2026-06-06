@@ -83,26 +83,6 @@ fn write_convert_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(p)
 }
 
-fn find_python(app: &tauri::AppHandle) -> PathBuf {
-    for cmd in ["python", "python3", "python.exe"] {
-        if std::process::Command::new(cmd)
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-        {
-            return PathBuf::from(cmd);
-        }
-    }
-    if let Ok(data) = app.path().app_data_dir() {
-        let embedded = data.join("python_embed").join("python.exe");
-        if embedded.exists() {
-            return embedded;
-        }
-    }
-    PathBuf::from("python")
-}
-
 // ── Commands ──────────────────────────────────────────────────────────────────
 
 /// Start a voice conversion job. Input audio is converted to sound like the
@@ -134,9 +114,10 @@ pub fn convert_voice(
     let cancel_file = job_dir.join("cancel.json");
     let _ = std::fs::remove_file(&cancel_file);
 
-    let py = python_exe
-        .map(PathBuf::from)
-        .unwrap_or_else(|| find_python(&app));
+    let py = match python_exe {
+        Some(path) => PathBuf::from(path),
+        None => crate::commands::python_sidecar::get_preferred_python_sync(&app)?,
+    };
 
     let stderr_log = job_dir.join("stderr.log");
     let stderr_file =

@@ -1,0 +1,10 @@
+# TripoSR is not a bundled release capability yet. This file records its
+# isolation boundary. The torchmcubes source must be pinned before enabling it.
+omegaconf==2.3.0
+pillow==10.1.0
+einops==0.7.0
+transformers==4.35.0
+trimesh==4.0.5
+xatlas==0.0.9
+moderngl==5.10.0
+

@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "typecheck": "tsc --noEmit",
+    "scan:runtime-installs": "node scripts/scan_runtime_installs.cjs",
     "e2e": "playwright test",
     "e2e:smoke": "playwright test e2e/smoke.spec.ts",
     "lint": "eslint src --ext .ts,.tsx --max-warnings 0"

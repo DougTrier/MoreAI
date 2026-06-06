@@ -190,7 +190,8 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     // ── D2: Shell skill approval gate — highest priority ─────────────────────
     // If the user said "yes" and there's a pending skill approval, execute it now.
     if shell_skill_registry::input_sounds_like_approval(&lower) {
-        if let Some((pending_id, pending_name)) = shell_skill_registry::take_pending_approval() {
+        if let Some((approval_id, _, pending_name)) = shell_skill_registry::peek_pending_approval()
+        {
             return Some(BeeResponse {
                 response: format!(
                     "Approved. Running {} now — I'll report the result in a moment.",
@@ -199,7 +200,7 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
                 source: "shell_skill:approved".to_string(),
                 intent: Some("shell_skill_approved".to_string()),
                 confidence: 1.0,
-                template_id: Some(pending_id),
+                template_id: Some(approval_id),
                 emoji: Some("✅".to_string()),
                 navigate_to: None,
             });
@@ -212,33 +213,7 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     // These return APPROVAL_REQUIRED — bee converts to an approval prompt.
 
     // --- Network diagnostics ---
-    if matches_any(
-        &lower,
-        &[
-            // formal
-            "check my network",
-            "show my ip",
-            "show ip address",
-            "what is my ip",
-            "what's my ip",
-            "whats my ip",
-            "my ip address",
-            "network config",
-            "network configuration",
-            "ipconfig",
-            "show network",
-            // simplified / slang
-            "my ip",
-            "ip address",
-            "ip",
-            "what ip",
-            "network info",
-            "network status",
-            "show me my ip",
-            "what's my ip address",
-            "get my ip",
-        ],
-    ) {
+    if is_ip_configuration_query(&lower) {
         return Some(shell_skill_intent("get_ipconfig", "network"));
     }
 
@@ -868,55 +843,19 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     // These intents return navigate_to "voice_control_center" so the user opens
     // the Document Generator panel, selects a folder, and hits Generate.
 
-    if matches_any(
-        &lower,
-        &[
-            // formal
-            "write a paper",
-            "write a document",
-            "write a report",
-            "draft a paper",
-            "draft a document",
-            "draft a report",
-            "generate a document",
-            "generate a report",
-            "summarize files",
-            "summarize my files",
-            "summarize books",
-            "create a document",
-            "document generation",
-            // simplified / slang
-            "write something",
-            "draft something",
-            "write a doc",
-            "make a doc",
-            "write me a report",
-            "write me a document",
-            "write me something",
-            "create a doc",
-            "doc gen",
-            "generate doc",
-            "document",
-            "doc",
-            "write up",
-            "write it up",
-            "draft this",
-            "make a write up",
-            "summarize my folder",
-            "summarize this folder",
-        ],
-    ) {
+    if is_document_generation_query(&lower) || is_transcribe_to_document_query(&lower) {
         return Some(BeeResponse {
-            response: "I can draft a document from your files! Open the Document Generator \
-                       in the DugBee panel — pick your source folder, enter the topic, \
-                       and I'll write it for you."
+            response: "I can help with that in Doc Creator. For dictated text, open Doc Creator, \
+                       use its microphone input to transcribe into the document chat, then export \
+                       as Word (.docx), text, HTML, or print/PDF. For audio/video files, use the \
+                       Video Editor transcription path first, then send the transcript into Doc Creator."
                 .to_string(),
             source: "skill".to_string(),
             intent: Some("doc_gen:navigate".to_string()),
             confidence: 1.0,
             template_id: None,
             emoji: Some("📝".to_string()),
-            navigate_to: None,
+            navigate_to: Some("doccreator".to_string()),
         });
     }
 
@@ -1585,40 +1524,39 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     }
 
     // ── Location detection ────────────────────────────────────────────────────
-    if matches_any(
-        &lower,
-        &[
-            // formal
-            "my location",
-            "where am i",
-            "where are we",
-            "what city am i in",
-            "what city is this",
-            "what city are we in",
-            "detect my location",
-            "what's my location",
-            "whats my location",
-            "where is my computer",
-            "where is this computer",
-            // simplified / slang
-            "location",
-            "where am i at",
-            "current location",
-            "my city",
-            "what state am i in",
-            "what country am i in",
-            "where are we at",
-            "geolocate me",
-            "find my location",
-            "my address",
-        ],
-    ) {
+    if is_location_or_postal_query(&lower) {
+        let wants_postal_code = is_postal_code_query(&lower);
         let msg = match dugbee_skills::get_user_location().await {
-            Some(loc) => format!(
-                "Based on your external IP address, you appear to be in {}, {}, {}. \
-                 Your timezone is {}.",
-                loc.city, loc.region, loc.country, loc.timezone
-            ),
+            Some(loc) if wants_postal_code => match loc.zip.as_deref() {
+                Some(zip) => format!(
+                    "Based on your external IP address, your approximate ZIP or postal code appears \
+                     to be {zip}, near {}, {}, {}. IP-based ZIP detection can be wrong, so treat \
+                     that as approximate.",
+                    loc.city, loc.region, loc.country
+                ),
+                None => format!(
+                    "I can detect your approximate city from your external IP address as {}, {}, {}, \
+                     but this lookup did not return a ZIP or postal code. I do not have a saved home \
+                     ZIP code in More AI yet.",
+                    loc.city, loc.region, loc.country
+                ),
+            },
+            Some(loc) => {
+                let zip_detail = loc
+                    .zip
+                    .as_deref()
+                    .map(|zip| format!(" Approximate ZIP/postal code: {zip}."))
+                    .unwrap_or_default();
+                format!(
+                    "Based on your external IP address, you appear to be in {}, {}, {}. \
+                     Your timezone is {}.{}",
+                    loc.city, loc.region, loc.country, loc.timezone, zip_detail
+                )
+            }
+            None if wants_postal_code => "I do not have your ZIP code saved in More AI, and I was \
+                                          not able to detect an approximate ZIP from your external \
+                                          IP address."
+                .to_string(),
             None => "I wasn't able to detect your location from the network. \
                      Try asking about weather in a specific city instead."
                 .to_string(),
@@ -1627,7 +1565,25 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     }
 
     // ── App launcher ─────────────────────────────────────────────────────────
-    if let Some(app_name) = extract_after(&lower, &["open ", "launch ", "start ", "run "]) {
+    if is_local_model_recommendation_query(&lower) {
+        return Some(BeeResponse {
+            response: "For the exact best local model, use Local Easy Swarm: it reads your latest \
+                       hardware scan and installed Ollama/BitNet models, then picks what fits your \
+                       GPU VRAM and system RAM. Quick rule of thumb: 6-8 GB VRAM usually means a \
+                       7B/8B quantized model, 12-16 GB can usually handle 13B-class models, and \
+                       24 GB opens the door to larger 30B-class models. Run Hardware Scan first if \
+                       the recommendation panel has no profile yet."
+                .to_string(),
+            source: "model_advisor".to_string(),
+            intent: Some("local_model_recommendation".to_string()),
+            confidence: 0.9,
+            template_id: Some("local_model_advisor".to_string()),
+            emoji: Some("🧠".to_string()),
+            navigate_to: Some("chat".to_string()),
+        });
+    }
+
+    if let Some(app_name) = extract_app_launch_target(&lower) {
         // Exclude More AI-internal nav phrases handled by templates
         let skip = [
             "more ai",
@@ -1638,6 +1594,7 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
             "colosseum",
             "bee",
             "chat",
+            "local server",
             "voice studio",
             "music studio",
             "build",
@@ -2307,6 +2264,323 @@ fn shell_skill_intent(skill_id: &str, category: &str) -> BeeResponse {
     }
 }
 
+fn is_ip_configuration_query(input: &str) -> bool {
+    if is_location_or_postal_query(input) {
+        return false;
+    }
+
+    matches_any_bounded(
+        input,
+        &[
+            // formal
+            "check my network",
+            "show my ip",
+            "show ip address",
+            "what is my ip",
+            "what's my ip",
+            "whats my ip",
+            "my ip address",
+            "network config",
+            "network configuration",
+            "ipconfig",
+            "show network",
+            // simplified / slang
+            "my ip",
+            "ip address",
+            "what ip",
+            "network info",
+            "network status",
+            "show me my ip",
+            "what's my ip address",
+            "get my ip",
+        ],
+    ) || has_ascii_token(input, "ip")
+}
+
+fn is_location_or_postal_query(input: &str) -> bool {
+    matches_any(
+        input,
+        &[
+            // formal
+            "my location",
+            "where am i",
+            "where are we",
+            "what city am i in",
+            "what city is this",
+            "what city are we in",
+            "detect my location",
+            "what's my location",
+            "whats my location",
+            "where is my computer",
+            "where is this computer",
+            "where do i live",
+            "where i live",
+            "where do we live",
+            "what zipcode",
+            "what zip code",
+            "which zip code",
+            "what postal code",
+            "which postal code",
+            // simplified / slang
+            "location",
+            "where am i at",
+            "current location",
+            "my city",
+            "what state am i in",
+            "what country am i in",
+            "where are we at",
+            "geolocate me",
+            "find my location",
+            "home location",
+            "my address",
+            "my zip",
+            "my zipcode",
+            "home zip",
+            "home zipcode",
+            "zip code",
+            "zipcode",
+            "postal code",
+            "postalcode",
+        ],
+    )
+}
+
+fn is_postal_code_query(input: &str) -> bool {
+    matches_any(
+        input,
+        &[
+            "what zipcode",
+            "what zip code",
+            "which zip code",
+            "what postal code",
+            "which postal code",
+            "my zip",
+            "my zipcode",
+            "home zip",
+            "home zipcode",
+            "zip code",
+            "zipcode",
+            "postal code",
+            "postalcode",
+        ],
+    )
+}
+
+fn matches_any_bounded(input: &str, needles: &[&str]) -> bool {
+    needles
+        .iter()
+        .any(|needle| contains_bounded_phrase(input, needle))
+}
+
+fn contains_bounded_phrase(input: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+
+    let mut offset = 0;
+    while let Some(relative_start) = input[offset..].find(needle) {
+        let start = offset + relative_start;
+        let end = start + needle.len();
+        let before = input[..start].chars().next_back();
+        let after = input[end..].chars().next();
+        if is_phrase_boundary(before) && is_phrase_boundary(after) {
+            return true;
+        }
+        offset = end;
+    }
+
+    false
+}
+
+fn is_phrase_boundary(ch: Option<char>) -> bool {
+    ch.map_or(true, |c| !c.is_ascii_alphanumeric())
+}
+
+fn has_ascii_token(input: &str, token: &str) -> bool {
+    input
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|part| part == token)
+}
+
+fn extract_app_launch_target(input: &str) -> Option<&str> {
+    let trimmed = strip_assistant_address(input.trim());
+    let target = ["open ", "launch ", "start ", "run "]
+        .iter()
+        .find_map(|prefix| trimmed.strip_prefix(prefix))?
+        .trim();
+    let target = strip_spoken_app_article(target);
+
+    if target.is_empty()
+        || target.starts_with("on ")
+        || target.starts_with("this ")
+        || target.starts_with("that ")
+        || target.ends_with('?')
+        || contains_any(
+            target,
+            &[
+                " can ",
+                " should ",
+                " would ",
+                " could ",
+                " best ",
+                " model ",
+                " system",
+                " my computer",
+            ],
+        )
+    {
+        return None;
+    }
+
+    Some(target)
+}
+
+fn strip_spoken_app_article(input: &str) -> &str {
+    let mut trimmed = input.trim();
+    loop {
+        let next = trimmed
+            .strip_prefix("the ")
+            .or_else(|| trimmed.strip_prefix("a "))
+            .or_else(|| trimmed.strip_prefix("an "))
+            .or_else(|| trimmed.strip_prefix("my "))
+            .map(str::trim_start);
+
+        match next {
+            Some(rest) => trimmed = rest,
+            None => return trimmed,
+        }
+    }
+}
+
+fn is_local_model_recommendation_query(input: &str) -> bool {
+    let mentions_local_model = contains_any(
+        input,
+        &[
+            "local model",
+            "local llm",
+            "ollama model",
+            "offline model",
+            "model i can run",
+            "models i can run",
+            "run locally",
+            "run on my system",
+            "run on this system",
+            "fit my system",
+            "fit on my system",
+        ],
+    );
+    let asks_for_recommendation = contains_any(
+        input,
+        &[
+            "best",
+            "recommend",
+            "recommendation",
+            "which",
+            "what",
+            "what's",
+            "whats",
+            "should i use",
+            "should i run",
+            "can i run",
+        ],
+    );
+    let mentions_model = contains_any(
+        input,
+        &[
+            "model", "models", "llm", "llama", "ollama", "mistral", "qwen", "deepseek", "gemma",
+            "phi",
+        ],
+    );
+
+    mentions_local_model && asks_for_recommendation && mentions_model
+}
+
+fn is_document_generation_query(input: &str) -> bool {
+    matches_any_bounded(
+        input,
+        &[
+            // formal
+            "write a paper",
+            "write a document",
+            "write a report",
+            "draft a paper",
+            "draft a document",
+            "draft a report",
+            "generate a document",
+            "generate a report",
+            "summarize files",
+            "summarize my files",
+            "summarize books",
+            "create a document",
+            "document generation",
+            // simplified / slang
+            "write something",
+            "draft something",
+            "write a doc",
+            "make a doc",
+            "write me a report",
+            "write me a document",
+            "write me something",
+            "create a doc",
+            "doc gen",
+            "generate doc",
+            "write up",
+            "write it up",
+            "draft this",
+            "make a write up",
+            "summarize my folder",
+            "summarize this folder",
+        ],
+    )
+}
+
+fn is_transcribe_to_document_query(input: &str) -> bool {
+    let wants_transcription = contains_any(
+        input,
+        &[
+            "transcribe",
+            "transcription",
+            "dictate",
+            "dictation",
+            "speech to text",
+            "speech-to-text",
+        ],
+    );
+    let wants_document = contains_any(
+        input,
+        &[
+            "document",
+            "doc",
+            "docx",
+            "word file",
+            "word document",
+            "write up",
+            "save",
+            "export",
+        ],
+    );
+
+    wants_transcription && wants_document
+}
+
+fn strip_assistant_address(input: &str) -> &str {
+    let mut trimmed = input.trim();
+    loop {
+        let next = trimmed
+            .strip_prefix("please ")
+            .or_else(|| trimmed.strip_prefix("dugbee "))
+            .or_else(|| trimmed.strip_prefix("hey dugbee "))
+            .or_else(|| trimmed.strip_prefix("ok dugbee "))
+            .or_else(|| trimmed.strip_prefix("okay dugbee "))
+            .map(str::trim_start);
+
+        match next {
+            Some(rest) => trimmed = rest,
+            None => return trimmed,
+        }
+    }
+}
+
 /// Returns true if `input` contains any of the given needles.
 fn matches_any(input: &str, needles: &[&str]) -> bool {
     needles.iter().any(|n| input.contains(n))
@@ -2509,10 +2783,15 @@ pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> 
             // Determine which pool-free path to use
             let exec_result = if is_approved {
                 // User confirmed — execute the pending skill
-                crate::commands::shell_skill_registry::invoke_pending_no_state().await
+                if let Some(ref approval_id) = skill_resp.template_id {
+                    crate::commands::shell_skill_registry::invoke_pending_no_state(approval_id)
+                        .await
+                } else {
+                    Err("Shell skill approval had no approval_id".to_string())
+                }
             } else if let Some(ref skill_id) = skill_resp.template_id {
                 // Tier-1 fires immediately; tier-2 returns APPROVAL_REQUIRED
-                crate::commands::shell_skill_registry::invoke_skill_no_state(skill_id, false).await
+                crate::commands::shell_skill_registry::invoke_skill_no_state(skill_id).await
             } else {
                 Err("Shell skill intent had no skill_id".to_string())
             };
@@ -2520,7 +2799,12 @@ pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> 
             let (spoken, src) = match exec_result {
                 Ok(result) => (result.spoken_summary, "shell_skill:ok".to_string()),
                 Err(e) if e.starts_with("APPROVAL_REQUIRED:") => {
-                    let name = e.trim_start_matches("APPROVAL_REQUIRED:").to_string();
+                    let details = e.trim_start_matches("APPROVAL_REQUIRED:");
+                    let name = details
+                        .split_once(':')
+                        .map(|(_, name)| name)
+                        .unwrap_or(details)
+                        .to_string();
                     (
                         format!(
                             "To run {name}, I need your approval first — it will affect your system. \
@@ -2530,7 +2814,12 @@ pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> 
                     )
                 }
                 Err(e) if e.starts_with("HARD_GATE_REQUIRED:") => {
-                    let name = e.trim_start_matches("HARD_GATE_REQUIRED:").to_string();
+                    let details = e.trim_start_matches("HARD_GATE_REQUIRED:");
+                    let name = details
+                        .split_once(':')
+                        .map(|(_, name)| name)
+                        .unwrap_or(details)
+                        .to_string();
                     (
                         format!(
                             "{name} is a destructive operation. Use the Shell Skills panel to \
@@ -2932,4 +3221,81 @@ pub async fn bee_dismiss_event(
 #[tauri::command]
 pub fn open_win_settings(uri: String) -> Result<(), String> {
     dugbee_os::open_settings_page(&uri)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zipcode_questions_are_location_queries_not_ip_configuration() {
+        let query = "what zipcode do i live in";
+
+        assert!(is_location_or_postal_query(query));
+        assert!(is_postal_code_query(query));
+        assert!(!is_ip_configuration_query(query));
+    }
+
+    #[test]
+    fn ip_configuration_queries_still_match() {
+        assert!(is_ip_configuration_query("what is my ip"));
+        assert!(is_ip_configuration_query("show ip address"));
+        assert!(is_ip_configuration_query("ipconfig"));
+        assert!(is_ip_configuration_query("ip"));
+    }
+
+    #[test]
+    fn ip_matching_respects_word_boundaries() {
+        assert!(!is_ip_configuration_query("what is my zipcode"));
+        assert!(!is_ip_configuration_query("show my ipad"));
+        assert!(!is_ip_configuration_query("shipping status"));
+    }
+
+    #[test]
+    fn app_launcher_only_matches_direct_launch_commands() {
+        assert_eq!(extract_app_launch_target("open notepad"), Some("notepad"));
+        assert_eq!(
+            extract_app_launch_target("open the calculator"),
+            Some("calculator")
+        );
+        assert_eq!(
+            extract_app_launch_target("open the system information"),
+            Some("system information")
+        );
+        assert_eq!(
+            extract_app_launch_target("please launch calculator"),
+            Some("calculator")
+        );
+        assert_eq!(extract_app_launch_target("dugbee run paint"), Some("paint"));
+
+        assert_eq!(
+            extract_app_launch_target("what is the best local model i can run on my system"),
+            None
+        );
+        assert_eq!(
+            extract_app_launch_target("can i run llama 3.2 on my system"),
+            None
+        );
+        assert_eq!(extract_app_launch_target("run on my system?"), None);
+    }
+
+    #[test]
+    fn local_model_recommendation_queries_are_not_app_launches() {
+        let query = "what is the best local model i can run on my system";
+
+        assert!(is_local_model_recommendation_query(query));
+        assert_eq!(extract_app_launch_target(query), None);
+    }
+
+    #[test]
+    fn document_generation_queries_are_narrow_and_intentional() {
+        assert!(is_document_generation_query("write me a document"));
+        assert!(is_document_generation_query("summarize my folder"));
+        assert!(is_transcribe_to_document_query(
+            "transcribe this and save it as a document"
+        ));
+
+        assert!(!is_document_generation_query("what is a document"));
+        assert!(!is_document_generation_query("tell me about documentaries"));
+    }
 }

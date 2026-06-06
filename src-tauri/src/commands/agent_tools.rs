@@ -57,6 +57,182 @@ const MAX_DIAG_OUTPUT: usize = 20_000; // 20 KB cap for compiler diagnostics
 const DIAG_TIMEOUT_SECS: u64 = 90; // max seconds for cargo check / tsc
 const MAX_AGENT_NOTES: usize = 50; // max session notes via agent_note
 
+struct BoundedPipeOutput {
+    bytes: Vec<u8>,
+    truncated: bool,
+}
+
+async fn drain_pipe_bounded<R>(mut reader: R) -> std::io::Result<BoundedPipeOutput>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt;
+
+    let mut bytes = Vec::new();
+    let mut truncated = false;
+    let mut chunk = [0_u8; 8_192];
+    loop {
+        let read = reader.read(&mut chunk).await?;
+        if read == 0 {
+            break;
+        }
+        let remaining = MAX_CMD_OUTPUT.saturating_sub(bytes.len());
+        let retained = remaining.min(read);
+        bytes.extend_from_slice(&chunk[..retained]);
+        truncated |= retained < read;
+    }
+    Ok(BoundedPipeOutput { bytes, truncated })
+}
+
+async fn collect_pipe_output(
+    handle: tokio::task::JoinHandle<std::io::Result<BoundedPipeOutput>>,
+    stream_name: &str,
+) -> Result<BoundedPipeOutput, String> {
+    handle
+        .await
+        .map_err(|e| format!("Failed to join governed command {stream_name} reader: {e}"))?
+        .map_err(|e| format!("Failed to read governed command {stream_name}: {e}"))
+}
+
+#[cfg(target_os = "windows")]
+async fn terminate_agent_process_tree(pid: u32) {
+    let pid = pid.to_string();
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tokio::process::Command::new("taskkill")
+            .args(["/PID", &pid, "/T", "/F"])
+            .output(),
+    )
+    .await;
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn terminate_agent_process_tree(pid: u32) {
+    let pid = pid.to_string();
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tokio::process::Command::new("pkill")
+            .args(["-TERM", "-P", &pid])
+            .output(),
+    )
+    .await;
+}
+
+async fn wait_for_agent_cancel(cancel_flag: Arc<AtomicBool>) {
+    loop {
+        if cancel_flag.load(Ordering::Relaxed) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+fn format_governed_command_output(stdout: BoundedPipeOutput, stderr: BoundedPipeOutput) -> String {
+    let mut result = String::from_utf8_lossy(&stdout.bytes).into_owned();
+    if !stderr.bytes.is_empty() {
+        if !result.is_empty() {
+            result.push('\n');
+        }
+        result.push_str("[stderr]\n");
+        result.push_str(&String::from_utf8_lossy(&stderr.bytes));
+    }
+    if result.is_empty() {
+        result = "(no output)".to_string();
+    }
+
+    let truncated = stdout.truncated || stderr.truncated || result.len() > MAX_CMD_OUTPUT;
+    if result.len() > MAX_CMD_OUTPUT {
+        result = crate::text_utils::truncate_bytes_owned(&result, MAX_CMD_OUTPUT);
+    }
+    if truncated {
+        result.push_str(&format!("…[truncated at {MAX_CMD_OUTPUT} bytes]"));
+    }
+    result
+}
+
+async fn run_governed_command(
+    command: &str,
+    working_dir: &std::path::Path,
+    max_duration: std::time::Duration,
+    cancel_flag: Arc<AtomicBool>,
+) -> Result<String, String> {
+    let mut process = if cfg!(target_os = "windows") {
+        let mut command_process = tokio::process::Command::new("cmd");
+        command_process.args(["/C", command]);
+        command_process
+    } else {
+        let mut command_process = tokio::process::Command::new("sh");
+        command_process.args(["-c", command]);
+        command_process
+    };
+    let mut child = process
+        .current_dir(working_dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("Cannot spawn command: {e}"))?;
+    let pid = child.id();
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Governed command stdout pipe was unavailable".to_string())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "Governed command stderr pipe was unavailable".to_string())?;
+    let stdout_reader = tokio::spawn(drain_pipe_bounded(stdout));
+    let stderr_reader = tokio::spawn(drain_pipe_bounded(stderr));
+
+    enum Completion {
+        Exited(std::io::Result<std::process::ExitStatus>),
+        TimedOut,
+        Cancelled,
+    }
+
+    let completion = tokio::select! {
+        status = tokio::time::timeout(max_duration, child.wait()) => {
+            match status {
+                Ok(status) => Completion::Exited(status),
+                Err(_) => Completion::TimedOut,
+            }
+        }
+        _ = wait_for_agent_cancel(cancel_flag) => Completion::Cancelled,
+    };
+
+    match completion {
+        Completion::Exited(Ok(_)) => {
+            let stdout = collect_pipe_output(stdout_reader, "stdout").await?;
+            let stderr = collect_pipe_output(stderr_reader, "stderr").await?;
+            Ok(format_governed_command_output(stdout, stderr))
+        }
+        Completion::Exited(Err(error)) => Err(format!("run_command error: {error}")),
+        Completion::TimedOut => {
+            if let Some(pid) = pid {
+                terminate_agent_process_tree(pid).await;
+            }
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            let _ = collect_pipe_output(stdout_reader, "stdout").await;
+            let _ = collect_pipe_output(stderr_reader, "stderr").await;
+            Err(format!(
+                "run_command timed out after {}s.",
+                max_duration.as_secs()
+            ))
+        }
+        Completion::Cancelled => {
+            if let Some(pid) = pid {
+                terminate_agent_process_tree(pid).await;
+            }
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            let _ = collect_pipe_output(stdout_reader, "stdout").await;
+            let _ = collect_pipe_output(stderr_reader, "stderr").await;
+            Err("__CANCELLED__".to_string())
+        }
+    }
+}
+
 /// Tools that are safe to run in parallel — pure reads with no shared-state mutation.
 /// These never touch `agent_notes`, `file_cache`, or the filesystem writes.
 const PARALLEL_SAFE_TOOLS: &[&str] = &[
@@ -77,6 +253,12 @@ const MAX_CONTEXT_CHARS: usize = 200_000;
 const PRUNED_RESULT_KEEP: usize = 500;
 /// Never prune the most-recent N messages (keep fresh context intact).
 const KEEP_RECENT_MSGS: usize = 10;
+/// Persist long-running agent state often enough that full audits can resume
+/// without losing a large chunk of investigation after a crash or manual stop.
+const CHECKPOINT_EVERY_TURNS: u32 = 5;
+/// For audit/review sessions, remind the agent to checkpoint findings every N
+/// distinct source files instead of forcing it to stop mid-audit.
+const AUDIT_FILE_READ_CHECKPOINT: usize = 20;
 
 const GREP_SKIP: &[&str] = &[
     "node_modules",
@@ -276,25 +458,6 @@ impl AgentInjectState {
     }
 }
 
-// ── Per-session cancel flags ──────────────────────────────────────────────────
-
-/// Managed state that holds a per-session cancellation flag.
-/// When the user clicks "Stop", the frontend invokes `cancel_agent_loop`,
-/// which sets the flag to true.  The running loop checks it at the start
-/// of every iteration and exits cleanly (emitting a snapshot first).
-pub struct AgentCancelState {
-    pub flags:
-        std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>>,
-}
-
-impl AgentCancelState {
-    pub fn new() -> Self {
-        AgentCancelState {
-            flags: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
-        }
-    }
-}
-
 // ── J1: Session Tool Registry ─────────────────────────────────────────────────
 
 /// A tool the agent defined during the current session.
@@ -347,13 +510,10 @@ pub async fn respond_to_tool_approval(
 /// if no loop is running the flag is simply set and cleared on next run start.
 #[tauri::command]
 pub async fn cancel_agent_loop(
-    cancel_state: State<'_, AgentCancelState>,
+    cancel_registry: State<'_, crate::agent_kernel::KernelCancelRegistry>,
     session_id: String,
 ) -> Result<(), String> {
-    let flags = cancel_state.flags.lock().await;
-    if let Some(flag) = flags.get(&session_id) {
-        flag.store(true, Ordering::Relaxed);
-    }
+    cancel_registry.cancel(&session_id).await;
     Ok(())
 }
 
@@ -1011,7 +1171,7 @@ pub async fn execute_agent_loop(
     app: AppHandle,
     state: State<'_, AppState>,
     inject_state: State<'_, AgentInjectState>,
-    cancel_state: State<'_, AgentCancelState>,
+    cancel_registry: State<'_, crate::agent_kernel::KernelCancelRegistry>,
     ctx_store: State<'_, WorkspaceContextStore>,
     tool_state: State<'_, SessionToolState>,
     input: AgentLoopInput,
@@ -1078,11 +1238,9 @@ pub async fn execute_agent_loop(
     let api_key = {
         // Try the credential resolver first — it handles canonical refs and
         // legacy aliases (direct_key_*, openrouter_key, etc.) correctly.
-        let cred = crate::phase2_credential_resolver::CredentialResolver::resolve(
-            &*state.pool,
-            key_ref,
-        )
-        .await;
+        let cred =
+            crate::phase2_credential_resolver::CredentialResolver::resolve(&*state.pool, key_ref)
+                .await;
         match cred {
             Ok(c) if !c.secret.is_empty() => c.secret,
             _ => {
@@ -1141,11 +1299,8 @@ pub async fn execute_agent_loop(
     }
 
     // ── Register a fresh cancel flag for this session ───────────────────────
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    {
-        let mut flags = cancel_state.flags.lock().await;
-        flags.insert(sid.clone(), cancel_flag.clone());
-    }
+    let cancel_flag = cancel_registry.register(&sid).await;
+    let _cancel_cleanup = cancel_registry.cleanup_guard(&sid, Arc::clone(&cancel_flag));
 
     // ── Smart system prompt — audit-aware ──────────────────────────────────
     // Detect audit/review tasks and inject a structured efficiency protocol.
@@ -1199,7 +1354,7 @@ pub async fn execute_agent_loop(
                 4. search_index(keyword) — find relevant files instantly, no I/O cost\n\
                 5. outline_file — scan structure first, read_file only for bodies you must inspect\n\
                 6. agent_note(finding) — save each finding immediately; notes survive context pruning\n\
-                7. STOP after 20 file reads and write your report.\n\
+                7. Every 20 distinct file reads, save an agent_note checkpoint with findings and remaining scope; continue in focused batches until the requested audit scope is covered.\n\
                 8. To save the report use write_file — NEVER use run_command or mkdir to create files.\n\
                 9. Produce your report in EXACTLY this format:\n\n\
                 ## 🔴 Errors\n\
@@ -1533,9 +1688,6 @@ pub async fn execute_agent_loop(
                 session_id: sid.clone(),
                 message: "Agent stopped by user. Click Send again to continue from where it left off.".to_string(),
             });
-            // Clean up cancel flag
-            let mut flags = cancel_state.flags.lock().await;
-            flags.remove(&sid);
             return Ok(());
         }
 
@@ -1914,9 +2066,9 @@ pub async fn execute_agent_loop(
             },
         );
 
-        // E2-2: Crash checkpoint — persist full messages snapshot every 10 turns.
+        // E2-2: Crash checkpoint — persist full messages snapshot every few turns.
         // Lets the next session detect an interrupted run and offer to resume.
-        if turns_made % 10 == 0 {
+        if turns_made % CHECKPOINT_EVERY_TURNS == 0 {
             let snap_json = serde_json::to_string(&messages).unwrap_or_default();
             let ws_clone = ws.clone();
             tokio::spawn(async move {
@@ -2037,11 +2189,6 @@ pub async fn execute_agent_loop(
                     total_output_tokens: total_output,
                 },
             );
-            // Clean up cancel flag
-            {
-                let mut flags = cancel_state.flags.lock().await;
-                flags.remove(&sid);
-            }
             return Ok(());
         }
 
@@ -2184,8 +2331,13 @@ pub async fn execute_agent_loop(
                         if !rel.is_empty() {
                             distinct_files_read.insert(rel);
                         }
-                        if distinct_files_read.len() == 20 {
-                            agent_notes.push("\n\n⚠ [AUDIT LIMIT] 20 distinct files read. Produce your final report now. Do not read more files.".to_string());
+                        let n = distinct_files_read.len();
+                        if is_audit_task && n > 0 && n % AUDIT_FILE_READ_CHECKPOINT == 0 {
+                            agent_notes.push(format!(
+                                "\n\n[AUDIT CHECKPOINT] {n} distinct files reviewed. \
+                                 Save concise findings with agent_note, summarize remaining scope, \
+                                 then continue only with targeted search_index, outline_file, or read_file calls needed to finish the requested audit."
+                            ));
                         }
                     }
                 }
@@ -2323,9 +2475,9 @@ pub async fn execute_agent_loop(
                     if tool_name == "write_file" && per_file_confirm {
                         let path = tool_input["path"].as_str().unwrap_or("unknown file");
                         let new_content = tool_input["content"].as_str().unwrap_or("").to_string();
-                        let old_content = std::fs::read_to_string(
-                            std::path::Path::new(&ws).join(path)
-                        ).unwrap_or_default();
+                        let old_content =
+                            std::fs::read_to_string(std::path::Path::new(&ws).join(path))
+                                .unwrap_or_default();
                         let request_id = uuid::Uuid::new_v4().to_string();
                         let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
                         {
@@ -2340,13 +2492,17 @@ pub async fn execute_agent_loop(
                             "old_content": crate::text_utils::truncate_chars(&old_content, 4000),
                             "new_content": crate::text_utils::truncate_chars(&new_content, 4000),
                         }));
-                        let approved = tokio::time::timeout(
-                            std::time::Duration::from_secs(120),
-                            rx,
-                        ).await.unwrap_or(Ok(false)).unwrap_or(false);
+                        let approved =
+                            tokio::time::timeout(std::time::Duration::from_secs(120), rx)
+                                .await
+                                .unwrap_or(Ok(false))
+                                .unwrap_or(false);
                         if !approved {
-                            agent_notes.push(format!("⛔ User rejected write to '{path}' — skipped."));
-                            Ok(format!("write_file skipped: user rejected confirmation for '{path}'."))
+                            agent_notes
+                                .push(format!("⛔ User rejected write to '{path}' — skipped."));
+                            Ok(format!(
+                                "write_file skipped: user rejected confirmation for '{path}'."
+                            ))
                         } else {
                             execute_tool(
                                 tool_name,
@@ -2359,7 +2515,8 @@ pub async fn execute_agent_loop(
                                 &app,
                                 &mut agent_notes,
                                 &tool_state,
-                            ).await
+                            )
+                            .await
                         }
                     } else {
                         execute_tool(
@@ -2527,19 +2684,18 @@ pub async fn execute_agent_loop(
                     }
                 }
 
-                // ROOT-6: Files-read cap for audit sessions
+                // ROOT-6: Audit file-read checkpoints for long sessions.
                 if tool_name == "read_file" || tool_name == "outline_file" {
                     let rel = tool_input["path"].as_str().unwrap_or("").to_string();
                     if !rel.is_empty() {
                         distinct_files_read.insert(rel);
                     }
                     let n = distinct_files_read.len();
-                    if n == 20 {
+                    if is_audit_task && n > 0 && n % AUDIT_FILE_READ_CHECKPOINT == 0 {
                         agent_notes.push(format!(
-                            "\n\n⚠ [AUDIT LIMIT] You have now read {} distinct files. \
-                             Stop reading files immediately. \
-                             Produce your final structured audit report now based on what you have found. \
-                             Do not call read_file or outline_file again.",
+                            "\n\n[AUDIT CHECKPOINT] You have reviewed {} distinct files. \
+                             Save concise findings with agent_note, summarize remaining scope, \
+                             then continue only with targeted search_index, outline_file, or read_file calls needed to finish the requested audit.",
                             n
                         ));
                     }
@@ -3469,17 +3625,19 @@ async fn execute_tool(
                         },
                     );
                     // Wait up to 5 minutes for user response.
-                    let approved = tokio::time::timeout(
-                        std::time::Duration::from_secs(300),
-                        rx,
-                    ).await.unwrap_or(Ok(false)).unwrap_or(false);
+                    let approved = tokio::time::timeout(std::time::Duration::from_secs(300), rx)
+                        .await
+                        .unwrap_or(Ok(false))
+                        .unwrap_or(false);
                     if !approved {
                         return Err(format!(
                             "run_command rejected by user (token={token}): {reason}"
                         ));
                     }
                     // User approved — fall through to Allow path below.
-                    eprintln!("[AGENT-POLICY] run_command approved by user — token={token} cmd={command}");
+                    eprintln!(
+                        "[AGENT-POLICY] run_command approved by user — token={token} cmd={command}"
+                    );
                 }
                 PolicyDecision::Allow => {
                     // ARCH-001-D: audit chain entry for allowed command (silent — no eprintln spam)
@@ -3547,88 +3705,20 @@ async fn execute_tool(
             // FAIL-14: Accept optional timeout_secs (default 30, max 300) so agents can run
             // longer commands like cargo test, npm test, playwright test without 30s cutoff.
             let cmd_timeout = (tool_input["timeout_secs"].as_u64().unwrap_or(30)).min(300);
-            let cmd_str = command.to_string();
-            let full_wd_str = full_wd.to_string_lossy().to_string();
-
-            // Use tokio::process::Command::spawn() so the child process can be killed
-            // when the cancellation flag fires — the blocking output() call cannot be interrupted.
-            let mut child = if cfg!(target_os = "windows") {
-                tokio::process::Command::new("cmd")
-                    .args(["/C", &cmd_str])
-                    .current_dir(&full_wd_str)
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::piped())
-                    .spawn()
-            } else {
-                tokio::process::Command::new("sh")
-                    .args(["-c", &cmd_str])
-                    .current_dir(&full_wd_str)
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::piped())
-                    .spawn()
-            }.map_err(|e| format!("Cannot spawn command: {e}"))?;
-
-            // Take stdout/stderr handles before select! so child is not consumed by wait().
-            // child.wait() takes &mut self (not self), allowing child.kill() on cancel.
             let cancel_clone: Arc<std::sync::atomic::AtomicBool> = {
-                let cancel_state = app.state::<AgentCancelState>();
-                let flags = cancel_state.flags.lock().await;
-                flags.get(session_id)
-                    .cloned()
+                let cancel_registry = app.state::<crate::agent_kernel::KernelCancelRegistry>();
+                cancel_registry
+                    .get(session_id)
+                    .await
                     .unwrap_or_else(|| Arc::new(std::sync::atomic::AtomicBool::new(false)))
             };
-            let mut stdout_handle = child.stdout.take();
-            let mut stderr_handle = child.stderr.take();
-            let result_str = tokio::select! {
-                // Child completed (or timed out)
-                status_res = tokio::time::timeout(
-                    std::time::Duration::from_secs(cmd_timeout),
-                    child.wait()
-                ) => {
-                    match status_res {
-                        Err(_) => {
-                            let _ = child.kill().await;
-                            return Err(format!("run_command timed out after {cmd_timeout}s."));
-                        }
-                        Ok(Err(e)) => return Err(format!("run_command error: {e}")),
-                        Ok(Ok(_status)) => {
-                            use tokio::io::AsyncReadExt;
-                            let mut stdout_buf = String::new();
-                            let mut stderr_buf = String::new();
-                            if let Some(ref mut h) = stdout_handle {
-                                let _ = h.read_to_string(&mut stdout_buf).await;
-                            }
-                            if let Some(ref mut h) = stderr_handle {
-                                let _ = h.read_to_string(&mut stderr_buf).await;
-                            }
-                            let mut result = stdout_buf;
-                            if !stderr_buf.is_empty() {
-                                if !result.is_empty() { result.push('\n'); }
-                                result.push_str("[stderr]\n");
-                                result.push_str(&stderr_buf);
-                            }
-                            if result.is_empty() { result = "(no output)".to_string(); }
-                            if result.len() > MAX_CMD_OUTPUT {
-                                result = format!("{}…[truncated at {MAX_CMD_OUTPUT} bytes]",
-                                    crate::text_utils::truncate_bytes(&result, MAX_CMD_OUTPUT));
-                            }
-                            result
-                        }
-                    }
-                }
-                // Cancellation tree: kill child process when agent is stopped
-                _ = async {
-                    loop {
-                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                        if cancel_clone.load(std::sync::atomic::Ordering::Relaxed) { break; }
-                    }
-                } => {
-                    let _ = child.kill().await;
-                    return Err("__CANCELLED__".to_string());
-                }
-            };
-
-            Ok(result_str)
+            run_governed_command(
+                command,
+                &full_wd,
+                std::time::Duration::from_secs(cmd_timeout),
+                cancel_clone,
+            )
+            .await
         }
 
         // ── outline_file — skeleton without bodies ────────────────────────
@@ -5812,4 +5902,154 @@ pub async fn inject_agent_message(
         .or_insert_with(Vec::new)
         .push(message);
     Ok(())
+}
+
+#[cfg(test)]
+mod governed_command_tests {
+    use super::*;
+
+    fn active_cancel_flag() -> Arc<AtomicBool> {
+        Arc::new(AtomicBool::new(false))
+    }
+
+    fn stdout_heavy_command() -> &'static str {
+        if cfg!(target_os = "windows") {
+            "for /L %i in (1,1,10000) do @echo 0123456789012345678901234567890123456789"
+        } else {
+            "i=0; while [ $i -lt 10000 ]; do echo 0123456789012345678901234567890123456789; i=$((i+1)); done"
+        }
+    }
+
+    fn stderr_heavy_command() -> &'static str {
+        if cfg!(target_os = "windows") {
+            "for /L %i in (1,1,10000) do @echo 0123456789012345678901234567890123456789 1>&2"
+        } else {
+            "i=0; while [ $i -lt 10000 ]; do echo 0123456789012345678901234567890123456789 1>&2; i=$((i+1)); done"
+        }
+    }
+
+    fn sleeping_command() -> &'static str {
+        if cfg!(target_os = "windows") {
+            "ping -n 11 127.0.0.1 >NUL"
+        } else {
+            "sleep 10"
+        }
+    }
+
+    #[tokio::test]
+    async fn governed_command_drains_output_heavy_stdout_without_deadlock() {
+        let output = run_governed_command(
+            stdout_heavy_command(),
+            std::path::Path::new("."),
+            std::time::Duration::from_secs(15),
+            active_cancel_flag(),
+        )
+        .await
+        .expect("stdout-heavy fixture");
+
+        assert!(output.contains("truncated at 50000 bytes"));
+    }
+
+    #[tokio::test]
+    async fn governed_command_drains_output_heavy_stderr_without_deadlock() {
+        let output = run_governed_command(
+            stderr_heavy_command(),
+            std::path::Path::new("."),
+            std::time::Duration::from_secs(15),
+            active_cancel_flag(),
+        )
+        .await
+        .expect("stderr-heavy fixture");
+
+        assert!(output.contains("[stderr]"));
+        assert!(output.contains("truncated at 50000 bytes"));
+    }
+
+    #[tokio::test]
+    async fn governed_command_times_out_and_reaps_the_child() {
+        let error = run_governed_command(
+            sleeping_command(),
+            std::path::Path::new("."),
+            std::time::Duration::from_millis(250),
+            active_cancel_flag(),
+        )
+        .await
+        .expect_err("sleeping fixture must time out");
+
+        assert!(error.contains("timed out"));
+    }
+
+    #[tokio::test]
+    async fn governed_command_cancellation_interrupts_the_child() {
+        let cancel = active_cancel_flag();
+        let cancel_later = Arc::clone(&cancel);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            cancel_later.store(true, Ordering::Relaxed);
+        });
+
+        let error = run_governed_command(
+            sleeping_command(),
+            std::path::Path::new("."),
+            std::time::Duration::from_secs(10),
+            cancel,
+        )
+        .await
+        .expect_err("sleeping fixture must be cancelled");
+
+        assert_eq!(error, "__CANCELLED__");
+    }
+
+    #[cfg(target_os = "windows")]
+    fn windows_process_exists(pid: u32) -> bool {
+        let filter = format!("PID eq {pid}");
+        let output = std::process::Command::new("tasklist")
+            .args(["/FI", &filter, "/NH"])
+            .output()
+            .expect("tasklist");
+        String::from_utf8_lossy(&output.stdout).contains(&pid.to_string())
+    }
+
+    #[cfg(target_os = "windows")]
+    #[tokio::test]
+    async fn governed_command_timeout_terminates_descendants() {
+        let pid_file =
+            std::env::temp_dir().join(format!("more-ai-agent-child-{}.txt", uuid::Uuid::new_v4()));
+        let script_file =
+            std::env::temp_dir().join(format!("more-ai-agent-child-{}.ps1", uuid::Uuid::new_v4()));
+        let script = format!(
+            "$p = Start-Process ping -ArgumentList '-n','30','127.0.0.1' -PassThru\n\
+             Set-Content -LiteralPath '{}' -Value $p.Id\n\
+             ping -n 30 127.0.0.1 | Out-Null\n",
+            pid_file.to_string_lossy().replace('\'', "''")
+        );
+        std::fs::write(&script_file, script).expect("descendant fixture script");
+        let command = format!(
+            "powershell -NoProfile -File {}",
+            script_file.to_string_lossy()
+        );
+
+        let error = run_governed_command(
+            &command,
+            std::path::Path::new("."),
+            std::time::Duration::from_secs(3),
+            active_cancel_flag(),
+        )
+        .await
+        .expect_err("descendant fixture must time out");
+        assert!(error.contains("timed out"));
+
+        let pid: u32 = std::fs::read_to_string(&pid_file)
+            .expect("descendant pid fixture")
+            .trim()
+            .parse()
+            .expect("descendant pid");
+        let _ = std::fs::remove_file(&pid_file);
+        let _ = std::fs::remove_file(&script_file);
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(
+            !windows_process_exists(pid),
+            "descendant PID {pid} survived"
+        );
+    }
 }

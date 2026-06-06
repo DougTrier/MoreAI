@@ -270,7 +270,6 @@ pub fn run() {
             // Agent inject queue — per-session message injection for running loops
             app_handle.manage(commands::agent_tools::AgentInjectState::new());
             // Agent cancel flags — per-session stop button support
-            app_handle.manage(commands::agent_tools::AgentCancelState::new());
             // C2: COE ambient workspace context store — updated by frontend, read each turn
             app_handle.manage(commands::agent_tools::WorkspaceContextStore::new());
             // J1: Session tool registry — per-session dynamic tool authoring (define_session_tool)
@@ -487,6 +486,7 @@ pub fn run() {
                                     && !OWN_SERVICE_PORTS.contains(&s.port)
                                     // Skip ports whose PID is our own process or its children
                                     && s.pid.map_or(true, |pid| pid != our_pid)
+                                    && commands::port_manager::can_kill_port(s.port, s.pid)
                                 })
                                 .map(|s| s.port)
                                 .collect();
@@ -665,6 +665,7 @@ pub fn run() {
             commands::fs::save_binary_file,
             commands::fs::collect_workspace_context,
             commands::fs::delete_file,
+            commands::fs::reveal_in_explorer,
             commands::fs::rename_file,
             commands::fs::create_dir,
             commands::governance::get_governance_state,
@@ -710,9 +711,8 @@ pub fn run() {
             commands::p2p::sandbox::list_sandbox_files,
             commands::p2p::sandbox::destroy_sandbox,
             commands::p2p::sandbox::archive_sandbox,
-            commands::p2p::sync::set_sync_target,
             commands::p2p::sync::get_sync_status,
-            commands::p2p::sync::sync_sandbox_to_guest_local,
+            commands::p2p::sync::pick_sync_target,
             commands::p2p::snapshot::save_session_snapshot,
             commands::p2p::snapshot::get_snapshots_with_peer,
             commands::p2p::merge::start_merge_session,
@@ -860,7 +860,7 @@ pub fn run() {
             commands::voice::stop_voice_server,
             // Gate 13.4 — music integration
             commands::voice::get_voice_model_music_ref,
-            // Gate 13.5 — Chatterbox TTS
+            // Gate 13.5 — Chatterbox TTS unavailable until isolated runtime ships.
             commands::voice::generate_chatterbox_clone,
             commands::voice_extractor::extract_vocals,
             commands::voice_extractor::get_extract_progress,
@@ -1415,6 +1415,8 @@ pub fn run() {
             commands::role_badges::get_role_thresholds,
             commands::role_badges::set_role_threshold,
             // Colosseum Arena — read side
+            commands::colosseum::execute_tool,
+            commands::colosseum::quick_agent_call,
             commands::colosseum::list_colosseum_matches,
             commands::colosseum::list_agent_capability_cards,
             commands::colosseum::get_agent_capability_card,
@@ -1934,6 +1936,7 @@ pub fn run() {
             commands::p2p::discovery::publish_sdp_answer,
             commands::p2p::discovery::publish_ice_candidate,
             commands::p2p::discovery::subscribe_to_signaling,
+            commands::p2p::discovery::get_p2p_signaling_status,
             commands::p2p::session::generate_invite_code,
             commands::p2p::session::decode_invite_code,
             commands::p2p::transport::webrtc_create_offer,
@@ -1941,6 +1944,7 @@ pub fn run() {
             commands::p2p::transport::webrtc_add_ice_candidate,
             commands::p2p::transport::webrtc_set_remote_answer,
             commands::p2p::transport::p2p_set_remote_peer_id,
+            commands::p2p::transport::get_p2p_wan_nat_status,
             commands::p2p::chat::send_human_message,
             commands::p2p::chat::send_agent_message,
             commands::p2p::presence::broadcast_cursor_position,
@@ -2399,6 +2403,7 @@ pub fn run() {
             commands::bee_tts::stop_bee_tts_server,
             commands::bee_tts::bee_tts_status,
             commands::bee_tts::bee_tts_port,
+            commands::bee_tts::bee_tts_auth_headers,
             // Port Registry — centralized port management
             commands::port_registry::get_service_ports,
             commands::port_registry::get_service_port,

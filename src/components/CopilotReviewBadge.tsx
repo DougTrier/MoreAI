@@ -1,4 +1,5 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright � 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -211,8 +212,8 @@ export default function CopilotReviewBadge({ codeContext, prompt, isLocalModel }
   return (
     <div className={`copilot-review-container ${isEmphasized ? 'emphasized' : ''}`}>
       {!verdict && !isLoading && (
-        <div className="copilot-badge" onClick={() => triggerReview(reviewMode)} title={`~2.5s, uses Copilot quota${localConfidence ? ` (Heuristic Risk Score: ${localConfidence}/100 — not model confidence)` : ''}`}>
-          <span className="copilot-icon">✨</span>
+        <div className="copilot-badge" onClick={() => triggerReview(reviewMode)} title={`~2.5s, uses Copilot quota${localConfidence ? ` (Heuristic Risk Score: ${localConfidence}/100 � not model confidence)` : ''}`}>
+          <span className="copilot-icon">?</span>
           {badgeText}
           {reviewMode === 'chat' ? ' (ask follow-ups)' : ''}
           <div className="copilot-mode-switcher" onClick={(e) => {
@@ -221,14 +222,14 @@ export default function CopilotReviewBadge({ codeContext, prompt, isLocalModel }
             setReviewMode(newMode);
             invoke('set_user_review_mode', { mode: newMode }).catch(console.error);
           }}>
-            ▾
+            ?
           </div>
         </div>
       )}
 
       {isLoading && (
         <div className="copilot-badge loading">
-          <span className="copilot-icon pulse">✨</span> {t('copilot.analyzing', 'Analyzing code...')}
+          <span className="copilot-icon pulse">?</span> {t('copilot.analyzing', 'Analyzing code...')}
         </div>
       )}
 
@@ -248,8 +249,8 @@ export default function CopilotReviewBadge({ codeContext, prompt, isLocalModel }
           )}
           {!hasActioned && (
             <div className="copilot-action-btns">
-              <button className="copilot-action-btn accept" onClick={() => handleVerdictAction(true)}>👍 {t('copilot.helpful', 'Helpful (Learn from this)')}</button>
-              <button className="copilot-action-btn reject" onClick={() => handleVerdictAction(false)}>👎 {t('copilot.notHelpful', 'Not helpful')}</button>
+              <button className="copilot-action-btn accept" onClick={() => handleVerdictAction(true)}>?? {t('copilot.helpful', 'Helpful (Learn from this)')}</button>
+              <button className="copilot-action-btn reject" onClick={() => handleVerdictAction(false)}>?? {t('copilot.notHelpful', 'Not helpful')}</button>
             </div>
           )}
         </div>
@@ -262,7 +263,7 @@ export default function CopilotReviewBadge({ codeContext, prompt, isLocalModel }
               {t('copilot.secondPerspective', 'Get a second perspective')}
               <div className="copilot-reviewed-by">{t('copilot.reviewedBy', 'Reviewed by')}: Copilot</div>
             </div>
-            <button onClick={() => setShowFollowUp(false)}>×</button>
+            <button onClick={() => setShowFollowUp(false)}>�</button>
           </div>
           <div className="copilot-side-chat-body">
             <div className="copilot-chat-msg system">
@@ -279,4 +280,3 @@ export default function CopilotReviewBadge({ codeContext, prompt, isLocalModel }
     </div>
   );
 }
-

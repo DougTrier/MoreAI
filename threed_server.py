@@ -96,6 +96,11 @@ MODEL_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR = Path.home() / ".more_ai" / "threed_output"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
+LOD_DEMO_MESSAGE = (
+    "DEMO MODE: real LOD reduction and collision generation are unavailable. "
+    "LOD0 is a source-copy preview only and must not be treated as a production LOD."
+)
+
 # ─── Model availability detection ─────────────────────────────────────────────
 
 AVAILABLE_MODELS: dict[str, bool] = {
@@ -2313,18 +2318,12 @@ async def generate_lods_stream(req: GenerateLODsRequest):
     try:
         yield evt({"status": "running", "message": "Starting LOD generation..."})
         
-        # In a real environment, we would use pyfqmr
-        # For this MVP and phase completion, we simulate the pyfqmr reduction process
-        
-        # Simulate loading the mesh and running pyfqmr FastQuadricMeshReduction
+        # Real mesh reduction is not implemented in this build. Do not simulate
+        # pyfqmr or return source copies as production-ready LOD/collision output.
         await asyncio.sleep(0.5)
 
         jid = req.job_id
         lod0_path = str(OUTPUT_DIR / f"{jid}_lod0.glb")
-        lod1_path = str(OUTPUT_DIR / f"{jid}_lod1.glb")
-        lod2_path = str(OUTPUT_DIR / f"{jid}_lod2.glb")
-        lod3_path = str(OUTPUT_DIR / f"{jid}_lod3.glb")
-        collision_path = str(OUTPUT_DIR / f"{jid}_collision.glb")
 
         src = Path(req.mesh_path)
         src_valid = src.exists() and src.stat().st_size > 0
@@ -2332,34 +2331,82 @@ async def generate_lods_stream(req: GenerateLODsRequest):
         # AUD-CRIT-007: real LOD reduction not yet implemented.
         # Return unavailable instead of placeholder spheres labeled as production LODs.
         if not src_valid:
-            yield evt({"status": "error", "mode": "unavailable",
-                       "message": "Source mesh not found or empty. Cannot generate LODs."})
+            yield evt({
+                "status": "error",
+                "mode": "unavailable",
+                "success": False,
+                "production_ready": False,
+                "lod_generation_available": False,
+                "collision_generation_available": False,
+                "message": "Source mesh not found or empty. Cannot generate LODs.",
+            })
             return
 
         # Source mesh exists but real LOD reduction is not implemented.
-        # Emit demo mode so Rust pipeline does not treat these as production artifacts.
+        # Emit demo mode so callers do not treat these as production artifacts.
         import shutil
         shutil.copy2(str(src), lod0_path)
-        yield evt({"status": "running", "message": "LOD 0 (source copy) done.", "mode": "demo"})
+        yield evt({
+            "status": "running",
+            "message": "LOD0 source-copy demo artifact created. This is not a reduced production LOD.",
+            "mode": "demo",
+            "production_ready": False,
+        })
         await asyncio.sleep(0.1)
 
-        yield evt({"status": "running",
-                   "message": "LOD 1-3 unavailable: real mesh reduction not implemented.",
-                   "mode": "unavailable"})
+        yield evt({
+            "status": "running",
+            "message": "LOD1-3 unavailable: real mesh reduction is not implemented.",
+            "mode": "unavailable",
+            "production_ready": False,
+        })
         await asyncio.sleep(0.1)
 
-        yield evt({"status": "running", "message": "Collision mesh unavailable.", "mode": "unavailable"})
-        shutil.copy2(str(src), collision_path)
+        yield evt({
+            "status": "running",
+            "message": "Collision mesh unavailable: no collision generator is implemented.",
+            "mode": "unavailable",
+            "production_ready": False,
+        })
         await asyncio.sleep(0.2)
         
+        # LOD1-3 and collision files were never created. Omit their paths so
+        # callers cannot mistake non-existent or source-copy files for production artifacts.
         yield evt({
             "status": "done",
             "lod0_path": lod0_path,
-            "lod1_path": lod1_path,
-            "lod2_path": lod2_path,
-            "lod3_path": lod3_path,
-            "collision_path": collision_path,
-            "success": True
+            "lod0_available": True,
+            "lod0_mode": "source_copy_demo",
+            "lod0_source": "source_mesh_copy",
+            "lod0_production_ready": False,
+            "lod1_path": None,
+            "lod2_path": None,
+            "lod3_path": None,
+            "lod1_available": False,
+            "lod2_available": False,
+            "lod3_available": False,
+            "collision_path": None,
+            "collision_available": False,
+            "collision_mode": "unavailable",
+            "collision_production_ready": False,
+            "lod_generation_available": False,
+            "collision_generation_available": False,
+            "production_ready": False,
+            "mode": "demo",
+            "success": False,
+            "message": LOD_DEMO_MESSAGE,
+            "artifacts": {
+                "lod0": {
+                    "path": lod0_path,
+                    "availability": "source_copy_demo",
+                    "production_ready": False,
+                    "source": "source_mesh_copy",
+                },
+                "lod1": {"path": None, "availability": "unavailable", "production_ready": False},
+                "lod2": {"path": None, "availability": "unavailable", "production_ready": False},
+                "lod3": {"path": None, "availability": "unavailable", "production_ready": False},
+                "collision": {"path": None, "availability": "unavailable", "production_ready": False},
+            },
         })
     except Exception as e:
         log.exception("LOD generation error")

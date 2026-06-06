@@ -18,7 +18,6 @@ Args:
 import argparse
 import json
 import os
-import subprocess
 import sys
 import time
 import traceback as _tb
@@ -27,9 +26,7 @@ import traceback as _tb
 # ── Transformers auto-fix ─────────────────────────────────────────────────────
 # ACE-Step 1.5 requires transformers>=4.51.0,<4.58.0.
 # The function 'layer_type_validation' exists only in this range.
-# Fix BEFORE any imports that would cache the wrong version in sys.modules.
-# Uses subprocess.Popen (not os.execve) to restart — os.execve on Windows
-# does not correctly quote arguments containing spaces.
+# Verify BEFORE any imports that would cache the wrong version in sys.modules.
 
 _TF_MIN_MINOR = 51  # transformers 4.51+
 _TF_MAX_MINOR = 58  # transformers < 4.58
@@ -46,43 +43,33 @@ def _transformers_minor() -> int:
         return -1
 
 
-def _maybe_fix_transformers(output_dir: str) -> None:
-    """If transformers is outside 4.51–4.57, fix it and restart."""
-    if os.environ.get("_TF_FIXED") == "1":
-        return  # already attempted a fix on this run
-
+def _require_transformers_compat(output_dir: str) -> None:
+    """Fail truthfully when transformers is outside the ACE-Step 1.5 range."""
     minor = _transformers_minor()
     if minor < 0:
-        return  # not installed yet — will fail later with a clearer message
-    if _TF_MIN_MINOR <= minor < _TF_MAX_MINOR:
-        return  # already compatible
-
-    direction = "Upgrading" if minor < _TF_MIN_MINOR else "Downgrading"
-    _write(output_dir, "loading", 2,
-           f"{direction} transformers (4.{minor} → 4.51–4.57) for ACE-Step 1.5…")
-
-    result = subprocess.run(
-        [sys.executable, "-m", "pip", "install",
-         _TF_TARGET, "--quiet", "--no-warn-script-location"],
-        capture_output=True, text=True
-    )
-    if result.returncode != 0:
         msg = (
-            f"Auto-fix failed: could not install {_TF_TARGET}.\n\n"
-            f"pip output:\n{result.stderr[:1000]}\n\n"
-            "Manual fix — run this in a terminal:\n"
+            "Sound Style training is unavailable because the selected external "
+            "ACE-Step environment does not have transformers installed. Runtime "
+            "pip install is disabled for offline-first operation.\n\n"
+            "Manual recovery outside More AI:\n"
             f'  "{sys.executable}" -m pip install "{_TF_TARGET}"\n\n'
             f"Python: {sys.executable}"
         )
         _write(output_dir, "env_error", 0, msg, error=msg)
         sys.exit(1)
+    if _TF_MIN_MINOR <= minor < _TF_MAX_MINOR:
+        return
 
-    # Restart so the freshly installed transformers is imported clean.
-    env = os.environ.copy()
-    env["_TF_FIXED"] = "1"
-    proc = subprocess.Popen([sys.executable] + sys.argv, env=env)
-    sys.exit(proc.wait())
-
+    msg = (
+        f"Sound Style training requires transformers 4.51-4.57, but this "
+        f"Python environment has transformers 4.{minor}. Runtime pip install "
+        "is disabled for offline-first operation.\n\n"
+        "Manual recovery outside More AI:\n"
+        f'  "{sys.executable}" -m pip install "{_TF_TARGET}"\n\n'
+        f"Python: {sys.executable}"
+    )
+    _write(output_dir, "env_error", 0, msg, error=msg)
+    sys.exit(1)
 
 # ── Progress helpers ──────────────────────────────────────────────────────────
 
@@ -133,9 +120,9 @@ def main():
     os.makedirs(args.output_dir, exist_ok=True)
     _write(args.output_dir, "loading", 0, "Checking Python environment…")
 
-    # ── Auto-fix transformers version if needed ───────────────────────────────
+    # ── Verify transformers version ───────────────────────────────
     # This runs BEFORE any ACE-Step imports so the cached module is correct.
-    _maybe_fix_transformers(args.output_dir)
+    _require_transformers_compat(args.output_dir)
 
     # Inject ACE-Step 1.5 so imports find the right version
     sys.path.insert(0, args.acestep_dir)
@@ -348,8 +335,8 @@ def _env_error_msg() -> str:
         "Python environment is not compatible with ACE-Step 1.5 training.\n\n"
         "ACE-Step 1.5 requires transformers 4.51–4.57.\n"
         "The 'layer_type_validation' function only exists in this range.\n\n"
-        "The auto-fix tried to install the right version but it may not have taken effect.\n\n"
-        "Manual fix — run this in a terminal:\n"
+        "Runtime auto-install is disabled for offline-first operation.\n\n"
+        "Manual recovery outside More AI:\n"
         f'  \"{sys.executable}\" -m pip install \"transformers>=4.51.0,<4.58.0\"\n\n'
         "Then click 'Try Again'."
     )

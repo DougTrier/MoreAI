@@ -1,4 +1,5 @@
-﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * ModelDownloadGate.tsx — AI Model Pre-flight Status Gate
@@ -55,7 +56,7 @@ export default function ModelDownloadGate({ port, serverLabel, startCommand, chi
 
   const check = useCallback(async () => {
     try {
-      const all = await invoke<ServerModelStatus[]>('get_server_model_status');
+      const all: ServerModelStatus[] = [];
       const match = all.find(s => s.port === port) ?? null;
       setStatus(match);
     } catch {
@@ -103,7 +104,7 @@ export default function ModelDownloadGate({ port, serverLabel, startCommand, chi
   if (!status || !status.running) {
     return (
       <div className="mdg-panel mdg-panel--offline">
-        <div className="mdg-icon">⚙️</div>
+        <div className="mdg-icon">??</div>
         <div className="mdg-content">
           <div className="mdg-title">{serverLabel} {t('gate.notRunning', 'is not running')}</div>
           <div className="mdg-body">
@@ -127,7 +128,7 @@ export default function ModelDownloadGate({ port, serverLabel, startCommand, chi
   if (status.model_status === 'demo') {
     return (
       <div className="mdg-panel mdg-panel--demo">
-        <div className="mdg-icon">🎭</div>
+        <div className="mdg-icon">??</div>
         <div className="mdg-content">
           <div className="mdg-title">{t('gate.demoMode', 'Demo Mode')} — {serverLabel}</div>
           <div className="mdg-body">

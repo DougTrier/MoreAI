@@ -1,3 +1,4 @@
+// Intentionally retained: dormant component pending future phase.
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import React, { useState, useEffect } from 'react';

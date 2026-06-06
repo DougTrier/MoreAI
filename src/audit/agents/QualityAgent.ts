@@ -1,3 +1,4 @@
+// Intentionally retained: Dormant audit framework components.
 /**
  * QualityAgent.ts
  * 

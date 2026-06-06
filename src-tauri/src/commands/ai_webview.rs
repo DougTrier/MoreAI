@@ -777,24 +777,14 @@ pub fn agent_webview_get_url(app: &AppHandle) -> String {
 
 /// Take a screenshot of the current WebView2 viewport. ReadOnly.
 #[tauri::command]
-pub async fn webview_screenshot(app: AppHandle) -> Result<String, String> {
-    // Capture via captureImage if available; fall back to a JS canvas capture.
-    let browser = app
-        .get_webview_window(WEBVIEW_LABEL)
-        .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
-
-    // Use html2canvas-style JS capture as a lightweight fallback for W2.
-    // Full ICoreWebView2::CapturePreview integration is W2 Phase 2.
-    let js = r#"(function() {
-        return JSON.stringify({
-            width: window.innerWidth,
-            height: window.innerHeight,
-            url: window.location.href,
-            title: document.title,
-            note: 'Visual capture requires ICoreWebView2::CapturePreview — available in W2 Phase 2'
-        });
-    })()"#;
-    eval_get_result(&app, &browser, js).await
+pub async fn webview_screenshot(_app: AppHandle) -> Result<String, String> {
+    // ICoreWebView2::CapturePreview is not yet integrated. Return unavailable rather
+    // than Ok with a note field that callers may silently ignore.
+    Err(
+        "unavailable: visual capture requires ICoreWebView2::CapturePreview — \
+         not yet implemented. No screenshot was taken."
+            .to_string(),
+    )
 }
 
 /// Return all interactive elements visible in the viewport.

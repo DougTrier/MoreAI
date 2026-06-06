@@ -28,19 +28,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 pub const ALLOWED_ACTIONS: &[&str] = &[
     "generate_text",
-    "generate_image",
     "generate_video",
-    "generate_audio",
     "generate_voice",
-    "transcribe_audio",
     "summarize_text",
     "generate_blog_post",
-    "fetch_video_metadata",
-    "web_search",
-    "extract_vocals",
     "read_file",
     "write_file",
-    "sanitize_content",
 ];
 
 const RESERVED_NAMES: &[&str] = &[
@@ -50,9 +43,7 @@ const RESERVED_NAMES: &[&str] = &[
 const NETWORK_ACTIONS: &[&str] = &["web_search", "fetch_video_metadata"];
 const GENERATE_ACTIONS: &[&str] = &[
     "generate_text",
-    "generate_image",
     "generate_video",
-    "generate_audio",
     "generate_voice",
     "generate_blog_post",
     "summarize_text",

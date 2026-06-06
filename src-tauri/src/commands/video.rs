@@ -59,29 +59,6 @@ fn emit_progress(app: &tauri::AppHandle, session_id: &str, model_id: &str, msg: 
 
 // ── Server process management ─────────────────────────────────────────────────
 
-fn pid_on_port(port: u16) -> Option<u32> {
-    let out = std::process::Command::new("netstat")
-        .args(["-ano"])
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let needle = format!(":{port} ");
-    for line in text.lines() {
-        if line.contains(&needle) && line.to_uppercase().contains("LISTENING") {
-            if let Some(pid) = line
-                .split_whitespace()
-                .last()
-                .and_then(|s| s.parse::<u32>().ok())
-            {
-                if pid != 0 {
-                    return Some(pid);
-                }
-            }
-        }
-    }
-    None
-}
-
 fn kill_process(pid: u32) -> Result<(), String> {
     std::process::Command::new("taskkill")
         .args(["/F", "/PID", &pid.to_string()])
@@ -94,10 +71,8 @@ fn kill_server() {
     if let Ok(mut g) = SERVER_PID.lock() {
         if let Some(pid) = g.take() {
             let _ = kill_process(pid);
+            crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
         }
-    }
-    if let Some(pid) = pid_on_port(SERVER_PORT) {
-        let _ = kill_process(pid);
     }
 }
 
@@ -110,113 +85,27 @@ fn extract_server_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(p)
 }
 
-async fn runs_ok(cmd: &str, args: &[&str]) -> bool {
-    tokio::process::Command::new(cmd)
-        .args(args)
-        .output()
-        .await
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
 async fn get_python(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    for cmd in ["python", "python3"] {
-        if runs_ok(cmd, &["--version"]).await {
-            return Ok(PathBuf::from(cmd));
-        }
-    }
-    // Fall back to embedded Python used by the music server
-    let embedded = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("python_embed")
-        .join("python.exe");
-    if embedded.exists() {
-        return Ok(embedded);
-    }
-    Err("Python 3.10+ is required. Install it from https://python.org or let the Music tab install it first.".to_string())
+    crate::commands::python_sidecar::get_preferred_python(app).await
 }
 
-async fn pip_install(py: &Path, packages: &[&str]) -> Result<(), String> {
-    let mut args = vec!["-m", "pip", "install", "--quiet"];
-    args.extend_from_slice(packages);
-    let ok = tokio::process::Command::new(py)
-        .args(&args)
-        .env("PYTHONUTF8", "1")
-        .status()
-        .await
-        .map_err(|e| format!("pip error: {e}"))?
-        .success();
-    if ok {
-        Ok(())
-    } else {
-        Err("pip install failed".to_string())
-    }
-}
-
-async fn ensure_video_deps(app: &tauri::AppHandle, py: &Path) -> Result<(), String> {
-    let has_nvidia = runs_ok("nvidia-smi", &[]).await;
-
-    let check = r#"import diffusers; import transformers; import accelerate; import imageio; import imageio_ffmpeg; import fastapi; import uvicorn"#;
-    if runs_ok_args(py, &["-c", check]).await {
-        return Ok(());
-    }
-
-    let (torch_label, torch_idx) = if has_nvidia {
-        ("PyTorch CUDA", "https://download.pytorch.org/whl/cu121")
-    } else {
-        ("PyTorch CPU", "https://download.pytorch.org/whl/cpu")
-    };
-
-    let torch_ok = runs_ok_args(py, &["-c", "import torch"]).await;
-    let cuda_ok = !has_nvidia
-        || runs_ok_args(
-            py,
-            &["-c", "import torch; assert torch.cuda.is_available()"],
-        )
-        .await;
-
-    if !torch_ok || (has_nvidia && !cuda_ok) {
-        let _ = app.emit(
-            "video:install",
-            serde_json::json!({ "msg": format!("Downloading {torch_label}…") }),
-        );
-        pip_install(py, &["torch", "torchvision", "--index-url", torch_idx])
-            .await
-            .map_err(|e| format!("PyTorch install: {e}"))?;
-    }
-
-    let _ = app.emit(
-        "video:install",
-        serde_json::json!({ "msg": "Installing video generation packages…" }),
-    );
-    pip_install(
+async fn ensure_video_deps(py: &Path) -> Result<(), String> {
+    crate::commands::python_sidecar::require_python_imports(
         py,
+        "video generation sidecar",
         &[
-            "diffusers>=0.31",
+            "torch",
+            "torchvision",
+            "diffusers",
             "transformers",
             "accelerate",
-            "imageio[ffmpeg]",
-            "imageio-ffmpeg",
+            "imageio",
+            "imageio_ffmpeg",
             "fastapi",
             "uvicorn",
-            "sentencepiece",
         ],
     )
     .await
-    .map_err(|e| format!("Package install: {e}"))?;
-
-    Ok(())
-}
-
-async fn runs_ok_args(cmd: &Path, args: &[&str]) -> bool {
-    tokio::process::Command::new(cmd)
-        .args(args)
-        .output()
-        .await
-        .map(|o| o.status.success())
-        .unwrap_or(false)
 }
 
 fn launch_server(script: &Path, py: &Path, model_dir: &str, model_id: &str) -> Result<(), String> {
@@ -233,9 +122,16 @@ fn launch_server(script: &Path, py: &Path, model_dir: &str, model_id: &str) -> R
         eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
         e.into_inner()
     }) = Some(pid);
+    crate::commands::port_manager::register_owned_process(SERVER_PORT, pid, "Video Engine");
     // AUDIT-CRIT-012: Reap on exit — prevents zombie/orphan accumulation
     std::thread::spawn(move || {
         let _ = child.wait();
+        crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
+        if let Ok(mut slot) = SERVER_PID.lock() {
+            if *slot == Some(pid) {
+                *slot = None;
+            }
+        }
     });
     Ok(())
 }
@@ -284,7 +180,7 @@ pub async fn generate_video(
 
         let py = get_python(&app).await?;
         emit_progress(&app, &session_id, &model_id, "Checking video packages…");
-        ensure_video_deps(&app, &py).await?;
+        ensure_video_deps(&py).await?;
 
         let script = extract_server_script(&app)?;
         emit_progress(&app, &session_id, &model_id, "Launching video server…");
@@ -333,10 +229,7 @@ pub async fn generate_video(
         "Sending prompt to video engine…",
     );
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(3600))
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let client = crate::commands::python_sidecar::auth_client(Duration::from_secs(3600))?;
 
     let body = serde_json::json!({
         "prompt":     prompt,

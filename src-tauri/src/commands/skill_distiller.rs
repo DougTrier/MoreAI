@@ -2,12 +2,13 @@
 
 use crate::AppState;
 use chrono::Utc;
-use reqwest;
 use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
-const SERVER_PORT: u16 = 7872;
+const SKILL_DISTILLER_UNAVAILABLE: &str =
+    "Skill distillation is unavailable: no distillation sidecar is installed.";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SkillCompilationStatus {
@@ -20,55 +21,16 @@ pub struct SkillCompilationStatus {
 
 #[tauri::command]
 pub async fn start_skill_compilation(
-    skill_name: String,
-    task_description: String,
-    capability: String,
-    base_model: String,
-    teacher_models: Vec<String>,
-    samples_target: u32,
-    state: State<'_, AppState>,
+    _skill_name: String,
+    _task_description: String,
+    _capability: String,
+    _base_model: String,
+    _teacher_models: Vec<String>,
+    _samples_target: u32,
+    _state: State<'_, AppState>,
     _app_handle: AppHandle,
 ) -> Result<String, String> {
-    let pool = &*state.pool;
-    let compilation_id = Uuid::new_v4().to_string();
-    let teachers_json = serde_json::to_string(&teacher_models).unwrap_or_default();
-    let now = Utc::now().to_rfc3339();
-
-    sqlx::query!(
-        "INSERT INTO skill_compilations 
-        (id, skill_name, task_description, capability, base_model, teacher_models, samples_target, status, cost_usd, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0.0, ?, ?)",
-        compilation_id, skill_name, task_description, capability, base_model, teachers_json, samples_target, now, now
-    )
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
-
-    // Fire off to Python sidecar in background
-    let comp_id_clone = compilation_id.clone();
-    tauri::async_runtime::spawn(async move {
-        let client = reqwest::Client::new();
-        let payload = serde_json::json!({
-            "compilation_id": comp_id_clone,
-            "capability": capability,
-            "task_description": task_description,
-            "teacher_models": teacher_models,
-            "samples_target": samples_target
-        });
-
-        // Inform python server
-        let res = client
-            .post(format!("http://127.0.0.1:{SERVER_PORT}/generate_pairs"))
-            .json(&payload)
-            .send()
-            .await;
-
-        if let Err(e) = res {
-            eprintln!("Failed to contact skill_distiller_server: {}", e);
-        }
-    });
-
-    Ok(compilation_id)
+    unavailable_skill_distiller_start()
 }
 
 #[tauri::command]
@@ -77,6 +39,7 @@ pub async fn get_skill_compilation_status(
     state: State<'_, AppState>,
 ) -> Result<SkillCompilationStatus, String> {
     let pool = &*state.pool;
+    mark_pending_compilations_unavailable(pool).await?;
 
     let row = sqlx::query!(
         "SELECT id, status, samples_generated, samples_kept, eval_score FROM skill_compilations WHERE id = ?",
@@ -101,22 +64,24 @@ pub async fn cancel_skill_compilation(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let pool = &*state.pool;
+    mark_compilation_cancelled(pool, &compilation_id).await
+}
+
+fn unavailable_skill_distiller_start() -> Result<String, String> {
+    Err(SKILL_DISTILLER_UNAVAILABLE.to_string())
+}
+
+async fn mark_compilation_cancelled(pool: &SqlitePool, compilation_id: &str) -> Result<(), String> {
     let now = Utc::now().to_rfc3339();
 
-    sqlx::query!(
+    sqlx::query(
         "UPDATE skill_compilations SET status = 'failed', error_message = 'Cancelled by user', updated_at = ? WHERE id = ?",
-        now, compilation_id
     )
+    .bind(now)
+    .bind(compilation_id)
     .execute(pool)
     .await
     .map_err(|e| e.to_string())?;
-
-    let client = reqwest::Client::new();
-    let _ = client
-        .post(format!("http://127.0.0.1:{SERVER_PORT}/cancel"))
-        .json(&serde_json::json!({ "compilation_id": compilation_id }))
-        .send()
-        .await;
 
     Ok(())
 }
@@ -165,6 +130,8 @@ pub async fn list_skill_compilations(
     state: State<'_, AppState>,
 ) -> Result<Vec<SkillCompilationStatus>, String> {
     let pool = &*state.pool;
+    mark_pending_compilations_unavailable(pool).await?;
+
     let rows = sqlx::query!(
         "SELECT id, status, samples_generated, samples_kept, eval_score FROM skill_compilations"
     )
@@ -215,4 +182,110 @@ pub async fn delete_skill_compilation(
     .map_err(|e| e.to_string())?;
 
     Ok(())
+}
+
+async fn mark_pending_compilations_unavailable(pool: &SqlitePool) -> Result<(), String> {
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "UPDATE skill_compilations
+         SET status = 'failed', error_message = ?, updated_at = ?
+         WHERE status = 'pending'",
+    )
+    .bind(SKILL_DISTILLER_UNAVAILABLE)
+    .bind(now)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn create_status_table(pool: &SqlitePool) {
+        sqlx::query(
+            "CREATE TABLE skill_compilations (
+                id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                error_message TEXT,
+                updated_at TEXT NOT NULL
+            )",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[test]
+    fn distillation_start_fails_immediately() {
+        assert_eq!(
+            unavailable_skill_distiller_start(),
+            Err(SKILL_DISTILLER_UNAVAILABLE.to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn pending_compilations_are_marked_unavailable() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        create_status_table(&pool).await;
+        sqlx::query(
+            "INSERT INTO skill_compilations (id, status, updated_at)
+             VALUES ('pending-job', 'pending', 'before'), ('ready-job', 'ready', 'before')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        mark_pending_compilations_unavailable(&pool).await.unwrap();
+
+        let pending: (String, Option<String>, String) = sqlx::query_as(
+            "SELECT status, error_message, updated_at
+             FROM skill_compilations WHERE id = 'pending-job'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(pending.0, "failed");
+        assert_eq!(pending.1.as_deref(), Some(SKILL_DISTILLER_UNAVAILABLE));
+        assert_ne!(pending.2, "before");
+
+        let ready: (String, Option<String>, String) = sqlx::query_as(
+            "SELECT status, error_message, updated_at
+             FROM skill_compilations WHERE id = 'ready-job'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(ready, ("ready".to_string(), None, "before".to_string()));
+    }
+
+    #[tokio::test]
+    async fn cancellation_records_a_truthful_terminal_state() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        create_status_table(&pool).await;
+        sqlx::query(
+            "INSERT INTO skill_compilations (id, status, updated_at)
+             VALUES ('cancelled-job', 'pending', 'before')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        mark_compilation_cancelled(&pool, "cancelled-job")
+            .await
+            .unwrap();
+
+        let cancelled: (String, Option<String>, String) = sqlx::query_as(
+            "SELECT status, error_message, updated_at
+             FROM skill_compilations WHERE id = 'cancelled-job'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(cancelled.0, "failed");
+        assert_eq!(cancelled.1.as_deref(), Some("Cancelled by user"));
+        assert_ne!(cancelled.2, "before");
+    }
 }

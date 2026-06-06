@@ -51,7 +51,7 @@ SERVER_VERSION = "1.0.0"
 
 @app.get("/")
 def health():
-    return {"status": "ok", "version": SERVER_VERSION}
+    return {"status": "ok", "service": "image_server", "version": SERVER_VERSION}
 
 # ── GPU detection ─────────────────────────────────────────────────────────────
 

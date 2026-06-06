@@ -312,6 +312,7 @@ export function mockTauriIPC() {
       case 'list_project_context_versions':
       case 'list_users':
       case 'list_audit_entries':
+      case 'get_sessions_by_state':
       case 'get_conversation_sessions':
       case 'get_session_responses':
         return [];
@@ -420,6 +421,12 @@ export function mockTauriIPC() {
         return [];
       case 'list_briefing_history':
         return [];
+
+      // â”€â”€ DugBee / Talk-To Header â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      case 'dugbee_get_talk_to_list':
+        return [];
+      case 'dugbee_brain_get_state':
+        return { active_brain_id: null, active_brain_label: null, session_active: false, auto_escalate: false, threshold: 0.65 };
 
       // ── Projects ───────────────────────────────────────────────────────────
       case 'list_projects':

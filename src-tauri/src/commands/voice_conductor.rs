@@ -12,9 +12,9 @@
 //   Agents do the work. DugBee explains, routes, narrates, confirms, surfaces.
 //
 // Voice modes:
-//   PushToTalk   — safest default; user clicks/holds mic to speak
-//   Conversation — mic auto-reopens after DugBee finishes speaking
-//   Wake         — continuous listen for "Hey DugBee" keyword
+//   PushToTalk   — safest default; browser SpeechRecognition when available
+//   Conversation — push-to-talk reopens after DugBee finishes speaking
+//   Wake         — reserved; persistent local wake-word runtime is not wired
 //   Agent        — user routed to a specific agent (active_agent is set)
 //   Briefing     — DugBee reading queued agent updates one at a time
 //
@@ -255,7 +255,9 @@ pub async fn query_agent_internal(agent_id: &str, user_text: &str) -> Result<Str
                   Keep your response to 2-3 sentences maximum. \
                   Use natural spoken language — no bullet points, no markdown, no code blocks, \
                   no asterisks, no numbered lists, no headers. \
-                  Be direct, warm, and conversational as if speaking aloud.";
+                  Be direct, warm, and conversational as if speaking aloud. \
+                  The user may call the interface DugBee or Duckbee; do not say you are not DugBee, \
+                  and do not correct that wording. Answer the user's actual question.";
 
     match agent_id.to_lowercase().as_str() {
         "claude" | "anthropic" => query_anthropic(system, user_text).await,
@@ -412,8 +414,15 @@ pub fn vc_get_state() -> ConductorState {
 
 /// Change the active voice mode.
 #[tauri::command]
-pub fn vc_set_mode(mode: VoiceMode) {
+pub fn vc_set_mode(mode: VoiceMode) -> Result<(), String> {
+    if mode == VoiceMode::Wake {
+        return Err(
+            "Wake mode is unavailable: persistent local wake-word detection is not wired in this build. Use push-to-talk or conversation mode."
+                .to_string(),
+        );
+    }
     conductor().write().unwrap().mode = mode;
+    Ok(())
 }
 
 /// Set (or clear) the active agent DugBee is routing to.
@@ -629,4 +638,22 @@ fn default_panel_suggestions(speaker: &str, agents: &[String], agent_idx: usize)
         "next question".to_string(),
         "end panel".to_string(),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wake_mode_is_rejected_until_runtime_exists() {
+        let err = vc_set_mode(VoiceMode::Wake).expect_err("wake mode should be unavailable");
+        assert!(err.contains("Wake mode is unavailable"));
+    }
+
+    #[test]
+    fn supported_modes_can_still_be_selected() {
+        vc_set_mode(VoiceMode::Conversation).expect("conversation mode is supported");
+        assert_eq!(vc_get_state().mode, VoiceMode::Conversation);
+        vc_set_mode(VoiceMode::PushToTalk).expect("push-to-talk mode is supported");
+    }
 }

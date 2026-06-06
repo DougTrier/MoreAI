@@ -1,4 +1,5 @@
-ï»¿// Copyright Â© 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -124,14 +125,14 @@ export default function CodeBrainWorkspace() {
           <textarea
             className="cbw-search-input"
             rows={3}
-            placeholder={t('codeBrain.search.placeholder', 'Describe the error, paste a log, or type codeâ€¦')}
+            placeholder={t('codeBrain.search.placeholder', 'Describe the error, paste a log, or type code…')}
             value={query}
             onChange={e => setQuery(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleSearch(); }}
           />
           <button className="cbw-search-btn" onClick={handleSearch} disabled={loading}>
             {loading
-              ? t('codeBrain.search.loading', 'Searchingâ€¦')
+              ? t('codeBrain.search.loading', 'Searching…')
               : t('codeBrain.search.button', 'Search')}
           </button>
         </div>
@@ -150,7 +151,7 @@ export default function CodeBrainWorkspace() {
             >
               <span className="cbw-result-title">{r.title}</span>
               <span className="cbw-result-meta">
-                {r.language}{r.framework ? ` Â· ${r.framework}` : ''}
+                {r.language}{r.framework ? ` · ${r.framework}` : ''}
               </span>
               <span className="cbw-result-desc">{r.description}</span>
               <span className="cbw-result-badges">
@@ -165,8 +166,8 @@ export default function CodeBrainWorkspace() {
           <div className="cbw-detail-col">
             <h3 className="cbw-detail-title">{detail.title}</h3>
             <p className="cbw-detail-lang">
-              {detail.language}{detail.framework ? ` Â· ${detail.framework}` : ''}
-              {detail.error_signature && <em> â€” {detail.error_signature}</em>}
+              {detail.language}{detail.framework ? ` · ${detail.framework}` : ''}
+              {detail.error_signature && <em> — {detail.error_signature}</em>}
             </p>
             <p className="cbw-detail-desc">{detail.description}</p>
 
@@ -183,7 +184,7 @@ export default function CodeBrainWorkspace() {
                     <span className="cbw-sol-usage">
                       {t('codeBrain.result.usageCount', '{{n}} uses').replace('{{n}}', String(sol.usage_count))}
                       {successPct(sol) !== null && (
-                        <> Â· {t('codeBrain.result.successRate', '{{pct}}% success').replace('{{pct}}', String(successPct(sol)))}</>
+                        <> · {t('codeBrain.result.successRate', '{{pct}}% success').replace('{{pct}}', String(successPct(sol)))}</>
                       )}
                     </span>
                   )}
@@ -236,4 +237,3 @@ export default function CodeBrainWorkspace() {
     </div>
   );
 }
-

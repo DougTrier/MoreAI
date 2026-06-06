@@ -1,0 +1,1290 @@
+{
+  "environment": "embedded",
+  "import_failures": [],
+  "packages": [
+    {
+      "direct_url": null,
+      "metadata_sha256": "121f156e84e29de7b5ae3d7e5037818f0fca8a270a0712418ba1f4cc1d52ab48",
+      "name": "absl-py",
+      "record_sha256": "27a6c52b5eff9e0ba2d8a1676752b1692113ed86becd69613732962a9a2492a8",
+      "version": "2.4.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "31d880e2aa1eaffb50dfecb62bc81d53f0262ed19ff374e7ff7a76b41b87c6b8",
+      "name": "accelerate",
+      "record_sha256": "02eb2e648ad0699e360a7b9fea850925a3b5415e851748c924754433a2264815",
+      "version": "1.12.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "72ab36558f13c04d9eff8aaa9d6e34f528b7b2ebe3f9a33ef1d0a2586d809e09",
+      "name": "aiohappyeyeballs",
+      "record_sha256": "bbcfa58625731f45ed02ebb964f3bc8e1c0d7de0cf33ee4f5ff2c04f65f66bc8",
+      "version": "2.6.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "891bea32adeac54ea89d5b1d35b21a34541c038a2b0cccafa9bc339fe2f3f4a9",
+      "name": "aiohttp",
+      "record_sha256": "e5a5a8f6ee058f2f0c62534275ca83d34959c5d6c2c48fecce570ca39ad923fe",
+      "version": "3.14.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "09247ef1da8bc696728d47130e702e4307f6f7d101d6c485bff9f3a71ce7008d",
+      "name": "aiosignal",
+      "record_sha256": "d3e57df9e057ca8644294c218c0578bb19b43e5b2c6e254c57eba9389128b911",
+      "version": "1.4.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "22b9b9289b9adf7758daa28a02327e3a129a5415487f01467a3fdd49edd9d535",
+      "name": "annotated-doc",
+      "record_sha256": "1634d87ca9a8bb182e0c572f8c8b82bfedeee60e842cd7eb5bac7abd89505c2b",
+      "version": "0.0.4"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "ee5b6ac64b09274c026051813484025939564067801f485115d9cadc207cf791",
+      "name": "annotated-types",
+      "record_sha256": "39a664185d5772be7d995c026452b162ebee2780904b73274c5a572dd9551dd0",
+      "version": "0.7.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "a60c854fa87a309fd6485eebd977bab1ac11f403c80c2eacce0977322bdb38ca",
+      "name": "anthropic",
+      "record_sha256": "597642ca210fa4d9d9d469493bc976f264236b09d10df70da5cf8ed1d97b7273",
+      "version": "0.75.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "1741187e23e5993470989376264b4dc4983518d9e5d301e1cce5a6cfba45be33",
+      "name": "anyio",
+      "record_sha256": "910c6b85f3c6ac7604300161e32a23e9f0b457689b411eff5aeb8eed26740c44",
+      "version": "4.13.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "9a2f9785dd9d742709538faca21d583dd9918d67f6e761f50aa4a8184137b44a",
+      "name": "argostranslate",
+      "record_sha256": "99fee1ed4321cc95b2a6b8acafdbed8aa8f1079713383ec3aa8009d7b8ed39fb",
+      "version": "1.11.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "4cd40e690f23bf37cbcad34efd6758e062df1df07c86833f7e3ce95bf1fa38cc",
+      "name": "attrs",
+      "record_sha256": "8f04447f4570c82492a9e989da7bae92bb7242e3996cea3a21602ed09c73295b",
+      "version": "26.1.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "95def27915bc235b387f417215aea178dbe45e41685a00b491d915fa57e4e187",
+      "name": "audio-separator",
+      "record_sha256": "5ff180a14ba0865f2cecf560cbc589301e8cc26540aa309872716d855be4df48",
+      "version": "0.44.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "fb8bd8b902ba9ba56d0f9b11caf031819b12fd5d1c59815e3776598d291f6846",
+      "name": "audioread",
+      "record_sha256": "ae281797e3ce57ccab1b0db7e5b0e8ccb96acd8358f6567b13967fe9bc9f84f1",
+      "version": "3.1.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "8215c54ead77d9dc5a108a25c6bdc72b5999aa6f62c9499a440359412afa5a51",
+      "name": "backports.tarfile",
+      "record_sha256": "e51e36d2c599c003aff16306789a3c87727a6e8680029b509e54a8203d5c8340",
+      "version": "1.2.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "4f99baf36aaae9c9a8c3a2edb70a0f00683c851c279916f0540f28b31b25f896",
+      "name": "beartype",
+      "record_sha256": "fefbf7aae274309fa2c69172463e0f28116cd4a1c8853891e3463d31e2091417",
+      "version": "0.18.5"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "1ad74ef0e621dbc000d04f52f356d47aff265f912274be4aa6d1c2f5a55995dd",
+      "name": "blis",
+      "record_sha256": "6d67b4ca97aff68e378f19ca1d77c05b375c1d2beb4df76d8e6eaa490ee97b33",
+      "version": "1.3.3"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "570324cbd96a88587fd07f0cc7c29e0bc3c92b6d097d32e09775f8fcdd6576d2",
+      "name": "catalogue",
+      "record_sha256": "73e3ae7790df8a4be2a5a924bfd4899799f4ba94f2f5bbc2842502aa2c21e145",
+      "version": "2.0.10"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "1c38826bc95f7744c69501689e00e3a1a2c93a158988937ce32ef4ed5c1df0f6",
+      "name": "certifi",
+      "record_sha256": "9b08473f117a8b101a81670a00f394644657a6bb809b41493c340c0d0d547ac7",
+      "version": "2026.5.20"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "6444fa102f91029ef6f6d5b5a3860997ad71f6caead0ed00fed678377322dee7",
+      "name": "cffi",
+      "record_sha256": "31ca1dc92d783dd7a22d0199e0f26911cfc5253c31e8a71126814ce2389b6e4c",
+      "version": "2.0.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "d2596460949144948a802232d3d952c5ed2c24657548159f46f3528ca5f9fabb",
+      "name": "charset-normalizer",
+      "record_sha256": "735f29506585708dfcbb2e5bdb5c59d2b479123b9ac67657fcda6fbcd42c03b1",
+      "version": "3.4.7"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "b9600b73b63e2318e3df96a5dc1daa36cc9793ed2d7f9efc62022c2f555b9fdf",
+      "name": "click",
+      "record_sha256": "7e6ce0319615525ea8598df1d1d1e1199ee2e1453f217d647857ee52b57e73da",
+      "version": "8.4.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "9d662ea44a30515c79ea6dbd8f0acff9635652113dc894a24324c9cc833a1f02",
+      "name": "cloudpathlib",
+      "record_sha256": "4302b750e8b567a65e39433eb43e1bd66ef73b3441551a6174e0bb736e366caa",
+      "version": "0.24.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "7baed29eb50c3b29bdb33ff84e3177bf1bc05784f7685ecdcaa4471c7dd810cc",
+      "name": "colorama",
+      "record_sha256": "9233950164e1deb499bf8470c6546c30f52dfed6c54c04f2ac36bfaf6e5e8298",
+      "version": "0.4.6"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "279c07158e942a3d3a8099d4bec6c3f157ba42272c853de6f3c631a57ffa0a69",
+      "name": "comtypes",
+      "record_sha256": "6c27e61db94ce8182ce4030cb2eda6024f3c0bbadc5b84cafd907da93fc1c43b",
+      "version": "1.4.16"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "19791218537d8fe97ed57409c2784f7c7c7e7f443df2d08d7042187e32effad3",
+      "name": "confection",
+      "record_sha256": "15eef5ab4bbf34c2c95acbc6aafeaad706a4819b17b31f4907cf26916aedccfa",
+      "version": "1.3.3"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "1b1ca726241ddf6e03bf15e15525f6ca03afb162f607582bdf497de07d10bab9",
+      "name": "ctranslate2",
+      "record_sha256": "4ede4cd9d5a352bb0e3d7caad9335e0790120b2143b3e3916adfe79e3798b01a",
+      "version": "4.7.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "d95d8dca20d9811e3c761b074d8f3754eb05445fe896a48f19a4bfb1ed119095",
+      "name": "cymem",
+      "record_sha256": "4dee0c7f4d70c20762217f4fba97b81840aac3c304847bb19d9b9f917f5d0c86",
+      "version": "2.0.13"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "87af27eb51b6a7f4b5f66ee6034f809fad1c5ef55b97025f8858c43bde698f93",
+      "name": "Cython",
+      "record_sha256": "56f3de1a44c9099aa988ab37db4cb643ba67f6d1c5873c3456889ee36004ac16",
+      "version": "3.2.5"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "2133792485403bbd739e1db5960228bedbcde6d00c0acc052b27f39dbae5b5c4",
+      "name": "decorator",
+      "record_sha256": "03cc78835dbf8bab25516aac274c71eb582c44dac77163f0a3c9e74e576a5f91",
+      "version": "5.3.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "369d3cef64870daf849fba711cb8d05a7efe3c8d9ab0f763adc34079fe378bb1",
+      "name": "defusedxml",
+      "record_sha256": "416b0a102014f937e31192faa2ab1cda16becec3812699148a7a02397b97b10b",
+      "version": "0.7.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "1cafc3c8181966dee6ad7c90a16b0bf77b635d33f5ab27ee2cc7cefe1be339d3",
+      "name": "diffq-fixed",
+      "record_sha256": "4f4b0e9a45df9be9a09da6451906071a1d1be35d85d20f3385ccec9a6ef650f0",
+      "version": "0.2.4"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "40914752416695c832dafcb212201ba8bf59d3e65f7d3e93cd2ee44ff43151b4",
+      "name": "diffusers",
+      "record_sha256": "6f6333bcd37542d8c605f9ae10001e407332e69779c096b22bb62ad3f81bb816",
+      "version": "0.38.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "31632ab2de5591131091b3397bdcdf797718579d85a75186f06839dd0c09e81d",
+      "name": "distro",
+      "record_sha256": "3ee27208fcd33cddcd561093b0b9280ab4a9663030117faaf43c23de92f463d0",
+      "version": "1.9.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "74f759539b89e299151b2d697c612307345b766dbb7e9435cf863a06981fd385",
+      "name": "dnspython",
+      "record_sha256": "f920f5c8a8bd124ead44d5ba1c1d858d49c3ec50dc10fb5688139ae3c11eaab9",
+      "version": "2.8.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "cbc42027997fd4b194ae5fd064a4d1e57b92976941d0c26d369561a7c016a333",
+      "name": "docstring_parser",
+      "record_sha256": "de66e006b215e4fa4a4ef57d2e97f2a8e4c458fb8b8dfe16c87a635e75e06056",
+      "version": "0.18.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "35c0857d0f40af076ae5aad8f9c31d0cc9494118a98e07693c040042132ced92",
+      "name": "docutils",
+      "record_sha256": "a91091c4387bbe1d6216cd51157a5fb216a85031a3537ccbd18e52f4a1899d4a",
+      "version": "0.23"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "7fe1e4f04e2eb8727c004b5823c19ef633611a400dbd6c36dd28a5bbeef22669",
+      "name": "edge-tts",
+      "record_sha256": "ab51ceae6abac5c90de814ed788b695541133449c91688db72c9516ed2b8cccc",
+      "version": "7.2.8"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "0bd65db043688a44f4a29608c1cba521c932f7ff76f238bbd869441e15012653",
+      "name": "einops",
+      "record_sha256": "d3d870dd2908b5f28c07810d2f9e63a165ed3c1af4b653f1b5fbe2be1e9a3a80",
+      "version": "0.8.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "f8275c4b754e03e4e34999f99d17a073e57dda41ab16d0af2526e32c54369136",
+      "name": "emoji",
+      "record_sha256": "9b67bd3347c0fb677a971a1e1a6e5b1b7de1f184ea816a42b6f065d8bba0292d",
+      "version": "2.15.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "0e97d7ea909ed0fbe03d88bc8b6f58677cee1b07bd3353ce361cd2405915204e",
+      "name": "et_xmlfile",
+      "record_sha256": "b594ad08f9d9b9edb4cc01e8bd90f15a4864be081df90bfe43d6a2225d354fd5",
+      "version": "2.0.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "d815968256ab70b2a751a1c6fe3dcd035da56c38d8a99f3fbe9e090ea9091f89",
+      "name": "faiss-cpu",
+      "record_sha256": "c40adada3bac1c9865977479b5833af38d1a7a1c261f8d11bc9430a385342f80",
+      "version": "1.14.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "e2e9a1d58f484d775a3b0333e65dfc593ca39b7e1e1fd9573d2d5b18ea07beac",
+      "name": "fastapi",
+      "record_sha256": "507f475d6ad6a4dd6240aa635d80e6235772f3e0d5bf160064dd5a76d104dacc",
+      "version": "0.136.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "21335d1940ca00830e17594e81e9ed7b393211b1e03eda3c411a3507bf59f4b7",
+      "name": "filelock",
+      "record_sha256": "a448fa6e17e81aa2e4b9254836518a70e25213f23965dc6b2204ba72c7291170",
+      "version": "3.29.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "9f38239f96faa21522a6aadab6912e1e560708bbe9c9f696a0679c9403fa089e",
+      "name": "flatbuffers",
+      "record_sha256": "b6c81d21d8226c7de3808860210539ce847d36f38b75d817bebd56c9be21c806",
+      "version": "25.12.19"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "4278aeb3d18f1f8b7e6af5b6771ba9a8f327012a42d64509f9d4087b55f71a94",
+      "name": "frozenlist",
+      "record_sha256": "c511cce27a5b5f0f7efb57f3faec2dd7c048d7eb124bc6d2bedaefb3e1269195",
+      "version": "1.8.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "8f49c4404b507182ac953dfd4551641df0bf36ccf67e08ac8a68cce323bf1d4c",
+      "name": "fsspec",
+      "record_sha256": "8476cf8eca699fa9543afdee1721201cd48cb029b1cbfa9f640b229d96957137",
+      "version": "2026.4.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "83f67c6280377637c560b5e8802a00ba6ee512b0a1ea1dae5dff1e745b19d1df",
+      "name": "ftfy",
+      "record_sha256": "ab1a7ca3b62ced03ea43c95e78fc00a7e8fed6b19ae9cd959ed4ed45618d977b",
+      "version": "6.3.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "a5d280a1b63a94a680b83e52d6754244fe76fa746529aa281dd3abb90dcd83b7",
+      "name": "greenlet",
+      "record_sha256": "77f982d36913169a7334da80734ac0c2983dbf6d24764153bd9c12db7a23dca9",
+      "version": "3.5.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "28f326098ac09fcba79b8f180f96087c841fe2456215cb7b872a9c7d5cd19d64",
+      "name": "h11",
+      "record_sha256": "8e391456f4e0da0be0a48c231c89bcdf4f4ac33237f03a9b247b3fc2458f1983",
+      "version": "0.16.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "fe2d4fda6199128978779e0cf27f3c045c531863fcdd987eacc74f3a18d41c21",
+      "name": "httpcore",
+      "record_sha256": "36bec67b7063830936845ab96e5ea8340673e25414860e865929e465f7d00175",
+      "version": "1.0.9"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "febb9b0f8f3e80d57c8199c304f35c4336e8581d1d18d7983c92766b82793b25",
+      "name": "httpx",
+      "record_sha256": "ed24595f9fe61c1c2aac5a7d76ed2100ed5e818ad697ced15d8614b146e682b3",
+      "version": "0.28.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "4dc2b0a3fb27bcba8b091f98bccff4b94369d269c9768aeaecd0b99d970665d9",
+      "name": "huggingface_hub",
+      "record_sha256": "657d4826c429c5092956ffc71aea20944626c4f91304fccca6480a03cdf5c0c6",
+      "version": "0.36.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "5df85d87132487ef5ec3f6e7484595df23c6b088b97eb7eff35447d56c7cba24",
+      "name": "id",
+      "record_sha256": "1b6780d04904df91505ac647114e05514e3e8d5b9233e11f106e3addb0c8b4ab",
+      "version": "1.6.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "765c20c73cbd88c30d1a79b4d23899f9a7fca52222f8b6c721f4dfd92f746af2",
+      "name": "idna",
+      "record_sha256": "005aea966f13381c39308d84a498a481459a3f612823acfc087957fa5a23a052",
+      "version": "3.17"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "c2cf95dfd17c1439017f5b81c50c0b543318c01e462cc659def0b7cbc56e7216",
+      "name": "ImageIO",
+      "record_sha256": "e1d1fa310bace70d50b1e6669f0651484f73a15479e58906fb7d00acba230fe6",
+      "version": "2.37.3"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "c49bc38e8c100c0ea3d0a865947a802c8bace444bc0d0f386141aa69d0429c7f",
+      "name": "importlib_metadata",
+      "record_sha256": "8c9fbfc2a1cc343eb5c93ca3f150c202d5f1b3b9bd3f0d8381965f9a05a28d1e",
+      "version": "9.0.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "c934281f17e965bfb0b1f573574e6603f2858e60a13726f230d76bd2840466d9",
+      "name": "ipwhois",
+      "record_sha256": "70a3f563c8e52773e92bf38fd74db2e06d4ff6df0aba4f73ee0da033d4d5d562",
+      "version": "1.3.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "2e6b102232edd45ae1bb8a6b4091fd40cf3201a6bb6fd4bc97c5e8cd765a44b8",
+      "name": "jaraco.classes",
+      "record_sha256": "a7f789683c7c65ecda99de63b0cac1179367d71a19b971ff54a78ad7a0a445cc",
+      "version": "3.4.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "f1b65b60aea229af54e09b17ae0036cf048fe4a6161fa2e7966a8ea5c2321491",
+      "name": "jaraco.context",
+      "record_sha256": "ac6f70c92ec5c3e0eeceab05df1ea949eb85d09e88995ba911f8a113e0be8a24",
+      "version": "6.1.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "e64af3e83e1cca078bd000171d539b958c60757f12a91be707ac9785ad0a6c5d",
+      "name": "jaraco.functools",
+      "record_sha256": "73e8de46ffd306f8827f43582218c1bd6a0f7a44dee344c6d1b65d6feadc171f",
+      "version": "4.5.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "68c5548fb67c4132a13898d9b31ec50c6bea2abdd915d921f214355c3a6499c8",
+      "name": "Jinja2",
+      "record_sha256": "1cdb905163b71bcd3528f9d0f46aafd59670242cdbd0ed1a34de3e96dab0cf3b",
+      "version": "3.1.6"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "e12bd48de3233b92e2348cd55acc4b66bdcf1236b63a055c3a2d0c6f52571581",
+      "name": "jiter",
+      "record_sha256": "0aa05ff1d9be1f0a4cd229ff583d4a92a28cada69334a06ca0734b1fbc0fd4f1",
+      "version": "0.15.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "cee9c60896ae4e7a965a840fbde50d111d2f8018f61201d1ed2e9fc3dd4883e6",
+      "name": "joblib",
+      "record_sha256": "89f725b2913e87563be4c1c30958d241cdca36d4917cbdee7cc9223ff6efaf47",
+      "version": "1.5.3"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "05b189866ca98a96da3934bf6b83687ced3ff85325273b77e16b705f6d8b26d2",
+      "name": "jsonschema",
+      "record_sha256": "d33397f3fce6e53667a7b0ed20667f7b1cd6805588be54f7d684642d04549243",
+      "version": "4.26.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "35abd41757f32b4ea24756920ded47b70173d77cbc052a5a6d3ab583b2e8d89d",
+      "name": "jsonschema-specifications",
+      "record_sha256": "e88bc3e0b770b2666c2708d825f388a23763fd2075f55db0c6f22e611619a199",
+      "version": "2025.9.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "69721a51a21083ce7e3c5ec6a75ea0bdd09ad995c52c97d93be965e593f077df",
+      "name": "julius",
+      "record_sha256": "e59047cacbf062887fa7790bcce45ae6407022e2d7dce72430d43cd4fb356df6",
+      "version": "0.2.7"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "bd54de98fede6dc3e1f3cd89b4e37c95d8842a523bdbb9e52ab40edff1837163",
+      "name": "keyring",
+      "record_sha256": "4f79034ab9acf1cc94dd46986688e741e300a3ef675d1f582957167b36ef3f5f",
+      "version": "25.7.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "170aff241241172e0c2ba590eb2dc66f81593896dfcb58fd49bb3edb8771a43a",
+      "name": "lameenc",
+      "record_sha256": "a16d4aee9884b33ad3c6ef2430c6e127b53ac19f8459cf4b6d4ccdf218ca4dd0",
+      "version": "1.8.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "4da2c8caf281b4112edbe67427c037019c0707cc052455e1811c08e676297cf9",
+      "name": "langdetect",
+      "record_sha256": "1ca3d5f3543949ab0d8992edb3528fe354a81407b6795e6115493e8e0f3b766b",
+      "version": "1.0.9"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "ab65c86264937d8ac080d5fc895db927ff2f964a07cb92f91768db155fc0c37c",
+      "name": "lazy-loader",
+      "record_sha256": "18899a3a76356ff9d2b15f57c89d8ac8755a03ef452cfd1f15a212da4b88bca9",
+      "version": "0.5"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "5aaba06be0f28ca1ca776f8884fc0945f752a38d7ddca249403644d6f685c6d3",
+      "name": "librosa",
+      "record_sha256": "f9a6b45248f6806bdeba2e600fb1b1b1273ce022ea6fc8cb6ad031eb8bde9045",
+      "version": "0.11.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "b84c0b0b0e0ffb3e3b2801bc798efbd4b6d1aba3c2fca86b15310361ab1b227d",
+      "name": "llvmlite",
+      "record_sha256": "7a63abaf3d652efdd06434dd48b07d041d770982e46a7a6f2c2484a2e72bd1d0",
+      "version": "0.47.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "0b6279dfca6a89d340c72bfdec06aac78e9879845ac900d043ed65d0b9648bae",
+      "name": "lxml",
+      "record_sha256": "3b52af6d3b81c8a6aac6ea1ef4e28cb8e8339d5789ece0efc84afd3f1409101a",
+      "version": "6.1.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "72c36ff516755443b1ecb61e17b2567a990230b49a504b0eb0c42d5f82448a9c",
+      "name": "markdown-it-py",
+      "record_sha256": "55184288e1a791f31c5e0b9e6d50ed564ab9b57239d393e9e83f50fc00714ab8",
+      "version": "4.2.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "f0ae5dbb09d50fb5f7632c3d53f0220995ef76019e5892e0a545740136a4e3cb",
+      "name": "MarkupSafe",
+      "record_sha256": "eb598202c7791f6f9f1778b16223ebf50d15472be64260d47c93e9cbb5590740",
+      "version": "3.0.3"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "b53b29d48f499367053fda3c81e7ce27d2558380ebbf83e66023b02eb7ddd25d",
+      "name": "mdurl",
+      "record_sha256": "2652eae77e98c35e6b681d60e4f2a8f401530363156d426928a797f3b985916e",
+      "version": "0.1.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "1d4e20b47d308da4e5026d3e112b9eab8a23710a813f1f37a57d33701030f059",
+      "name": "minisbd",
+      "record_sha256": "1a9fba2173bb473924f4f672d9092be72fbb537ca27325bc0cff02d2a318e9fb",
+      "version": "0.9.5"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "900a721b82fd1c7b866583ff564398b0a29e75bbfb2a86bc1230238d66222d87",
+      "name": "ml_collections",
+      "record_sha256": "1828a7065b65e3344092656cbd9fdac0084cc5e4b03ccb5194d5aa5a2f0360cb",
+      "version": "1.1.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "9ab61bf467463ee4d73ef173fc6c56a7f9ff598293ec3a589521aba0bd0e48b5",
+      "name": "ml_dtypes",
+      "record_sha256": "e45ebf401494f84147785792be672a2479fcdd4a528e5d9f241b576d9d341b87",
+      "version": "0.5.4"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "15588fd819d6d7f9d0ddc7b5283502d3512c5d1edadce573b78c1f0734055df0",
+      "name": "more-itertools",
+      "record_sha256": "ff6a3152132523b2dd6733918c2dc43d55c89956db2cc707a5e40ee5a6739957",
+      "version": "11.1.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "44b66ea444b9c0d19ae94815d356bf047ae6b680c19268b5c265687cd6a81406",
+      "name": "mpmath",
+      "record_sha256": "4d067ead8a648e6c16b46974f315c0e08132b51d1612b6a98ba36dcb4c334e53",
+      "version": "1.3.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "033b0262cdc2b16fc8866adcd132921112a73340b86511e3d286ddea167b1164",
+      "name": "msgpack",
+      "record_sha256": "e5d5afe8bc1d6ee88b07fcc7304ae09bdf01f75cc993ae93d6d53092be82f355",
+      "version": "1.1.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "3f52a21e43b0e57d05741fe479250f17864aafcb723c940e5aba5ebbdb25295e",
+      "name": "multidict",
+      "record_sha256": "47b0ee6bbc7ad1011992e201867ae80e0cdcc1528065f4becc2072892fd5c69e",
+      "version": "6.7.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "a67a8fe681bb943350c9358b5acbfe9f0ee6146e4371dc3b005897b1361cbad6",
+      "name": "murmurhash",
+      "record_sha256": "4283b9422027cbd60f99d78589b5a2d97bde7a5bb18c88f1badf0c23caaa9c59",
+      "version": "1.0.15"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "aca5d94a97d1f70f301d033addb635f6e66be8973a00aba4127637eed2ef316a",
+      "name": "networkx",
+      "record_sha256": "062a288dc1a4210734ee0c8b5f8d79794cfc46389311f2aa045bf53466d77f05",
+      "version": "3.6.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "30f9cff79e3512162b476d4c089e4ebc9eb433b4ef81ce58967d010cad6c8f92",
+      "name": "nh3",
+      "record_sha256": "f015b5363b2be545b4b589eeddc53eda835c6f1c49852af3d17ae12f6aa355f2",
+      "version": "0.3.5"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "d92735b6eb20b1d0d83efefa71820c959efac1df9eaad0018fdbb6684ba59835",
+      "name": "numba",
+      "record_sha256": "4f89286471390ac7facb89bc9abd2119fba623c773135635f8778c486dbb0370",
+      "version": "0.65.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "b082c52ccbe3b880bae177c35171b52ed6c947f3ad71e3762f2723f60a411de0",
+      "name": "numpy",
+      "record_sha256": "da5d3ea5160a9650527220451e8bf64a9458b8859cf2febca7ed63368ef3c5f3",
+      "version": "2.4.6"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "c5d95b82d452332a6cb6f44bd7d3fa6129557214e489385ab8107d071ae6e18a",
+      "name": "onnx-weekly",
+      "record_sha256": "339bc4b399c02c2ef2ba7f0def7d620350cef5e834e8eb5f530a62749f48aa9b",
+      "version": "1.22.0.dev20260519"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "0aaa09f35093dcc6bda75fb5072b88a1715926de87a42385d058d22571de5137",
+      "name": "onnx2torch-py313",
+      "record_sha256": "8ba067624fb356578e183cd73321a79094ab9bd54e32efc993bfc3311d424551",
+      "version": "1.6.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "30a18233d7f67ceef10973a141c7325d0f32108f989111062c5b0c5bb622b411",
+      "name": "onnxruntime",
+      "record_sha256": "db661b39a1f177d2739fee8bcc1fee83df344c192bb0dc4d75dbe272a5352354",
+      "version": "1.26.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "594bf79d3abbb2f5df8479a24cab53c654d7351dc16e6c991c929648f3173eec",
+      "name": "open_clip_torch",
+      "record_sha256": "d7b264c920bcbc155fe5dd5207f68f9dee20a5b6726ab5e975a2e9b320450f04",
+      "version": "3.2.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "23f80ca9830dd89435da1710f26deda8f81e5409287e74540210c72627a4ad96",
+      "name": "openpyxl",
+      "record_sha256": "6140d75a8b5fe3e31553b5cfe275092919a5b8f98796462f9dcf6aaacdefb2bf",
+      "version": "3.1.5"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "4f9cbcd7933415a4793f7767c98a2b6a512c823fc81c87337815705f230ecabf",
+      "name": "packaging",
+      "record_sha256": "60fc3a9468e229b9c144c7f8a513bacc59406a3bd573370b3a228699bf8bd579",
+      "version": "26.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "89160459d7c2fab80a788dcea6b99a36b029494887e0b0b3786e823289b20215",
+      "name": "pdf2image",
+      "record_sha256": "e75a3f9965ec3b688366a5888327ff983f2b1b62c7bd32d2009564679d0bda35",
+      "version": "1.17.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "500a4dcf2154f5291661ea4a9025898081d536c3026d506c648c31b68a7a66cc",
+      "name": "pillow",
+      "record_sha256": "58965cda4719e5e3748318bd4a40b0f6685379c6fe4e4baba2f200226451bec4",
+      "version": "12.2.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "17832de47b5dc23e46253ba16462520036f28d9a27d5c30157784952ca4e69b2",
+      "name": "pip",
+      "record_sha256": "ff86554f634d8f184665c4946a824050ef03608d0f8362e96b2ac9e8ccd6f835",
+      "version": "26.1.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "c4ee18f5b6d2b38512a30c289200b1463f298a8261c8fa63f2584ea97e93cf78",
+      "name": "platformdirs",
+      "record_sha256": "8202ffe9496a74634b799279c62d64f6860d6ef553c41d1871b07b8b8719fe0c",
+      "version": "4.10.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "4b41ce16d7570b8fc087586fbc7b5686ee6150f7b7acd4e94b28d12c0c768b12",
+      "name": "playwright",
+      "record_sha256": "017b8b9a411faec001045a15adcbc8801a9b467ab0a811e7cc818ad7ba593396",
+      "version": "1.60.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "599995acddd7592e2715d8807f316cce8642e98fda5396c6fa97efdbffc28ace",
+      "name": "playwright-stealth",
+      "record_sha256": "6b7434658c440606a5807376c492c295bbec85f925035adeefcdcf82bf76280d",
+      "version": "2.0.3"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "7a67b1fba8575748276b1abee0db0d0c7d673d1f4f8f404699e949f1359da962",
+      "name": "pooch",
+      "record_sha256": "2cd9cda7bd4138e51bff41f684b633ce1f739390dcf46b0d3dd5c3c85a7ee3cc",
+      "version": "1.9.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "bf912a8ecbd6aba53c2694c07a5660daadab3d53c8a316ad32dfa41181443496",
+      "name": "preshed",
+      "record_sha256": "68088aa1304c12c5276ae430deee2c877aa1ceff58e14441444ab17dbfc6e280",
+      "version": "3.0.13"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "4bf913a6546c97c3c004ade33fc9025f7a35e8e39ee8b732e5f4324d36040c2f",
+      "name": "progress",
+      "record_sha256": "70a9c70e485d3a7cc3188dad4b8ae0876f868057827aa6527cb4f41a6aaac249",
+      "version": "1.6.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "7c761f2a24b03f88e3d8c6823fcab75a35ed9887ce232a080694efa603f37f08",
+      "name": "propcache",
+      "record_sha256": "5d59feb44c81bb9c2a34299b89a26a5f06ddb5fcc1a6c7695c70607d2b445ba2",
+      "version": "0.5.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "2953f6d4f80aa453359d9bb51987ae747c0ab0c20c9c24ea84d9a6cff82a0c32",
+      "name": "protobuf",
+      "record_sha256": "2ba99270a8ac46e905a5e8ea2dfd7780c9185cebedadfbc9ee57d8464331703d",
+      "version": "7.35.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "a263a40220d921d9cb963fc636d34f817aa2eb72c2696e3e3465d088cdb1976b",
+      "name": "psutil",
+      "record_sha256": "157f91cfd3ba766714e3a07613284f700419432560c48df31412fa50266eb6a5",
+      "version": "7.2.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "a8d351f42a6193b6ac2df43585b2e8dd589b6b0a4f6824761f2b9f81661daf02",
+      "name": "PyAudio",
+      "record_sha256": "4e2894d432231a246a31be5de279ce57ccbe818004467cde155dfa5b444592ea",
+      "version": "0.2.14"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "f547a60b0ab54cc2f242213d1f87960ad80df7dd5dfeb98d17a444d48bfb6b93",
+      "name": "pycparser",
+      "record_sha256": "422460c1a116078dd249b6fde592def7d049f04d33149ac8dbaf5425a185268f",
+      "version": "3.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "d1e56c3412492512fb6b59a9dfc25ab7af2a8204585cd7bca000513023133394",
+      "name": "pydantic",
+      "record_sha256": "17ede917c5a22e23aa8d976f9b71175ca7da3ec17b379e4a484eac2c7e99b26c",
+      "version": "2.13.4"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "e2d0298dfb8712190ad250722e11a46a4391e71d687d5c7667c09e935cadc63b",
+      "name": "pydantic_core",
+      "record_sha256": "f867a5f77eafb178011c762d80cb6e97755338370a045d4480f1ece26a65b5e9",
+      "version": "2.46.4"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "7f433cfd956d6e2628508f5e8d721e274dc9a3d03935b8bed15d5b56ab398989",
+      "name": "pydub",
+      "record_sha256": "46a44aeecbb01c9481ef38796a86cdb63917f54c629f34fea7bf57248f78500d",
+      "version": "0.25.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "7512d063d60cb405124a6c5fdd2c688d78a4c6b6841b8eeb00a59474ef59d43c",
+      "name": "pyee",
+      "record_sha256": "78c0e1f25d6e7d995402597ec47f6eff61cacf7a07f00b7dfe91456df91b6967",
+      "version": "13.0.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "e0528f51b30427fae94723662ba622f8d8db2a4d8d3f1365698d67a52450a845",
+      "name": "Pygments",
+      "record_sha256": "cdd13687545edff21d325fd6221ecf088862e2773a92a0f8d18609128019d63f",
+      "version": "2.20.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "403211cc9961454871bf8fa2650db26678e69bbffe765fb332b8ae79a80c006b",
+      "name": "pyloudnorm",
+      "record_sha256": "5d1fdd071cf94fa4ccf82dc32f83101ae0d2657f90dedeb2a583509980f4f7ef",
+      "version": "0.2.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "ca8061c2dd2c78b8daa50a7373c128cf5f8bdf43b8fb203385c0fbf48783c1c9",
+      "name": "PyMatting",
+      "record_sha256": "1c39f77fca03a195d2924d3b397600e2683d4ff1139bbfc8bd3d52a8c28cd7a3",
+      "version": "1.1.15"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "ad71f662e08dab1878ae0728af0702655af3c042c8bf0589c54f0056ee4c479b",
+      "name": "PyMuPDF",
+      "record_sha256": "46b276c2d3dfd7f42e9a31d114bf3076eda2cb5aab74bc062807ba6646e5dc66",
+      "version": "1.26.6"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "5a942207f73145599029859a2d880fdd1237fffd13351acacc337b4b2ef38632",
+      "name": "pypiwin32",
+      "record_sha256": "1fa80c9b78c75f305c88398325d7121d6ed7aebade975675280f6f45ac364e5b",
+      "version": "223"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "50fd3f9954ebb0dcdbdd4f8caa1dbd3d9b0a240f346a1a24d01fcf8b17b95850",
+      "name": "pytesseract",
+      "record_sha256": "dbb73f75dee5445651ae005b3a6581f14008c00ab54ad5d0e3bdddcb42ae35c8",
+      "version": "0.3.13"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "4c4cc819ebe6de4aca44daccfd3f9173e6f46d9ed900ad1c388ff9efb7b6b1d7",
+      "name": "python-docx",
+      "record_sha256": "049882e833a807ca83bf114a879a7b471023dadd8eb85b50336d599f55fc5982",
+      "version": "1.2.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "afb94163a5ca8b2512bb463460ef98ccf4fff0f10e5b8803ad5235f4e19f8d8f",
+      "name": "python-multipart",
+      "record_sha256": "1c7285466e9a7c54354769daa31fc70254a82ead014646b4d5a2554133f78297",
+      "version": "0.0.28"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "80715defc3571504b9b1ce54395e951e323ada97737d7022440ec29d0fce12a3",
+      "name": "pyttsx3",
+      "record_sha256": "db12074199a9f7f2a22b34f322f5cb8ee34936ba3865afca7ad16aea40b458dd",
+      "version": "2.99"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "c2dd5b63b3925e6fd9169bd448da00fe45c47f9433e1b619a0abb5f823e10752",
+      "name": "pywin32",
+      "record_sha256": "b8112799c65b727df36fe4b6ccf61509abbba820378396ba031b0c236e18033e",
+      "version": "311"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "1e3767d3faff4d5b9c347160883831098d1f25acf4306b02c9acdcc6bfb5883b",
+      "name": "pywin32-ctypes",
+      "record_sha256": "eb0e45c5ee534f4621f9c6fa700379d389e42e2ff1d7ca5ae07a789fa88a522e",
+      "version": "0.2.3"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "847a701020334386852b6e07bad1053cb0ce3da9ee1846e7e9d02b24e8bb3f8d",
+      "name": "PyYAML",
+      "record_sha256": "5502bf031eeaa2a389656b0c0a6175c8a01a766a9328f53600e59229a662c0a4",
+      "version": "6.0.3"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "f77eb35dc494f2ca3e6c4aaf3feac8c6d7f1faaebd056a04ff1256fedb5f0a93",
+      "name": "readme_renderer",
+      "record_sha256": "78c7d52745b10f0aed1d26bd125090d530cee526de08791bfcccd09f3207f399",
+      "version": "44.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "c93b00e6ab1524fd60848376604c189a114374776475c25a31d57be47b29de6a",
+      "name": "referencing",
+      "record_sha256": "00a5ab6b92938790602eb3a65dcde1cfb8327e51c56620f33c0e4ea96dc3da56",
+      "version": "0.37.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "cc296906a6fc8697ecaba2004c7e753afce37b40334e937b6d0c8252f503e8ad",
+      "name": "regex",
+      "record_sha256": "923976e50ab833fda3f23e2a8cd59e927755195d44ad2144237964d9b613cea8",
+      "version": "2026.5.9"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "0420f3fe108cfd93d5fe91d977c531a3a058957ebb790441dc4ce0cfc2e5acd2",
+      "name": "rembg",
+      "record_sha256": "1b9744fc9658c047b6fe7572e772850cf0b244e9452782d98336ea086d6e99e8",
+      "version": "2.0.75"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "8c384ba3e979480faae2859d3c5e6c1276dd2c3616e322e124d52c8cfc556f27",
+      "name": "requests",
+      "record_sha256": "80a07dc1ca3b1a0c981e49e8dfde15af08a07050a74107fa8d699181d46c2d5c",
+      "version": "2.34.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "fa52f26237cc8d148d25c5746fdca499a56d0e765e69095cc3564a07cce23967",
+      "name": "requests-toolbelt",
+      "record_sha256": "1b4d3c5bdf014ee9b93d2030223dbf315659c5e12bbeed9105c3fd42578ac204",
+      "version": "1.0.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "ff3e4ce6f2d5b8151c1236fbb664b4171ce6f485602a7aa92e59d657b62e2f85",
+      "name": "resampy",
+      "record_sha256": "fa4bc76fb93877900164b076ed503935926bdfb3c1ce9435d52faaf142f6e642",
+      "version": "0.4.3"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "f22029d298cf2eaea524e697d06a55f38d099cc40fb0f175ed79037effe3a8ce",
+      "name": "rfc3986",
+      "record_sha256": "dada18c7208264a0334b39fb61fe0c43b1bea09a3e080d2e31463b3e92111b82",
+      "version": "2.0.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "fad34fc603fac4481bf81f8dd629492fc302c0ec31909c86644751512afb2e3b",
+      "name": "rich",
+      "record_sha256": "ee2f6812c4c91c97024a6fc8ed5ae670867569b610cf5c853127fd36bb85d9df",
+      "version": "15.0.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "39d93aee7cef3e09af0e88f2e2af2e7b433d1b02253c85962781d5c045cbd988",
+      "name": "rotary-embedding-torch",
+      "record_sha256": "d01c5c3be33430acdf1c27ae20b9e80c43872256b42b3097ca0bb655cc6e46c0",
+      "version": "0.6.5"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "e24cc6613e170c39a581a7b7e9732426062d994065e39e6dbac08152d36b8fd0",
+      "name": "rpds-py",
+      "record_sha256": "445e9f1def2cb6e6c60a7798ac5c4ec9d2a7f30a12906cfa6326e391b4a7c9e3",
+      "version": "2026.5.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "249c7c18d37c85c7552cb8107a12eb17f3ac36b545b7c6eb7613c1dcf7563014",
+      "name": "sacremoses",
+      "record_sha256": "796fb28631515e919cba2e1c18173935c299704757133b2a7db7ab2f7a6d3c32",
+      "version": "0.1.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "1cd6d19ab5e56e429bef7d3ceb658e16fa6a7dea8f7e08b5f61e73f0792e6dac",
+      "name": "safetensors",
+      "record_sha256": "0a7eb8a24522bbf32876c2ce260cc5f3657402ab9f8804a9adf4122fe615bcb7",
+      "version": "0.8.0rc0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "ab726d3087d69f14c2ca471ef15bdcdfe1c0dd16583b41862017c49bbc618a92",
+      "name": "samplerate",
+      "record_sha256": "b5381701aa1d16845c9da8cb92f61eccace6b72a11504bfdd038c31435b77b4d",
+      "version": "0.1.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "cf5dcb3e5b9a815b4327c02225afcd85edd56b90fbbddde5be944352a5986571",
+      "name": "scikit-image",
+      "record_sha256": "6da1a4c0d423cbb3a5416be91d396cfc67184915e982cee0b8c6ee61c30661a5",
+      "version": "0.26.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "95a8f42f4170fc940a71fedfed4fd9353723eb44126130a971a072fe5305d967",
+      "name": "scikit-learn",
+      "record_sha256": "b8411dbd55b80c487a15943a36af3dc4ba61bee182105092eccd98ea5289c4a5",
+      "version": "1.8.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "3a61ac02d145c9ca53f53d3f6f58d09017727a317731d0af02909730d4403e32",
+      "name": "scipy",
+      "record_sha256": "bf9fc66f101fb0848761a33ba3cda359204b3db1a1e700b4b194da7a01382438",
+      "version": "1.17.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "0052f7fc2ff42557761d0932c263323494e0b3c49e6b5c0fcc1fb07c92991f46",
+      "name": "sentence-transformers",
+      "record_sha256": "c56f9f350a671354d7d2c152c20f1611bb885ed529cf2f7d36f8b2e14f62e052",
+      "version": "5.5.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "3de0de19c0bf383a6946bc0494b5c428e7216cb7d94a4607db4cb430f5e23abb",
+      "name": "sentencepiece",
+      "record_sha256": "bee098a036b0d9bca6ac283cefbdfb19319b1023482e8c9e6f0596600df2a583",
+      "version": "0.2.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "e3ca2edbff500ebe5ba650aa6d8f10249fb4ceae266029b160ce7058ef40df15",
+      "name": "setuptools",
+      "record_sha256": "d04a6da38ac357a6383ed55ff8ad27367595924acb0af69abcc5cabb3a8d8a90",
+      "version": "81.0.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "183d80220a37493262795739dd357cc5bb3f49bd390cc9198d5180e5451a07fa",
+      "name": "shellingham",
+      "record_sha256": "86e2e3022824d0909aaf0aeeb5fda27355b5576c3cd689243198cc93c0dbce7f",
+      "version": "1.5.4"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "562042078c2752549f6d8a7c86dbc5dd708088a7be6d80672ec7b07100b72468",
+      "name": "six",
+      "record_sha256": "6eca8f3767a4e15a8317acec57d36e1248342e307b4a20bebbbfa713befaa539",
+      "version": "1.17.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "2b8ad850e635180e09deaf136b1ac4e7c627b3131a03b5b8b0957fc0947462e0",
+      "name": "smart_open",
+      "record_sha256": "8caf404441b447f27673d72b07804a63e1e6c380445bceb2314a39522b15ccc5",
+      "version": "7.6.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "0b318b57098edeccf585e60a889a6b6a7b5c4086f3a9aa62eff76a1d3cee12d9",
+      "name": "sniffio",
+      "record_sha256": "df89f26d55f3f3fab7c81362bb496a82fcdc15c0385338e455053779611a76c7",
+      "version": "1.3.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "0e4254c32f48852e0789e265aee10208a9bb778113ae8c5420d680393b7d32a1",
+      "name": "soundfile",
+      "record_sha256": "6e8fc4467f0e31569ae7332162c9b84f5cd33c3b2af07a79b51e49803a6f047e",
+      "version": "0.13.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "4e2130ae330b85d863346ac935888e66d6816d8e934b6f4416614e8d22a4dc2e",
+      "name": "soxr",
+      "record_sha256": "f0e8191a2a516f33a42d67acae74c045b0f36268bf5a22fda7811f70e72928bc",
+      "version": "1.1.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "8f391b04f6eb98450497e30486211c9db9e1b98e6720dbef0105f21b411d7f79",
+      "name": "spacy",
+      "record_sha256": "67da8d55857bb4f5b5c2268ec521a229eb3712597717c537fc71e245a7e44b79",
+      "version": "3.8.14"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "d7d8fd88b4c1a701001877c575575049a22449481344d7e798b2637a2555dfd2",
+      "name": "spacy-legacy",
+      "record_sha256": "8eba9c97b230447995d752e0be0ce5ee3cd33a9a619e89c5cb98f56402d4c314",
+      "version": "3.0.12"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "18a091c9186a04bc9032859fd2ad3f853101ebe5aabff066391f0e584e692b73",
+      "name": "spacy-loggers",
+      "record_sha256": "ae23687437856d0b4ee5eb93d3a0be89f32d6263b689ccd75aac170dcf7c19b7",
+      "version": "1.0.5"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "1fe25c226ae4c81f87224d0ef38153909a7b0dd86a5233eb8a0a9452bd320543",
+      "name": "srsly",
+      "record_sha256": "b41aa1ae9859bfb83382e6787fbf141bf3d4a9b4515ae0da6ccf9db0661e37ba",
+      "version": "2.5.3"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "fc7e18e1589881a1cfc2a6bc3d5aca55114d2ddf622b230a09122faf101a2dbf",
+      "name": "stanza",
+      "record_sha256": "099393e756e33ae831cfa0163324d884e95f495a7537fc5baec200c291b57f25",
+      "version": "1.10.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "795dfa4d6cbff9e21dd817da5757dd8a303d5883de8092512b72bcc723e3303e",
+      "name": "starlette",
+      "record_sha256": "4bc65be2a514051fee8da6b20a8b938a80d1939f6d1e78ce25a2057c70d411cf",
+      "version": "1.2.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "5bb0fcde3dbb2bf96f872fdb6737842df92567d65a21c46b3640f4a02809b1f8",
+      "name": "static_ffmpeg",
+      "record_sha256": "1f8eeae9296a78577400f4cf3db7d35e0f439930c6e3587baa1f55371c13d8e8",
+      "version": "3.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "b756c2fbfd5be05ac5bdb0ebca61f55618f30f633ed92d88a5687429313a7595",
+      "name": "sympy",
+      "record_sha256": "0ab586e883d5e54a7c12412c544344a5f3154e2ac79dadce650a0f3d4c7375c0",
+      "version": "1.14.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "38dfc6db689745ff4c3890b3c30ef7e5d0b156fdbeeb765b9027fd917043d84b",
+      "name": "tabulate",
+      "record_sha256": "7774d0234d59684c226de8818c6c2678639f1e374c5f2ec5dda47b3953c376a3",
+      "version": "0.10.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "fa0a9079ee0cf46b9bfab9b5862bc232127980c19f7b77b070f495785d0174da",
+      "name": "thinc",
+      "record_sha256": "ef2786ac950a0f00f20df91f2bfa05bce1cee713ebbe25008860ca31c3c55aa4",
+      "version": "8.3.13"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "a45df8d07ea1883d772183a501d7d526076aa70dfcfddb276a2cbdc04def5341",
+      "name": "threadpoolctl",
+      "record_sha256": "831c558199ec0552671891bfd2248e62825c281e719c05e28f44658214a369d7",
+      "version": "3.6.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "6a8d48f2205b7df5a83a5e60fb694b4f41c2f80548ed328d4b4eea9d040b875d",
+      "name": "tifffile",
+      "record_sha256": "8fe46bbfdb374103f29bacf327dca5b419ae453ea495fdb6d0664a0db428b645",
+      "version": "2026.3.3"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "b6ecaedbcaea5d0d5e431983c3df8e05113a51a2dad062e51dab0500ac6f2bb4",
+      "name": "timm",
+      "record_sha256": "114dc51d33da54f4aa39db7745b9348b2d2c8a382a599fcd206e300a5af6ce64",
+      "version": "1.0.27"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "5ad9bccf21ae53d45f812703c80c7c03ecea300823655a2968f9e6778779bdb3",
+      "name": "tokenizers",
+      "record_sha256": "4659f8f3f0ee0c1e135d327fb9e051f85c0f0ab7538759523b5a1bdf541510f4",
+      "version": "0.22.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "a77b077de61280929305c7cd45b1b12b48d13e890a8c162854de228e9738b58e",
+      "name": "torch",
+      "record_sha256": "86a996860a1f28703a4aa1264a15f4ba8808de7662cdb187df67262c63cd981e",
+      "version": "2.11.0+cpu"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "d2565a39e0f867efcdc3794aedd8e54ecef3ba3cc5914069b025585e7c47b082",
+      "name": "torchaudio",
+      "record_sha256": "e3e302498562b7c3ac9463cc4bdad3efdecc8fe4f6576699f1ac79ecdbc1c81c",
+      "version": "2.11.0+cpu"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "68a7c4a0a066f8c9d30135a071f17d4f09988e437f91b9614562500c21a0c0d2",
+      "name": "torchvision",
+      "record_sha256": "b109279fb372a139a68de0e297cfa6cf7b2e13e68bde8a795ef547875be497d0",
+      "version": "0.26.0+cpu"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "7c0e9a662c19095f339a4b761201eb06cff9c61fb9581535b2f96f44e718ed29",
+      "name": "tqdm",
+      "record_sha256": "58178fc46bc2ee11806e7588243e35fea9e893be028e858f656c470968c3250d",
+      "version": "4.67.3"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "ab7bf54a8650a611b6e045af2b681993f261302f7ee4dca8857712de0737c577",
+      "name": "transformers",
+      "record_sha256": "920879bb6987a7d35238293307b0d80b7da6289013f3423f9ff3ec3bdc67aade",
+      "version": "4.57.3"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "eadd7ddab33533441f97546f69ddb37910de5d5f43068c0c274df8b631fd3be9",
+      "name": "trimesh",
+      "record_sha256": "4663372afb5a1ffbe7deebabb96a3f96cc56bed9d74f81112edd2841678e624a",
+      "version": "4.10.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "7ab7f6f5999b2cabd905660cff3ffdd79dbe320f71bc00604555ecc9df6f4a78",
+      "name": "twine",
+      "record_sha256": "306576b75f74502e87cf37751b21cd8203f66eb9dd4c23ec6018c01561ce2862",
+      "version": "6.2.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "6340f04654cf59f1fe59b495e8c05c27e6e18700bebaadbb20bf141bc6671495",
+      "name": "typer",
+      "record_sha256": "fbf718abfc592c0451554835c86d7088735395766b75ec2f2d761ac58bd2c1ff",
+      "version": "0.26.5"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "61096cd0bfe3c7040b6f98c22b02d190fe01936d0ff7616c5134fed02891953a",
+      "name": "typing-inspection",
+      "record_sha256": "614f0cd1ed0c5e6c48d397579f0fb689538c7e66da93542a8da1661c55f33481",
+      "version": "0.4.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "c138378fe8f18934ac99de060535c53ec6c13aeed65e94c32641da7ee3192a72",
+      "name": "typing_extensions",
+      "record_sha256": "d09d67683e60ad06d78f768f653658c1e2834fcaf6f2ac69f294d7da9a358c28",
+      "version": "4.15.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "66147856d30bbb6bed01c6ce3326d0f48d84ed5f286ac177633a1486b82eace5",
+      "name": "urllib3",
+      "record_sha256": "d92c5987f028a48aeca052e467c437707187f4289d98c9b891805e945aa6216e",
+      "version": "2.7.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "fcb34026216a0feebfaef791adab4b8c1e78c9fc35bc42d8d3856e54565dc6c4",
+      "name": "uvicorn",
+      "record_sha256": "0b9da4d2e626a9974257ef8facab98fd10e351d9e770d40fe9735068586d2390",
+      "version": "0.46.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "428dba3283ea8a4059eff38495ac22d58f9c29b7c9ff12df3e796c209a96d069",
+      "name": "wasabi",
+      "record_sha256": "7656e256642b3cdfc5fba117f9d4088751e593f2ef61a50827c812f6724326ec",
+      "version": "1.1.3"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "611878142d836a2111d580d4debbfa2507bb290952811b6226a9c5989a4453b2",
+      "name": "wcwidth",
+      "record_sha256": "38f4c139867065b43613049ae9d6f7bc5dd2013b9a25857ed586eb462174a1d4",
+      "version": "0.7.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "a16824512ee2fec38c83720e7c7f0fcbaabff69e047820953418088bf4adc6b0",
+      "name": "weasel",
+      "record_sha256": "d8ee4f5363a888d9cf4fb40ace5055cd5630075cbcd0948037673bb0ffe3c2f3",
+      "version": "1.0.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "d6e8cbbfa21513ed46be4027e61784b131b12c5cafacbde6913ce5ad01767643",
+      "name": "wheel",
+      "record_sha256": "1f5e98441bbdb858b10dd709ed6da8dd066442dc4bb86193655329c7310ef644",
+      "version": "0.47.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "db6a357104247a04005a7b079a92b64f104b01d43d4f76eafb59480d5f3a6553",
+      "name": "wrapt",
+      "record_sha256": "d6e0a15c7530def81f444c47de9bedb0a1e979aa30df62f2f10147b11be3dd73",
+      "version": "2.2.1"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "1b5a14d27064a164b475918fd163cfec1a77ce700aae2214b0caf51011def53a",
+      "name": "yarl",
+      "record_sha256": "f4ae9ecccc52f6551067792420b04755336ce536d359092bbf1e66b23f6dec36",
+      "version": "1.24.2"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "a08698d0dd509325853fea0c5f7bbeff5046f16cf1666fcf0e03d0a6094c89d7",
+      "name": "zipp",
+      "record_sha256": "763006f39ed3b7409b3d3cfdbc9cdfe0d309e671837af8c2707cc5622990f294",
+      "version": "4.1.0"
+    }
+  ],
+  "packages_sha256": "c9b7d41f05a391f46c67dfab566cc0e52b712d4f2ec051f97e17adf64555f417",
+  "python_version": "3.11.9",
+  "schema_version": 1
+}

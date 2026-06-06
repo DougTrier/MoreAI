@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "environments": {
+    "embedded": {
+      "release_artifact": "python_env.zip",
+      "status": "supported",
+      "features": [
+        "browser sidecar",
+        "translation sidecar",
+        "document extraction sidecar",
+        "embedding sidecar",
+        "video and image shared dependencies",
+        "voice extraction",
+        "voice profile training",
+        "voice conversion",
+        "voice changer",
+        "Bee Edge TTS client"
+      ],
+      "required_imports": [
+        "fastapi",
+        "uvicorn",
+        "pydantic",
+        "torch",
+        "torchaudio",
+        "torchvision",
+        "transformers",
+        "diffusers",
+        "accelerate",
+        "safetensors",
+        "sentence_transformers",
+        "open_clip",
+        "trimesh",
+        "rembg",
+        "onnxruntime",
+        "faiss",
+        "audio_separator",
+        "static_ffmpeg",
+        "pyaudio",
+        "soundfile",
+        "librosa",
+        "playwright",
+        "argostranslate",
+        "langdetect",
+        "dns",
+        "ipwhois",
+        "fitz",
+        "pytesseract",
+        "pdf2image",
+        "docx",
+        "openpyxl",
+        "anthropic",
+        "edge_tts"
+      ]
+    },
+    "music": {
+      "release_artifact": "python_music_env.zip",
+      "status": "isolated-not-yet-bundled",
+      "reason": "ACE-Step 0.2.0 pins transformers 4.50.0.",
+      "required_imports": ["acestep", "torch", "torchaudio", "transformers"]
+    },
+    "voice-xtts": {
+      "release_artifact": "python_voice_env.zip",
+      "status": "isolated-not-yet-bundled",
+      "reason": "coqui-tts 0.27.5 requires transformers >=4.57 and cannot share ACE-Step's environment.",
+      "required_imports": ["TTS", "torch", "torchaudio", "transformers"]
+    },
+    "chatterbox": {
+      "release_artifact": null,
+      "status": "unavailable",
+      "reason": "chatterbox-tts 0.1.7 pins torch 2.6.0 and needs a separately reviewed runtime.",
+      "required_imports": ["chatterbox.tts", "torch"]
+    },
+    "triposr": {
+      "release_artifact": null,
+      "status": "unavailable",
+      "reason": "TripoSR pins transformers 4.35.0 and its torchmcubes VCS dependency is not pinned.",
+      "required_imports": ["tsr", "transformers", "trimesh"]
+    },
+    "style-training-external": {
+      "release_artifact": null,
+      "status": "external-explicit",
+      "reason": "ACE-Step 1.5 training uses a user-selected environment with transformers 4.51 through 4.57.",
+      "required_imports": ["transformers", "torch", "peft", "diffusers"]
+    }
+  }
+}
+

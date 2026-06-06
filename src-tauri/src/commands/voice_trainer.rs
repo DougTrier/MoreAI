@@ -80,26 +80,6 @@ fn write_train_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(p)
 }
 
-fn find_python(app: &tauri::AppHandle) -> PathBuf {
-    for cmd in ["python", "python3", "python.exe"] {
-        if std::process::Command::new(cmd)
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-        {
-            return PathBuf::from(cmd);
-        }
-    }
-    if let Ok(data) = app.path().app_data_dir() {
-        let embedded = data.join("python_embed").join("python.exe");
-        if embedded.exists() {
-            return embedded;
-        }
-    }
-    PathBuf::from("python")
-}
-
 fn safe_name(name: &str) -> String {
     name.chars()
         .map(|c| {
@@ -149,9 +129,10 @@ pub fn train_voice_model(
     let stderr_file =
         std::fs::File::create(&stderr_log).map_err(|e| format!("Cannot create log file: {e}"))?;
 
-    let py = python_exe
-        .map(PathBuf::from)
-        .unwrap_or_else(|| find_python(&app));
+    let py = match python_exe {
+        Some(path) => PathBuf::from(path),
+        None => crate::commands::python_sidecar::get_preferred_python_sync(&app)?,
+    };
 
     let child = std::process::Command::new(&py)
         .arg(&script)

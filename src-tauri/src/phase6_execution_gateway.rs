@@ -570,20 +570,18 @@ impl ModelExecutionGateway {
         }
 
         // Step 3: Resolve credential
-        let cred_ref = route.credential_ref_id.clone().unwrap_or_default();
-        let credential =
-            crate::phase2_credential_resolver::CredentialResolver::resolve(pool, &cred_ref)
-                .await
-                .map_err(|e| GatewayError {
-                    error_type: GatewayErrorType::CredentialMissing,
-                    message: e,
-                    offering_id: request.offering_id.clone(),
-                    route_id: Some(route.route_id.clone()),
-                    adapter: Some(route.transport_adapter.clone()),
-                    http_status: None,
-                    provider_error_code: None,
-                    retryable: false,
-                })?;
+        let credential = Self::resolve_route_credential(pool, &route)
+            .await
+            .map_err(|e| GatewayError {
+                error_type: GatewayErrorType::CredentialMissing,
+                message: e,
+                offering_id: request.offering_id.clone(),
+                route_id: Some(route.route_id.clone()),
+                adapter: Some(route.transport_adapter.clone()),
+                http_status: None,
+                provider_error_code: None,
+                retryable: false,
+            })?;
 
         if credential.secret.is_empty() && route.billing_class != "free_local" {
             return Err(GatewayError {
@@ -661,11 +659,10 @@ impl ModelExecutionGateway {
     ) -> Result<(), GatewayError> {
         // Resolve offering
         let offering = Self::resolve_offering(pool, &request.offering_id).await?;
-        let route    = Self::resolve_route(pool, &offering.route_id).await?;
+        let route = Self::resolve_route(pool, &offering.route_id).await?;
 
         // Resolve credential
-        let cred_ref = route.credential_ref_id.clone().unwrap_or_default();
-        let credential = crate::phase2_credential_resolver::CredentialResolver::resolve(pool, &cred_ref)
+        let credential = Self::resolve_route_credential(pool, &route)
             .await
             .map_err(|e| GatewayError {
                 error_type: GatewayErrorType::CredentialMissing,
@@ -691,7 +688,11 @@ impl ModelExecutionGateway {
             });
         }
 
-        let api_key = if credential.secret.is_empty() { None } else { Some(credential.secret.clone()) };
+        let api_key = if credential.secret.is_empty() {
+            None
+        } else {
+            Some(credential.secret.clone())
+        };
         let upstream_model_id = offering.upstream_model_id.clone();
 
         // Build endpoint URL (same logic as non-streaming dispatch)
@@ -714,21 +715,48 @@ impl ModelExecutionGateway {
 
         // Build messages from gateway request format
         let history: Option<Vec<(String, String)>> = if request.messages.len() > 1 {
-            Some(request.messages[..request.messages.len().saturating_sub(1)].iter()
-                .filter_map(|m| {
-                    let content = m.content.iter().filter_map(|b| {
-                        if let ContentBlock::Text { text } = b { Some(text.clone()) } else { None }
-                    }).collect::<Vec<_>>().join("");
-                    if content.is_empty() { None } else { Some((m.role.clone(), content)) }
-                })
-                .collect())
+            Some(
+                request.messages[..request.messages.len().saturating_sub(1)]
+                    .iter()
+                    .filter_map(|m| {
+                        let content = m
+                            .content
+                            .iter()
+                            .filter_map(|b| {
+                                if let ContentBlock::Text { text } = b {
+                                    Some(text.clone())
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join("");
+                        if content.is_empty() {
+                            None
+                        } else {
+                            Some((m.role.clone(), content))
+                        }
+                    })
+                    .collect(),
+            )
         } else {
             None
         };
-        let prompt = request.messages.last()
-            .and_then(|m| m.content.iter().filter_map(|b| {
-                if let ContentBlock::Text { text } = b { Some(text.clone()) } else { None }
-            }).next())
+        let prompt = request
+            .messages
+            .last()
+            .and_then(|m| {
+                m.content
+                    .iter()
+                    .filter_map(|b| {
+                        if let ContentBlock::Text { text } = b {
+                            Some(text.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .next()
+            })
             .unwrap_or_default();
 
         // Dispatch to the correct streaming adapter.
@@ -746,10 +774,14 @@ impl ModelExecutionGateway {
                         offering_id: request.offering_id.clone(),
                         route_id: Some(route.route_id.clone()),
                         adapter: Some("anthropic_messages".to_string()),
-                        http_status: None, provider_error_code: None, retryable: false,
+                        http_status: None,
+                        provider_error_code: None,
+                        retryable: false,
                     })?;
 
-                let mut msgs: Vec<serde_json::Value> = history.unwrap_or_default().into_iter()
+                let mut msgs: Vec<serde_json::Value> = history
+                    .unwrap_or_default()
+                    .into_iter()
                     .map(|(r, c)| serde_json::json!({"role": r, "content": c}))
                     .collect();
                 msgs.push(serde_json::json!({"role": "user", "content": prompt}));
@@ -762,7 +794,8 @@ impl ModelExecutionGateway {
                     "stream": true,
                 });
 
-                let resp = client.post(format!("{endpoint_url}/v1/messages"))
+                let resp = client
+                    .post(format!("{endpoint_url}/v1/messages"))
                     .header("x-api-key", api_key.as_deref().unwrap_or(""))
                     .header("anthropic-version", "2023-06-01")
                     .json(&body)
@@ -774,15 +807,19 @@ impl ModelExecutionGateway {
                         offering_id: request.offering_id.clone(),
                         route_id: Some(route.route_id.clone()),
                         adapter: Some("anthropic_messages".to_string()),
-                        http_status: None, provider_error_code: None, retryable: true,
+                        http_status: None,
+                        provider_error_code: None,
+                        retryable: true,
                     })?;
 
                 if !resp.status().is_success() {
                     let status = resp.status().as_u16();
                     let body_text = resp.text().await.unwrap_or_default();
-                    let _ = tx.send(crate::adapters::AdapterEvent::Error(
-                        format!("Anthropic HTTP {status}: {body_text}")
-                    )).await;
+                    let _ = tx
+                        .send(crate::adapters::AdapterEvent::Error(format!(
+                            "Anthropic HTTP {status}: {body_text}"
+                        )))
+                        .await;
                     return Ok(());
                 }
 
@@ -797,15 +834,29 @@ impl ModelExecutionGateway {
                             return Ok(());
                         }
                     };
-                    let maybe = match event_opt { Ok(m) => m, Err(_) => break };
-                    let event = match maybe { Some(Ok(e)) => e, Some(Err(_)) => continue, None => break };
-                    let data: serde_json::Value = match serde_json::from_str(&event.data) { Ok(v) => v, Err(_) => continue };
+                    let maybe = match event_opt {
+                        Ok(m) => m,
+                        Err(_) => break,
+                    };
+                    let event = match maybe {
+                        Some(Ok(e)) => e,
+                        Some(Err(_)) => continue,
+                        None => break,
+                    };
+                    let data: serde_json::Value = match serde_json::from_str(&event.data) {
+                        Ok(v) => v,
+                        Err(_) => continue,
+                    };
                     if let Some(text) = data["delta"]["text"].as_str() {
                         if !text.is_empty() {
-                            let _ = tx.send(crate::adapters::AdapterEvent::Chunk(text.to_string())).await;
+                            let _ = tx
+                                .send(crate::adapters::AdapterEvent::Chunk(text.to_string()))
+                                .await;
                         }
                     }
-                    if event.event == "message_stop" || event.data == "[DONE]" { break; }
+                    if event.event == "message_stop" || event.data == "[DONE]" {
+                        break;
+                    }
                 }
                 let _ = tx.send(crate::adapters::AdapterEvent::Done).await;
             }
@@ -814,28 +865,33 @@ impl ModelExecutionGateway {
                 use crate::adapters::openai_adapter::OpenAIAdapter;
                 use crate::adapters::ModelAdapter;
                 let adapter = OpenAIAdapter;
-                adapter.stream_prompt(
-                    request.trace_id.clone(),
-                    upstream_model_id,
-                    prompt,
-                    request.system_prompt.clone(),
-                    history,
-                    None, // images
-                    api_key,
-                    endpoint_url,
-                    offering.upstream_model_id.clone(),
-                    None, // cert_fingerprint
-                    request.max_tokens,
-                    cancel_token,
-                    tx,
-                ).await.map_err(|e| GatewayError {
-                    error_type: GatewayErrorType::AdapterError,
-                    message: e,
-                    offering_id: request.offering_id.clone(),
-                    route_id: Some(route.route_id.clone()),
-                    adapter: Some(route.transport_adapter),
-                    http_status: None, provider_error_code: None, retryable: false,
-                })?;
+                adapter
+                    .stream_prompt(
+                        request.trace_id.clone(),
+                        upstream_model_id,
+                        prompt,
+                        request.system_prompt.clone(),
+                        history,
+                        None, // images
+                        api_key,
+                        endpoint_url,
+                        offering.upstream_model_id.clone(),
+                        None, // cert_fingerprint
+                        request.max_tokens,
+                        cancel_token,
+                        tx,
+                    )
+                    .await
+                    .map_err(|e| GatewayError {
+                        error_type: GatewayErrorType::AdapterError,
+                        message: e,
+                        offering_id: request.offering_id.clone(),
+                        route_id: Some(route.route_id.clone()),
+                        adapter: Some(route.transport_adapter),
+                        http_status: None,
+                        provider_error_code: None,
+                        retryable: false,
+                    })?;
             }
         }
 
@@ -924,6 +980,58 @@ impl ModelExecutionGateway {
             billing_class: row.6,
             enabled: row.7 != 0,
         })
+    }
+
+    async fn resolve_route_credential(
+        pool: &SqlitePool,
+        route: &RouteRecord,
+    ) -> Result<crate::phase2_credential_resolver::ResolvedCredential, String> {
+        let mut refs = Vec::new();
+        if let Some(credential_ref) = route
+            .credential_ref_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            push_unique_ref(&mut refs, credential_ref.to_string());
+        }
+
+        if let Some(model_id) = legacy_model_id_from_route(&route.route_id) {
+            if let Some((provider_type, api_key_ref)) =
+                legacy_model_credential_row(pool, model_id).await?
+            {
+                if !api_key_ref.trim().is_empty() {
+                    push_unique_ref(&mut refs, api_key_ref);
+                }
+
+                // Models created by the legacy add-model flow stored their key under the model UUID.
+                push_unique_ref(&mut refs, model_id.to_string());
+
+                // Provider-sync flows store keys under stable refs such as direct_key_openai.
+                if let Some(provider_ref) = provider_default_key_ref(&provider_type) {
+                    push_unique_ref(&mut refs, provider_ref.to_string());
+                }
+            }
+        }
+
+        let mut last_resolved = None;
+        for credential_ref in refs {
+            let resolved = crate::phase2_credential_resolver::CredentialResolver::resolve(
+                pool,
+                &credential_ref,
+            )
+            .await?;
+            if !resolved.secret.is_empty() || credential_ref.starts_with("credential:local:") {
+                return Ok(resolved);
+            }
+            last_resolved = Some(resolved);
+        }
+
+        if let Some(resolved) = last_resolved {
+            return Ok(resolved);
+        }
+
+        crate::phase2_credential_resolver::CredentialResolver::resolve(pool, "").await
     }
 
     /// Real adapter-aware HTTP dispatch.
@@ -1514,6 +1622,43 @@ struct RouteRecord {
     enabled: bool,
 }
 
+fn legacy_model_id_from_route(route_id: &str) -> Option<&str> {
+    route_id
+        .strip_prefix("route:legacy:")
+        .filter(|model_id| !model_id.trim().is_empty())
+}
+
+fn provider_default_key_ref(provider_type: &str) -> Option<&'static str> {
+    match provider_type {
+        "openai" => Some("direct_key_openai"),
+        "anthropic" => Some("direct_key_anthropic"),
+        "google" => Some("direct_key_google"),
+        "deepseek" => Some("direct_key_deepseek"),
+        "openrouter" | "custom_openai" => Some("direct_key_openrouter"),
+        _ => None,
+    }
+}
+
+fn push_unique_ref(refs: &mut Vec<String>, credential_ref: String) {
+    if !credential_ref.trim().is_empty() && !refs.iter().any(|existing| existing == &credential_ref)
+    {
+        refs.push(credential_ref);
+    }
+}
+
+async fn legacy_model_credential_row(
+    pool: &SqlitePool,
+    model_id: &str,
+) -> Result<Option<(String, String)>, String> {
+    sqlx::query_as::<_, (String, String)>(
+        "SELECT provider_type, COALESCE(api_key_ref, '') FROM models WHERE id = ? LIMIT 1",
+    )
+    .bind(model_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("Failed to resolve legacy model credential refs: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1598,5 +1743,44 @@ mod tests {
         release_cancellation(Some(&opaque));
         release_cancellation(Some(&opaque));
         assert!(!ModelExecutionGateway::cancel(&opaque));
+    }
+
+    #[test]
+    fn legacy_route_id_extracts_model_uuid() {
+        assert_eq!(
+            legacy_model_id_from_route("route:legacy:3bdb810a-a86c-4346-86a1-223ed2820601"),
+            Some("3bdb810a-a86c-4346-86a1-223ed2820601")
+        );
+        assert_eq!(legacy_model_id_from_route("route:catalog:openai"), None);
+    }
+
+    #[test]
+    fn provider_default_key_ref_maps_chat_providers() {
+        assert_eq!(
+            provider_default_key_ref("openai"),
+            Some("direct_key_openai")
+        );
+        assert_eq!(
+            provider_default_key_ref("anthropic"),
+            Some("direct_key_anthropic")
+        );
+        assert_eq!(
+            provider_default_key_ref("google"),
+            Some("direct_key_google")
+        );
+        assert_eq!(
+            provider_default_key_ref("deepseek"),
+            Some("direct_key_deepseek")
+        );
+        assert_eq!(provider_default_key_ref("ollama"), None);
+    }
+
+    #[test]
+    fn push_unique_ref_keeps_order_without_duplicates() {
+        let mut refs = Vec::new();
+        push_unique_ref(&mut refs, "direct_key_openai".to_string());
+        push_unique_ref(&mut refs, "direct_key_openai".to_string());
+        push_unique_ref(&mut refs, "model-id".to_string());
+        assert_eq!(refs, vec!["direct_key_openai", "model-id"]);
     }
 }

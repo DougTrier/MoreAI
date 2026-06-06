@@ -1,4 +1,5 @@
-ï»¿// Copyright Â© 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import './PrewarmStatusBadge.css';
@@ -35,13 +36,12 @@ export const PrewarmStatusBadge: React.FC = () => {
 
   return (
     <div className="prewarm-badge" title={`${t('prewarm.prewarmed', 'Prewarmed')}: ${status.models_prewarmed.length} ${t('prewarm.models', 'models')}, ${status.kb_chunks_prefetched} ${t('prewarm.kb_chunks', 'KB chunks')}, ${status.workflow_assets_queued} ${t('prewarm.workflow_assets', 'workflow assets')}`}>
-      <span className="prewarm-icon">ðŸ”¥</span>
+      <span className="prewarm-icon">??</span>
       <span className="prewarm-text">
-        {t('prewarm.prewarmed', 'Prewarmed')}: {status.models_prewarmed.length}m Â· {status.kb_chunks_prefetched}kb Â· {status.workflow_assets_queued}a
+        {t('prewarm.prewarmed', 'Prewarmed')}: {status.models_prewarmed.length}m · {status.kb_chunks_prefetched}kb · {status.workflow_assets_queued}a
       </span>
     </div>
   );
 };
 
 export default PrewarmStatusBadge;
-

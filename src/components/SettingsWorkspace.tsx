@@ -3030,8 +3030,8 @@ export default function SettingsWorkspace({ initialSection, onNavigate, gpuVram 
           >
             P2P Streaming
           </li>
-          <li className="settings-nav-item disabled" title={t('common.comingSoon', 'Coming soon')}>{t('settings.nav.dataBoundaries', 'Data Boundaries')}</li>
-          <li className="settings-nav-item disabled" title={t('common.comingSoon', 'Coming soon')}>{t('settings.nav.appearance', 'Appearance')}</li>
+          <li className="settings-nav-item disabled" title={t('common.comingSoon', 'Coming soon')}>{t('settings.nav.dataBoundaries', 'Data Boundaries (Coming Soon)')}</li>
+          <li className="settings-nav-item disabled" title={t('common.comingSoon', 'Coming soon')}>{t('settings.nav.appearance', 'Appearance (Coming Soon)')}</li>
         </ul>
       </div>
 

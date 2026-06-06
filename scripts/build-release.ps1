@@ -17,6 +17,11 @@
 # that's intentional (hardware-specific, 2GB+, not practical to bundle).
 # ============================================================
 
+param(
+    [switch]$CleanPythonCache,
+    [switch]$PythonOnly
+)
+
 # Use Continue so native exe stderr does not throw in PS5.1
 $ErrorActionPreference = "Continue"
 
@@ -27,15 +32,44 @@ $ResourceDir       = "$Root\src-tauri\resources"
 $ZipOut            = "$ResourceDir\python_env.zip"
 $PlaywrightBrowsersDir = "$Cache\playwright_browsers"
 $PlaywrightZipOut  = "$ResourceDir\playwright_browsers.zip"
+$PythonReleaseDir  = "$Root\scripts\python-release"
+$PythonRequirements = "$PythonReleaseDir\requirements\embedded.txt"
+$PythonWheelhouse  = "$Cache\python-wheelhouses\embedded"
+$PythonWheelManifest = "$PythonReleaseDir\manifests\embedded.wheelhouse.json"
+$PythonInstalledManifest = "$PythonReleaseDir\manifests\embedded.installed.json"
+$PythonManifestTool = "$PythonReleaseDir\generate-python-manifest.py"
+$PythonWheelVerifier = "$PythonReleaseDir\verify-wheelhouse.py"
+$PythonWorkloadMatrix = "$PythonReleaseDir\workload-matrix.json"
 
 $PyVersion  = "3.11.9"
 $PyEmbedUrl = "https://www.python.org/ftp/python/$PyVersion/python-$PyVersion-embed-amd64.zip"
 $PyEmbedZip = "$Cache\python-embed.zip"
-$GetPipUrl  = "https://bootstrap.pypa.io/get-pip.py"
+$PyEmbedSha256 = "009D6BF7E3B2DDCA3D784FA09F90FE54336D5B60F0E0F305C37F400BF83CFD3B"
+$GetPipUrl  = "https://bootstrap.pypa.io/pip/3.11/get-pip.py"
 $GetPipFile = "$Cache\get-pip.py"
+$GetPipSha256 = "66904BCCB878E363DB6236EA900E6935E507DCB887E9F178F6212EDFE7F46A76"
+
+function Assert-FileSha256 {
+    param(
+        [string]$Path,
+        [string]$Expected
+    )
+    if (-not (Test-Path $Path)) {
+        throw "Required file is missing: $Path"
+    }
+    $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToUpperInvariant()
+    if ($actual -ne $Expected.ToUpperInvariant()) {
+        throw "SHA-256 mismatch for $Path. Expected $Expected but found $actual"
+    }
+}
 
 New-Item -ItemType Directory -Force -Path $Cache | Out-Null
 New-Item -ItemType Directory -Force -Path $ResourceDir | Out-Null
+
+if ($CleanPythonCache -and (Test-Path $PyEmbedDir)) {
+    Write-Host "[clean] Removing cached embedded Python..." -ForegroundColor Cyan
+    Remove-Item -LiteralPath $PyEmbedDir -Recurse -Force
+}
 
 # -- Step 1: Download Python embeddable --------------------------------------
 if (-not (Test-Path "$PyEmbedDir\python.exe")) {
@@ -43,6 +77,7 @@ if (-not (Test-Path "$PyEmbedDir\python.exe")) {
     if (-not (Test-Path $PyEmbedZip)) {
         Invoke-WebRequest -Uri $PyEmbedUrl -OutFile $PyEmbedZip -UseBasicParsing
     }
+    Assert-FileSha256 $PyEmbedZip $PyEmbedSha256
     Write-Host "      Extracting..." -ForegroundColor Cyan
     New-Item -ItemType Directory -Force -Path $PyEmbedDir | Out-Null
     Expand-Archive -LiteralPath $PyEmbedZip -DestinationPath $PyEmbedDir -Force
@@ -70,6 +105,7 @@ if ($pipTest -ne "ok") {
     if (-not (Test-Path $GetPipFile)) {
         Invoke-WebRequest -Uri $GetPipUrl -OutFile $GetPipFile -UseBasicParsing
     }
+    Assert-FileSha256 $GetPipFile $GetPipSha256
     & $PyExe $GetPipFile --quiet
     if ($LASTEXITCODE -ne 0) {
         Write-Host "pip bootstrap failed" -ForegroundColor Red
@@ -80,73 +116,30 @@ if ($pipTest -ne "ok") {
     Write-Host "[2/5] pip already present." -ForegroundColor Green
 }
 
-# -- Step 3: Install all packages --------------------------------------------
-Write-Host "[3/5] Installing Python packages (this takes a while on first run)..." -ForegroundColor Cyan
-
-# Install PyTorch CPU first (separate index-url)
-Write-Host "      Installing PyTorch CPU (~300 MB)..." -ForegroundColor Gray
-& $PyExe -m pip install --quiet torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+# -- Step 3: Install reviewed embedded-runtime packages -----------------------
+Write-Host "[3/5] Verifying reviewed embedded Python wheelhouse..." -ForegroundColor Cyan
+if (-not (Test-Path $PythonWheelManifest)) {
+    Write-Host "Reviewed wheelhouse manifest is missing: $PythonWheelManifest" -ForegroundColor Red
+    Write-Host "Run scripts/python-release/resolve-wheelhouse.ps1 -Environment embedded, review the manifest, and retry." -ForegroundColor Yellow
+    exit 1
+}
+& $PyExe $PythonWheelVerifier --wheelhouse $PythonWheelhouse --manifest $PythonWheelManifest
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "PyTorch install failed" -ForegroundColor Red; exit 1
+    Write-Host "Embedded Python wheelhouse verification failed" -ForegroundColor Red; exit 1
 }
 
-# Install AceStep from GitHub
-Write-Host "      Installing AceStep..." -ForegroundColor Gray
-& $PyExe -m pip install --quiet "git+https://github.com/ace-step/ACE-Step.git"
+Write-Host "      Installing reviewed packages from local wheelhouse..." -ForegroundColor Gray
+& $PyExe -m pip install --quiet --no-index --find-links $PythonWheelhouse --requirement $PythonRequirements
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "WARNING: AceStep install failed - music generation may not work" -ForegroundColor Yellow
+    Write-Host "Reviewed embedded Python package installation failed" -ForegroundColor Red; exit 1
 }
-
-# Install build tools and numpy first (TTS requires Cython + numpy at build time)
-Write-Host "      Installing build prerequisites (Cython, numpy, wheel)..." -ForegroundColor Gray
-& $PyExe -m pip install --quiet Cython numpy wheel setuptools
+& $PyExe -m pip check
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "Build prerequisites install failed" -ForegroundColor Red; exit 1
+    Write-Host "Embedded Python dependency consistency check failed" -ForegroundColor Red; exit 1
 }
-
-# Install coqui-tts (maintained Coqui fork with XTTSv2 support)
-# Use coqui-tts not TTS — coqui-tts has pre-built wheels and supports PyTorch 2.9+
-Write-Host "      Installing coqui-tts (voice cloning)..." -ForegroundColor Gray
-& $PyExe -m pip install --quiet --prefer-binary coqui-tts torchcodec
+& $PyExe $PythonManifestTool --output $PythonInstalledManifest --matrix $PythonWorkloadMatrix --environment embedded
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "WARNING: coqui-tts install failed - voice cloning may not work" -ForegroundColor Yellow
-}
-# Compatibility shim: coqui-tts expects isin_mps_friendly from transformers (removed in 5.x)
-$PytorchUtils = & $PyExe -c "import transformers, os; print(os.path.join(os.path.dirname(transformers.__file__), 'pytorch_utils.py'))"
-$Shim = "`n# Compatibility shim for coqui-tts`ndef isin_mps_friendly(elements, test_elements):`n    import torch`n    return torch.isin(elements, test_elements)`n"
-if (-not (Select-String -Path $PytorchUtils -Pattern "isin_mps_friendly" -Quiet)) {
-    Add-Content -Path $PytorchUtils -Value $Shim
-    Write-Host "      Applied isin_mps_friendly shim to transformers" -ForegroundColor Gray
-}
-
-# Install audio-separator (Extract tab — vocal isolation via MDX-Net / UVR5)
-Write-Host "      Installing audio-separator (vocal extraction)..." -ForegroundColor Gray
-& $PyExe -m pip install --quiet --prefer-binary audio-separator
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "WARNING: audio-separator install failed - Extract tab may not work" -ForegroundColor Yellow
-}
-
-# Install faiss-cpu (Train tab — HuBERT voice feature indexing) and torchcodec (coqui-tts dep)
-Write-Host "      Installing faiss-cpu (voice training)..." -ForegroundColor Gray
-& $PyExe -m pip install --quiet --prefer-binary faiss-cpu
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "WARNING: faiss-cpu install failed - Train tab may not work" -ForegroundColor Yellow
-}
-
-# Install all remaining packages
-Write-Host "      Installing audio, ML, translation, and server packages..." -ForegroundColor Gray
-& $PyExe -m pip install --quiet `
-    soundfile lameenc pyloudnorm scipy `
-    transformers accelerate `
-    argostranslate langdetect `
-    fastapi uvicorn pydantic `
-    edge-tts `
-    Pillow pyttsx3 `
-    rembg onnxruntime `
-    dnspython `
-    playwright playwright-stealth requests
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "Package installation failed" -ForegroundColor Red; exit 1
+    Write-Host "Embedded Python import smoke test failed" -ForegroundColor Red; exit 1
 }
 
 Write-Host "      Installing Chromium binaries for Playwright..." -ForegroundColor Gray
@@ -181,6 +174,11 @@ if (Test-Path $ZipOut) { Remove-Item $ZipOut -Force }
 Compress-Archive -Path "$PyEmbedDir\*" -DestinationPath $ZipOut -CompressionLevel Optimal
 $SizeMB = [math]::Round((Get-Item $ZipOut).Length / 1MB, 0)
 Write-Host "      python_env.zip created ($SizeMB MB)" -ForegroundColor Green
+
+if ($PythonOnly) {
+    Write-Host "Python-only release bundle complete." -ForegroundColor Green
+    exit 0
+}
 
 # -- Step 5: Download BitNet engine binary (soft-fail) -----------------------
 # The bitnet.cpp llama-server.exe is bundled into the installer so users

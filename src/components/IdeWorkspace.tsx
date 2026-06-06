@@ -462,14 +462,8 @@ function ApiKeyOnboarding({ onClose, onOpenSettings }: { onClose: () => void; on
 
   const saveKey = async () => {
     if (!keyInput.trim()) return;
-    setKeyStatus('testing');
-    try {
-      await invoke('store_api_key', { provider: prov.id, key: keyInput.trim() });
-      setKeyStatus('ok');
-    } catch (err) {
-      setKeyStatus('err');
-      setKeyError(String(err));
-    }
+    setKeyStatus('err');
+    setKeyError('Saving API keys via this panel is currently unavailable pending backend integration. Please configure your models in Settings → Model Registry.');
   };
 
   return (
@@ -1211,6 +1205,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   // ── AI-and-Me Phase 2: Write confirmation + intent narration + correction ─────
   interface WriteConfirmRequest { request_id: string; path: string; old_content: string; new_content: string; }
   const [writeConfirmRequest, setWriteConfirmRequest] = useState<WriteConfirmRequest | null>(null);
+  interface CmdApprovalRequest { session_id: string; command: string; reason: string; approval_token: string; }
+  const [cmdApprovalRequest, setCmdApprovalRequest] = useState<CmdApprovalRequest | null>(null);
+  const [autoApproveCommands, setAutoApproveCommands] = useState<boolean>(() => localStorage.getItem('agent_auto_approve_cmds') === 'true');
   const [agentPerFileConfirm, setAgentPerFileConfirm] = useState<boolean>(() => localStorage.getItem('agent_per_file_confirm') === 'true');
   const [lastIntentText, setLastIntentText] = useState<string>(''); // text before most recent tool call
   const lastTextBeforeToolRef = useRef<string>(''); // accumulates text chunks between tool calls
@@ -1520,9 +1517,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     const sid = p2pSessionId;
     if (!sid) return;
     try {
-      const selected = await open({ directory: true, multiple: false });
-      if (!selected || typeof selected !== 'string') return;
-      await invoke('set_sync_target', { sessionId: sid, localPath: selected });
+      await invoke('pick_sync_target', { sessionId: sid, copyExisting: false });
     } catch (e) { console.error('Set sync target failed:', e); }
   };
 
@@ -3101,7 +3096,7 @@ Rules:
 
     // Subscribe to events BEFORE invoke so no events are missed
     let cleanup: () => void = () => {};
-    const [onText, onCall, onResult, onDone, onError, onStats, onSnapshot, onInjected, onBacktrack, onDivergence, onRetro, onWriteConfirm, onThinking] = await Promise.all([
+    const [onText, onCall, onResult, onDone, onError, onStats, onSnapshot, onInjected, onBacktrack, onDivergence, onRetro, onWriteConfirm, onThinking, onCmdApproval] = await Promise.all([
       listen<{ session_id: string; text: string }>('agent:text_chunk', ev => {
         if (ev.payload.session_id !== sessionId) return;
         // 2-A: Accumulate text for intent narration (last sentence before a tool call)
@@ -3279,8 +3274,17 @@ Rules:
         if (ev.payload.session_id !== sessionId) return;
         setAgentLastAction(ev.payload.message);
       }),
+      // ARCH-001: command approval required — show dialog or auto-approve
+      listen<{ session_id: string; command: string; reason: string; approval_token: string }>('agent:cmd_approval_required', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        if (localStorage.getItem('agent_auto_approve_cmds') === 'true') {
+          invoke('respond_to_cmd_approval', { token: ev.payload.approval_token, approved: true }).catch(() => {});
+          return;
+        }
+        setCmdApprovalRequest(ev.payload);
+      }),
     ]);
-    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); onStats(); onSnapshot(); onInjected(); onBacktrack(); onDivergence(); onRetro(); onWriteConfirm(); onThinking(); };
+    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); onStats(); onSnapshot(); onInjected(); onBacktrack(); onDivergence(); onRetro(); onWriteConfirm(); onThinking(); onCmdApproval(); };
     agentCleanupRef.current = cleanup;
 
     try {
@@ -4945,6 +4949,18 @@ Rules:
                     <span>Confirm writes</span>
                   </label>
                 )}
+                {/* ARCH-001: Auto-approve terminal commands toggle */}
+                <label className="ide-agent-perm-label" title="Automatically approve all agent run_command requests without prompting">
+                  <input
+                    type="checkbox"
+                    checked={autoApproveCommands}
+                    onChange={e => {
+                      setAutoApproveCommands(e.target.checked);
+                      localStorage.setItem('agent_auto_approve_cmds', String(e.target.checked));
+                    }}
+                  />
+                  <span>Auto-approve cmds</span>
+                </label>
                 {/* 4-D: Hover context toggle */}
                 <button
                   className={`ide-hover-context-toggle${hoverContextEnabled ? ' ide-hover-context-toggle--on' : ''}`}
@@ -5687,7 +5703,7 @@ Rules:
                   <span>🪞 Latest Retrospective</span>
                   {latestRetrospective && (
                     <button className="ide-notes-philosophy-btn" style={{ fontSize: 11 }}
-                      onClick={() => invoke('reveal_in_explorer', { path: latestRetrospective.file_path }).catch(() => {})}>
+                      onClick={() => invoke('reveal_in_explorer', { path: latestRetrospective.file_path }).catch(() => alert(`reveal_in_explorer is not currently implemented in the backend. Unable to reveal: ${latestRetrospective.file_path}`))}>
                       Open file
                     </button>
                   )}
@@ -6845,6 +6861,53 @@ Rules:
                 }}
               >
                 ✅ Apply All Remaining
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── ARCH-001: Command approval dialog ── */}
+      {cmdApprovalRequest && (
+        <div className="ide-write-confirm-overlay" onClick={e => { if (e.target === e.currentTarget) { invoke('respond_to_cmd_approval', { token: cmdApprovalRequest.approval_token, approved: false }).catch(() => {}); setCmdApprovalRequest(null); } }}>
+          <div className="ide-write-confirm-dialog" onClick={e => e.stopPropagation()}>
+            <div className="ide-write-confirm-header">
+              <span className="ide-write-confirm-title">⚡ Run Command?</span>
+              <span className="ide-write-confirm-path" title={cmdApprovalRequest.reason}>{cmdApprovalRequest.reason}</span>
+            </div>
+            <div className="ide-write-confirm-diff" style={{ fontFamily: 'monospace', fontSize: 13, padding: '10px 14px', background: '#1a1a2e', borderRadius: 6, margin: '8px 0', wordBreak: 'break-all', whiteSpace: 'pre-wrap' }}>
+              {cmdApprovalRequest.command}
+            </div>
+            <div className="ide-write-confirm-actions">
+              <button
+                className="ide-write-confirm-apply-btn"
+                onClick={() => {
+                  invoke('respond_to_cmd_approval', { token: cmdApprovalRequest.approval_token, approved: true }).catch(() => {});
+                  setCmdApprovalRequest(null);
+                }}
+              >
+                ✅ Allow
+              </button>
+              <button
+                className="ide-write-confirm-skip-btn"
+                onClick={() => {
+                  invoke('respond_to_cmd_approval', { token: cmdApprovalRequest.approval_token, approved: false }).catch(() => {});
+                  setCmdApprovalRequest(null);
+                }}
+              >
+                ❌ Deny
+              </button>
+              <button
+                className="ide-write-confirm-apply-all-btn"
+                title="Auto-approve all commands for the rest of this session"
+                onClick={() => {
+                  invoke('respond_to_cmd_approval', { token: cmdApprovalRequest.approval_token, approved: true }).catch(() => {});
+                  setCmdApprovalRequest(null);
+                  setAutoApproveCommands(true);
+                  localStorage.setItem('agent_auto_approve_cmds', 'true');
+                }}
+              >
+                ✅ Auto-Approve All
               </button>
             </div>
           </div>

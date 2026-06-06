@@ -16,11 +16,10 @@
  *   p2p:invite_expired      — Invite code TTL elapsed
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import '../p2p-collaborate.css';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { open } from '@tauri-apps/plugin-dialog';
 import { useTranslation } from '../i18n';
 import './P2PCollaborateWorkspace.css';
 import { P2PSharedDocumentEditor } from './P2PSharedDocumentEditor';
@@ -74,6 +73,50 @@ interface ReconnectRequest {
   sdp_offer: string;
 }
 
+interface RelayAttempt {
+  url: string;
+  added: boolean;
+  error: string | null;
+}
+
+interface P2PSignalingStatus {
+  mode: string;
+  status: string;
+  connected: boolean;
+  relay_ready: boolean;
+  degraded: boolean;
+  relays_configured: number;
+  relays_added: number;
+  subscription_ready: boolean;
+  relay_attempts: RelayAttempt[];
+  last_error: string | null;
+  privacy_note: string;
+}
+
+interface WanNetworkScenario {
+  scenario: string;
+  supported: boolean;
+  requires_turn: boolean;
+  expected_behavior: string;
+}
+
+interface P2PWanNatStatus {
+  mode: string;
+  stun_servers: string[];
+  turn_configured: boolean;
+  supported_summary: string;
+  failure_summary: string;
+  scenarios: WanNetworkScenario[];
+}
+
+interface P2PWanTraversalFailure {
+  mode: string;
+  ice_state: string;
+  peer_connection_state: string | null;
+  turn_required: boolean;
+  message: string;
+}
+
 export const P2PCollaborateWorkspace: React.FC = () => {
   const { t } = useTranslation();
 
@@ -122,12 +165,40 @@ export const P2PCollaborateWorkspace: React.FC = () => {
   const [peerFound, setPeerFound] = useState(false);
   const [reconnectRequest, setReconnectRequest] = useState<ReconnectRequest | null>(null);
   const [peerMuted, setPeerMuted] = useState(false);
+  const [signalingStatus, setSignalingStatus] = useState<P2PSignalingStatus | null>(null);
+  const [wanNatStatus, setWanNatStatus] = useState<P2PWanNatStatus | null>(null);
+  const [wanFailure, setWanFailure] = useState<P2PWanTraversalFailure | null>(null);
   const cursorThrottleRef = useRef<number>(0);
 
   const showError = (msg: string) => {
     setError(msg);
     setTimeout(() => setError(null), 8000);
   };
+
+  const refreshSignalingStatus = useCallback(async () => {
+    try {
+      const status = await invoke<P2PSignalingStatus>('get_p2p_signaling_status');
+      setSignalingStatus(status);
+      return status;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const relayErrorMessage = (fallback: string, err: unknown) => {
+    const detail = String(err || '').trim();
+    return detail ? `${fallback} ${detail}` : fallback;
+  };
+
+  const refreshWanNatStatus = useCallback(async () => {
+    try {
+      const status = await invoke<P2PWanNatStatus>('get_p2p_wan_nat_status');
+      setWanNatStatus(status);
+      return status;
+    } catch {
+      return null;
+    }
+  }, []);
 
   useEffect(() => {
     invoke<AudioDevice[]>('p2p_get_audio_devices')
@@ -138,11 +209,25 @@ export const P2PCollaborateWorkspace: React.FC = () => {
       .then(setTrustedPeers)
       .catch(() => showError('Could not load trusted peers.'));
 
+    refreshSignalingStatus();
+    refreshWanNatStatus();
+
     const unlisteners = [
+      listen<P2PSignalingStatus>('p2p:signaling_status', (e) => {
+        setSignalingStatus(e.payload);
+      }),
+      listen<P2PWanTraversalFailure>('p2p:wan_nat_traversal_failed', (e) => {
+        setWanFailure(e.payload);
+        setConnected(false);
+        setConnecting(false);
+        setPeerFound(false);
+        showError(e.payload.message);
+      }),
       listen('p2p:connected', () => {
         setConnected(true);
         setConnecting(false);
         setPeerFound(false);
+        setWanFailure(null);
         setInviteCountdown(null);
         // COE-6-5: announce peer join
         if (localStorage.getItem('coe_active') === 'true') {
@@ -219,7 +304,12 @@ export const P2PCollaborateWorkspace: React.FC = () => {
       listen<string>('p2p:ice_candidate', async (e) => {
         const code = activeInviteCodeRef.current;
         if (!code) return;
-        await invoke('publish_ice_candidate', { inviteCode: code, candidateJson: e.payload }).catch(() => {});
+        try {
+          await invoke('publish_ice_candidate', { inviteCode: code, candidateJson: e.payload });
+        } catch (iceError) {
+          await refreshSignalingStatus();
+          showError(relayErrorMessage('Could not publish a WebRTC ICE candidate through relay signaling.', iceError));
+        }
       }),
       // Peer audio chunks — play via Web Audio API (16kHz mono i16 PCM, base64 encoded)
       listen<string>('p2p:audio_chunk', (e) => {
@@ -266,7 +356,7 @@ export const P2PCollaborateWorkspace: React.FC = () => {
     return () => {
       unlisteners.forEach((p) => p.then((f) => f()));
     };
-  }, [sessionId]);
+  }, [sessionId, refreshSignalingStatus, refreshWanNatStatus]);
 
   const startResize = (which: 'sidebar' | 'chat') => (e: React.MouseEvent) => {
     e.preventDefault();
@@ -308,12 +398,33 @@ export const P2PCollaborateWorkspace: React.FC = () => {
     return () => clearTimeout(timer);
   }, [inviteCountdown]);
 
+  useEffect(() => {
+    if (!connecting || connected || !peerFound) return;
+    const timer = setTimeout(() => {
+      if (!connected) {
+        const fallback = wanNatStatus?.failure_summary ||
+          'WebRTC could not establish a direct peer-to-peer path with STUN only. This network likely requires TURN relay support.';
+        const failure: P2PWanTraversalFailure = {
+          mode: wanNatStatus?.mode || 'stun_only_direct_webrtc_no_turn',
+          ice_state: 'timeout',
+          peer_connection_state: null,
+          turn_required: true,
+          message: fallback,
+        };
+        setWanFailure(failure);
+        setConnecting(false);
+        setPeerFound(false);
+        showError(fallback);
+      }
+    }, 45_000);
+    return () => clearTimeout(timer);
+  }, [connecting, connected, peerFound, wanNatStatus]);
+
   const generateInvite = async () => {
     try {
       setConnecting(false);
       // 1. Get 6-char invite code (stored in DB with 10-min TTL)
       const code = await invoke<string>('generate_invite_code');
-      setInviteCode(code);
       activeInviteCodeRef.current = code;
 
       // 2. Create WebRTC offer on this machine
@@ -332,9 +443,15 @@ export const P2PCollaborateWorkspace: React.FC = () => {
       invoke('register_lan_sdp_offer', { inviteCode: code, sdpOffer }).catch(() => {});
 
       // 6. Start 10-minute countdown timer
+      setInviteCode(code);
       setInviteCountdown(600);
-    } catch {
-      showError('Could not create invite. Check your internet connection and try again.');
+      await refreshSignalingStatus();
+    } catch (e) {
+      setConnecting(false);
+      setInviteCode(null);
+      activeInviteCodeRef.current = null;
+      await refreshSignalingStatus();
+      showError(relayErrorMessage('Could not create invite. Public relay signaling is required for full P2P negotiation.', e));
     }
   };
 
@@ -370,11 +487,19 @@ export const P2PCollaborateWorkspace: React.FC = () => {
                 inviteCode: code,
                 sdpAnswer: answerSdp,
               });
-              // Connect to Nostr so ICE candidates and answer both route correctly
-              await invoke('join_dht_room');
-              await invoke('subscribe_to_signaling', { inviteCode: code });
-              // Publish answer via Nostr so the host receives it through its sdp_answer listener
-              await invoke('publish_sdp_answer', { inviteCode: code, sdpAnswer: answerSdp });
+              try {
+                // Connect to Nostr so ICE candidates and answer both route correctly
+                await invoke('join_dht_room');
+                await invoke('subscribe_to_signaling', { inviteCode: code });
+                // Publish answer via Nostr so the host receives it through its sdp_answer listener
+                await invoke('publish_sdp_answer', { inviteCode: code, sdpAnswer: answerSdp });
+                await refreshSignalingStatus();
+              } catch (relayError) {
+                await refreshSignalingStatus();
+                setConnecting(false);
+                setPeerFound(false);
+                showError(relayErrorMessage('LAN offer found, but public relay signaling is unavailable. Full negotiation still requires relay delivery for the SDP answer and ICE candidates.', relayError));
+              }
               return;
             }
           }
@@ -384,10 +509,12 @@ export const P2PCollaborateWorkspace: React.FC = () => {
       // Nostr path: subscribe and wait for p2p:sdp_offer_received
       await invoke('join_dht_room');
       await invoke('subscribe_to_signaling', { inviteCode: code });
+      await refreshSignalingStatus();
 
-    } catch {
+    } catch (e) {
       setConnecting(false);
-      showError('Could not join session. Check the code and your internet connection.');
+      await refreshSignalingStatus();
+      showError(relayErrorMessage('Could not join session. Public relay signaling is required when LAN fast path is unavailable.', e));
     }
   };
 
@@ -406,6 +533,7 @@ export const P2PCollaborateWorkspace: React.FC = () => {
       await invoke('join_dht_room');
       await invoke('subscribe_to_signaling', { inviteCode: code });
       await invoke('publish_sdp_offer', { inviteCode: code, sdpOffer });
+      await refreshSignalingStatus();
 
       // Register on LAN server for same-network path
       invoke('register_lan_sdp_offer', { inviteCode: code, sdpOffer }).catch(() => {});
@@ -416,9 +544,10 @@ export const P2PCollaborateWorkspace: React.FC = () => {
         inviteCode: code,
         sdpOffer,
       });
-    } catch {
+    } catch (e) {
       setConnecting(false);
-      showError('Could not connect to peer. They may be offline or unreachable.');
+      await refreshSignalingStatus();
+      showError(relayErrorMessage('Could not connect to peer. Public relay signaling is required for trusted-peer reconnect.', e));
     }
   };
 
@@ -455,17 +584,12 @@ export const P2PCollaborateWorkspace: React.FC = () => {
 
   const handleSyncToLocal = async () => {
     try {
-      const selectedPath = await open({
-        directory: true,
-        multiple: false,
-        title: 'Select Destination Folder for Sync',
+      const selectedPath = await invoke<string | null>('pick_sync_target', {
+        sessionId,
+        copyExisting: true,
       });
       if (selectedPath) {
         setSyncStatus('copying');
-        await invoke('sync_sandbox_to_guest_local', {
-          sessionId,
-          localPath: selectedPath,
-        });
         setSyncStatus('done');
         setTimeout(() => setSyncStatus(null), 3000);
       }
@@ -718,6 +842,55 @@ export const P2PCollaborateWorkspace: React.FC = () => {
           <div className="p2p-sidebar-title">{t('p2p.title')}</div>
 
           <div className="p2p-sidebar-section-label">Connect</div>
+
+          <div className="p2p-panel">
+            <h3>Signaling</h3>
+            <p className="muted" style={{ marginTop: 0 }}>
+              {signalingStatus?.relay_ready
+                ? signalingStatus.degraded
+                  ? `Relay signaling degraded: ${signalingStatus.relays_added}/${signalingStatus.relays_configured} relays available.`
+                  : `Relay signaling ready: ${signalingStatus.relays_added}/${signalingStatus.relays_configured} relays available.`
+                : signalingStatus?.status === 'not_started'
+                  ? 'Public relay signaling not started. LAN peer discovery is local-only, but full invite negotiation uses Nostr relays.'
+                  : `Relay signaling unavailable: ${signalingStatus?.last_error || signalingStatus?.status || 'unknown error'}.`}
+            </p>
+            <p className="muted" style={{ marginBottom: 0 }}>
+              {signalingStatus?.privacy_note || 'Public relays carry invite/signaling metadata only; session content stays peer-to-peer after connection.'}
+            </p>
+          </div>
+
+          <div className="p2p-panel">
+            <h3>WAN / NAT Reachability</h3>
+            <p className="muted" style={{ marginTop: 0 }}>
+              {wanNatStatus?.supported_summary ||
+                'WAN mode is STUN-only direct WebRTC. LAN and many ordinary home WANs can connect directly, but TURN relay support is not configured.'}
+            </p>
+            <p className="muted" style={{ marginBottom: 0 }}>
+              TURN relay: <strong style={{ color: wanNatStatus?.turn_configured ? '#22c55e' : '#f59e0b' }}>
+                {wanNatStatus?.turn_configured ? 'configured' : 'not configured'}
+              </strong>
+              {wanNatStatus?.stun_servers?.length
+                ? ` · STUN: ${wanNatStatus.stun_servers.join(', ')}`
+                : ''}
+            </p>
+            {wanNatStatus?.scenarios?.length ? (
+              <ul className="p2p-wan-list">
+                {wanNatStatus.scenarios.map(s => (
+                  <li key={s.scenario}>
+                    <span className={s.supported ? 'p2p-wan-ok' : 'p2p-wan-limited'}>
+                      {s.supported ? 'Supported' : 'Needs TURN'}
+                    </span>
+                    <span>{s.scenario}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {wanFailure && (
+              <p className="p2p-wan-failure">
+                {wanFailure.message}
+              </p>
+            )}
+          </div>
 
           {/* Host: generate invite */}
           <div className="p2p-panel">

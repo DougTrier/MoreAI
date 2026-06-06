@@ -1,5 +1,6 @@
-ï»¿// Copyright Â© 2026 Doug Trier / Trier OS. All Rights Reserved.
-// DORMANT COMPONENT â€” Phase 12.1
+// Intentionally retained: dormant component pending future phase.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// DORMANT COMPONENT — Phase 12.1
 // Returns simulated placeholder workflow output. No app route.
 
 import { useState } from 'react';

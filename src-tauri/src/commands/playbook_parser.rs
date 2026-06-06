@@ -105,7 +105,7 @@ fn parse_and_compile(yaml: &str) -> Result<PlaybookCompileResult, String> {
         return Err("Playbook contains no steps".to_string());
     }
 
-    let mut warnings = vec![];
+    let warnings = vec![];
     let mut step_ids = std::collections::HashSet::new();
 
     for s in &manifest.steps {
@@ -137,22 +137,23 @@ fn parse_and_compile(yaml: &str) -> Result<PlaybookCompileResult, String> {
                 Ok(j) => j,
                 Err(_) => "{}".to_string(),
             };
-            if let Some(ref cond) = s.condition {
-                warnings.push(format!(
-                    "Step '{}' has condition '{}' — runtime evaluation not yet implemented",
-                    s.id, cond
+            if s.condition.is_some() {
+                // AUD-MED-005 containment: throw error rather than accepting unsupported logic
+                return Err(format!(
+                    "Step '{}' uses 'condition' which is temporarily disabled pending runtime integration.",
+                    s.id
                 ));
             }
-            WorkflowStep {
+            Ok(WorkflowStep {
                 step_id: s.id.clone(),
                 tool: s.tool.clone(),
                 model_id: s.model_id.clone(),
                 params_json,
                 depends_on: s.depends_on.clone(),
                 output_ref: s.outputs.first().cloned(),
-            }
+            })
         })
-        .collect();
+        .collect::<Result<Vec<WorkflowStep>, String>>()?;
 
     // Use the same DAG compiler logic inline
     let plan = compile_steps(workflow_steps);

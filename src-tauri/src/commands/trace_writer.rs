@@ -6,11 +6,9 @@
 //! to write trace rows automatically on every run.
 
 use crate::AppState;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tauri::State;
-use uuid::Uuid;
 
 #[derive(Serialize, Deserialize, Clone, sqlx::FromRow)]
 pub struct ExecutionTrace {
@@ -208,39 +206,10 @@ pub async fn get_agent_traces(
 
 #[tauri::command]
 pub async fn replay_execution(
-    trace_id: String,
-    state: State<'_, AppState>,
+    _trace_id: String,
+    _state: State<'_, AppState>,
 ) -> Result<String, String> {
-    // Reconstruct and re-run a captured execution from its trace record
-    let trace = sqlx::query_as::<_, ExecutionTrace>("SELECT * FROM execution_traces WHERE id = ?")
-        .bind(&trace_id)
-        .fetch_one(&*state.pool)
-        .await
-        .map_err(|_| "Execution trace not found".to_string())?;
-
-    // In a full implementation, we would extract the session logic, original prompt,
-    // constraints, etc., and trigger the adapter. For now, simulate replay trigger.
-    let replay_id = Uuid::new_v4().to_string();
-
-    // Create new trace row manually for the replay
-    let new_trace = ExecutionTrace {
-        id: replay_id.clone(),
-        session_id: format!("{}_replay", trace.session_id),
-        model_id: trace.model_id.clone(),
-        task_type: trace.task_type.clone(),
-        latency_ms: trace.latency_ms,
-        tokens_in: trace.tokens_in,
-        tokens_out: trace.tokens_out,
-        cache_hit: true, // Typically cache hits on replay
-        confidence_score: trace.confidence_score,
-        retries: 0,
-        output_accepted: false,
-        error_message: None,
-        created_at: Utc::now().to_rfc3339(),
-        context_tokens_saved: trace.context_tokens_saved,
-    };
-
-    write_execution_trace(&*state.pool, new_trace).await?;
-
-    Ok(replay_id)
+    // Heuristic simulation mode (trace cloning) is disabled pending a real deterministic
+    // rerun implementation to prevent fabricated trace success records.
+    Err("Heuristic trace cloning simulation is unavailable pending deterministic runtime integration.".to_string())
 }

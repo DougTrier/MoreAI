@@ -1,4 +1,5 @@
-ï»¿// Copyright Â© 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Intentionally retained: dormant component pending future phase.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -64,7 +65,7 @@ export function ConsensusToggle({
             >
               {p.name} <br/>
               <span className="consensus-models-hint">
-                 {JSON.parse(p.models_json).join(' Â· ')}
+                 {JSON.parse(p.models_json).join(' · ')}
               </span>
             </button>
           ))}
@@ -120,11 +121,10 @@ export function ConsensusToggle({
         {enabled ? `${t('contog.synthesize', 'Synthesize')}: ${selectedProfile?.name || t('contog.default', 'Default')}` : `+ ${t('contog.consensus', 'Consensus')}`}
         {enabled && (
             <span className="consensus-dismiss-hint" onClick={(e) => { e.stopPropagation(); onToggle(false); setShowOptions(false); }}>
-                (Ã—)
+                (×)
             </span>
         )}
       </button>
     </div>
   );
 }
-

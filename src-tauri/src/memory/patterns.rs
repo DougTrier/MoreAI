@@ -16,41 +16,38 @@ pub struct ExtractedPattern {
     pub updated_at: String,
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_patterns_core_returns_zero() {
+        // extract_patterns_core is the production logic; AppState is only the IPC wrapper.
+        // Dormant evidence must yield 0, never fabricated pattern counts.
+        assert_eq!(
+            extract_patterns_core(),
+            0,
+            "Dormant evidence must produce 0 patterns, not a fabricated count"
+        );
+    }
+}
+
 fn current_timestamp() -> String {
     let duration = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     format!("{}", duration.as_secs())
 }
 
+/// Core extraction logic — pure function so tests exercise the same code path as the
+/// IPC command. No state dependency while extraction is dormant.
+pub(crate) fn extract_patterns_core() -> usize {
+    // Memory extraction is dormant pending backend migration.
+    // No mock data or fake event IDs are persisted.
+    0
+}
+
 #[tauri::command]
-pub async fn extract_patterns(state: tauri::State<'_, AppState>) -> Result<usize, String> {
-    // Stub for pattern extraction engine logic.
-    // In production, this would query personal_workflow_memory for raw events,
-    // identify naming conventions, routing preferences, etc.
-    let pool = &*state.memory_pool;
-
-    // Example: Simulated extraction logic
-    // Let's pretend we found a new naming convention pattern
-    let id = Uuid::new_v4().to_string();
-    let ts = current_timestamp();
-    let events_json = "[\"event_id_1\", \"event_id_2\"]".to_string();
-
-    sqlx::query(
-        "INSERT INTO extracted_patterns (id, pattern_type, description, confidence, trigger_events, acknowledged, rejected, created_at, updated_at) 
-         VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)"
-    )
-    .bind(&id)
-    .bind("naming_convention")
-    .bind("camelCase used in 94% of IDE sessions")
-    .bind(0.3)
-    .bind(&events_json)
-    .bind(&ts)
-    .bind(&ts)
-    .execute(pool)
-    .await
-    .map_err(|e| format!("Pattern insertion failed: {}", e))?;
-
-    // Return the number of new patterns extracted
-    Ok(1)
+pub async fn extract_patterns(_state: tauri::State<'_, AppState>) -> Result<usize, String> {
+    Ok(extract_patterns_core())
 }
 
 #[tauri::command]

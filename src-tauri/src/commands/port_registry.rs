@@ -198,7 +198,12 @@ pub fn kill_service_port(name: String) -> Result<String, String> {
     let Some(port) = port else {
         return Err(format!("Service '{name}' not found in registry"));
     };
-    crate::commands::bee_tts::kill_port_for_registry(port);
-    set_status(&name, ServiceStatus::Stopped);
-    Ok(format!("Sent kill signal to '{name}' on port {port}"))
+    if crate::commands::port_manager::kill_port_direct(port) {
+        set_status(&name, ServiceStatus::Stopped);
+        Ok(format!("Stopped app-owned service '{name}' on port {port}"))
+    } else {
+        Err(format!(
+            "Refusing to kill service '{name}' on port {port}: no matching app-owned process"
+        ))
+    }
 }

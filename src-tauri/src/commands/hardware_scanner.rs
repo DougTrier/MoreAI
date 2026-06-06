@@ -286,7 +286,7 @@ const MODEL_SPECS: &[ModelSpec] = &[
     },
     ModelSpec {
         task: "Voice Cloning",
-        name: "XTTS / Chatterbox (local)",
+        name: "XTTS v2 (local; Chatterbox unavailable)",
         vram_gb: 4.0,
     },
 ];

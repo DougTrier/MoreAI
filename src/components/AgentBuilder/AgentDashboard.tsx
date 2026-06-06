@@ -1,5 +1,6 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
+// Intentionally retained: Agent Builder components are dormant pending Phase 12 Skill Builder rollout.
 import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from '../../i18n';
 import { AgentRuntime } from './AgentRuntime';

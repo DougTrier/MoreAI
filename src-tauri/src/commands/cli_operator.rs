@@ -292,6 +292,7 @@ async fn handle_connection(
                             "websocket_bridge":   transport.websocket_bridge,
                             "mcp_server":         transport.mcp_server,
                             "p2p_channel":        transport.p2p_channel,
+                            "remote_cli_governance_available": transport.remote_cli_governance_available,
                         },
                         "pending_approvals": pending_count,
                         "connected_from": addr.to_string(),
@@ -344,6 +345,17 @@ async fn handle_connection(
                             .await;
                     }
                     Ok(new_mode) => {
+                        if let Err(reason) =
+                            crate::commands::cli_bus::ensure_supported_cli_mode(&new_mode)
+                        {
+                            let _ = ws_tx
+                                .send(make_msg(serde_json::json!({
+                                    "type": "error",
+                                    "reason": reason,
+                                })))
+                                .await;
+                            continue;
+                        }
                         if new_mode == CLIMode::FullAuto {
                             // Same guard as cli_set_mode Tauri command
                             let ready = cli_simulator_ready_check(&pool).await;
@@ -422,6 +434,20 @@ async fn dispatch_operator_command(
         return Err("CLI Bus is OFF".into());
     }
 
+    if let Err(reason) = crate::commands::cli_bus::run_governance_pipeline(&cmd, &mode, pool).await
+    {
+        log_operator_command(&cmd, "blocked", None, Some(&reason), pool).await;
+        return Ok(CLIResponse {
+            command_id: cmd.command_id.clone(),
+            trace_id: cmd.trace_id.clone(),
+            status: "blocked".into(),
+            result: None,
+            error: Some(reason),
+            audit_entry: None,
+            completed_at: chrono::Utc::now().to_rfc3339(),
+        });
+    }
+
     // Log command as received
     log_operator_command(&cmd, "dispatched", None, None, pool).await;
 
@@ -434,24 +460,24 @@ async fn dispatch_operator_command(
     let result = dispatch_operator_target(&cmd, pool).await;
 
     match result {
-        Ok(r) => {
-            update_operator_command(&cmd.command_id, "completed", Some(&r), None, pool).await;
+        Ok((status, message)) => {
+            update_operator_command(&cmd.command_id, status, Some(&message), None, pool).await;
             Ok(CLIResponse {
                 command_id: cmd.command_id.clone(),
                 trace_id: cmd.trace_id.clone(),
-                status: "completed".into(),
-                result: Some(r),
+                status: status.into(),
+                result: Some(message),
                 error: None,
                 audit_entry: None,
                 completed_at: chrono::Utc::now().to_rfc3339(),
             })
         }
         Err(e) => {
-            update_operator_command(&cmd.command_id, "error", None, Some(&e), pool).await;
+            update_operator_command(&cmd.command_id, "failed", None, Some(&e), pool).await;
             Ok(CLIResponse {
                 command_id: cmd.command_id.clone(),
                 trace_id: cmd.trace_id.clone(),
-                status: "error".into(),
+                status: "failed".into(),
                 result: None,
                 error: Some(e),
                 audit_entry: None,
@@ -466,16 +492,23 @@ async fn dispatch_operator_command(
 async fn dispatch_operator_target(
     cmd: &crate::commands::cli_bus::CLICommand,
     pool: &sqlx::SqlitePool,
-) -> Result<String, String> {
+) -> Result<(&'static str, String), String> {
     match cmd.target_agent.as_str() {
         "@more-ai/audit" => {
-            let count = sqlx::query_scalar::<_, i64>(
-                "SELECT COUNT(*) FROM cli_commands WHERE status = 'completed'"
-            )
-            .fetch_one(pool)
-            .await
-            .unwrap_or(0);
-            Ok(format!("@more-ai/audit: chain OK — {count} completed command(s) logged"))
+            let verification = crate::commands::audit_chain::verify_internal(pool).await?;
+            if !verification.chain_valid {
+                return Err(format!(
+                    "@more-ai/audit: chain verification failed at position {:?}",
+                    verification.first_broken_link
+                ));
+            }
+            Ok((
+                "completed",
+                format!(
+                    "@more-ai/audit: chain verified — {} audit entrie(s)",
+                    verification.total_entries
+                ),
+            ))
         }
         "@more-ai/ide" => {
             match cmd.command.as_str() {
@@ -487,7 +520,7 @@ async fn dispatch_operator_target(
                         .map_err(|e| format!("cargo check failed to spawn: {e}"))?;
                     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
                     if output.status.success() {
-                        Ok(format!("cargo_check: OK\n{stderr}"))
+                        Ok(("completed", format!("cargo_check: OK\n{stderr}")))
                     } else {
                         Err(format!("cargo_check: FAILED\n{stderr}"))
                     }
@@ -495,25 +528,42 @@ async fn dispatch_operator_target(
                 "file_status" => {
                     let path = cmd.flags.get("path").cloned().unwrap_or_default();
                     let exists = std::path::Path::new(&path).exists();
-                    Ok(format!("file_status: path={path} exists={exists}"))
+                    Ok((
+                        "completed",
+                        format!("file_status: path={path} exists={exists}"),
+                    ))
                 }
-                other => Ok(format!("@more-ai/ide: command '{other}' received by operator terminal — use Tauri IPC for full IDE dispatch")),
+                other => Ok((
+                    "unavailable",
+                    format!(
+                        "@more-ai/ide: command '{other}' unavailable through operator terminal; use Tauri IPC for the supported IDE path"
+                    ),
+                )),
             }
         }
         "@more-ai/swarm" => {
             let task = cmd.flags.get("task").cloned().unwrap_or_else(|| cmd.intent.clone());
-            Ok(format!("@more-ai/swarm run: task='{task}' — routed (operator terminal)"))
+            Ok((
+                "unavailable",
+                format!(
+                    "@more-ai/swarm: operator-terminal bridge unavailable; task='{task}' was not routed"
+                ),
+            ))
         }
         "@more-ai/knowledge" => {
             let q = cmd.flags.get("query").cloned().unwrap_or_default();
-            Ok(format!("@more-ai/knowledge: query '{q}' — use Tauri IPC for full RAG execution"))
+            Ok((
+                "unavailable",
+                format!(
+                    "@more-ai/knowledge: operator-terminal bridge unavailable; query '{q}' was not executed"
+                ),
+            ))
         }
-        other => Ok(format!(
-            "Operator command routed to '{other}' — acknowledged. Use Tauri IPC for full execution.\n\
-             Valid targets: @more-ai/ide, @more-ai/swarm, @more-ai/audit, @more-ai/knowledge, \
-             @more-ai/translate, @more-ai/browser, @more-ai/voice, @more-ai/music, \
-             @more-ai/p2p, @more-ai/governance, @more-ai/skills, @more-ai/orchestra, \
-             @more-ai/scheduler, @more-ai/unified"
+        other => Ok((
+            "unavailable",
+            format!(
+                "Operator-terminal dispatch unavailable for '{other}'. Use Tauri IPC for a supported target."
+            ),
         )),
     }
 }
@@ -778,5 +828,38 @@ pub async fn init_operator_terminal(
         }
     } else {
         eprintln!("[CLI Operator] Transport disabled — WebSocket server not started (enable via Settings → CLI)");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn command(target: &str, command: &str) -> crate::commands::cli_bus::CLICommand {
+        crate::commands::cli_bus::CLICommand::new_internal(
+            "operator-test",
+            target,
+            "test intent",
+            command,
+            HashMap::new(),
+            vec![],
+        )
+    }
+
+    #[tokio::test]
+    async fn unwired_operator_targets_report_unavailable() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite");
+
+        for target in ["@more-ai/swarm", "@more-ai/knowledge", "@more-ai/music"] {
+            let (status, message) = dispatch_operator_target(&command(target, "run"), &pool)
+                .await
+                .expect("unavailable outcome");
+            assert_eq!(status, "unavailable");
+            assert!(message.contains("unavailable"));
+        }
     }
 }

@@ -30,3 +30,52 @@
 .p2p-error-retry-btn:hover {
   background: rgba(255, 255, 255, 0.1);
 }
+
+.p2p-wan-list {
+  margin: 0.6rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.p2p-wan-list li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.45rem;
+  align-items: baseline;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.p2p-wan-ok,
+.p2p-wan-limited {
+  border-radius: 999px;
+  padding: 0.08rem 0.4rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.p2p-wan-ok {
+  background: rgba(34, 197, 94, 0.15);
+  color: #86efac;
+}
+
+.p2p-wan-limited {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.p2p-wan-failure {
+  margin: 0.7rem 0 0;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.1);
+  color: #fcd34d;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}

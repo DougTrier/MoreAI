@@ -5,24 +5,20 @@
 //! ===========================================
 //! Zero user setup required:
 //!   1. Server script is embedded in the binary and extracted to app data.
-//!   2. If Python is not on PATH, downloads the Windows embeddable runtime (~11 MB).
-//!   3. Auto-installs audiocraft/fastapi/uvicorn via pip (one-time, ~300 MB CPU build).
+//!   2. Uses the packaged Python runtime selected by python_sidecar.
+//!   3. Verifies ACE-Step dependencies without runtime pip/network installs.
 //!   4. Launches musicgen_server.py and waits until ready.
 //! All progress is emitted as "music:progress" events for the frontend to display.
 
-use futures::StreamExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{Emitter, Manager};
-use tokio::io::AsyncWriteExt;
 
 // Server script compiled into the binary — always in sync with the release.
 const SERVER_SCRIPT: &str = include_str!("../../../musicgen_server.py");
 
-#[cfg(target_os = "windows")]
-const PYTHON_EMBED_URL: &str =
-    "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip";
+// PYTHON_EMBED_URL removed — runtime Python download replaced by bundled python_env.zip (Task 7.2)
 
 static SERVER_PID: Mutex<Option<u32>> = Mutex::new(None);
 const SERVER_PORT: u16 = 7861;
@@ -60,10 +56,7 @@ fn expected_server_version() -> &'static str {
 
 /// Returns true when the running server matches both the embedded script version AND the requested model.
 async fn server_config_matches(model_id: &str) -> bool {
-    let Ok(c) = reqwest::Client::builder()
-        .timeout(Duration::from_secs(3))
-        .build()
-    else {
+    let Ok(c) = crate::commands::python_sidecar::auth_client(Duration::from_secs(3)) else {
         return false;
     };
     let Ok(resp) = c.get(health_url()).send().await else {
@@ -80,54 +73,25 @@ async fn server_config_matches(model_id: &str) -> bool {
     h.version.as_deref() == Some(expected_server_version()) && h.model.as_deref() == Some(model_id)
 }
 
-/// Kills any server process we know about (by stored PID or by scanning port 7861).
+async fn fetch_server_progress(client: &reqwest::Client) -> Option<serde_json::Value> {
+    client
+        .get(format!("http://127.0.0.1:{SERVER_PORT}/progress"))
+        .send()
+        .await
+        .ok()?
+        .json::<serde_json::Value>()
+        .await
+        .ok()
+}
+
+/// Kills the app-owned server process recorded for this session.
 fn kill_server() {
     // Stored PID from this app session
     if let Ok(mut g) = SERVER_PID.lock() {
         if let Some(pid) = g.take() {
             let _ = kill_process(pid);
+            crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
         }
-    }
-    // Port scan covers servers started by a previous app instance
-    if let Some(pid) = pid_on_port(SERVER_PORT) {
-        let _ = kill_process(pid);
-    }
-}
-
-fn pid_on_port(port: u16) -> Option<u32> {
-    #[cfg(target_os = "windows")]
-    {
-        let out = std::process::Command::new("netstat")
-            .args(["-ano"])
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        let needle = format!(":{port} ");
-        for line in text.lines() {
-            if line.contains(&needle) && line.to_uppercase().contains("LISTENING") {
-                if let Some(pid) = line
-                    .split_whitespace()
-                    .last()
-                    .and_then(|s| s.parse::<u32>().ok())
-                {
-                    if pid != 0 {
-                        return Some(pid);
-                    }
-                }
-            }
-        }
-        None
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let out = std::process::Command::new("lsof")
-            .args(["-ti", &format!(":{port}")])
-            .output()
-            .ok()?;
-        String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .parse::<u32>()
-            .ok()
     }
 }
 
@@ -197,7 +161,7 @@ async fn start_server(app: &tauri::AppHandle, model_id: &str) -> Result<(), Stri
     let script = extract_server_script(app)?;
     let py_exe = get_python(app).await?;
 
-    auto_pip_install(app, &py_exe).await?;
+    ensure_music_deps(app, &py_exe).await?;
 
     emit(app, format!("Loading {model_id}…"));
     launch_server(&script, &py_exe, model_id)?;
@@ -217,7 +181,7 @@ async fn start_server(app: &tauri::AppHandle, model_id: &str) -> Result<(), Stri
     }
 
     Err("Audio model server did not start in 4 minutes.\n\
-         Try clicking Create again — packages may need to finish installing."
+         Verify the packaged ACE-Step runtime and model files are available."
         .to_string())
 }
 
@@ -295,19 +259,14 @@ pub async fn generate_music(
     let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
     let poll_app = app.clone();
     let poll_task = tokio::spawn(async move {
-        let poll_client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(2))
-            .build()
+        let poll_client = crate::commands::python_sidecar::auth_client(Duration::from_secs(2))
             .unwrap_or_default();
-        let progress_url = format!("http://127.0.0.1:{SERVER_PORT}/progress");
         loop {
             tokio::select! {
                 _ = &mut stop_rx => break,
                 _ = tokio::time::sleep(Duration::from_millis(500)) => {
-                    if let Ok(resp) = poll_client.get(&progress_url).send().await {
-                        if let Ok(p) = resp.json::<serde_json::Value>().await {
-                            let _ = poll_app.emit("music:gen_progress", &p);
-                        }
+                    if let Some(p) = fetch_server_progress(&poll_client).await {
+                        let _ = poll_app.emit("music:gen_progress", &p);
                     }
                 }
             }
@@ -472,205 +431,35 @@ pub fn delete_lora(app: tauri::AppHandle, filename: String) -> Result<(), String
 // ── Python discovery ──────────────────────────────────────────────────────────
 
 async fn get_python(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    // 1. Check PATH
-    for cmd in ["python", "python3"] {
-        if runs_ok(cmd, &["--version"]).await {
-            return Ok(PathBuf::from(cmd));
-        }
-    }
-
-    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-
-    // 2. Use previously downloaded embedded Python
-    #[cfg(target_os = "windows")]
-    {
-        let embedded = data.join("python_embed").join("python.exe");
-        if embedded.exists() {
-            return Ok(embedded);
-        }
-        // 3. Download embedded Python (~11 MB)
-        emit(
-            app,
-            "Python not found — downloading Python runtime (11 MB)…",
-        );
-        return download_embedded_python(app, &data).await;
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    Err("Python 3.10+ is required. Install it from https://python.org".to_string())
+    crate::commands::python_sidecar::get_preferred_python(app).await
 }
 
-#[cfg(target_os = "windows")]
-async fn download_embedded_python(app: &tauri::AppHandle, data: &Path) -> Result<PathBuf, String> {
-    let py_dir = data.join("python_embed");
-    let zip = data.join("python_embed.zip");
-
-    std::fs::create_dir_all(&py_dir).map_err(|e| e.to_string())?;
-
-    // Download
-    stream_download(PYTHON_EMBED_URL, &zip, app, "Python runtime").await?;
-
-    // Extract via PowerShell (built into Windows 10+)
-    emit(app, "Extracting Python runtime…");
-    let ps = format!(
-        "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-        zip.display(),
-        py_dir.display()
-    );
-    let ok = tokio::process::Command::new("powershell")
-        .args(["-NoProfile", "-Command", &ps])
-        .status()
-        .await
-        .map_err(|e| format!("PowerShell failed: {e}"))?
-        .success();
-    if !ok {
-        return Err("Failed to extract Python runtime".to_string());
-    }
-    let _ = std::fs::remove_file(&zip);
-
-    // Patch ._pth file to enable site-packages
-    for e in std::fs::read_dir(&py_dir).into_iter().flatten().flatten() {
-        let p = e.path();
-        if p.extension().map_or(false, |x| x == "_pth") {
-            if let Ok(c) = std::fs::read_to_string(&p) {
-                let _ = std::fs::write(&p, c.replace("#import site", "import site"));
-            }
-        }
-    }
-
-    let py_exe = py_dir.join("python.exe");
-
-    // Bootstrap pip
-    emit(app, "Bootstrapping pip…");
-    let get_pip = data.join("get-pip.py");
-    stream_download("https://bootstrap.pypa.io/get-pip.py", &get_pip, app, "pip").await?;
-    let _ = tokio::process::Command::new(&py_exe)
-        .arg(&get_pip)
-        .status()
-        .await;
-    let _ = std::fs::remove_file(&get_pip);
-
-    Ok(py_exe)
-}
+// download_embedded_python removed — runtime Python download replaced by bundled python_env.zip (Task 7.2)
 
 // ── Package installation ──────────────────────────────────────────────────────
 
-async fn auto_pip_install(app: &tauri::AppHandle, py: &Path) -> Result<(), String> {
-    let has_nvidia = runs_ok("nvidia-smi", &[]).await;
-
-    // Fast path: all packages present AND torch variant matches the hardware.
-    // If nvidia-smi succeeds we require torch.cuda.is_available() — catches the case
-    // where the CPU build was previously installed (torch imports fine but CUDA is absent).
-    let fast_check = if has_nvidia {
-        r#"import torch; assert torch.cuda.is_available(), 'cuda missing'; from acestep.pipeline_ace_step import ACEStepPipeline; import soundfile; import fastapi; import lameenc; import transformers; import scipy"#
-    } else {
-        r#"import torch; from acestep.pipeline_ace_step import ACEStepPipeline; import soundfile; import fastapi; import lameenc; import transformers; import scipy"#
-    };
-
-    if runs_ok_args(py, &["-c", fast_check]).await {
-        emit(app, "Audio packages ready ✓");
-        return Ok(());
-    }
-
-    let (torch_label, torch_idx) = if has_nvidia {
-        (
-            "PyTorch CUDA (~2 GB, one-time)",
-            "https://download.pytorch.org/whl/cu121",
-        )
-    } else {
-        (
-            "PyTorch CPU (~300 MB, one-time)",
-            "https://download.pytorch.org/whl/cpu",
-        )
-    };
-
-    // Determine if torch needs installing or just replacing (CPU→CUDA swap).
-    let torch_installed = runs_ok_args(py, &["-c", "import torch"]).await;
-    let cuda_already_ok = !has_nvidia
-        || runs_ok_args(
-            py,
-            &["-c", "import torch; assert torch.cuda.is_available()"],
-        )
-        .await;
-
-    if !torch_installed || (has_nvidia && !cuda_already_ok) {
-        if torch_installed && has_nvidia && !cuda_already_ok {
-            emit(app, "Switching PyTorch from CPU build to CUDA build…");
-            // Force-reinstall to replace the CPU wheel with the CUDA wheel
-            pip(
-                py,
-                &[
-                    "install",
-                    "--quiet",
-                    "--force-reinstall",
-                    "torch",
-                    "torchaudio",
-                    "--index-url",
-                    torch_idx,
-                ],
-            )
-            .await
-            .map_err(|e| format!("PyTorch CUDA install failed: {e}"))?;
-        } else {
-            emit(app, format!("Downloading {torch_label}…"));
-            pip(
-                py,
-                &[
-                    "install",
-                    "--quiet",
-                    "torch",
-                    "torchaudio",
-                    "--index-url",
-                    torch_idx,
-                ],
-            )
-            .await
-            .map_err(|e| format!("PyTorch install failed: {e}"))?;
-        }
-    }
-
-    emit(app, "Installing ACE-Step vocal model packages…");
-    // ace-step PyPI sdist is broken on Windows (encoding bug in setup.py) — install from GitHub
-    pip(
+async fn ensure_music_deps(app: &tauri::AppHandle, py: &Path) -> Result<(), String> {
+    crate::commands::python_sidecar::require_python_imports(
         py,
+        "ACE-Step music generation",
         &[
-            "install",
-            "--quiet",
-            "git+https://github.com/ace-step/ACE-Step.git",
-            "soundfile",
-            "lameenc",
-            "fastapi",
-            "uvicorn",
+            "acestep.pipeline_ace_step",
+            "torch",
+            "torchaudio",
             "transformers",
-            "accelerate",
+            "soundfile",
+            "fastapi",
+            "lameenc",
             "scipy",
+            "accelerate",
+            "diffusers",
             "pyloudnorm",
         ],
     )
-    .await
-    .map_err(|e| format!("Package install failed: {e}"))?;
-
-    emit(app, "Audio packages installed ✓");
+    .await?;
+    emit(app, "ACE-Step audio dependencies ready");
     Ok(())
 }
-
-async fn pip(py: &Path, args: &[&str]) -> Result<(), String> {
-    let mut cmd_args = vec!["-m", "pip"];
-    cmd_args.extend_from_slice(args);
-    let ok = tokio::process::Command::new(py)
-        .args(&cmd_args)
-        .env("PYTHONUTF8", "1") // required for ace-step setup.py on Windows
-        .status()
-        .await
-        .map_err(|e| format!("pip launch failed: {e}"))?
-        .success();
-    if ok {
-        Ok(())
-    } else {
-        Err("non-zero exit".to_string())
-    }
-}
-
 // ── Server process ────────────────────────────────────────────────────────────
 
 fn extract_server_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -695,86 +484,30 @@ fn launch_server(script: &Path, py: &Path, model_id: &str) -> Result<(), String>
         eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
         e.into_inner()
     }) = Some(pid);
+    crate::commands::port_manager::register_owned_process(SERVER_PORT, pid, "Music Engine");
     // AUDIT-CRIT-012: Reap on exit — prevents zombie/orphan accumulation
     std::thread::spawn(move || {
         let _ = child.wait();
+        crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
+        if let Ok(mut slot) = SERVER_PID.lock() {
+            if *slot == Some(pid) {
+                *slot = None;
+            }
+        }
     });
     Ok(())
 }
 
-// ── Streaming download with progress events ───────────────────────────────────
-
-async fn stream_download(
-    url: &str,
-    dest: &Path,
-    app: &tauri::AppHandle,
-    label: &str,
-) -> Result<(), String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(600))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("Download failed ({label}): {e}"))?;
-    let total = resp.content_length().unwrap_or(0);
-    let mut stream = resp.bytes_stream();
-    let mut file = tokio::fs::File::create(dest)
-        .await
-        .map_err(|e| format!("Cannot create {}: {e}", dest.display()))?;
-
-    let mut done = 0u64;
-    let mut last_pct = 0u32;
-    while let Some(chunk) = stream.next().await {
-        let data = chunk.map_err(|e| format!("Stream error: {e}"))?;
-        file.write_all(&data)
-            .await
-            .map_err(|e| format!("Write error: {e}"))?;
-        done += data.len() as u64;
-        if total > 0 {
-            let pct = (done * 100 / total) as u32;
-            if pct >= last_pct + 5 {
-                last_pct = pct;
-                emit(app, format!("{label}: {pct}%"));
-            }
-        }
-    }
-    file.flush()
-        .await
-        .map_err(|e| format!("Flush error: {e}"))?;
-    Ok(())
-}
+// stream_download removed — no longer needed after bundled python_env.zip (Task 7.2)
 
 // ── Misc helpers ──────────────────────────────────────────────────────────────
-
-async fn runs_ok(cmd: &str, args: &[&str]) -> bool {
-    tokio::process::Command::new(cmd)
-        .args(args)
-        .status()
-        .await
-        .map_or(false, |s| s.success())
-}
-
-async fn runs_ok_args(cmd: &Path, args: &[&str]) -> bool {
-    tokio::process::Command::new(cmd)
-        .args(args)
-        .status()
-        .await
-        .map_or(false, |s| s.success())
-}
 
 #[tauri::command]
 pub async fn chat_music_server(
     message: String,
     history: Vec<serde_json::Value>,
 ) -> Result<String, String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let client = crate::commands::python_sidecar::auth_client(Duration::from_secs(120))?;
 
     let resp = client
         .post(format!("http://127.0.0.1:{SERVER_PORT}/chat"))
@@ -801,10 +534,7 @@ pub async fn chat_music_server(
 
 #[tauri::command]
 pub async fn generate_lyrics_music_server(title: String, styles: String) -> Result<String, String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let client = crate::commands::python_sidecar::auth_client(Duration::from_secs(120))?;
 
     let resp = client
         .post(format!("http://127.0.0.1:{SERVER_PORT}/lyrics"))
@@ -831,10 +561,7 @@ pub async fn generate_lyrics_music_server(title: String, styles: String) -> Resu
 
 #[tauri::command]
 pub async fn generate_styles_music_server(title: String) -> Result<String, String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let client = crate::commands::python_sidecar::auth_client(Duration::from_secs(60))?;
 
     let resp = client
         .post(format!("http://127.0.0.1:{SERVER_PORT}/styles"))
@@ -908,4 +635,119 @@ pub async fn check_model_cached(model_id: String) -> Result<bool, String> {
     }
 
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn serve_once(body: String) -> tokio::task::JoinHandle<String> {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", SERVER_PORT))
+            .await
+            .expect("bind mock music server");
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept mock music request");
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            loop {
+                let read = socket
+                    .read(&mut chunk)
+                    .await
+                    .expect("read mock music request");
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..read]);
+                let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    continue;
+                };
+                let headers = String::from_utf8_lossy(&request[..header_end + 4]);
+                let content_length = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                if request.len() >= header_end + 4 + content_length {
+                    break;
+                }
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket
+                .write_all(response.as_bytes())
+                .await
+                .expect("write mock music response");
+            String::from_utf8_lossy(&request).into_owned()
+        })
+    }
+
+    fn assert_authenticated(request: &str, path: &str) {
+        assert!(
+            request.starts_with(path),
+            "expected request path {path}, got {request}"
+        );
+        assert!(request.to_ascii_lowercase().contains("x-more-ai-token:"));
+        assert!(request.contains(crate::server_auth::get_session_token()));
+    }
+
+    #[tokio::test]
+    async fn authenticated_music_health_and_helper_routes_match_server_contract() {
+        let health = serve_once(
+            serde_json::json!({
+                "status": "ok",
+                "version": expected_server_version(),
+                "model": "model-under-test"
+            })
+            .to_string(),
+        )
+        .await;
+        assert!(server_config_matches("model-under-test").await);
+        assert_authenticated(&health.await.expect("join health server"), "GET / ");
+
+        let progress = serve_once(
+            serde_json::json!({"phase": "generating", "step": 1, "total": 2}).to_string(),
+        )
+        .await;
+        let client = crate::commands::python_sidecar::auth_client(Duration::from_secs(2)).unwrap();
+        assert_eq!(
+            fetch_server_progress(&client).await.unwrap()["phase"],
+            "generating"
+        );
+        assert_authenticated(
+            &progress.await.expect("join progress server"),
+            "GET /progress ",
+        );
+
+        let chat = serve_once(serde_json::json!({"reply": "hello"}).to_string()).await;
+        assert_eq!(
+            chat_music_server("hi".to_string(), vec![]).await.unwrap(),
+            "hello"
+        );
+        assert_authenticated(&chat.await.expect("join chat server"), "POST /chat ");
+
+        let lyrics = serve_once(serde_json::json!({"lyrics": "verse"}).to_string()).await;
+        assert_eq!(
+            generate_lyrics_music_server("title".to_string(), "style".to_string())
+                .await
+                .unwrap(),
+            "verse"
+        );
+        assert_authenticated(&lyrics.await.expect("join lyrics server"), "POST /lyrics ");
+
+        let styles = serve_once(serde_json::json!({"styles": "ambient"}).to_string()).await;
+        assert_eq!(
+            generate_styles_music_server("title".to_string())
+                .await
+                .unwrap(),
+            "ambient"
+        );
+        assert_authenticated(&styles.await.expect("join styles server"), "POST /styles ");
+    }
 }

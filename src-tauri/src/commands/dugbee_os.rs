@@ -21,16 +21,24 @@ fn known_exe(name_lower: &str) -> Option<&'static str> {
         // System utilities
         "notepad" => "notepad.exe",
         "calculator" | "calc" => "calc.exe",
-        "paint" => "mspaint.exe",
-        "file explorer" | "explorer" | "files" => "explorer.exe",
-        "task manager" | "taskmgr" => "taskmgr.exe",
+        "paint" | "ms paint" | "microsoft paint" => "mspaint.exe",
+        "file explorer" | "explorer" | "windows explorer" | "files" | "file manager"
+        | "my files" | "documents" | "downloads" | "this pc" | "my computer" => "explorer.exe",
+        "task manager" | "taskmgr" | "process manager" => "taskmgr.exe",
         "control panel" => "control.exe",
         "cmd" | "command prompt" => "cmd.exe",
-        "powershell" => "powershell.exe",
+        "powershell" | "windows powershell" => "powershell.exe",
+        "powershell 7" | "pwsh" => "pwsh.exe",
         "terminal" | "windows terminal" => "wt.exe",
         "regedit" | "registry" => "regedit.exe",
-        "snipping tool" | "snip" => "SnippingTool.exe",
-        "sticky notes" => "Microsoft.MicrosoftStickyNotes",
+        "device manager" => "devmgmt.msc",
+        "services" | "windows services" => "services.msc",
+        "event viewer" => "eventvwr.msc",
+        "disk management" => "diskmgmt.msc",
+        "system information" => "msinfo32.exe",
+        "remote desktop" => "mstsc.exe",
+        "snipping tool" | "snip" | "screenshot tool" => "SnippingTool.exe",
+        "sticky notes" | "notes" => "Microsoft.MicrosoftStickyNotes",
         "clock" | "alarms" | "alarm" => "ms-clock:",
         "camera" => "microsoft.windows.camera:",
         "photos" => "ms-photos:",
@@ -47,6 +55,7 @@ fn known_exe(name_lower: &str) -> Option<&'static str> {
         "store" | "microsoft store" => "ms-windows-store:",
 
         // Browsers
+        "browser" | "web browser" | "internet" | "default browser" => "https://www.google.com",
         "chrome" | "google chrome" => "chrome.exe",
         "firefox" | "mozilla firefox" => "firefox.exe",
         "edge" | "microsoft edge" => "msedge.exe",
@@ -54,18 +63,23 @@ fn known_exe(name_lower: &str) -> Option<&'static str> {
         "opera" => "opera.exe",
 
         // Microsoft Office
-        "word" | "microsoft word" => "winword.exe",
-        "excel" | "microsoft excel" => "excel.exe",
-        "powerpoint" | "microsoft powerpoint" => "powerpnt.exe",
-        "outlook" | "microsoft outlook" => "outlook.exe",
+        "word" | "microsoft word" | "ms word" | "word processor" => "winword.exe",
+        "excel" | "microsoft excel" | "ms excel" | "spreadsheet" | "spreadsheets" => "excel.exe",
+        "powerpoint" | "microsoft powerpoint" | "power point" | "slides" | "presentation" => {
+            "powerpnt.exe"
+        }
+        "outlook" | "microsoft outlook" | "email" | "mail" => "outlook.exe",
         "teams" | "microsoft teams" => "ms-teams:",
         "onenote" | "one note" => "onenote.exe",
         "access" => "msaccess.exe",
 
         // Dev tools
-        "vs code" | "visual studio code" | "vscode" => "code.exe",
+        "vs code" | "visual studio code" | "vscode" | "code editor" => "code.exe",
         "visual studio" => "devenv.exe",
+        "cursor" | "cursor ai" | "cursor editor" => "Cursor.exe",
         "git bash" => "git-bash.exe",
+        "github desktop" => "GitHubDesktop.exe",
+        "docker" | "docker desktop" => "Docker Desktop.exe",
         "winmerge" => "winmerge.exe",
 
         // Communication / Social
@@ -90,10 +104,54 @@ fn known_exe(name_lower: &str) -> Option<&'static str> {
         "1password" => "1password.exe",
 
         // AI Apps (by common desktop app names)
-        "chatgpt" | "open ai" | "openai" => "ChatGPT.exe",
+        "chatgpt" | "chat gpt" | "open ai" | "openai" => "ChatGPT.exe",
+        "claude" | "claude desktop" => "Claude.exe",
+        "gemini" | "google gemini" => "https://gemini.google.com",
+        "perplexity" => "https://www.perplexity.ai",
+        "copilot" | "microsoft copilot" => "https://copilot.microsoft.com",
 
         _ => return None,
     })
+}
+
+fn normalize_app_name(app_name: &str) -> String {
+    let mut cleaned = app_name.trim().to_lowercase();
+    let leading = ["the ", "a ", "an ", "my "];
+    loop {
+        let Some(prefix) = leading.iter().find(|prefix| cleaned.starts_with(**prefix)) else {
+            break;
+        };
+        cleaned = cleaned[prefix.len()..].trim_start().to_string();
+    }
+
+    let suffixes = [
+        " desktop application",
+        " desktop app",
+        " application",
+        " program",
+        " software",
+        " desktop",
+        " app",
+    ];
+    loop {
+        let Some(suffix) = suffixes.iter().find(|suffix| cleaned.ends_with(**suffix)) else {
+            break;
+        };
+        let next = cleaned[..cleaned.len() - suffix.len()].trim_end();
+        if next.is_empty() {
+            break;
+        }
+        cleaned = next.to_string();
+    }
+
+    cleaned
+}
+
+fn resolve_launch_target(app_name: &str) -> String {
+    let cleaned = normalize_app_name(app_name);
+    known_exe(&cleaned)
+        .map(str::to_string)
+        .unwrap_or_else(|| cleaned)
 }
 
 /// Launch an application by name. Returns a human-friendly status message
@@ -107,28 +165,15 @@ fn known_exe(name_lower: &str) -> Option<&'static str> {
 ///
 /// `CREATE_NO_WINDOW` prevents a cmd flash on Windows.
 pub fn open_application(app_name: &str) -> Result<String, String> {
-    let name_lower = app_name.trim().to_lowercase();
+    let trimmed = app_name.trim();
+    let name_lower = trimmed.to_lowercase();
 
     // URL passthrough
     if name_lower.starts_with("http://") || name_lower.starts_with("https://") {
         return open_uri(&name_lower);
     }
 
-    let target = known_exe(&name_lower)
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| {
-            // Trim "app" / "application" suffix that users often say
-            let cleaned = name_lower
-                .trim_end_matches(" application")
-                .trim_end_matches(" app")
-                .trim_end_matches(" desktop")
-                .trim();
-            if cleaned.ends_with(".exe") {
-                cleaned.to_string()
-            } else {
-                format!("{cleaned}.exe")
-            }
-        });
+    let target = resolve_launch_target(trimmed);
 
     launch_via_start(&target, app_name)
 }
@@ -154,7 +199,7 @@ fn launch_via_start(target: &str, display_name: &str) -> Result<String, String> 
         } else {
             Err(format!(
                 "Couldn't open {display_name} — it may not be installed, \
-                 or I need the exact app name."
+                 or Windows did not expose it to the app launcher."
             ))
         }
     }
@@ -209,4 +254,38 @@ pub fn get_current_date() -> String {
 /// Return the current year as a string.
 pub fn get_current_year() -> String {
     format!("It's {}.", Local::now().format("%Y"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launcher_resolves_common_spoken_app_aliases() {
+        assert_eq!(resolve_launch_target("the Word app"), "winword.exe");
+        assert_eq!(resolve_launch_target("my files"), "explorer.exe");
+        assert_eq!(resolve_launch_target("Cursor AI"), "Cursor.exe");
+        assert_eq!(
+            resolve_launch_target("default browser"),
+            "https://www.google.com"
+        );
+    }
+
+    #[test]
+    fn launcher_strips_common_fill_words_before_alias_lookup() {
+        assert_eq!(
+            normalize_app_name("the Microsoft Word application"),
+            "microsoft word"
+        );
+        assert_eq!(normalize_app_name("a calculator app"), "calculator");
+        assert_eq!(normalize_app_name("my Chrome desktop app"), "chrome");
+    }
+
+    #[test]
+    fn launcher_leaves_unknown_names_for_windows_resolution() {
+        assert_eq!(
+            resolve_launch_target("Some Custom Tool"),
+            "some custom tool"
+        );
+    }
 }

@@ -23,6 +23,12 @@ use tauri::{Manager, State};
 use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
+pub(crate) const REMOTE_CLI_GOVERNANCE_UNAVAILABLE: &str =
+    "Remote CLI governance is unavailable: external, P2P, and federated command execution \
+     remain disabled until authenticated provenance signatures and governance-hash validation \
+     are wired end-to-end.";
+const CLI_WRITE_ROOTS_CONFIG_KEY: &str = "cli_write_roots";
+
 // ─── Enums ────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,7 +42,7 @@ pub enum CLIMode {
     Approval,
     /// Internal + Operator auto-execute. External + P2P require approval. (Default)
     Trusted,
-    /// Internal, Operator, approved External auto-execute. P2P requires per-command approval.
+    /// Reserved for remote CLI federation. Unavailable until governance validation is wired.
     Federated,
     /// Autonomous execution within governance limits. Requires Command Simulator (Phase 6B).
     FullAuto,
@@ -74,6 +80,15 @@ impl std::str::FromStr for CLIMode {
             other => Err(format!("Unknown CLI mode: {other}")),
         }
     }
+}
+
+pub(crate) fn ensure_supported_cli_mode(mode: &CLIMode) -> Result<(), String> {
+    if mode == &CLIMode::Federated {
+        return Err(format!(
+            "CLI mode 'federated' is unavailable. {REMOTE_CLI_GOVERNANCE_UNAVAILABLE}"
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,12 +219,12 @@ pub struct CLIResponse {
 }
 
 impl CLIResponse {
-    fn success(cmd: &CLICommand, result: impl Into<String>) -> Self {
+    fn dispatch(cmd: &CLICommand, outcome: &DispatchOutcome) -> Self {
         CLIResponse {
             command_id: cmd.command_id.clone(),
             trace_id: cmd.trace_id.clone(),
-            status: "completed".into(),
-            result: Some(result.into()),
+            status: outcome.status.as_str().into(),
+            result: Some(outcome.message.clone()),
             error: None,
             audit_entry: None,
             completed_at: chrono::Utc::now().to_rfc3339(),
@@ -239,6 +254,66 @@ impl CLIResponse {
             completed_at: chrono::Utc::now().to_rfc3339(),
         }
     }
+
+    fn failed(cmd: &CLICommand, reason: impl Into<String>) -> Self {
+        CLIResponse {
+            command_id: cmd.command_id.clone(),
+            trace_id: cmd.trace_id.clone(),
+            status: "failed".into(),
+            result: None,
+            error: Some(reason.into()),
+            audit_entry: None,
+            completed_at: chrono::Utc::now().to_rfc3339(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DispatchStatus {
+    Completed,
+    #[allow(dead_code)] // Reserved for downstream bridges that persist a real queued job.
+    Queued,
+    Unavailable,
+}
+
+impl DispatchStatus {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Queued => "queued",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DispatchOutcome {
+    status: DispatchStatus,
+    message: String,
+}
+
+impl DispatchOutcome {
+    fn completed(message: impl Into<String>) -> Self {
+        Self {
+            status: DispatchStatus::Completed,
+            message: message.into(),
+        }
+    }
+
+    #[allow(dead_code)] // Kept explicit so queued work cannot be mislabeled as completed.
+    fn queued(message: impl Into<String>) -> Self {
+        Self {
+            status: DispatchStatus::Queued,
+            message: message.into(),
+        }
+    }
+
+    fn unavailable(message: impl Into<String>) -> Self {
+        Self {
+            status: DispatchStatus::Unavailable,
+            message: message.into(),
+        }
+    }
 }
 
 // ─── Risk Level ───────────────────────────────────────────────────────────────
@@ -262,6 +337,7 @@ pub struct TransportConfig {
     pub websocket_bridge: bool,
     pub mcp_server: bool,
     pub p2p_channel: bool,
+    pub remote_cli_governance_available: bool,
 }
 
 impl Default for TransportConfig {
@@ -272,6 +348,7 @@ impl Default for TransportConfig {
             websocket_bridge: false,
             mcp_server: false,
             p2p_channel: false,
+            remote_cli_governance_available: false,
         }
     }
 }
@@ -300,7 +377,11 @@ impl CLIBusState {
 // ─── Governance Pipeline ──────────────────────────────────────────────────────
 
 /// All 8 governance stages. Returns Ok(RiskLevel) on pass, Err(reason) on block.
-async fn run_governance_pipeline(cmd: &CLICommand, mode: &CLIMode) -> Result<RiskLevel, String> {
+pub(crate) async fn run_governance_pipeline(
+    cmd: &CLICommand,
+    mode: &CLIMode,
+    pool: &sqlx::SqlitePool,
+) -> Result<RiskLevel, String> {
     // Stage 1 — Intent Resolution
     // (Already resolved: target_agent is set. No LLM here — deterministic only.)
     if cmd.target_agent.is_empty() {
@@ -322,14 +403,17 @@ async fn run_governance_pipeline(cmd: &CLICommand, mode: &CLIMode) -> Result<Ris
     }
 
     // Stage 3 — Governance Policy Check
-    // (Full ANTIGRAVITY hash check deferred to Phase 6 — governance_hash presence check only)
-    // No block in Phase 1 — governance hash is allowed to be empty for internal commands.
+    if matches!(
+        cmd.trust_domain,
+        TrustDomain::External | TrustDomain::P2p | TrustDomain::Federated
+    ) {
+        validate_remote_cli_governance_hash(&cmd.governance_hash)?;
+    }
 
     // Stage 4 — Boundary Evaluation
-    // Path traversal: if any permission claims "fs:write" on a path outside cwd, block.
-    let has_fs_write = cmd.permissions.iter().any(|p| p.starts_with("fs:write"));
-    if has_fs_write && cmd.permission_ceiling == ActionTier::ReadOnly {
-        return Err("Stage 4 BLOCKED: fs:write claimed but permission_ceiling is read_only".into());
+    if cmd.permissions.iter().any(|p| p.starts_with("fs:write")) {
+        let allowed_write_roots = load_cli_write_roots(pool).await?;
+        validate_cli_filesystem_boundary(cmd, &allowed_write_roots)?;
     }
 
     // Stage 5 — Risk Scoring (centralized via risk_predictor — I0 wiring)
@@ -395,6 +479,87 @@ async fn run_governance_pipeline(cmd: &CLICommand, mode: &CLIMode) -> Result<Ris
     Ok(risk)
 }
 
+async fn load_cli_write_roots(pool: &sqlx::SqlitePool) -> Result<Vec<std::path::PathBuf>, String> {
+    let configured: Option<String> =
+        sqlx::query_scalar("SELECT value FROM app_config WHERE key = ? LIMIT 1")
+            .bind(CLI_WRITE_ROOTS_CONFIG_KEY)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("Stage 4 BLOCKED: cannot load CLI write roots: {e}"))?;
+    let configured = configured.ok_or_else(|| {
+        format!(
+            "Stage 4 BLOCKED: no allowed CLI write roots configured in '{CLI_WRITE_ROOTS_CONFIG_KEY}'"
+        )
+    })?;
+    let roots: Vec<String> = serde_json::from_str(&configured)
+        .map_err(|e| format!("Stage 4 BLOCKED: invalid CLI write-root configuration: {e}"))?;
+    if roots.is_empty() {
+        return Err("Stage 4 BLOCKED: allowed CLI write-root list is empty".into());
+    }
+    Ok(roots.into_iter().map(std::path::PathBuf::from).collect())
+}
+
+fn validate_cli_filesystem_boundary(
+    cmd: &CLICommand,
+    allowed_write_roots: &[std::path::PathBuf],
+) -> Result<(), String> {
+    let write_claims: Vec<&str> = cmd
+        .permissions
+        .iter()
+        .filter(|permission| permission.starts_with("fs:write"))
+        .map(String::as_str)
+        .collect();
+    if write_claims.is_empty() {
+        return Ok(());
+    }
+    if cmd.permission_ceiling == ActionTier::ReadOnly {
+        return Err("Stage 4 BLOCKED: fs:write claimed but permission_ceiling is read_only".into());
+    }
+    if allowed_write_roots.is_empty() {
+        return Err("Stage 4 BLOCKED: no allowed CLI write roots are configured".into());
+    }
+
+    for claim in write_claims {
+        let raw_target = claim.strip_prefix("fs:write:").ok_or_else(|| {
+            "Stage 4 BLOCKED: fs:write permission must use 'fs:write:<target>'".to_string()
+        })?;
+        if raw_target.trim().is_empty() {
+            return Err("Stage 4 BLOCKED: fs:write target is empty".into());
+        }
+        let requested = std::path::Path::new(raw_target);
+        if requested
+            .components()
+            .any(|component| component == std::path::Component::ParentDir)
+        {
+            return Err(format!(
+                "Stage 4 BLOCKED: fs:write target '{raw_target}' contains parent traversal"
+            ));
+        }
+
+        let accepted = allowed_write_roots
+            .iter()
+            .any(|root| crate::path_boundary::resolve_write_within_root(root, requested).is_ok());
+        if !accepted {
+            return Err(format!(
+                "Stage 4 BLOCKED: fs:write target '{raw_target}' is outside the allowed CLI write roots or cannot be evaluated"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_remote_cli_governance_hash(governance_hash: &str) -> Result<(), String> {
+    if governance_hash.trim().is_empty() {
+        return Err(
+            "Stage 3 BLOCKED: External/P2P/Federated commands require a non-empty governance_hash."
+                .into(),
+        );
+    }
+    Err(format!(
+        "Stage 3 BLOCKED: {REMOTE_CLI_GOVERNANCE_UNAVAILABLE}"
+    ))
+}
+
 // score_risk() removed in I0 — logic lives in risk_predictor::score_cli_command().
 
 // ─── Internal Target Handlers ─────────────────────────────────────────────────
@@ -404,7 +569,7 @@ async fn dispatch_internal(
     cmd: &CLICommand,
     pool: &sqlx::SqlitePool,
     app: &tauri::AppHandle,
-) -> Result<String, String> {
+) -> Result<DispatchOutcome, String> {
     match cmd.target_agent.as_str() {
         "@more-ai/ide" => handle_ide(cmd, app).await,
         "@more-ai/swarm" => handle_swarm(cmd, pool).await,
@@ -414,11 +579,11 @@ async fn dispatch_internal(
         "@more-ai/unified" => handle_unified(cmd, pool).await,
         "@more-ai/knowledge" => handle_knowledge(cmd, pool).await,
         "@more-ai/translate" => handle_translate(cmd).await,
-        "@more-ai/browser" => handle_browser(cmd).await,
+        "@more-ai/browser" => handle_browser(cmd, app).await,
         "@more-ai/voice" => handle_voice(cmd).await,
         "@more-ai/music" => handle_music(cmd).await,
         "@more-ai/p2p" => handle_p2p(cmd).await,
-        "@more-ai/governance" => handle_governance(cmd, app).await,
+        "@more-ai/governance" => handle_governance(cmd, pool).await,
         "@more-ai/audit" => handle_audit(cmd, pool).await,
         other => Err(format!(
             "No handler registered for target: {other}. \
@@ -433,7 +598,7 @@ async fn dispatch_internal(
 
 // ─── @more-ai/ide ─────────────────────────────────────────────────────────────
 
-async fn handle_ide(cmd: &CLICommand, app: &tauri::AppHandle) -> Result<String, String> {
+async fn handle_ide(cmd: &CLICommand, app: &tauri::AppHandle) -> Result<DispatchOutcome, String> {
     match cmd.command.as_str() {
         "compile_workspace" => {
             // MVP Vertical Slice: run cargo build in the workspace root.
@@ -461,7 +626,9 @@ async fn handle_ide(cmd: &CLICommand, app: &tauri::AppHandle) -> Result<String, 
             let stderr = String::from_utf8_lossy(&output.stderr).to_string();
 
             if output.status.success() {
-                Ok(format!("compile_workspace: SUCCESS\n{stderr}"))
+                Ok(DispatchOutcome::completed(format!(
+                    "compile_workspace: SUCCESS\n{stderr}"
+                )))
             } else {
                 Err(format!("compile_workspace: FAILED\n{stderr}\n{stdout}"))
             }
@@ -487,7 +654,9 @@ async fn handle_ide(cmd: &CLICommand, app: &tauri::AppHandle) -> Result<String, 
 
             let stderr = String::from_utf8_lossy(&output.stderr).to_string();
             if output.status.success() {
-                Ok(format!("cargo_check: OK\n{stderr}"))
+                Ok(DispatchOutcome::completed(format!(
+                    "cargo_check: OK\n{stderr}"
+                )))
             } else {
                 Err(format!("cargo_check: FAILED\n{stderr}"))
             }
@@ -498,7 +667,9 @@ async fn handle_ide(cmd: &CLICommand, app: &tauri::AppHandle) -> Result<String, 
                 return Err("file_status requires 'path' flag".into());
             }
             let exists = std::path::Path::new(&path).exists();
-            Ok(format!("file_status: path={path} exists={exists}"))
+            Ok(DispatchOutcome::completed(format!(
+                "file_status: path={path} exists={exists}"
+            )))
         }
         other => Err(format!("@more-ai/ide: unknown command '{other}'. Valid: compile_workspace, cargo_check, file_status")),
     }
@@ -506,29 +677,32 @@ async fn handle_ide(cmd: &CLICommand, app: &tauri::AppHandle) -> Result<String, 
 
 // ─── @more-ai/swarm ───────────────────────────────────────────────────────────
 
-async fn handle_swarm(cmd: &CLICommand, _pool: &sqlx::SqlitePool) -> Result<String, String> {
+async fn handle_swarm(
+    cmd: &CLICommand,
+    _pool: &sqlx::SqlitePool,
+) -> Result<DispatchOutcome, String> {
     let task = cmd
         .flags
         .get("task")
         .cloned()
         .unwrap_or_else(|| cmd.intent.clone());
     match cmd.command.as_str() {
-        "run" => {
-            // Phase 1: acknowledge and return routing info.
-            // Full swarm execution wired in Phase 5 (AI Application Mesh).
-            Ok(format!(
-                "@more-ai/swarm run: task='{}' — routed (full execution wired in Phase 5)",
-                task
-            ))
-        }
-        "status" => Ok("@more-ai/swarm: active".into()),
+        "run" => Ok(DispatchOutcome::unavailable(format!(
+            "@more-ai/swarm run: CLI dispatch unavailable; no swarm run was created for task='{task}'"
+        ))),
+        "status" => Ok(DispatchOutcome::unavailable(
+            "@more-ai/swarm status: CLI status bridge unavailable",
+        )),
         other => Err(format!("@more-ai/swarm: unknown command '{other}'")),
     }
 }
 
 // ─── @more-ai/skills ──────────────────────────────────────────────────────────
 
-async fn handle_skills(cmd: &CLICommand, pool: &sqlx::SqlitePool) -> Result<String, String> {
+async fn handle_skills(
+    cmd: &CLICommand,
+    pool: &sqlx::SqlitePool,
+) -> Result<DispatchOutcome, String> {
     match cmd.command.as_str() {
         "run" => {
             let skill_id = cmd.flags.get("skill_id").cloned().unwrap_or_default();
@@ -545,9 +719,9 @@ async fn handle_skills(cmd: &CLICommand, pool: &sqlx::SqlitePool) -> Result<Stri
             .map_err(|e| format!("skill lookup failed: {e}"))?;
 
             match row {
-                Some(_) => Ok(format!(
-                    "@more-ai/skills: skill '{skill_id}' queued for execution"
-                )),
+                Some(_) => Ok(DispatchOutcome::unavailable(format!(
+                    "@more-ai/skills run: CLI execution bridge unavailable; skill '{skill_id}' exists but was not queued"
+                ))),
                 None => Err(format!(
                     "@more-ai/skills: skill '{skill_id}' not found in registry"
                 )),
@@ -560,11 +734,11 @@ async fn handle_skills(cmd: &CLICommand, pool: &sqlx::SqlitePool) -> Result<Stri
             .fetch_all(pool)
             .await
             .map_err(|e| format!("skill list failed: {e}"))?;
-            Ok(format!(
+            Ok(DispatchOutcome::completed(format!(
                 "@more-ai/skills: {} skill(s): {}",
                 rows.len(),
                 rows.join(", ")
-            ))
+            )))
         }
         other => Err(format!("@more-ai/skills: unknown command '{other}'")),
     }
@@ -572,25 +746,39 @@ async fn handle_skills(cmd: &CLICommand, pool: &sqlx::SqlitePool) -> Result<Stri
 
 // ─── @more-ai/orchestra ───────────────────────────────────────────────────────
 
-async fn handle_orchestra(cmd: &CLICommand, _pool: &sqlx::SqlitePool) -> Result<String, String> {
+async fn handle_orchestra(
+    cmd: &CLICommand,
+    _pool: &sqlx::SqlitePool,
+) -> Result<DispatchOutcome, String> {
     match cmd.command.as_str() {
         "run" => {
             let workflow = cmd.flags.get("workflow").cloned().unwrap_or_default();
-            Ok(format!("@more-ai/orchestra: workflow '{workflow}' queued"))
+            Ok(DispatchOutcome::unavailable(format!(
+                "@more-ai/orchestra run: CLI dispatch unavailable; workflow '{workflow}' was not queued"
+            )))
         }
-        "status" => Ok("@more-ai/orchestra: ready".into()),
+        "status" => Ok(DispatchOutcome::unavailable(
+            "@more-ai/orchestra status: CLI status bridge unavailable",
+        )),
         other => Err(format!("@more-ai/orchestra: unknown command '{other}'")),
     }
 }
 
 // ─── @more-ai/scheduler ───────────────────────────────────────────────────────
 
-async fn handle_scheduler(cmd: &CLICommand, _pool: &sqlx::SqlitePool) -> Result<String, String> {
+async fn handle_scheduler(
+    cmd: &CLICommand,
+    _pool: &sqlx::SqlitePool,
+) -> Result<DispatchOutcome, String> {
     match cmd.command.as_str() {
-        "list" => Ok("@more-ai/scheduler: list — wired to scheduler.rs in Phase 2".into()),
+        "list" => Ok(DispatchOutcome::unavailable(
+            "@more-ai/scheduler list: CLI bridge unavailable",
+        )),
         "create" => {
             let name = cmd.flags.get("name").cloned().unwrap_or_default();
-            Ok(format!("@more-ai/scheduler: job '{name}' created"))
+            Ok(DispatchOutcome::unavailable(format!(
+                "@more-ai/scheduler create: CLI bridge unavailable; job '{name}' was not created"
+            )))
         }
         other => Err(format!("@more-ai/scheduler: unknown command '{other}'")),
     }
@@ -598,34 +786,52 @@ async fn handle_scheduler(cmd: &CLICommand, _pool: &sqlx::SqlitePool) -> Result<
 
 // ─── @more-ai/unified ─────────────────────────────────────────────────────────
 
-async fn handle_unified(cmd: &CLICommand, _pool: &sqlx::SqlitePool) -> Result<String, String> {
+async fn handle_unified(
+    cmd: &CLICommand,
+    _pool: &sqlx::SqlitePool,
+) -> Result<DispatchOutcome, String> {
     let intent = cmd
         .flags
         .get("intent")
         .cloned()
         .unwrap_or_else(|| cmd.intent.clone());
-    Ok(format!(
-        "@more-ai/unified: intent '{}' — forwarding to Phase 29 resolve_intent",
-        intent
-    ))
+    if cmd.command != "resolve_intent" {
+        return Err(format!(
+            "@more-ai/unified: unknown command '{}'. Valid: resolve_intent",
+            cmd.command
+        ));
+    }
+    if intent.trim().is_empty() {
+        return Err(
+            "@more-ai/unified resolve_intent: requires 'intent' flag or intent text".into(),
+        );
+    }
+    let workers = crate::commands::unified_agent::resolve_intent_sync(&intent);
+    let workers_json =
+        serde_json::to_string(&workers).map_err(|e| format!("intent serialization failed: {e}"))?;
+    Ok(DispatchOutcome::completed(format!(
+        "@more-ai/unified resolve_intent: {workers_json}"
+    )))
 }
 
 // ─── @more-ai/knowledge ───────────────────────────────────────────────────────
 
-async fn handle_knowledge(cmd: &CLICommand, _pool: &sqlx::SqlitePool) -> Result<String, String> {
+async fn handle_knowledge(
+    cmd: &CLICommand,
+    _pool: &sqlx::SqlitePool,
+) -> Result<DispatchOutcome, String> {
     match cmd.command.as_str() {
         "query" => {
             let q = cmd.flags.get("query").cloned().unwrap_or_default();
-            Ok(format!(
-                "@more-ai/knowledge: query '{}' — routing to RAG pipeline",
-                q
-            ))
+            Ok(DispatchOutcome::unavailable(format!(
+                "@more-ai/knowledge query: CLI RAG bridge unavailable; query '{q}' was not executed"
+            )))
         }
         "ingest" => {
             let source = cmd.flags.get("source").cloned().unwrap_or_default();
-            Ok(format!(
-                "@more-ai/knowledge: ingestion queued for '{source}'"
-            ))
+            Ok(DispatchOutcome::unavailable(format!(
+                "@more-ai/knowledge ingest: CLI bridge unavailable; source '{source}' was not queued"
+            )))
         }
         other => Err(format!("@more-ai/knowledge: unknown command '{other}'")),
     }
@@ -633,7 +839,11 @@ async fn handle_knowledge(cmd: &CLICommand, _pool: &sqlx::SqlitePool) -> Result<
 
 // ─── @more-ai/translate ───────────────────────────────────────────────────────
 
-async fn handle_translate(cmd: &CLICommand) -> Result<String, String> {
+fn cli_text_preview(input: &str) -> &str {
+    crate::text_utils::truncate_bytes(input, 40)
+}
+
+async fn handle_translate(cmd: &CLICommand) -> Result<DispatchOutcome, String> {
     let text = cmd.flags.get("text").cloned().unwrap_or_default();
     let lang = cmd
         .flags
@@ -643,62 +853,90 @@ async fn handle_translate(cmd: &CLICommand) -> Result<String, String> {
     if text.is_empty() {
         return Err("@more-ai/translate: requires 'text' and 'target_lang' flags".into());
     }
-    Ok(format!(
-        "@more-ai/translate: '{}' → {lang} — routing to translation_server",
-        &text[..text.len().min(40)]
-    ))
+    Ok(DispatchOutcome::unavailable(format!(
+        "@more-ai/translate: CLI bridge unavailable; text preview='{}' was not translated to {lang}",
+        cli_text_preview(&text)
+    )))
 }
 
 // ─── @more-ai/browser ─────────────────────────────────────────────────────────
 
-async fn handle_browser(cmd: &CLICommand) -> Result<String, String> {
+async fn handle_browser(
+    cmd: &CLICommand,
+    app: &tauri::AppHandle,
+) -> Result<DispatchOutcome, String> {
     match cmd.command.as_str() {
         "navigate" => {
             let url = cmd.flags.get("url").cloned().unwrap_or_default();
-            Ok(format!("@more-ai/browser: navigate → '{url}'"))
+            if url.trim().is_empty() {
+                return Err("@more-ai/browser navigate: requires 'url' flag".into());
+            }
+            crate::commands::ai_webview::agent_webview_navigate(app, &url)
+                .await
+                .map(DispatchOutcome::completed)
         }
-        "extract" => {
-            Ok("@more-ai/browser: extract — routing to AI WebView W2 DOM inspector".into())
-        }
-        "observe" => Ok("@more-ai/browser: observe — current observation context".into()),
+        "extract" => crate::commands::ai_webview::agent_webview_get_content(app)
+            .await
+            .map(DispatchOutcome::completed),
+        "observe" => Ok(DispatchOutcome::completed(
+            crate::commands::ai_webview::agent_webview_get_url(app),
+        )),
         other => Err(format!("@more-ai/browser: unknown command '{other}'")),
     }
 }
 
 // ─── @more-ai/voice ───────────────────────────────────────────────────────────
 
-async fn handle_voice(cmd: &CLICommand) -> Result<String, String> {
+async fn handle_voice(cmd: &CLICommand) -> Result<DispatchOutcome, String> {
     match cmd.command.as_str() {
         "tts" => {
             let text = cmd.flags.get("text").cloned().unwrap_or_default();
-            Ok(format!(
-                "@more-ai/voice: TTS queued for '{}'",
-                &text[..text.len().min(40)]
-            ))
+            if text.trim().is_empty() {
+                return Err("@more-ai/voice tts: requires 'text' flag".into());
+            }
+            Ok(DispatchOutcome::unavailable(format!(
+                "@more-ai/voice tts: CLI bridge unavailable; text preview='{}' was not queued",
+                cli_text_preview(&text)
+            )))
         }
-        "clone" => Ok("@more-ai/voice: voice clone queued — routing to voice_server.py".into()),
+        "clone" => Ok(DispatchOutcome::unavailable("@more-ai/voice clone: available in Voice Studio (Create → Voice tab); no CLI dispatch path is wired")),
         other => Err(format!("@more-ai/voice: unknown command '{other}'")),
     }
 }
 
 // ─── @more-ai/music ───────────────────────────────────────────────────────────
 
-async fn handle_music(cmd: &CLICommand) -> Result<String, String> {
+async fn handle_music(cmd: &CLICommand) -> Result<DispatchOutcome, String> {
     let prompt = cmd.flags.get("prompt").cloned().unwrap_or_default();
-    Ok(format!(
-        "@more-ai/music: generation queued — prompt='{}'",
-        &prompt[..prompt.len().min(40)]
-    ))
+    match cmd.command.as_str() {
+        "generate" => {
+            if prompt.trim().is_empty() {
+                return Err("@more-ai/music generate: requires 'prompt' flag".into());
+            }
+            Ok(DispatchOutcome::unavailable(format!(
+                "@more-ai/music generate: CLI bridge unavailable; prompt preview='{}' was not queued",
+                cli_text_preview(&prompt)
+            )))
+        }
+        "status" => Ok(DispatchOutcome::unavailable(
+            "@more-ai/music status: CLI status bridge unavailable",
+        )),
+        other => Err(format!("@more-ai/music: unknown command '{other}'")),
+    }
 }
 
 // ─── @more-ai/p2p ─────────────────────────────────────────────────────────────
 
-async fn handle_p2p(cmd: &CLICommand) -> Result<String, String> {
+async fn handle_p2p(cmd: &CLICommand) -> Result<DispatchOutcome, String> {
     match cmd.command.as_str() {
-        "peers" => Ok("@more-ai/p2p: peer list — routing to p2p module".into()),
+        "peers" => Ok(DispatchOutcome::unavailable(
+            "@more-ai/p2p peers: CLI bridge unavailable",
+        )),
         "connect" => {
             let peer = cmd.flags.get("peer").cloned().unwrap_or_default();
-            Ok(format!("@more-ai/p2p: connecting to '{peer}'"))
+            Ok(DispatchOutcome::unavailable(format!(
+                "@more-ai/p2p connect: CLI bridge unavailable; no connection was started for '{peer}'"
+            )))
         }
         other => Err(format!("@more-ai/p2p: unknown command '{other}'")),
     }
@@ -706,28 +944,40 @@ async fn handle_p2p(cmd: &CLICommand) -> Result<String, String> {
 
 // ─── @more-ai/governance ──────────────────────────────────────────────────────
 
-async fn handle_governance(cmd: &CLICommand, _app: &tauri::AppHandle) -> Result<String, String> {
+async fn handle_governance(
+    cmd: &CLICommand,
+    pool: &sqlx::SqlitePool,
+) -> Result<DispatchOutcome, String> {
     match cmd.command.as_str() {
-        "check" => Ok("@more-ai/governance: ANTIGRAVITY hash verified — governance active".into()),
-        "status" => Ok("@more-ai/governance: policy engine online".into()),
+        "check" | "status" => {
+            crate::agent_kernel::check_governance_posture(pool).await?;
+            Ok(DispatchOutcome::completed(
+                "@more-ai/governance: posture check passed; no non-opted-out tampered files reported",
+            ))
+        }
         other => Err(format!("@more-ai/governance: unknown command '{other}'")),
     }
 }
 
 // ─── @more-ai/audit ───────────────────────────────────────────────────────────
 
-async fn handle_audit(cmd: &CLICommand, pool: &sqlx::SqlitePool) -> Result<String, String> {
+async fn handle_audit(
+    cmd: &CLICommand,
+    pool: &sqlx::SqlitePool,
+) -> Result<DispatchOutcome, String> {
     match cmd.command.as_str() {
         "verify" => {
-            let count = sqlx::query_scalar::<_, i64>(
-                "SELECT COUNT(*) FROM cli_commands WHERE status = 'completed'",
-            )
-            .fetch_one(pool)
-            .await
-            .unwrap_or(0);
-            Ok(format!(
-                "@more-ai/audit: chain OK — {count} completed command(s) logged"
-            ))
+            let verification = crate::commands::audit_chain::verify_internal(pool).await?;
+            if !verification.chain_valid {
+                return Err(format!(
+                    "@more-ai/audit: chain verification failed at position {:?}",
+                    verification.first_broken_link
+                ));
+            }
+            Ok(DispatchOutcome::completed(format!(
+                "@more-ai/audit: chain verified — {} audit entrie(s)",
+                verification.total_entries
+            )))
         }
         "log" => {
             let limit = cmd
@@ -745,13 +995,21 @@ async fn handle_audit(cmd: &CLICommand, pool: &sqlx::SqlitePool) -> Result<Strin
             .map_err(|e| format!("audit log query failed: {e}"))?;
             let lines: Vec<String> = rows
                 .iter()
-                .map(|(id, tgt, cmd, st)| format!("  {} → {} {} [{}]", &id[..8], tgt, cmd, st))
+                .map(|(id, tgt, cmd, st)| {
+                    format!(
+                        "  {} → {} {} [{}]",
+                        crate::text_utils::truncate_chars(id, 8),
+                        tgt,
+                        cmd,
+                        st
+                    )
+                })
                 .collect();
-            Ok(format!(
+            Ok(DispatchOutcome::completed(format!(
                 "@more-ai/audit: last {} entries\n{}",
                 rows.len(),
                 lines.join("\n")
-            ))
+            )))
         }
         other => Err(format!("@more-ai/audit: unknown command '{other}'")),
     }
@@ -897,7 +1155,7 @@ pub async fn cli_send(
     }
 
     // Run governance pipeline
-    let _risk = match run_governance_pipeline(&cmd, &mode).await {
+    let _risk = match run_governance_pipeline(&cmd, &mode, pool).await {
         Ok(r) => r,
         Err(reason) => {
             log_command(&cmd, "blocked", None, Some(&reason), pool).await;
@@ -976,29 +1234,31 @@ pub async fn cli_send(
 
     // Stage 8 — Log result + I0 flight completion
     match &dispatch_result {
-        Ok(result) => {
-            update_command_status(&cmd.command_id, "completed", Some(result), None, pool).await;
+        Ok(outcome) => {
+            let status = outcome.status.as_str();
+            update_command_status(&cmd.command_id, status, Some(&outcome.message), None, pool)
+                .await;
             crate::commands::flight_recorder::record_cli_completion(
                 &cmd.command_id,
-                "completed",
+                status,
                 None,
                 &dispatch_ts,
                 pool,
             )
             .await;
-            Ok(CLIResponse::success(&cmd, result.clone()))
+            Ok(CLIResponse::dispatch(&cmd, outcome))
         }
         Err(err) => {
-            update_command_status(&cmd.command_id, "error", None, Some(err), pool).await;
+            update_command_status(&cmd.command_id, "failed", None, Some(err), pool).await;
             crate::commands::flight_recorder::record_cli_completion(
                 &cmd.command_id,
-                "error",
+                "failed",
                 Some(err.as_str()),
                 &dispatch_ts,
                 pool,
             )
             .await;
-            Ok(CLIResponse::blocked(&cmd, format!("Dispatch error: {err}")))
+            Ok(CLIResponse::failed(&cmd, format!("Dispatch error: {err}")))
         }
     }
 }
@@ -1036,11 +1296,13 @@ pub async fn cli_approve(
             .await;
             let result = dispatch_internal(&cmd, pool, &app).await;
             match result {
-                Ok(r) => {
-                    update_command_status(&command_id, "completed", Some(&r), None, pool).await;
+                Ok(outcome) => {
+                    let status = outcome.status.as_str();
+                    update_command_status(&command_id, status, Some(&outcome.message), None, pool)
+                        .await;
                     crate::commands::flight_recorder::record_cli_completion(
                         &cmd.command_id,
-                        "completed",
+                        status,
                         None,
                         &dispatch_ts,
                         pool,
@@ -1078,19 +1340,19 @@ pub async fn cli_approve(
                             .await;
                         });
                     }
-                    Ok(CLIResponse::success(&cmd, r))
+                    Ok(CLIResponse::dispatch(&cmd, &outcome))
                 }
                 Err(e) => {
-                    update_command_status(&command_id, "error", None, Some(&e), pool).await;
+                    update_command_status(&command_id, "failed", None, Some(&e), pool).await;
                     crate::commands::flight_recorder::record_cli_completion(
                         &cmd.command_id,
-                        "error",
+                        "failed",
                         Some(e.as_str()),
                         &dispatch_ts,
                         pool,
                     )
                     .await;
-                    Ok(CLIResponse::blocked(&cmd, e))
+                    Ok(CLIResponse::failed(&cmd, e))
                 }
             }
         }
@@ -1172,6 +1434,7 @@ pub async fn cli_set_mode(
 ) -> Result<String, String> {
     let new_mode: CLIMode = mode.parse().map_err(|e: String| e)?;
     let pool: &sqlx::SqlitePool = &state.pool;
+    ensure_supported_cli_mode(&new_mode)?;
 
     // Hard gate: FULL AUTO requires BOTH Phase 6B (Simulator) AND Phase 6 (Contract).
     if new_mode == CLIMode::FullAuto {
@@ -1470,7 +1733,21 @@ pub async fn cli_enable_transport(
     enabled: bool,
 ) -> Result<String, String> {
     let mut cfg = bus.transport.write().await;
-    match transport.as_str() {
+    set_transport_enabled(&mut cfg, &transport, enabled)?;
+    Ok(format!("Transport '{transport}' set to {enabled}"))
+}
+
+fn set_transport_enabled(
+    cfg: &mut TransportConfig,
+    transport: &str,
+    enabled: bool,
+) -> Result<(), String> {
+    if enabled && matches!(transport, "websocket_bridge" | "mcp_server" | "p2p_channel") {
+        return Err(format!(
+            "Transport '{transport}' cannot be enabled. {REMOTE_CLI_GOVERNANCE_UNAVAILABLE}"
+        ));
+    }
+    match transport {
         "internal_bus" => cfg.internal_bus = enabled,
         "operator_terminal" => cfg.operator_terminal = enabled,
         "websocket_bridge" => cfg.websocket_bridge = enabled,
@@ -1478,7 +1755,7 @@ pub async fn cli_enable_transport(
         "p2p_channel" => cfg.p2p_channel = enabled,
         other => return Err(format!("Unknown transport: {other}")),
     }
-    Ok(format!("Transport '{transport}' set to {enabled}"))
+    Ok(())
 }
 
 /// Get current transport configuration.
@@ -1608,7 +1885,14 @@ pub async fn init_cli_bus(pool: &sqlx::SqlitePool, bus: &CLIBusState) {
     {
         if let Ok(m) = saved_mode.parse::<CLIMode>() {
             let mut mode = bus.mode.write().await;
-            *mode = m;
+            if ensure_supported_cli_mode(&m).is_ok() {
+                *mode = m;
+            } else {
+                eprintln!(
+                    "[CLI Bus] Ignoring persisted unsupported mode '{saved_mode}'; using trusted"
+                );
+                *mode = CLIMode::Trusted;
+            }
         }
     }
 
@@ -1687,4 +1971,401 @@ pub async fn init_cli_bus(pool: &sqlx::SqlitePool, bus: &CLIBusState) {
         "[CLI Bus] Initialized — 14 internal agents registered. Mode: {}",
         bus.mode.read().await
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    fn command(target: &str, command: &str, flags: &[(&str, &str)]) -> CLICommand {
+        CLICommand::new_internal(
+            "test",
+            target,
+            "test intent",
+            command,
+            flags
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                .collect(),
+            vec![],
+        )
+    }
+
+    async fn memory_pool() -> sqlx::SqlitePool {
+        SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite")
+    }
+
+    fn assert_unavailable(outcome: DispatchOutcome) {
+        assert_eq!(outcome.status, DispatchStatus::Unavailable);
+        assert!(outcome.message.contains("unavailable"));
+    }
+
+    fn temp_root() -> std::path::PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("more-ai-cli-boundary-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).expect("temporary CLI root");
+        root
+    }
+
+    fn write_command(permission: String) -> CLICommand {
+        let mut cmd = command("@more-ai/ide", "file_status", &[]);
+        cmd.permissions = vec![permission];
+        cmd.permission_ceiling = ActionTier::Transactional;
+        cmd
+    }
+
+    #[test]
+    fn cli_response_statuses_distinguish_terminal_and_queued_outcomes() {
+        let cmd = command("@more-ai/test", "test", &[]);
+
+        assert_eq!(
+            CLIResponse::dispatch(&cmd, &DispatchOutcome::completed("done")).status,
+            "completed"
+        );
+        assert_eq!(
+            CLIResponse::dispatch(&cmd, &DispatchOutcome::queued("queued")).status,
+            "queued"
+        );
+        assert_eq!(
+            CLIResponse::dispatch(&cmd, &DispatchOutcome::unavailable("unavailable")).status,
+            "unavailable"
+        );
+        assert_eq!(CLIResponse::blocked(&cmd, "blocked").status, "blocked");
+        assert_eq!(CLIResponse::failed(&cmd, "failed").status, "failed");
+    }
+
+    #[tokio::test]
+    async fn placeholder_cli_handlers_report_unavailable_instead_of_completion() {
+        let pool = memory_pool().await;
+        sqlx::query("CREATE TABLE agent_skill_definitions (id TEXT PRIMARY KEY)")
+            .execute(&pool)
+            .await
+            .expect("skill definitions table");
+        sqlx::query("INSERT INTO agent_skill_definitions (id) VALUES ('inspect')")
+            .execute(&pool)
+            .await
+            .expect("registered skill");
+
+        assert_unavailable(
+            handle_swarm(
+                &command("@more-ai/swarm", "run", &[("task", "inspect")]),
+                &pool,
+            )
+            .await
+            .expect("swarm unavailable"),
+        );
+        assert_unavailable(
+            handle_orchestra(
+                &command("@more-ai/orchestra", "run", &[("workflow", "draft")]),
+                &pool,
+            )
+            .await
+            .expect("orchestra unavailable"),
+        );
+        assert_unavailable(
+            handle_skills(
+                &command("@more-ai/skills", "run", &[("skill_id", "inspect")]),
+                &pool,
+            )
+            .await
+            .expect("skill execution unavailable"),
+        );
+        assert_unavailable(
+            handle_scheduler(&command("@more-ai/scheduler", "list", &[]), &pool)
+                .await
+                .expect("scheduler unavailable"),
+        );
+        assert_unavailable(
+            handle_knowledge(
+                &command("@more-ai/knowledge", "query", &[("query", "docs")]),
+                &pool,
+            )
+            .await
+            .expect("knowledge unavailable"),
+        );
+        assert_unavailable(
+            handle_translate(&command(
+                "@more-ai/translate",
+                "translate",
+                &[("text", "hello"), ("target_lang", "es")],
+            ))
+            .await
+            .expect("translate unavailable"),
+        );
+        assert_unavailable(
+            handle_voice(&command("@more-ai/voice", "tts", &[("text", "hello")]))
+                .await
+                .expect("voice unavailable"),
+        );
+        assert_unavailable(
+            handle_music(&command(
+                "@more-ai/music",
+                "generate",
+                &[("prompt", "ambient")],
+            ))
+            .await
+            .expect("music unavailable"),
+        );
+        assert_unavailable(
+            handle_p2p(&command("@more-ai/p2p", "connect", &[("peer", "test")]))
+                .await
+                .expect("p2p unavailable"),
+        );
+    }
+
+    #[tokio::test]
+    async fn unified_cli_handler_returns_real_resolver_output() {
+        let pool = memory_pool().await;
+        let outcome = handle_unified(
+            &command(
+                "@more-ai/unified",
+                "resolve_intent",
+                &[("intent", "build a rust api")],
+            ),
+            &pool,
+        )
+        .await
+        .expect("resolved intent");
+
+        assert_eq!(outcome.status, DispatchStatus::Completed);
+        assert!(outcome.message.contains("AI IDE"));
+    }
+
+    #[tokio::test]
+    async fn governance_cli_check_uses_shared_posture_state() {
+        let pool = memory_pool().await;
+        sqlx::query(
+            "CREATE TABLE governance_state (
+                file_path TEXT NOT NULL,
+                status TEXT NOT NULL,
+                user_opted_out INTEGER NOT NULL DEFAULT 0
+            )",
+        )
+        .execute(&pool)
+        .await
+        .expect("governance state table");
+
+        let cmd = command("@more-ai/governance", "check", &[]);
+        let clean = handle_governance(&cmd, &pool)
+            .await
+            .expect("clean governance posture");
+        assert_eq!(clean.status, DispatchStatus::Completed);
+
+        sqlx::query(
+            "INSERT INTO governance_state (file_path, status, user_opted_out)
+             VALUES ('governance/ANTIGRAVITY.md', 'tampered', 0)",
+        )
+        .execute(&pool)
+        .await
+        .expect("tampered governance fixture");
+
+        let error = handle_governance(&cmd, &pool)
+            .await
+            .expect_err("tampered governance must fail");
+        assert!(error.contains("tampered"));
+    }
+
+    #[tokio::test]
+    async fn governance_cli_check_fails_closed_without_posture_storage() {
+        let pool = memory_pool().await;
+        let error = handle_governance(&command("@more-ai/governance", "check", &[]), &pool)
+            .await
+            .expect_err("missing governance table must fail closed");
+
+        assert!(error.contains("Governance posture check failed"));
+    }
+
+    #[tokio::test]
+    async fn audit_cli_verify_runs_real_chain_query() {
+        let pool = memory_pool().await;
+        sqlx::query(
+            "CREATE TABLE audit_entries (
+                chain_position INTEGER NOT NULL,
+                previous_hash TEXT NOT NULL,
+                entry_hash TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                entry_type TEXT NOT NULL,
+                payload_hash TEXT NOT NULL,
+                payload_ref TEXT NOT NULL,
+                governance_hash TEXT NOT NULL,
+                timestamp TEXT NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await
+        .expect("audit entries table");
+
+        let cmd = command("@more-ai/audit", "verify", &[]);
+        let verified = handle_audit(&cmd, &pool)
+            .await
+            .expect("empty chain verified");
+        assert_eq!(verified.status, DispatchStatus::Completed);
+
+        sqlx::query("DROP TABLE audit_entries")
+            .execute(&pool)
+            .await
+            .expect("drop audit entries");
+        assert!(
+            handle_audit(&cmd, &pool).await.is_err(),
+            "missing chain storage must not report verification success"
+        );
+    }
+
+    #[test]
+    fn remote_cli_governance_hashes_are_truthfully_unavailable() {
+        let missing = validate_remote_cli_governance_hash("")
+            .expect_err("missing remote governance hash must fail");
+        assert!(missing.contains("non-empty governance_hash"));
+
+        let invalid = validate_remote_cli_governance_hash("not-a-governance-hash")
+            .expect_err("invalid remote governance hash must fail");
+        assert!(invalid.contains(REMOTE_CLI_GOVERNANCE_UNAVAILABLE));
+
+        let structurally_valid = validate_remote_cli_governance_hash(&"a".repeat(64))
+            .expect_err("remote governance validation is unavailable");
+        assert!(structurally_valid.contains(REMOTE_CLI_GOVERNANCE_UNAVAILABLE));
+    }
+
+    #[test]
+    fn federated_mode_is_unavailable_while_local_modes_remain_supported() {
+        ensure_supported_cli_mode(&CLIMode::Trusted).expect("trusted mode supported");
+        ensure_supported_cli_mode(&CLIMode::Approval).expect("approval mode supported");
+
+        let error = ensure_supported_cli_mode(&CLIMode::Federated)
+            .expect_err("federated mode must be unavailable");
+        assert!(error.contains(REMOTE_CLI_GOVERNANCE_UNAVAILABLE));
+    }
+
+    #[test]
+    fn remote_transports_cannot_be_enabled() {
+        let mut config = TransportConfig::default();
+        set_transport_enabled(&mut config, "operator_terminal", true)
+            .expect("operator terminal remains supported");
+
+        for transport in ["websocket_bridge", "mcp_server", "p2p_channel"] {
+            let error = set_transport_enabled(&mut config, transport, true)
+                .expect_err("remote transport must remain unavailable");
+            assert!(error.contains(REMOTE_CLI_GOVERNANCE_UNAVAILABLE));
+        }
+
+        assert!(!config.remote_cli_governance_available);
+    }
+
+    #[test]
+    fn cli_write_boundary_allows_relative_and_absolute_targets_inside_root() {
+        let root = temp_root();
+        let relative = write_command("fs:write:nested/new.txt".into());
+        validate_cli_filesystem_boundary(&relative, std::slice::from_ref(&root))
+            .expect("relative target inside root");
+
+        let absolute_target = root.join("absolute.txt");
+        let absolute = write_command(format!("fs:write:{}", absolute_target.display()));
+        validate_cli_filesystem_boundary(&absolute, std::slice::from_ref(&root))
+            .expect("absolute target inside root");
+
+        std::fs::remove_dir_all(root).expect("cleanup CLI root");
+    }
+
+    #[test]
+    fn cli_write_boundary_rejects_traversal_outside_and_unevaluable_claims() {
+        let root = temp_root();
+        let outside = root
+            .parent()
+            .expect("temporary root parent")
+            .join(format!("outside-{}.txt", uuid::Uuid::new_v4()));
+
+        for permission in [
+            "fs:write".to_string(),
+            "fs:write:".to_string(),
+            "fs:write:../outside.txt".to_string(),
+            format!("fs:write:{}", outside.display()),
+        ] {
+            let error = validate_cli_filesystem_boundary(
+                &write_command(permission),
+                std::slice::from_ref(&root),
+            )
+            .expect_err("unsafe CLI write claim must fail");
+            assert!(error.contains("Stage 4 BLOCKED"));
+        }
+
+        let no_roots =
+            validate_cli_filesystem_boundary(&write_command("fs:write:inside.txt".into()), &[])
+                .expect_err("missing server roots must fail");
+        assert!(no_roots.contains("no allowed CLI write roots"));
+
+        std::fs::remove_dir_all(root).expect("cleanup CLI root");
+    }
+
+    #[test]
+    fn cli_write_boundary_rejects_read_only_ceiling() {
+        let root = temp_root();
+        let mut cmd = write_command("fs:write:inside.txt".into());
+        cmd.permission_ceiling = ActionTier::ReadOnly;
+
+        let error = validate_cli_filesystem_boundary(&cmd, std::slice::from_ref(&root))
+            .expect_err("read-only command cannot write");
+        assert!(error.contains("permission_ceiling is read_only"));
+
+        std::fs::remove_dir_all(root).expect("cleanup CLI root");
+    }
+
+    #[tokio::test]
+    async fn cli_write_roots_load_from_server_configuration() {
+        let pool = memory_pool().await;
+        sqlx::query("CREATE TABLE app_config (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            .execute(&pool)
+            .await
+            .expect("app config table");
+        let root = temp_root();
+        sqlx::query("INSERT INTO app_config (key, value) VALUES (?, ?)")
+            .bind(CLI_WRITE_ROOTS_CONFIG_KEY)
+            .bind(serde_json::json!([root.to_string_lossy()]).to_string())
+            .execute(&pool)
+            .await
+            .expect("configured CLI roots");
+
+        let roots = load_cli_write_roots(&pool).await.expect("load CLI roots");
+        assert_eq!(roots.len(), 1);
+
+        std::fs::remove_dir_all(root).expect("cleanup CLI root");
+    }
+
+    #[tokio::test]
+    async fn multibyte_cli_previews_are_utf8_safe() {
+        let crossing_boundary = format!("{}🎵tail", "a".repeat(39));
+        assert_eq!(cli_text_preview(&crossing_boundary), "a".repeat(39));
+
+        let translate = handle_translate(&command(
+            "@more-ai/translate",
+            "translate",
+            &[("text", &crossing_boundary), ("target_lang", "es")],
+        ))
+        .await
+        .expect("translation unavailable");
+        assert_unavailable(translate);
+
+        let voice = handle_voice(&command(
+            "@more-ai/voice",
+            "tts",
+            &[("text", &crossing_boundary)],
+        ))
+        .await
+        .expect("voice unavailable");
+        assert_unavailable(voice);
+
+        let music = handle_music(&command(
+            "@more-ai/music",
+            "generate",
+            &[("prompt", &crossing_boundary)],
+        ))
+        .await
+        .expect("music unavailable");
+        assert_unavailable(music);
+    }
 }
