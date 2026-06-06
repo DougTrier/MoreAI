@@ -56,13 +56,26 @@ fn check_save_denylist(path: &Path) -> Result<(), String> {
         }
     }
     // 2. Governance directory check — block writes inside ~/.more_ai/governance/
+    //
+    // DS4P-Med-002 fix: canonicalize both sides to defeat Windows 8.3 short names,
+    // NTFS junctions, and symlink bypasses (e.g. ".MORE_A~1\governance").
+    //
+    // Strategy: canonicalize the *parent* of the save target (which must exist for
+    // the write to succeed) and re-join the filename.  The governance dir itself is
+    // canonicalized when it exists.  If either canonicalization fails we fall back to
+    // lexical normalize_path, which handles ".." / "." but not OS-level aliases.
     if let Some(home) = dirs::home_dir() {
         let governance_dir = home.join(".more_ai").join("governance");
-        // Use the supplied path as-is for this check; canonicalize is not
-        // available for paths that don't exist yet (new file saves).
-        let path_str = path.to_string_lossy();
-        let gov_str = governance_dir.to_string_lossy();
-        if path_str.starts_with(gov_str.as_ref()) {
+        let canon_gov = std::fs::canonicalize(&governance_dir)
+            .unwrap_or_else(|_| normalize_path(&governance_dir));
+        let canon_path = if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+            std::fs::canonicalize(parent)
+                .map(|p| p.join(name))
+                .unwrap_or_else(|_| normalize_path(path))
+        } else {
+            normalize_path(path)
+        };
+        if canon_path.starts_with(&canon_gov) {
             return Err(
                 "Security violation: write denied — cannot write into governance directory."
                     .to_string(),

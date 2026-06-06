@@ -12,13 +12,13 @@
 | ID | DeepSeek Claim | Verified? | Status |
 |----|---------------|-----------|--------|
 | DS4P-Med-001 | CSP style-src unsafe-inline | ✅ Confirmed | Open |
-| DS4P-Med-002 | Save API denylist uses string prefix, not canonicalized path | ✅ Confirmed (with nuance) | Open |
+| DS4P-Med-002 | Save API denylist uses string prefix, not canonicalized path | ✅ Confirmed (with nuance) | Fixed |
 | DS4P-Med-003 | EasySwarmLocalButton optimistic fallback on error | ✅ Confirmed | Open — fixed this session |
 | DS4P-Low-001 | console.log in audit subsystem production paths | ✅ Confirmed | Open |
-| DS4P-Low-002 | 23 migration gaps, no replay test | ✅ Confirmed | Open |
+| DS4P-Low-002 | 23 migration gaps, no replay test | ✅ Confirmed | Fixed |
 | DS4P-Low-003 | unsafe FFI in P2P screen capture | ✅ Confirmed | Acceptable (scoped, documented) |
 | DS4P-Low-004 | Build chunk size warnings | ✅ Confirmed | Accepted (intentional lazy-split) |
-| DS4P-Low-005 | shutdown_token doc test is `ignore` | ✅ Confirmed | Open |
+| DS4P-Low-005 | shutdown_token doc test is `ignore` | ✅ Confirmed | Fixed |
 | DS4P-Low-006 | eprintln! in openai_adapter.rs | ✅ Confirmed | Open |
 
 **Additional findings discovered during this session (not in DeepSeek audit):**
