@@ -271,147 +271,192 @@ Completion note: Phase 13 implementation completed on 2026-06-06. COE now has a 
 
 ## Phase 14A: Location And Live Context
 
-**Goal:** DugBee and COE always know where the user is, with confidence labels. No guessing. No wrong-location answers.
+Goal: DugBee and COE use the best available location context with clear confidence labels. No guessing. No wrong-location answers.
 
-*Governing rule: DugBee should never claim exact location without a trusted source. "I don't know your ZIP yet" is better than a wrong answer.*
+Governing rule: DugBee should never claim exact location without a trusted source. "I don't know your ZIP yet" is better than a wrong answer.
 
-- [ ] **14A-1** Add `LocationContextService` with ranked source resolution:
-  1. Saved user profile (home ZIP, city/state, timezone) — highest confidence
-  2. OS/browser geolocation (with accuracy radius) — permission-based
-  3. Manual query override ("weather in Chicago" → overrides for that request only)
-  4. IP fallback — city-level only, marked low confidence
-- [ ] **14A-2** Location context type with confidence labels:
+- [x] Add `LocationContextService` with ranked source resolution:
+  - Saved user profile: home ZIP, city/state, timezone; highest confidence.
+  - OS/browser geolocation: permission-based, includes accuracy radius.
+  - Manual query override: "weather in Chicago" overrides for that request only.
+  - IP fallback: city-level only, low confidence, never treated as home.
+- [x] Add a shared location context type with confidence labels:
   ```ts
-  { source, lat, lon, accuracyMeters, city, state, zip, timezone, verifiedAt }
+  { source, lat, lon, accuracyMeters, city, state, zip, timezone, confidence, verifiedAt }
   ```
-- [ ] **14A-3** Saved location profile in Settings → Preferences
-  - Home ZIP, city/state, timezone — user-entered, highest trust
-  - DugBee reads this before any geolocation attempt
-- [ ] **14A-4** Permission-based current location (OS geolocation API)
-  - Request only when user asks for location-dependent info
-  - Store consent preference; do not re-request every session
-- [ ] **14A-5** Add geo lookup tools to DugBee's tool layer:
-  - `geo.resolve_place` — name/address → lat/lon
-  - `geo.reverse_geocode` — lat/lon → address/ZIP
-  - `geo.lookup_zip` — ZIP → city/state/timezone
-  - `geo.lookup_area_code` — area code → region(s)
-- [ ] **14A-6** Prevent agents from asserting exact location without a trusted source. If confidence is IP-fallback only, the agent must say so naturally.
+- [x] Add saved location profile controls in Settings / Preferences for home ZIP, city/state, and timezone.
+- [x] Add location privacy and retention rules:
+  - Treat precise lat/lon, address, and home ZIP as sensitive data.
+  - Store precise location only when the user explicitly saves it.
+  - Default permissioned geolocation to session-only unless the user opts in.
+  - Redact precise location from COE memory, logs, debug context, and exported reports unless explicitly approved.
+  - Never infer or save "home" from IP fallback.
+- [x] Add permission-based current location:
+  - Request only when the user asks for location-dependent information.
+  - Show why location is needed before requesting permission.
+  - Store consent preference without silently upgrading to always-on tracking.
+- [x] Add geo lookup tools to DugBee's tool layer:
+  - `geo.resolve_place`: name/address to lat/lon.
+  - `geo.reverse_geocode`: lat/lon to address/ZIP.
+  - `geo.lookup_zip`: ZIP to city/state/timezone.
+  - `geo.lookup_area_code`: area code to commonly associated region(s).
+- [x] Add area-code ambiguity handling:
+  - Area codes can span overlays, mobile number portability, and multiple cities.
+  - DugBee must say "commonly associated with" rather than claiming a person or device is located there.
+- [x] Prevent agents from asserting exact location without a trusted source. If confidence is IP-fallback only, the agent must say so naturally.
+- [x] Add contract tests for source ranking, manual override, IP-fallback language, redaction, and exact-location refusal.
+
+Completion note: Phase 14A implementation completed on 2026-06-06. Added `coeLocationContext.ts` for ranked location source resolution, confidence labels, manual request overrides, one-time OS/browser geolocation context, area-code ambiguity language, geo tool contracts, exact-location refusal, and location redaction. Added an AppData-backed Rust location profile store (`location_profile.json`) so saved ZIP/city/state/timezone live in the user's OS app-data directory rather than the project repo. Added Settings / My Profile controls for saving and clearing the location profile. DugBee now intercepts ZIP/current-location/area-code questions before shell skills or model fallback, preventing "Network Configuration" and guessed-location responses. COE memory, Rust session storage, and Debug Context capture now scrub precise coordinates, home ZIP phrases, and street addresses before those details reach memory/log attachments. Verified with `npm run test:coe-location`, `npm run test:coe-memory`, `npm run test:coe-latency`, `npm run typecheck`, `cargo check`, `npm run build`, and `git diff --check`. Build passes with existing Vite dynamic-import/chunk-size warnings.
 
 ---
 
-## Phase 14B: Weather, News, And Events Tools
+## Phase 14B: Dual-Channel Agent Output And Speech Policy
 
-**Goal:** Weather, news, and local event answers route through real-time tools, not LLM memory. Responses are natural, not raw JSON.
+Goal: Voice stays conversational. Code, diffs, tool payloads, and structured output go to the right panel. The user never hears a code dump.
 
-- [ ] **14B-1** Weather tool layer (routes to a real weather API — Open-Meteo recommended, free, no key):
-  - `weather.current` → conditions, temperature, feels-like, humidity, wind
-  - `weather.forecast` → per-day outlook (high/low, conditions, precipitation)
-  - `weather.precipitation_risk` → probability + timing window
-- [ ] **14B-2** Weather intent router — maps natural language to tool:
-  - "What's it like outside?" → `weather.current`
-  - "Tomorrow?" → `weather.forecast` day 1
-  - "10 day outlook?" → `weather.forecast` days 1-10
-  - "Is it going to rain?" → `weather.precipitation_risk`
-  - "Do I need a jacket?" → `weather.current` + human judgment layer
-- [ ] **14B-3** Weather response composer — turns tool output into natural speech:
-  - Input: `{ temp: 44, conditions: "light_rain", precip_tonight: 0.78 }`
-  - Output: *"It's chilly and damp right now, around 44 degrees, with light rain expected off and on through the evening. I'd grab a jacket, especially if you'll be out after sunset."*
-  - Never reads raw JSON or data tables aloud
-- [ ] **14B-4** News tools:
-  - `news.topics_today` → top headlines, with source and timestamp
-  - `news.local_events` → events near user location
-  - `news.location_search` → news for a specific place/topic
-- [ ] **14B-5** Freshness labels on all live-data responses. If data is > 30 min old, DugBee says so.
+Note: More AI already separates work output and chat in several places. This phase adds enforcement before anything reaches DugBee TTS.
+
+- [x] Define two output channels formally:
+  - Work channel: code, diffs, files, test output, logs, raw tool payloads, and structured data go to the IDE/panel only.
+  - Speech channel: short natural-language summary goes to DugBee TTS only.
+- [x] Add a speech policy filter applied to all DugBee/COE/agent responses before TTS:
+  - Block code blocks, raw JSON, raw tables, file diffs, stack traces, shell output, and long logs.
+  - Allow natural summaries, brief filenames/function names, and test verdicts.
+  - If a response is mostly blocked content, speak only a short status such as "Done, I wrote the changes in the editor."
+- [x] Add a live-tool speech guard so weather/news/location tool payloads must pass through a response composer before TTS.
+- [x] Add coding speech style guidance for coding agents:
+  - Summarize what is happening in plain English.
+  - Do not read code aloud unless the user explicitly asks.
+  - Keep spoken coding updates short unless the user asks for detail.
+- [x] Add tests proving no code block, raw JSON blob, diff, stack trace, or raw tool payload can be passed to TTS.
+
+Completed 2026-06-07:
+- Added `src/lib/coeSpeechPolicy.ts` as the formal dual-channel contract and TTS filter.
+- Wired `BeeStrip` and `ChatWorkspace` so full work output remains visible while DugBee/COE receives speech-safe summaries only.
+- Added `npm run test:coe-speech` to prove code blocks, raw JSON, diffs, stack traces, shell output, tables, logs, and raw tool payloads cannot pass into TTS.
+- Verification passed: `npm run test:coe-speech`, `npm run test:coe-voice-doc`, `npm run test:coe-latency`, `npm run typecheck`, and `npm run build`.
 
 ---
 
-## Phase 14C: Dual-Channel Agent Output + Speech Policy
+## Phase 14C: Weather, News, And Events Tools
 
-**Goal:** Voice stays conversational. Code, diffs, and structured output go to the right panel. The user never hears a code dump.
+Goal: Weather, news, and local event answers route through real-time tools, not LLM memory. Responses are natural, sourced, fresh, and low latency.
 
-*Note: More AI already separates work output (code panel) and chat. This phase adds the enforcement layer — the filter that prevents code from ever reaching the TTS pipeline.*
+- [x] Add weather tool layer:
+  - `weather.current`: conditions, temperature, feels-like, humidity, wind.
+  - `weather.forecast`: per-day outlook with high/low, conditions, and precipitation.
+  - `weather.precipitation_risk`: probability plus timing window.
+  - Recommended first provider: Open-Meteo, because it is free and does not require an API key.
+- [x] Add weather intent router:
+  - "What's it like outside?" -> `weather.current`.
+  - "Tomorrow?" -> `weather.forecast` day 1, using intent carryover when available.
+  - "10 day outlook?" -> `weather.forecast` days 1-10.
+  - "Is it going to rain?" -> `weather.precipitation_risk`.
+  - "Do I need a jacket?" -> weather tool data plus human judgment layer.
+- [x] Add weather response composer:
+  - Turns tool output into natural language for speech and readable text for chat.
+  - Never reads raw JSON, raw tables, or data dumps aloud.
+  - Includes the location confidence when location is uncertain.
+- [x] Add news and events tools:
+  - `news.topics_today`: top headlines with source, timestamp, and URL when available.
+  - `news.local_events`: events near the best available location context.
+  - `news.location_search`: news for a specific place/topic.
+  - If no configured provider exists, explain the missing provider instead of inventing news.
+- [x] Add freshness and source labels:
+  - Weather responses include observed/generated time and provider.
+  - News responses include publisher/source and published timestamp.
+  - If weather/news data is stale, DugBee says so naturally.
+- [x] Add cache policy for low latency without stale answers:
+  - Current weather cache: short TTL.
+  - Forecast cache: medium TTL.
+  - Geocode/ZIP cache: longer TTL.
+  - News cache: short TTL with source timestamp preserved.
+- [x] Add tests for current weather, tomorrow, 10-day outlook, rain risk, jacket judgment, news provider unavailable, source labels, freshness labels, and no raw JSON to TTS.
 
-- [ ] **14C-1** Define two output channels formally:
-  - **Work channel**: code, diffs, files, test output, structured data → IDE/panel only
-  - **Speech channel**: short natural-language summary → DugBee TTS only
-- [ ] **14C-2** Speech policy filter — applied to all agent responses before TTS:
-  - Block: code blocks (triple-backtick), raw JSON, file diffs, stack traces
-  - Allow: natural language summaries, filenames and function names (briefly), test result verdicts
-  - If a response is all code → speak only: *"Done — I've written the changes."*
-- [ ] **14C-3** Coding speech style guide (injected into agent system prompt when coding):
-  - *"I found the issue in the weather router. I'm changing the intent match so 'tomorrow' and 'rain' go to forecast tools."* — not the code itself
-  - Keep coding speech short unless the user asks for detail
-  - Summarize, don't recite
-- [ ] **14C-4** Tests: assert that no code block, JSON blob, or diff is passed to TTS. Regression guard.
+Completed 2026-06-07:
+- Added `src/lib/coeLiveContextContract.ts` for deterministic weather/news/events intent routing, source/freshness labels, cache policy, and speech-safe answer composition.
+- Added `src-tauri/src/commands/live_context.rs` and registered `lookup_weather_live_context` so weather comes from Open-Meteo instead of LLM memory.
+- Wired `BeeStrip` to intercept weather/news/events before model fallback, use saved AppData location or one-time permissioned location, cache fresh weather answers, and refuse to invent news/events when no provider is configured.
+- Added `npm run test:coe-live-context`.
+- Verification passed: `npm run test:coe-live-context`, `npm run test:coe-location`, `npm run test:coe-speech`, `npm run typecheck`, `cargo check`, and `npm run build`.
 
 ---
 
 ## Phase 14D: Session Intent Carryover
 
-**Goal:** Multi-turn conversations feel like one conversation. "What about tomorrow?" knows it refers to the last topic without re-stating context.
+Goal: Multi-turn conversations feel like one conversation. "What about tomorrow?" knows it refers to the last topic without re-stating context.
 
-*This is the cheapest improvement that makes everything feel 10x smarter.*
+This is a small implementation with a large UX payoff.
 
-- [ ] **14D-1** Pass last 3 resolved intents as context to every DugBee turn:
+- [ ] Pass the last 3 resolved intents as context to every DugBee/COE turn:
   ```ts
-  { recentIntents: [{ tool: "weather.current", location: "home", resolvedAt: ... }] }
+  { recentIntents: [{ tool: "weather.current", topic: "weather", locationRef: "home", resolvedAt: "..." }] }
   ```
-- [ ] **14D-2** Intent carryover rules:
-  - "What about tomorrow?" → inherit last topic (weather → `weather.forecast`)
-  - "And the day after?" → continue sequence
-  - Explicit new topic → clear carryover
-  - New COE session → clear carryover
-- [ ] **14D-3** Works for: weather follow-ups, location follow-ups, coding context ("that function" → last edited function), news topics ("what else?" → next headline)
-- [ ] **14D-4** Test: three-turn weather conversation resolves correctly without re-stating the topic each time
+- [ ] Add intent carryover rules:
+  - "What about tomorrow?" inherits the last topic when safe.
+  - "And the day after?" continues the sequence.
+  - Explicit new topic clears carryover.
+  - New COE session clears carryover.
+  - Sensitive location carryover respects Phase 14A privacy rules.
+- [ ] Support carryover for weather follow-ups, location follow-ups, coding context, news topics, and "what else?" style continuations.
+- [ ] Add tests proving a three-turn weather conversation resolves correctly without re-stating the topic.
+- [ ] Add tests proving explicit topic changes clear the carryover and do not leak stale location/tool context.
 
 ---
 
 ## Phase 14D.5: Push-To-Interrupt For Coding Agents
 
-**Goal:** Get the coding safety valve before full voice barge-in. Stop and change direction instantly.
+Goal: Get the coding safety valve before full voice barge-in. Stop and change direction quickly.
 
-*This is 20 lines of Rust. Build it before Phase 14E (full VAD barge-in).*
+Build this before Phase 14E. This is simpler than full-duplex VAD, but it still needs safe cancellation across the frontend, Rust commands, model streams, and tool chains.
 
-- [ ] **14D5-1** Add visible **Stop / Change Direction** button in IDE agent toolbar
-  - Appears while agent is actively running
-  - Single click: cancels the active agent/tool run, preserves partial work
-- [ ] **14D5-2** Keyboard shortcut: `Escape` or `Ctrl+.` while agent is running → same as clicking Stop
-- [ ] **14D5-3** On interrupt: emit CancellationToken to the active agent, checkpoint current partial work, ask:
-  *"Stopped. What would you like to change?"* — prompt restores, user types or speaks the correction
-- [ ] **14D5-4** Works for: coding runs, long COE turns, multi-step tool chains
-- [ ] **14D5-5** Test: interrupt mid-run → partial work preserved → correction accepted → new run starts from correction
-
----
-
-## Phase 14E: Full-Duplex Voice Barge-In (VAD)
-
-**Goal:** Speak over DugBee mid-response. DugBee stops, listens, and responds to the correction.
-
-*This is the most technically complex phase. It requires VAD running simultaneously with TTS output on Windows WebView2. Build all prior phases first.*
-
-- [ ] **14E-1** Add Voice Activity Detection (VAD) running in parallel with TTS playback
-  - Recommended: Silero VAD (lightweight, runs in browser via ONNX) or WebRTC VAD
-  - Target: < 200ms detection latency
-- [ ] **14E-2** Conversation state machine:
-  ```
-  listening → thinking → speaking
-  speaking + user_speech_detected → stop_tts → listening → thinking → responding
-  coding + user_interrupt → cancel_or_pause_at_checkpoint → listening
-  ```
-- [ ] **14E-3** On barge-in detected:
-  - Stop TTS immediately (kill current audio)
-  - Cancel or pause active model stream
-  - Send CancellationToken to active tools/agents
-  - Preserve partial work (same checkpoint as 14D5-3)
-  - Treat new speech as a correction to the interrupted intent, not a new unrelated request
-- [ ] **14E-4** Correction context: pass interrupted response + correction as a pair to the model:
-  *"User interrupted: [what was being said]. Correction: [new input]."*
-- [ ] **14E-5** Test matrix: barge-in during weather response, barge-in during coding explanation, barge-in during TTS playback of long paragraph, rapid repeated barge-in
-- [ ] **14E-6** Graceful degradation: if VAD is unavailable (hardware, permission), fall back to Phase 14D5 push-to-interrupt — do not break the UI
+- [ ] Add visible "Stop / Change Direction" button in the IDE agent toolbar:
+  - Appears while an agent/tool run is active.
+  - Single click requests cancellation and preserves partial work.
+- [ ] Add keyboard shortcut while an agent is running:
+  - `Escape` or `Ctrl+.` maps to the same cancellation path.
+- [ ] Add cancellation propagation:
+  - Frontend marks the active run as cancellation-requested.
+  - Rust/model/tool layers receive a cancellation token or safe checkpoint signal where supported.
+  - Unsupported long-running actions report that cancellation will occur at the next safe checkpoint.
+- [ ] On interrupt, checkpoint current partial work and ask: "Stopped. What would you like to change?"
+- [ ] Support coding runs, long COE turns, and multi-step tool chains.
+- [ ] Add tests proving interrupt mid-run preserves partial work, accepts a correction, and starts the next run from the correction.
 
 ---
 
-## Phase 14: Documentation And User Education
+## Phase 14E: Full-Duplex Voice Barge-In
+
+Goal: Speak over DugBee mid-response. DugBee stops, listens, and responds to the correction.
+
+This is the most technically complex Phase 14 item. It requires VAD running alongside TTS playback on Windows WebView2. Build all prior Phase 14 work first.
+
+- [ ] Add Voice Activity Detection running in parallel with TTS playback:
+  - Candidate: Silero VAD via ONNX or WebRTC VAD.
+  - Target detection latency: under 200 ms.
+- [ ] Add conversation state machine:
+  ```text
+  listening -> thinking -> speaking
+  speaking + user_speech_detected -> stop_tts -> listening -> thinking -> responding
+  coding + user_interrupt -> cancel_or_pause_at_checkpoint -> listening
+  ```
+- [ ] On barge-in detected:
+  - Stop TTS immediately.
+  - Cancel or pause active model stream when possible.
+  - Send cancellation to active tools/agents.
+  - Preserve partial work using the Phase 14D.5 checkpoint path.
+  - Treat new speech as a correction to the interrupted intent, not as a new unrelated request.
+- [ ] Add correction context format:
+  ```text
+  User interrupted: [what was being said]
+  Correction: [new input]
+  ```
+- [ ] Add graceful degradation: if VAD is unavailable, fall back to Phase 14D.5 push-to-interrupt without breaking the UI.
+- [ ] Add test matrix for barge-in during weather response, coding explanation, long TTS playback, and rapid repeated barge-in.
+
+---
+
+## Phase 14F: Documentation And User Education
 
 - [ ] Update the Manual with "What is COE?"
 - [ ] Add "COE vs DugBee" explanation:
@@ -423,18 +468,286 @@ Completion note: Phase 13 implementation completed on 2026-06-06. COE now has a 
 - [ ] Add "How COE works in IDE."
 - [ ] Add "How COE works in WebView and pop-outs."
 - [ ] Add "How COE permissions protect you."
-- [ ] Add screenshots after the command bar and model selector are implemented.
+- [ ] Add "How location, weather, news, and freshness labels work."
+- [ ] Add "How speech summaries differ from work output."
+- [ ] Add "How to stop or change direction during coding."
+- [ ] Add screenshots after the command bar, model selector, live-context tools, and interrupt controls are implemented.
+
+---
+
+## Phase 14G: Guided Provider And Model Onboarding
+
+Goal: Help non-technical users activate capabilities conversationally while keeping manual Settings as the authoritative advanced-user path.
+
+Core principle: The user chooses the capability they want. COE explains what is missing, guides setup, validates readiness, then returns to the original task.
+
+- [ ] Keep Settings as the canonical manual configuration surface:
+  - Advanced users can still add API keys, provider URLs, local runtimes, and model paths directly.
+  - COE-guided setup must write through the same Settings/provider/model store, not create a parallel configuration system.
+  - Manual settings always override COE recommendations.
+- [ ] Add Provider / Model Onboarding as a COE capability:
+  - Detect when a requested capability is unavailable or partially configured.
+  - Explain the missing requirement in plain language.
+  - Offer guided setup instead of dropping the user into an unfamiliar settings page.
+  - Preserve the pending user intent through setup and resume it afterward.
+- [ ] Add capability readiness detection:
+  - Chat providers: OpenAI, Anthropic, Google, DeepSeek, OpenRouter, Ollama, llama.cpp / BitNet.
+  - Image generation providers: local image backend, OpenAI Images, Stability-style providers, ComfyUI-compatible endpoints.
+  - Video generation providers: local/ComfyUI video workflows and online providers when configured.
+  - Music generation providers: local music model/runtime readiness and online providers when configured.
+  - Voice / TTS providers: local DugBee TTS, ASR, transcription, and voice model readiness.
+- [ ] Add conversational provider setup flows:
+  - "I want ChatGPT" -> explain OpenAI account/API key requirement and guide setup.
+  - "I want Claude" -> explain Anthropic account/API key requirement and guide setup.
+  - "I want Gemini" -> explain Google AI Studio/API key requirement and guide setup.
+  - "I want image generation" -> present local and online setup choices.
+  - "I want local image generation" -> inspect hardware and recommend compatible local models.
+- [ ] Add guided external-page handoff:
+  - Open the correct provider signup/API-key/documentation page only after user confirmation.
+  - Explain what the user should expect to see on the external site.
+  - Never scrape, store, or expose provider credentials from external pages.
+  - Return the user to the correct More AI setup field when they are ready to paste a key.
+- [ ] Add API key and provider validation:
+  - Detect pasted keys only inside approved Settings/onboarding fields.
+  - Validate the key against the intended provider with a low-cost or no-cost readiness check when possible.
+  - Mark the capability as ready only after validation succeeds.
+  - Redact keys from logs, Debug Context, COE memory, and exported reports.
+- [ ] Add hardware-aware local model recommendations:
+  - Inspect GPU vendor, VRAM, system RAM, CPU, disk space, OS, installed runtimes, and existing models.
+  - Recommend the best local model for chat, code, image, video, music, or voice tasks.
+  - Include estimated disk size, memory load, speed expectation, and quality tradeoff.
+  - Do not recommend models that exceed safe hardware limits unless clearly labeled as experimental.
+- [ ] Show at least three setup choices when available:
+  - Recommended: best balance for this machine and task.
+  - Fast / lightweight: lower resource usage or quicker first result.
+  - Highest quality supported: best quality that fits within safe local or online constraints.
+- [ ] Add confirmation and safety gates:
+  - Require confirmation before opening external signup pages.
+  - Require confirmation before saving API keys.
+  - Require confirmation before downloading large models.
+  - Require confirmation before spending API credits or starting paid online generation.
+  - Show estimated size/cost/risk before the user commits.
+- [ ] Add pending-intent continuation:
+  - Store the original user goal, selected setup path, and current setup step in session memory.
+  - After setup succeeds, ask whether to continue the original task.
+  - If setup fails or the user cancels, explain what remains missing and offer manual Settings.
+- [ ] Add user-facing readiness labels:
+  - Not configured.
+  - Needs key.
+  - Key saved, not validated.
+  - Ready.
+  - Local runtime missing.
+  - Model download required.
+  - Provider unavailable.
+- [ ] Add tests for guided onboarding:
+  - Missing provider triggers guided setup instead of generic failure.
+  - Manual Settings remains authoritative.
+  - Pending intent survives setup and returns to the original task.
+  - Hardware-aware recommendations respect VRAM/RAM/disk constraints.
+  - Large downloads, key saves, external pages, and credit-spending actions require confirmation.
+  - API keys and provider credentials are redacted from logs, memory, Debug Context, and reports.
+
+## Phase 14H: COE Active At Startup — DugBee Welcome Layer
+
+**Goal:** When More AI opens, a non-technical user is greeted by DugBee and guided into the
+application conversationally. COE is active from the first second — but as a companion, not
+an automation. The user never has to understand what COE, capability registries, or intent
+routing are. They just understand: *helpful companion.*
+
+**Source reference:** `C:\Users\Doug\Desktop\keep it simple and easy.txt` — full conversation
+between Doug and ChatGPT capturing the vision, the success metric, the three-layer startup
+architecture, and the BitNet escalation model. Read this before implementing.
+
+**The core distinction (critical):**
+
+> **COE Active** = context, routing, awareness, guidance — safe from first second
+> **COE Acting** = delegation, automation, file creation, external actions — gated, requires intent
+
+COE at startup is always Active. It never Acts without explicit user direction.
+
+---
+
+### 14H-1 — Startup Welcome Flow
+
+- [ ] **14H-1-A** On first launch and on every startup, DugBee greets the user before they touch
+  anything. Greeting fires within 1 second of the app opening (pre-warm from Phase 13 enables this).
+
+  **First-time launch greeting:**
+  ```
+  Welcome to More AI.
+  I'm DugBee.
+  I can help you set up AI providers, build projects, create documents,
+  generate images, make music, write code, or answer questions about
+  anything you see on screen.
+
+  What would you like to do today?
+  [ Guided Tour ]  [ Build Something ]  [ Set Up AI ]  [ Just Explore ]
+  ```
+
+  **Returning user greeting (has prior activity):**
+  ```
+  Welcome back, Doug.
+
+  You have:
+  • 2 active projects
+  • 1 unfinished document
+  • Claude configured and ready
+  • Local image generation ready
+
+  What would you like to work on?
+  ```
+
+- [ ] **14H-1-B** The four startup buttons route to specific COE-guided flows:
+  - **Guided Tour** → DugBee narrates the app tab by tab, explains what each surface does, no setup required
+  - **Build Something** → DugBee asks "What are you trying to create?" then routes to the right workspace
+  - **Set Up AI** → triggers Phase 14G guided provider onboarding flow
+  - **Just Explore** → dismisses greeting, user browses freely; DugBee remains available in the strip
+
+- [ ] **14H-1-C** Greeting is voice-first (spoken by DugBee TTS) and text-simultaneously displayed.
+  User can respond by voice or by clicking a button. No response required — clicking anywhere
+  outside the greeting dismisses it and they explore freely.
+
+- [ ] **14H-1-D** COE remains active after greeting dismissal. It watches the screen, is available
+  in the DugBee strip, and can be invoked at any time. It does not pop up uninvited again until
+  the next app launch.
+
+---
+
+### 14H-2 — Three-Layer Startup Architecture (BitNet First Responder)
+
+The startup brain is **not** the user's selected Talk To model. It is a two-tier system that
+keeps the welcome fast, cheap, and fully offline.
+
+**The architecture:**
+
+```
+User speaks or types
+        ↓
+BitNet (Reception Desk)
+  - Navigation
+  - "What does this button do?"
+  - "Where is image generation?"
+  - "How do I create a document?"
+  - Guided tour narration
+  - Capability discovery
+  - Provider setup guidance
+  - Simple factual questions from UI map + Manual
+        ↓
+Can BitNet answer confidently?
+  YES → Answer instantly (local, offline, free, < 500ms)
+  NO  → Escalate to Talk To model / COE Brain
+        ↓
+Full model (Specialists)
+  - "Help me build a SaaS app"
+  - "Review this architecture"
+  - "Help me debug this Rust compile error"
+  - Multi-step project planning
+  - Complex reasoning and orchestration
+```
+
+**The analogy to implement against:**
+- BitNet = Reception Desk
+- Claude / GPT / Gemini = Specialists
+- COE = Manager who routes between them
+
+- [ ] **14H-2-A** On startup, COE Brain defaults to BitNet (local, always-available) regardless
+  of the user's Talk To selection. This ensures instant response with zero API cost.
+
+- [ ] **14H-2-B** BitNet answers from three sources only (all pre-loaded, no model inference needed
+  for most answers):
+  - COE UI Map (Phase 0) — full app navigation, button descriptions, surface labels
+  - Manual / built-in help content — feature descriptions, how-to guides
+  - Capability Registry (Phase 5B) — what each workspace can do
+
+- [ ] **14H-2-C** Escalation trigger: if BitNet's confidence is low (response would require
+  reasoning, planning, code analysis, or complex orchestration), COE silently escalates to
+  the user's configured Talk To model or COE Brain. The user sees no gap — DugBee just responds.
+  The user never needs to know which model answered.
+
+- [ ] **14H-2-D** Escalation is invisible by default. Optional: show a subtle model badge in the
+  DugBee strip when a heavy model is handling the turn (power users appreciate this; off by default).
+
+---
+
+### 14H-3 — Non-Technical User Experience Contract
+
+These are the acceptance criteria from the design conversation. Every decision in this phase
+must pass all of them.
+
+- [ ] **14H-3-A** A user who has never heard of "Ollama", "VRAM", "quantization", "GGUF", or
+  "context window" can accomplish something meaningful within their first hour.
+
+- [ ] **14H-3-B** The user never has to learn what COE, the Capability Registry, Intent Routing,
+  or the Conductor are. They are internal architecture. The user sees only: *helpful companion.*
+
+- [ ] **14H-3-C** The greeting is conversational, not intrusive:
+  - ✅ "Welcome back. You have 2 active projects. What would you like to work on?"
+  - ✅ "Would you like a quick tour?"
+  - ❌ "Here is a 5-minute tutorial."
+  - ❌ "Let me explain every feature."
+  - ❌ Any forced walkthrough that can't be skipped in one click
+
+- [ ] **14H-3-D** The "watch, don't ask" acceptance test — run this before shipping:
+  Find a non-technical user (small business owner, teacher, mechanic, artist, office worker).
+  Say: *"Build something you've always wanted."* Then don't help. Watch.
+  - If they say: "I didn't know where anything was, but DugBee walked me through it." → PASS
+  - If they say: "I just told it what I wanted and it helped me get there." → PASS
+  - If they get stuck on provider setup, model selection, or any terminology → FAIL, redesign that flow
+
+- [ ] **14H-3-E** COE never Acts (writes files, calls APIs, generates content, executes commands)
+  during the startup welcome flow without explicit user direction. Welcome is observation and
+  guidance only.
+
+---
+
+### 14H-4 — Returning User Context
+
+- [ ] **14H-4-A** On subsequent launches, DugBee's greeting is shorter and context-aware:
+  - Shows active project names (not just counts)
+  - Shows unfinished documents or sessions
+  - Shows configured vs. unconfigured capability readiness
+  - Offers "Continue [last task]" as the first option when a recent session exists
+
+- [ ] **14H-4-B** "Quiet mode" option: user can opt into a silent startup (no greeting, COE still
+  active in background). Accessible in Settings → DugBee → Startup Behavior.
+
+- [ ] **14H-4-C** Greeting text and behavior should feel natural across sessions — not identical
+  each time. Vary the phrasing slightly while keeping the structure consistent.
+
+---
+
+### 14H-5 — Tests
+
+- [ ] Greeting fires within 1 second on fresh install (with BitNet pre-warmed by Phase 13)
+- [ ] Greeting fires within 1 second on cold start (BitNet warm time < 1s for this use case)
+- [ ] All four startup buttons route to the correct flows
+- [ ] Returning user greeting correctly reads active projects and configured providers
+- [ ] BitNet handles navigation/help questions without escalating
+- [ ] Escalation to Talk To model fires for reasoning/planning requests
+- [ ] COE never generates content, writes files, or calls APIs during the welcome flow
+- [ ] Greeting can be dismissed in one click/tap at any point
+- [ ] "Quiet mode" setting suppresses greeting without disabling COE
+- [ ] API keys and provider credentials are never mentioned or logged during welcome
+
+---
 
 ## Phase 15: Test Plan
 
 - [ ] Add unit tests for COE state transitions.
 - [ ] Add contract tests for COE Brain inherit/override/restore behavior.
+- [ ] Add contract tests for location source ranking, privacy redaction, and exact-location refusal.
+- [ ] Add contract tests for speech policy filtering so code blocks, raw JSON, diffs, stack traces, and raw tool payloads never reach TTS.
+- [ ] Add contract tests for weather/news freshness labels, source labels, cache policy, and provider-unavailable fallbacks.
+- [ ] Add contract tests for session intent carryover and stale-context clearing.
+- [ ] Add contract tests for provider/model onboarding readiness detection, manual Settings precedence, credential redaction, pending-intent continuation, and confirmation gates.
 - [ ] Add Playwright tests for global COE command bar across Chat, IDE, Music, WebView, Collaborate, Settings, and Manual.
 - [ ] Add Playwright tests for no-mic typed COE usage.
 - [ ] Add Playwright tests for IDE draft vs apply.
 - [ ] Add Playwright tests for Music lyric/style drafting.
 - [ ] Add Playwright tests for WebView inspect/action permission.
+- [ ] Add Playwright tests for guided provider setup from Chat/COE, including key paste validation and returning to the original task.
 - [ ] Add Playwright tests for stop/cancel behavior.
+- [ ] Add Playwright console-clean gate that fails on `console.error`, React hook warnings, unhandled promise rejections, and runtime exceptions.
 - [ ] Add final Playwright report PDF to `docs` after the green run.
 
 ## First Vertical Slice Recommendation
