@@ -6,15 +6,20 @@
 
 ## The Problem This Document Solves
 
-There are two connected problems with how models are presented today:
+There are three connected problems with how models are presented today:
 
-1. **OpenRouter bleed** — When a user configures both an OpenRouter API key AND direct provider keys
+1. **No standard model list format** — Every part of the app (Chat, IDE, Voice, Settings, Catalog,
+   EasySwarm) renders model lists differently. The Chat API model picker (screenshot: 2026-06-07)
+   has the right format — Model, Context, Cost/1M Tok, Latency, Best For, Test, Active — but it is
+   missing a Route column and the format is not used anywhere else.
+
+2. **OpenRouter bleed** — When a user configures both an OpenRouter API key AND direct provider keys
    (Anthropic, OpenAI, Google, etc.), the same underlying model appears in every list multiple times
    with no clear indication of which route the token will take. A user selecting "Claude 3.5 Sonnet"
    cannot tell whether they are burning tokens at Anthropic's direct price or at OpenRouter's price
    (which includes a markup). This is a real cost and trust problem.
 
-2. **No platform freshness** — Model pricing, context windows, and availability change daily in the
+3. **No platform freshness** — Model pricing, context windows, and availability change daily in the
    AI ecosystem. More AI has the OpenRouter daily refresh already running, but direct provider pricing
    is static. Models get sunset without warning. Users discover broken integrations after the fact.
 
@@ -35,6 +40,88 @@ There are two connected problems with how models are presented today:
 | `max_context_tokens` field | models.rs | ✅ Exists |
 | `api_catalog` — 27 curated gateway models | `api_catalog.rs` | ✅ Seeded at startup |
 | `run_daily_probe_if_due` | lib.rs | ✅ Runs |
+
+---
+
+## Problem 0 — Standard Model List Format
+
+### The Reference Format (Chat API Picker — screenshot 2026-06-07)
+
+The Chat "Add API Models" dialog already has the right column structure:
+
+```
+MODEL ▲           CONTEXT   COST /1M TOK   LATENCY   BEST FOR   TEST   ACTIVE
+─────────────────────────────────────────────────────────────────────────────
+Anthropic (Claude)          200K     $3.00      —       ✦✦       [Test]  Off
+  claude-sonnet-4-6                (red badge)
+DeepSeek — deepseek-v4-pro  1M      $0.55      —       🪙✦✦     [Test]  Off
+```
+
+This format is the standard. Every model list in the application must use it.
+
+### What's Missing from the Current Format
+
+The only gap in the Chat picker is **no Route indicator**. There is zero indication of whether
+`Anthropic (Claude)` is routing through a direct Anthropic API key or through OpenRouter's proxy.
+
+### The Standard Model Row (with Route added)
+
+```
+MODEL ▲                        ROUTE        CONTEXT   COST /1M TOK   LATENCY   BEST FOR   TEST     ACTIVE
+─────────────────────────────────────────────────────────────────────────────────────────────────────────
+Anthropic (Claude)             [Direct]     200K         $3.00         —          ✦✦       [Test]    Off
+  claude-sonnet-4-6
+Anthropic (Claude)             [OpenRouter] 200K         $3.30         —          ✦✦       [Test]    Off
+  claude-sonnet-4-6
+DeepSeek — deepseek-v4-pro     [Direct]     1M           $0.55         —         🪙✦✦      [Test]    Off
+```
+
+**Route badge values:**
+- `Direct` — tokens route to the provider's API using the user's own key (provider's published pricing)
+- `OpenRouter` — tokens route through OpenRouter's proxy (provider price + OR markup, ~10-20%)
+- `Local` — no tokens, no cost, runs on the user's hardware
+- `Peer` — tokens route through a P2P swarm peer
+
+**Route badge colors:**
+- `Direct` — subtle green border (good — cheapest path to this provider)
+- `OpenRouter` — subtle amber border (tokens have a cost multiplier)
+- `Local` — grey/dim (free)
+- `Peer` — blue (P2P)
+
+### Surfaces That Must Use This Standard Format
+
+Every model list in the app must display the same columns and the same Route badge:
+
+| Surface | Current state | Action needed |
+|---------|--------------|---------------|
+| Chat API model picker | ✅ Has the right columns, missing Route | Add Route column |
+| Chat local model picker | Shows basic list | Standardize columns + add Local badge |
+| IDE model bar dropdown | Compact, inconsistent | Standardize to full format in expanded view |
+| Voice model selector | Basic list | Standardize columns |
+| Settings → Model Registry | Has most columns | Add Route column |
+| Catalog workspace | Has provider badge, missing Route | Add Route column |
+| EasySwarm model picker | Basic | Standardize columns |
+| Image generation model picker (future) | Not yet built | Build to standard from day one |
+
+### Implementation
+
+The standard format should be extracted into a shared component:
+
+```tsx
+<ModelListRow
+  model={model}
+  showRoute={true}       // Direct | OpenRouter | Local | Peer
+  showContext={true}     // 200K, 1M, etc.
+  showCost={true}        // $3.00 with color tier badge
+  showLatency={true}     // — or measured ms
+  showBestFor={true}     // icon chips
+  showTest={true}        // Test button
+  showActive={true}      // On/Off toggle
+/>
+```
+
+All surfaces import and use this component. When the format needs updating (e.g., adding a
+`sunset_date` warning column), it changes in one place and propagates everywhere.
 
 ---
 
@@ -242,18 +329,22 @@ value earliest:
 
 | Step | Task | Value | Effort |
 |------|------|-------|--------|
-| 1 | Move `getApiSourceLabel()` to `src/types/models.ts` | Foundation | 15 min |
-| 2 | Apply routing badge consistently in all pickers (Chat, IDE, Voice) | Fixes the bleed immediately | 2-3 hrs |
-| 3 | Add visual grouping by routing source in pickers | Clarity | 1-2 hrs |
-| 4 | Add routing preference setting (prefer direct over OpenRouter) | Cost savings | 1 hr |
-| 5 | Add `sunset_date` + `replacement_model_id` migration | Schema | 15 min |
-| 6 | Add sunset toast notification at startup | Trust | 1 hr |
-| 7 | Add `provider_pricing.json` and apply on startup | Freshness | 1 hr |
-| 8 | Add significant-change notifications from OpenRouter refresh | Freshness | 1 hr |
-| 9 | Tiered model presentation (Recommended / Advanced / Browse) | Non-technical UX | 2-3 hrs |
-| 10 | `use_case_tags` field + chips in pickers | Discovery | 1 hr |
+| 1 | Extract shared `<ModelListRow>` component with standard columns | Foundation for everything | 2-3 hrs |
+| 2 | Add Route badge (`Direct` / `OpenRouter` / `Local` / `Peer`) to `<ModelListRow>` | Fixes the bleed immediately | 1 hr |
+| 3 | Apply `<ModelListRow>` in Chat API picker (add Route column to existing format) | Visible fix in the most-used surface | 1 hr |
+| 4 | Apply `<ModelListRow>` in IDE model bar, Voice, Settings Registry, Catalog | Consistent everywhere | 2-3 hrs |
+| 5 | Move `getApiSourceLabel()` to `src/types/models.ts` | Clean up + reuse | 15 min |
+| 6 | Add visual grouping by routing source (Direct / OpenRouter sections) | Clarity | 1-2 hrs |
+| 7 | Add routing preference setting (prefer direct over OpenRouter) | Cost savings | 1 hr |
+| 8 | Add `sunset_date` + `replacement_model_id` migration | Schema | 15 min |
+| 9 | Add sunset toast notification at startup | Trust | 1 hr |
+| 10 | Add `provider_pricing.json` and apply on startup | Freshness | 1 hr |
+| 11 | Add significant-change notifications from OpenRouter refresh | Freshness | 1 hr |
+| 12 | Tiered model presentation (Recommended / Advanced / Browse) | Non-technical UX | 2-3 hrs |
+| 13 | `use_case_tags` field + chips in pickers | Discovery | 1 hr |
 
-Total estimated effort: ~14 hours of focused work.
+Total estimated effort: ~17 hours of focused work.
+Steps 1-4 deliver the most visible user-facing improvement immediately and should be done first.
 
 ---
 
