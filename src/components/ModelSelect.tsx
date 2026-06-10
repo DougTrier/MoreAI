@@ -56,7 +56,7 @@ function resolveCostFor(m: ModelRecord): number {
 }
 
 export interface ModelSelectProps {
-  models:       ModelRecord[];
+  models?:      ModelRecord[] | null;
   value:        string;              // selected model id, or '' for none
   onChange:     (id: string) => void;
   placeholder?: string;             // shown when value === ''
@@ -80,10 +80,11 @@ let globalTrustLabels: Record<string, string> = {};
 let hasFetchedTrustLabels = false;
 
 export default function ModelSelect({
-  models, value, onChange, placeholder = '— select model —',
+  models: providedModels, value, onChange, placeholder = '— select model —',
   allowNone = false, noneLabel = '— default —',
   filterKinds, className = '', disabled = false,
 }: ModelSelectProps) {
+  const models = Array.isArray(providedModels) ? providedModels : [];
   const { t } = useTranslation();
   const [open, setOpen]     = useState(false);
   const [search, setSearch] = useState('');

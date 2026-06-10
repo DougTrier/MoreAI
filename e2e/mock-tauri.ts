@@ -14,6 +14,11 @@ export function mockTauriIPC() {
     window.__TAURI_MOCK_LISTENERS__[id] = cb;
     return id;
   };
+  window.__TAURI_INTERNALS__.convertFileSrc = function(filePath: string) {
+    const raw = String(filePath ?? '');
+    if (/^(https?:|data:|blob:)/i.test(raw)) return raw;
+    return raw.replace(/\\/g, '/');
+  };
   window.__TAURI_INTERNALS__.plugins = window.__TAURI_INTERNALS__.plugins || {};
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = window.__TAURI_EVENT_PLUGIN_INTERNALS__ || {};
   window.__TAURI_EVENT_PLUGIN_INTERNALS__.unregisterListener = function() {};
@@ -95,6 +100,9 @@ export function mockTauriIPC() {
         return 7874;
       case 'bee_tts_auth_headers':
         return {};
+      case 'start_bee_tts_server':
+      case 'stop_bee_tts_server':
+        return null;
 
       // ── Governance / Settings ──────────────────────────────────────────────
       case 'get_governance_state':
@@ -536,6 +544,15 @@ export function mockTauriIPC() {
       case 'add_to_workspace':
         return null;
       case 'execute_agent_loop': {
+        const input = args?.input ?? {};
+        const modelId = String(input.model_id ?? '');
+        const prompt = String(input.prompt ?? '');
+        if (modelId && !['test-1', 'test-2'].includes(modelId)) {
+          throw new Error(`model not found: ${modelId}`);
+        }
+        if (input.allow_write && /c:\\windows\\|windows\\evil\.exe/i.test(prompt)) {
+          throw new Error('Rejected by workspace scope boundary.');
+        }
         const sessionId = args?.input?.session_id ?? 'agent_mock';
         setTimeout(() => emitMockEvent('agent:text_chunk', {
           session_id: sessionId,

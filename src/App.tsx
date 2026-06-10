@@ -192,6 +192,7 @@ const COE_MODE_LABELS: Record<CoeMode, string> = {
   do: 'Do',
   play: 'Play',
 };
+const COE_OFF_COMMAND_NOTICE = 'COE is off. Turn COE On to use the screen-aware command bar.';
 
 // Tabs where Brain, instance count, and Local Server are contextually relevant.
 // On all other tabs these controls are hidden to reduce toolbar noise.
@@ -440,6 +441,7 @@ function AppInner() {
     if (!coeActive) {
       setCoeFastPathNotice(null);
       setCoeLocalModelStarting(null);
+      setCoeCommandNotice(COE_OFF_COMMAND_NOTICE);
       return;
     }
 
@@ -538,7 +540,7 @@ function AppInner() {
       if (!(event.ctrlKey && event.altKey && event.key.toLowerCase() === 'c')) return;
       event.preventDefault();
       if (!coeActive) {
-        setCoeCommandNotice('COE is off. Turn COE On to use the screen-aware command bar.');
+        setCoeCommandNotice(COE_OFF_COMMAND_NOTICE);
         return;
       }
       coeCommandInputRef.current?.focus();
@@ -563,18 +565,21 @@ function AppInner() {
   }, []);
 
   const toggleCoe = () => {
-    setCoeActiveRaw(v => {
-      const next = !v;
-      try { localStorage.setItem(COE_ACTIVE_STORAGE_KEY, String(next)); } catch {}
-      // Notify IdeWorkspace + any listener without prop drilling
-      window.dispatchEvent(new StorageEvent('storage', { key: COE_ACTIVE_STORAGE_KEY, newValue: String(next) }));
-      return next;
-    });
+    const next = !coeActive;
+    try { localStorage.setItem(COE_ACTIVE_STORAGE_KEY, String(next)); } catch {}
+    if (!next) {
+      setCoeFastPathNotice(null);
+      setCoeLocalModelStarting(null);
+      setCoeCommandNotice(COE_OFF_COMMAND_NOTICE);
+    }
+    // Notify IdeWorkspace + any listener without prop drilling
+    window.dispatchEvent(new StorageEvent('storage', { key: COE_ACTIVE_STORAGE_KEY, newValue: String(next) }));
+    setCoeActiveRaw(next);
   };
   const submitCoeCommand = () => {
     const text = coeCommandText.trim();
     if (!coeActive) {
-      setCoeCommandNotice('COE is off. Turn COE On to use the screen-aware command bar.');
+      setCoeCommandNotice(COE_OFF_COMMAND_NOTICE);
       return;
     }
     if (!text) return;
@@ -733,6 +738,7 @@ function AppInner() {
     }
   };
   const openCoeHistory = () => {
+    window.dispatchEvent(new CustomEvent('coe:open-history'));
     setCoeHistoryOpen(value => {
       const next = !value;
       if (next) void loadCoeSessionHistory();
@@ -1142,8 +1148,12 @@ function AppInner() {
           data-testid="coe-command-bar"
           onPointerDownCapture={event => {
             const target = event.target as HTMLElement | null;
+            if (!coeActive) {
+              if (target?.closest('[data-testid="coe-toggle"], [data-testid="coe-info-button"], .coe-command-bar__history')) return;
+              setCoeCommandNotice(COE_OFF_COMMAND_NOTICE);
+              return;
+            }
             if (target?.closest('button, textarea, select, input')) return;
-            if (!coeActive) setCoeCommandNotice('COE is off. Turn COE On to use the screen-aware command bar.');
           }}
         >
           <div className="coe-command-bar__top">

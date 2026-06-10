@@ -66,6 +66,19 @@ function makeSilentWavBuffer(durationSeconds = 0.08, sampleRate = 8000): Buffer 
 export async function setupApp(page: Page) {
   page.on('pageerror', err => console.error('PAGE ERROR:', err.message));
   const silentWav = makeSilentWavBuffer();
+  await page.route('http://127.0.0.1:7874/diagnostics**', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        server: 'online',
+        engine: 'mock',
+        engine_label: 'Mock Bee TTS',
+        last_error: null,
+        latency_ms: 12,
+      }),
+    });
+  });
   await page.route('http://127.0.0.1:7874/speak', async route => {
     await route.fulfill({
       status: 200,
