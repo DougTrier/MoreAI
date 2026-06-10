@@ -30,6 +30,9 @@
   overflow: hidden;
   cursor: default;
 }
+.bee-strip--roaming {
+  overflow: visible;
+}
 
 /* Ambient glow */
 .bee-strip::before {
@@ -93,9 +96,19 @@
   pointer-events: none;
   will-change: transform;
 }
+.bee-floater--roaming {
+  position: fixed;
+  z-index: 2147483647;
+}
 .bee-floater .bee-avatar-wrap {
   pointer-events: auto;
   cursor: pointer;
+}
+.bee-floater--roaming .bee-avatar-wrap {
+  cursor: grab;
+}
+.bee-floater--roaming .bee-avatar-wrap:active {
+  cursor: grabbing;
 }
 
 /* ── Avatar ──────────────────────────────────────────────────────────────────── */
@@ -105,14 +118,23 @@
   height: 80px;
   flex-shrink: 0;
   user-select: none;
+  isolation: isolate;
+  transition: opacity 0.28s ease, transform 0.28s ease;
 }
 .bee-avatar-img {
   width: 80px;
   height: 80px;
   object-fit: contain;
   display: block;
+  position: relative;
+  z-index: 1;
   filter: drop-shadow(0 4px 10px rgba(255, 193, 7, 0.50));
   transition: filter 0.3s ease;
+}
+.bee-avatar-wrap.bee-vanished {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.58) rotate(-8deg);
 }
 
 /* ── State animations ──────────────────────────────────────────────────────── */
@@ -139,12 +161,135 @@
   filter: drop-shadow(0 4px 22px rgba(99, 102, 241, 0.90));
 }
 
+.bee-avatar-wrap:not(.bee-state--muted).bee-glow--red .bee-avatar-img {
+  filter: drop-shadow(0 4px 24px rgba(239, 68, 68, 0.92));
+}
+.bee-avatar-wrap:not(.bee-state--muted).bee-glow--blue .bee-avatar-img {
+  filter: drop-shadow(0 4px 24px rgba(59, 130, 246, 0.92));
+}
+.bee-avatar-wrap:not(.bee-state--muted).bee-glow--green .bee-avatar-img {
+  filter: drop-shadow(0 4px 24px rgba(34, 197, 94, 0.90));
+}
+.bee-avatar-wrap:not(.bee-state--muted).bee-glow--gold .bee-avatar-img {
+  filter: drop-shadow(0 4px 26px rgba(250, 204, 21, 0.95));
+}
+.bee-avatar-wrap:not(.bee-state--muted).bee-glow--purple .bee-avatar-img {
+  filter: drop-shadow(0 4px 24px rgba(168, 85, 247, 0.92));
+}
+.bee-avatar-wrap:not(.bee-state--muted).bee-glow--pink .bee-avatar-img {
+  filter: drop-shadow(0 4px 24px rgba(236, 72, 153, 0.92));
+}
+.bee-avatar-wrap:not(.bee-state--muted).bee-glow--white .bee-avatar-img {
+  filter: drop-shadow(0 4px 24px rgba(255, 255, 255, 0.88));
+}
+.bee-avatar-wrap:not(.bee-state--muted).bee-motion--dance .bee-avatar-img {
+  animation: beeDance 0.72s cubic-bezier(.2,.8,.2,1) infinite;
+}
+.bee-avatar-wrap:not(.bee-state--muted).bee-motion--fire .bee-avatar-img {
+  animation: beeFireBounce 0.52s ease-in-out infinite;
+  filter:
+    drop-shadow(0 4px 18px rgba(251, 146, 60, 0.95))
+    drop-shadow(0 0 18px rgba(239, 68, 68, 0.58));
+}
+.bee-avatar-wrap.bee-motion--fire::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -5px;
+  height: 44px;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.94;
+  background:
+    radial-gradient(ellipse at 50% 72%, rgba(254, 249, 195, 0.98) 0 23%, transparent 24%),
+    radial-gradient(ellipse at 28% 66%, rgba(251, 191, 36, 0.90) 0 28%, transparent 29%),
+    radial-gradient(ellipse at 72% 66%, rgba(249, 115, 22, 0.86) 0 30%, transparent 31%),
+    linear-gradient(180deg, rgba(239, 68, 68, 0.00), rgba(239, 68, 68, 0.82));
+  clip-path: polygon(8% 100%, 18% 56%, 28% 80%, 38% 24%, 50% 70%, 62% 12%, 72% 76%, 84% 44%, 94% 100%);
+  animation: beeFlameBillow 0.38s ease-in-out infinite alternate;
+}
+.bee-avatar-wrap.bee-motion--fire::after {
+  content: '';
+  position: absolute;
+  left: 14px;
+  right: 12px;
+  top: -10px;
+  height: 34px;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0.62;
+  filter: blur(2px);
+  background:
+    radial-gradient(ellipse at 22% 78%, rgba(148, 163, 184, 0.42) 0 28%, transparent 60%),
+    radial-gradient(ellipse at 54% 42%, rgba(203, 213, 225, 0.34) 0 24%, transparent 58%),
+    radial-gradient(ellipse at 80% 70%, rgba(100, 116, 139, 0.34) 0 26%, transparent 60%);
+  animation: beeSmokeBillow 1.35s ease-in-out infinite;
+}
+.bee-avatar-wrap:not(.bee-state--muted).bee-motion--magic .bee-avatar-img {
+  animation: beeMagicHover 1.15s ease-in-out infinite;
+  filter:
+    drop-shadow(0 4px 20px rgba(168, 85, 247, 0.88))
+    drop-shadow(0 0 16px rgba(34, 211, 238, 0.58));
+}
+.bee-avatar-wrap.bee-motion--magic::before,
+.bee-avatar-wrap.bee-motion--magic::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+}
+.bee-avatar-wrap.bee-motion--magic::before {
+  inset: 2px;
+  opacity: 0.74;
+  background:
+    linear-gradient(90deg, transparent 0 45%, rgba(236, 72, 153, 0.88) 45% 55%, transparent 55% 100%),
+    linear-gradient(0deg, transparent 0 45%, rgba(34, 211, 238, 0.82) 45% 55%, transparent 55% 100%);
+  clip-path: polygon(49% 0, 56% 43%, 100% 50%, 56% 57%, 50% 100%, 43% 57%, 0 50%, 43% 43%);
+  transform-origin: center;
+  animation: beeMagicGlint 1.1s linear infinite;
+}
+.bee-avatar-wrap.bee-motion--magic::after {
+  width: 44px;
+  height: 44px;
+  right: -6px;
+  top: 0;
+  opacity: 0.84;
+  border-top: 3px solid rgba(250, 204, 21, 0.92);
+  border-right: 3px solid rgba(34, 211, 238, 0.78);
+  border-radius: 50%;
+  transform-origin: 18px 42px;
+  animation: beeMagicArc 0.9s ease-in-out infinite;
+}
+
+.bee-strip--disco::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.32;
+  background:
+    repeating-linear-gradient(90deg, rgba(244, 63, 94, 0.20) 0 8%, transparent 8% 16%),
+    repeating-linear-gradient(135deg, transparent 0 10%, rgba(34, 211, 238, 0.20) 10% 18%, transparent 18% 30%),
+    repeating-linear-gradient(45deg, transparent 0 14%, rgba(250, 204, 21, 0.18) 14% 22%, transparent 22% 36%);
+  animation: beeDiscoSweep 1.1s linear infinite;
+}
+
 @keyframes beeFloat   { 0%,100% { transform: translateY(0)   rotate(-1.5deg); } 50% { transform: translateY(-8px)  rotate(1.5deg); } }
 @keyframes beeThink   { 0%,100% { transform: rotate(-10deg) translateY(-2px); } 50% { transform: rotate(10deg)  translateY(-6px); } }
 @keyframes beeTalk    { 0%,100% { transform: translateY(0)   scaleY(1);    } 25% { transform: translateY(-7px) scaleY(1.05); } 75% { transform: translateY(3px) scaleY(0.96); } }
 @keyframes beeAlert   { 0%,100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-5px); } 80% { transform: translateX(5px); } }
 @keyframes beeHappy   { 0%,100% { transform: translateY(0)    scale(1);    } 35% { transform: translateY(-12px) scale(1.12); } 65% { transform: translateY(-4px) scale(1.04); } }
 @keyframes beeListen  { 0%,100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+@keyframes beeDance   { 0%,100% { transform: translateY(0) rotate(-12deg) scale(1); } 25% { transform: translateY(-10px) rotate(14deg) scale(1.08); } 50% { transform: translateY(-2px) rotate(-8deg) scale(0.98); } 75% { transform: translateY(-12px) rotate(18deg) scale(1.1); } }
+@keyframes beeFireBounce { 0%,100% { transform: translateY(0) rotate(-4deg) scale(1); } 50% { transform: translateY(-7px) rotate(4deg) scale(1.07); } }
+@keyframes beeFlameBillow { from { transform: translateY(3px) scaleX(0.92); opacity: 0.78; } to { transform: translateY(-2px) scaleX(1.06); opacity: 0.98; } }
+@keyframes beeSmokeBillow { 0% { transform: translateY(10px) translateX(-3px) scale(0.82); opacity: 0; } 35% { opacity: 0.62; } 100% { transform: translateY(-22px) translateX(8px) scale(1.22); opacity: 0; } }
+@keyframes beeMagicHover { 0%,100% { transform: translateY(0) rotate(-3deg); } 50% { transform: translateY(-9px) rotate(5deg); } }
+@keyframes beeMagicGlint { from { transform: rotate(0deg) scale(0.72); opacity: 0.36; } 50% { opacity: 0.82; } to { transform: rotate(360deg) scale(0.96); opacity: 0.36; } }
+@keyframes beeMagicArc { 0%,100% { transform: rotate(-36deg) scale(0.86); opacity: 0.44; } 50% { transform: rotate(42deg) scale(1.12); opacity: 0.92; } }
+@keyframes beeDiscoSweep { from { background-position: 0 0, 0 0, 0 0; } to { background-position: 80px 0, -90px 0, 120px 0; } }
 
 /* ── Overlay badges / rings ────────────────────────────────────────────────── */
 .bee-think-ring {
@@ -365,18 +510,15 @@
 
 /* ── History drawer — pops UPWARD ────────────────────────────────────────────── */
 .bee-history-drawer {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  right: 0;
-  width: 360px;
+  position: fixed;
   max-height: 320px;
   overflow-y: auto;
   background: #0d1020;
   border: 1px solid rgba(255,193,7,0.20);
   border-radius: 10px;
-  z-index: 300;
+  z-index: 2147483647;
   padding: 6px 0;
-  box-shadow: 0 -10px 40px rgba(0,0,0,0.75);
+  box-shadow: 0 18px 48px rgba(0,0,0,0.82);
 }
 .bee-history-drawer::-webkit-scrollbar       { width: 4px; }
 .bee-history-drawer::-webkit-scrollbar-track { background: transparent; }
@@ -468,7 +610,7 @@
   border: 1px solid rgba(99,179,237,0.35);
   border-radius: 12px;
   padding: 12px 14px 14px;
-  z-index: 999999;
+  z-index: 2147483647;
   box-shadow: 0 12px 48px rgba(0,0,0,0.70), 0 0 0 1px rgba(99,179,237,0.10);
   font-size: 0.76rem;
   color: rgba(255,255,255,0.82);

@@ -167,6 +167,211 @@
   color: #c4b5fd !important;
 }
 
+.ai-webview-coe-dock {
+  margin: 10px 14px 0;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: 14px;
+  background:
+    linear-gradient(135deg, rgba(245, 158, 11, 0.10), transparent 42%),
+    rgba(15, 23, 42, 0.88);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
+  padding: 12px;
+}
+
+.ai-webview-coe-dock-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.ai-webview-coe-dock-head strong {
+  display: block;
+  color: #fde68a;
+  font-size: 0.92rem;
+}
+
+.ai-webview-coe-dock-head p {
+  margin: 4px 0 0;
+  color: var(--color-text-secondary);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.ai-webview-coe-kicker {
+  display: block;
+  color: #f59e0b;
+  font-size: 0.66rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.ai-webview-coe-sensitive {
+  flex-shrink: 0;
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  border-radius: 999px;
+  background: rgba(6, 78, 59, 0.22);
+  color: #86efac;
+  font-size: 0.7rem;
+  font-weight: 900;
+  padding: 5px 9px;
+}
+
+.ai-webview-coe-sensitive--active {
+  border-color: rgba(248, 113, 113, 0.48);
+  background: rgba(127, 29, 29, 0.32);
+  color: #fecaca;
+}
+
+.ai-webview-coe-permissions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ai-webview-coe-permission-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  background: rgba(2, 6, 23, 0.42);
+  padding: 10px;
+}
+
+.ai-webview-coe-permission-card strong {
+  color: var(--color-text-primary);
+  font-size: 0.84rem;
+}
+
+.ai-webview-coe-permission-card p {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.74rem;
+  line-height: 1.35;
+}
+
+.ai-webview-coe-permission-card textarea {
+  min-height: 58px;
+  resize: vertical;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.72);
+  color: var(--color-text-primary);
+  padding: 8px;
+  font: 0.78rem var(--font-mono);
+}
+
+.ai-webview-coe-actions,
+.ai-webview-coe-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.ai-webview-coe-actions button,
+.ai-webview-coe-toolbar button {
+  border: 1px solid rgba(245, 158, 11, 0.26);
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.10);
+  color: #fde68a;
+  cursor: pointer;
+  font-weight: 800;
+  padding: 6px 9px;
+}
+
+.ai-webview-coe-actions button:hover,
+.ai-webview-coe-toolbar button:hover {
+  border-color: rgba(245, 158, 11, 0.68);
+  background: rgba(245, 158, 11, 0.18);
+}
+
+.ai-webview-coe-actions button:disabled,
+.ai-webview-coe-toolbar button:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.ai-webview-coe-state {
+  width: fit-content;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+  color: #cbd5e1;
+  font-size: 0.68rem;
+  font-weight: 900;
+  padding: 3px 7px;
+  text-transform: capitalize;
+}
+
+.ai-webview-coe-state--approved {
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #86efac;
+}
+
+.ai-webview-coe-state--revoked {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+.ai-webview-coe-warning {
+  margin-top: 10px;
+  border: 1px solid rgba(248, 113, 113, 0.40);
+  border-radius: 10px;
+  background: rgba(127, 29, 29, 0.24);
+  color: #fecaca;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 9px 10px;
+}
+
+.ai-webview-coe-toolbar {
+  margin-top: 10px;
+}
+
+.ai-webview-coe-toolbar span {
+  color: var(--color-text-secondary);
+  font-size: 0.72rem;
+}
+
+.ai-webview-coe-output {
+  margin-top: 10px;
+  border: 1px solid rgba(99, 102, 241, 0.30);
+  border-radius: 10px;
+  background: rgba(49, 46, 129, 0.16);
+  padding: 9px 10px;
+}
+
+.ai-webview-coe-output p {
+  margin: 0 0 6px;
+  color: var(--color-text-primary);
+  font-size: 0.78rem;
+  user-select: text;
+}
+
+.ai-webview-coe-output p:last-child {
+  margin-bottom: 0;
+}
+
+.ai-webview-coe-output details {
+  color: var(--color-text-primary);
+  font-size: 0.78rem;
+}
+
+.ai-webview-coe-output pre {
+  max-height: 160px;
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: rgba(2, 6, 23, 0.62);
+  padding: 8px;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
 .ai-webview-progress {
   height: 3px;
   background: rgba(255,255,255,0.05);
@@ -319,6 +524,10 @@
 .ai-webview-feed-item--info { border-left-color: var(--color-streaming); }
 
 @media (max-width: 1100px) {
+  .ai-webview-coe-permissions {
+    grid-template-columns: 1fr;
+  }
+
   .ai-webview-main,
   .ai-webview-main--feed-collapsed {
     grid-template-columns: 1fr;

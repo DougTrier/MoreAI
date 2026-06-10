@@ -1,7 +1,7 @@
 # Engineering Specification - More AI by Trier OS
 
 **Version:** 1.0.8  
-**Date:** 2026-06-06  
+**Date:** 2026-06-09
 **Author:** Doug Trier / Trier OS  
 **Classification:** Internal - Current Application State
 
@@ -74,8 +74,8 @@ React/Tauri WebView shell
   -> Tauri invoke calls and event listeners
 
 Tauri 2 Rust bridge
-  -> 1,714 registered handlers
-  -> 932 distinct frontend literal invokes
+  -> 1,726 registered handlers
+  -> 948 distinct frontend literal invokes
   -> 0 missing frontend-to-Rust handlers
   -> provider adapters, model registry, governance, DB pools, sidecar lifecycle
 
@@ -96,15 +96,15 @@ Current repository counts:
 | Metric | Current |
 |---|---:|
 | Workspaces / `TabId` routes | 39 |
-| Top-level TSX component files in `src/components` | 171 |
-| Registered Rust Tauri handlers | 1,714 |
-| Distinct frontend literal invokes | 932 |
+| Top-level TSX component files in `src/components` | 173 |
+| Registered Rust Tauri handlers | 1,726 |
+| Distinct frontend literal invokes | 948 |
 | Missing frontend-to-Rust handlers | 0 |
-| Rust command modules in `src-tauri/src/commands` | 262 |
-| Rust files under `src-tauri/src` | 354 |
-| SQLite migration files | 283 |
-| Latest migration | `0306_agent_policy_require_approval_default.sql` |
-| Playwright spec files | 10 |
+| Rust command modules in `src-tauri/src/commands` | 265 |
+| Rust files under `src-tauri/src` | 357 |
+| SQLite migration files | 284 |
+| Latest migration | `0307_pricing_provenance.sql` |
+| Playwright spec files | 12 |
 | i18n JSON files | 24 |
 | Manual body translation files | 11 |
 
@@ -112,21 +112,21 @@ Current repository counts:
 
 ## 4. Source Code Metrics
 
-The active measured set excludes `node_modules`, `dist`, `src-tauri/target`, `.git`, Playwright output, test result output, and Python cache folders.
+The active measured set excludes `node_modules`, `dist`, Rust build targets (`src-tauri/target*`), `.git`, Playwright output, test result output, `vendor`, and Python cache folders.
 
 | File Type | Files | Lines |
 |---|---:|---:|
-| `.ts` | 48 | 7,459 |
-| `.tsx` | 193 | 85,356 |
-| `.rs` | 368 | 198,161 |
-| `.css` | 137 | 48,929 |
-| `.sql` | 292 | 7,460 |
-| `.py` in active source set | 15 | 2,552 |
-| `.cjs` | 16 | 1,254 |
-| `.json` | 899 | 70,970 |
-| **Active measured set** | **1,968** | **422,141** |
-| Root Python sidecar/agent files | 16 | 7,727 |
-| **Active measured + root sidecars** | **1,984** | **429,868** |
+| `.ts` | 74 | 16,789 |
+| `.tsx` | 195 | 93,544 |
+| `.rs` | 359 | 170,011 |
+| `.css` | 138 | 50,582 |
+| `.sql` | 293 | 7,471 |
+| `.py` in active source set | 33 | 11,897 |
+| `.cjs` | 45 | 5,992 |
+| `.json` | 64 | 52,332 |
+| `.md` docs/task files | 126 | 7,540 |
+| **Active measured source set** | **1,485** | **408,618 source lines** |
+| Root Python sidecar/agent subset | 18 | 9,345 |
 
 ---
 
@@ -137,7 +137,7 @@ More AI by Trier OS/
   src/
     App.tsx                         App shell, tab routing, lazy route imports
     App.css                         Design tokens and global styling
-    components/                     171 top-level TSX component files
+    components/                     173 top-level TSX component files
       ChatWorkspace.tsx
       IdeWorkspace.tsx
       IdeEditor.tsx
@@ -162,13 +162,13 @@ More AI by Trier OS/
       score_store.rs                Model run metrics
       provenance_store.rs           Code provenance and hash chain
       adapters/                     Provider adapters
-      commands/                     262 Rust command modules
+      commands/                     265 Rust command modules
       memory/                       Reasoning memory subsystem
-    migrations/                     283 SQL migrations, latest 0306
+    migrations/                     284 SQL migrations, latest 0307
     capabilities/default.json       Tauri capability scope
     tauri.conf.json                 App config, CSP, asset protocol
 
-  e2e/                              10 Playwright specs
+  e2e/                              12 Playwright specs
   scripts/                          Contracts, scanners, test helpers
   governance/                       Governance docs/config
   more-ai-bridge/                   Bridge support code
@@ -208,22 +208,25 @@ Current `MODEL_AWARE_TABS`:
 
 | Asset | Bytes | MiB | Role |
 |---|---:|---:|---|
-| `index-CDitm1O9.js` | 2,229,852 | 2.13 | App shell |
-| `IdeWorkspace-x0K0JPlq.js` | 4,011,655 | 3.83 | Deferred IDE workspace |
-| `ChatWorkspace-B95pEb4Z.js` | 961,937 | 0.92 | Deferred chat workspace |
+| `index-B6xipJ-8.js` | 2,525,112 | 2.41 | App shell |
+| `IdeWorkspace-C6EYtZoL.js` | 4,027,081 | 3.84 | Deferred IDE workspace |
+| `ChatWorkspace-BM14MLTo.js` | 960,751 | 0.92 | Deferred chat workspace |
 | `ts.worker-BH9nVgjN.js` | 7,010,226 | 6.69 | Monaco TypeScript worker |
 | `css.worker-DBVD8oXr.js` | 1,030,360 | 0.98 | Monaco CSS worker |
 | `html.worker-CwpTb9lJ.js` | 693,161 | 0.66 | Monaco HTML worker |
-| `wardley-L42UT6IY-D9Df52U6.js` | 612,514 | 0.58 | Deferred visualization dependency |
+| `wardley-L42UT6IY-DwgDw1-o.js` | 612,514 | 0.58 | Deferred visualization dependency |
+| `index-_49d8aHM.css` | 110,418 | 0.11 | App shell CSS |
+| `IdeWorkspace-DIOWx-14.css` | 234,542 | 0.22 | Deferred IDE workspace CSS |
+| `ChatWorkspace-BnbI9Mbd.css` | 79,452 | 0.08 | Deferred chat workspace CSS |
 
 Phase 12 performance result:
 
 | Metric | Before Phase 12 | Current / After Phase 12 |
 |---|---:|---:|
-| Main JS bundle | 9.358 MiB | 2.126 MiB |
-| Main CSS bundle | 0.914 MiB | ~0.084 MiB |
-| Total JS shipped | 23.539 MiB | 23.528 MiB |
-| Total CSS shipped | 0.915 MiB | 0.915 MiB |
+| Main JS bundle | 9.358 MiB | 2.408 MiB |
+| Main CSS bundle | 0.914 MiB | 0.105 MiB |
+| Total JS shipped | 23.539 MiB | 23.904 MiB |
+| Total CSS shipped | 0.915 MiB | 0.946 MiB |
 | App shell ready average | 2,864 ms | 2,459 ms |
 | DOMContentLoaded | 1,602 ms | 320 ms |
 | JS heap used | 21.12 MiB | 12.27 MiB |
@@ -271,11 +274,11 @@ Current implication: the production CSP does not require `unsafe-eval` and does 
 
 Current Rust backend state:
 
-- 1,714 registered Tauri handlers.
-- 932 distinct frontend literal invokes.
+- 1,726 registered Tauri handlers.
+- 948 distinct frontend literal invokes.
 - 0 missing frontend-to-Rust handlers according to `node scripts\scan_ipc.cjs`.
-- 262 Rust modules under `src-tauri/src/commands`.
-- 354 Rust source files under `src-tauri/src`.
+- 265 Rust modules under `src-tauri/src/commands`.
+- 357 Rust source files under `src-tauri/src`.
 - Shared app state includes model execution, DB pools, memory pool, key storage, governance, and sidecar lifecycle support.
 
 Core backend responsibilities:
@@ -284,10 +287,97 @@ Core backend responsibilities:
 - Streaming execution through Tauri events.
 - Local model/Ollama integration.
 - OpenAI/OpenAI-compatible, Anthropic, Google, OpenRouter, DeepSeek, and other provider paths through adapters.
+- OpenRouter execution throttling: OpenRouter routes share a six-request backend semaphore so large swarms queue provider calls instead of launching an unbounded burst.
+- Native Ollama streaming: normalized Ollama offerings use the Ollama-native gateway path and avoid OpenAI-compatible fallback URLs.
+- Voice-reserved CPP handling: llama.cpp / BitNet-style models serving DugBee Spokesperson are not normal Chat candidates while occupying the voice lane.
 - Governance and permission enforcement.
 - Agent filesystem, shell, audit, and memory command boundaries.
 - Sidecar process launch, liveness checks, and authenticated localhost clients.
 - Database migrations and schema-backed features.
+
+Operational rate-limit rule:
+
+- A `429` from OpenRouter is a provider/upstream rate-limit response, not a local validation error.
+- More AI can still cause that provider response by sending a very large OpenRouter burst, such as dozens of OpenRouter models in one swarm turn.
+- Backend throttling reduces that burst pressure by limiting OpenRouter calls in flight and queueing the rest for a bounded window.
+- Direct API providers and local models are not delayed by this OpenRouter-specific semaphore.
+
+### 8.1 First-Run Bootstrap Contract
+
+More AI must not launch into an empty AI experience on a clean machine. The first-run bootstrap path should run before the user reaches model-dependent surfaces and should produce one of three states: usable imported local AI, guided Starter Pack setup, or a user-chosen hosted/API path while local setup is skipped, canceled, or deferred.
+
+Bootstrap order:
+
+1. Create required app data directories and SQLite databases.
+2. Load bundled runtime and model manifests before network refresh.
+3. Detect hardware profile: CPU, RAM, GPU vendor, VRAM, available disk, OS, architecture, and supported acceleration.
+4. Inventory runtimes before downloads: WebView2/browser prerequisites, embedded Python and wheels, DugBee voice assets, FFmpeg/media tools, Ollama, llama.cpp/BitNet, ComfyUI/image runner, and GPU-driver guidance.
+5. Scan existing models before downloads: Ollama, llama.cpp/BitNet folders, Hugging Face caches, LM Studio servers/folders, ComfyUI checkpoints, and More AI managed model folders.
+6. Normalize identity, classify capability, score hardware fit, and import only usable models into the correct registries/selectors.
+7. Skip Starter Pack downloads only when at least one usable local model can satisfy the first-run chat path.
+8. If no usable local AI path exists, show the approved Starter Pack notice and select one Ollama starter plus one CPU-safe llama.cpp/BitNet fallback from the hardware-fit score. Configured hosted/API keys may keep Chat usable, but they do not remove the need to offer the local Starter Pack path.
+9. Keep DugBee voice setup independent from local chat model downloads so voice readiness is not blocked by large LLM downloads.
+10. Show setup progress plus Skip and Cancel controls. If skipped or canceled, explain that a local model or API key is needed for the best AI experience.
+11. Refresh selectors after every import, download, repair, or key-status change.
+
+Selector invariant: primary model selectors should show runnable choices only. Unavailable, unsupported, duplicate, deprecated, or reserved service models belong in setup/diagnostic areas with a plain-language reason and repair path.
+
+### 8.1.1 User-Facing Setup Language
+
+Visible setup, model, runtime, and provider failures must be written for ordinary users first. Normal UI surfaces should show one plain-language setup action, such as opening Model Setup, choosing an API model, repairing voice assets, or retrying a local runner check. They should not expose raw stack traces, Python package paths, ports, localhost URLs, traceback text, or provider internals by default.
+
+Advanced details stay available for support and engineering, but advanced details must be hidden behind Diagnostics or Details and should include the original technical message only when the user asks for it or a diagnostic export is requested.
+
+DugBee and COE should explain model/runtime choices in normal human language: what the feature can do now, what is missing, why a recommendation fits the user's hardware, and what button or setup path fixes it. A visible feature is acceptable only when it is usable now or clearly guided to one approved setup path.
+
+### 8.2 Runtime And Model Manifest Contract
+
+Every release build should include bundled fallback manifests and support trusted online refresh. Manifests are product data, not decoration: readiness, downloads, selector visibility, offline export, and diagnostics should derive from them.
+
+Runtime manifest required fields:
+
+| Field | Requirement |
+|---|---|
+| Identity | Stable runtime ID, display name, runtime type, feature owner, and required/optional flag. |
+| Packaging | Bundled, managed installer, guided installer, or user-provided discovery mode. |
+| Versioning | Current version, expected version or accepted range, source URL, checksum or provenance, license notes, and last verified date. |
+| Discovery | Install path, managed download path, process/port/health endpoint, and platform constraints. |
+| Health | Status enum: `installed`, `missing`, `needs_approval`, `warming`, `repairable`, `unsupported`, or `unknown`. |
+| Remediation | One guided setup, repair, update, or diagnostics action for every missing dependency tied to a visible feature. |
+
+Model manifest required fields:
+
+| Field | Requirement |
+|---|---|
+| Identity | Stable model ID, display name, provider/source, normalized family/name, and duplicate-collapse keys. |
+| Runtime | Runtime target: Ollama, llama.cpp, BitNet, Hugging Face, LM Studio, ComfyUI, direct API, OpenRouter, or another approved runner. |
+| Capability | Chat, reasoning, code, vision, image generation, embeddings, audio, music, video, voice, moderation, and input/output modality tags. |
+| Footprint | Download size, installed size, RAM, VRAM, GPU, CPU, disk, OS, and acceleration guidance. |
+| Selection | Hardware-fit rules, quality tier, best-for tags, surface registration targets, reserved/service-lane status, and fallback priority. |
+| Provenance | Source URL, license notes, checksum or provider provenance, last verified date, deprecation status, and recommended replacement. |
+
+Manifest freshness gates:
+
+- Starter Pack and recommended rows should be verified within 30 days of release.
+- Optional rows should be verified within 90 days of release unless explicitly marked deprecated, community, or unverified.
+- Bundled offline manifests and refreshed online manifests must validate against the same schema.
+- Deprecated models must not be silently recommended; they should name a replacement when one exists.
+
+### 8.3 Clean-Machine Acceptance Gates
+
+Release candidates should be judged against these measurable first-run gates:
+
+| Gate | Pass Condition |
+|---|---|
+| Clean install | A normal Windows user can install and launch More AI with no terminal commands, no PATH edits, and no manual dependency hunting. |
+| Database bootstrap | Required databases and migrations are created automatically before model-dependent surfaces need them. |
+| Runtime inventory | Diagnostics can say exactly which required runtimes are installed, missing, warming, unsupported, or need approval, and what action fixes each missing item. |
+| Existing model import | Seeded Ollama, llama.cpp/BitNet, Hugging Face, LM Studio, ComfyUI, and More AI model folders are scanned before downloads and imported without duplicates. |
+| No-model first run | A machine with no usable local models gets the Starter Pack notice, hardware-fit starter choices, progress, Skip, and Cancel instead of an empty model selector. |
+| Hardware honesty | Oversized local model choices show a reasoned warning based on RAM/VRAM/disk/GPU fit while still allowing user override when the runtime can attempt it. |
+| Voice readiness | DugBee polished voice is ready within the configured grace window or fallback is clearly labeled with the actual engine in diagnostics. |
+| Selector hygiene | Chat, DugBee, IDE, Picture Editor, and setup selectors expose only models that are runnable for that surface now, while reserved service models stay out of normal Chat. |
+| Offline export | A generated offline installer carries selected runtimes, selected models, migrations, voice assets, media tools, manifests, sizes, and licenses, then works without internet for supported local features. |
 
 ---
 
@@ -305,7 +395,7 @@ Core backend responsibilities:
 
 ### 9.2 Migrations
 
-Current migration count: 283.
+Current migration count: 284.
 
 Latest migrations:
 
@@ -318,6 +408,7 @@ Latest migrations:
 | `0304_codex_api_normalize_catalog.sql` | Normalized Codex/OpenAI catalog support |
 | `0305_backfill_normalized_catalog.sql` | Backfill normalized catalog rows |
 | `0306_agent_policy_require_approval_default.sql` | Approval-required default for agent command policy |
+| `0307_pricing_provenance.sql` | Pricing refresh/source provenance for model catalog honesty |
 
 Migration invariant: applied migrations are immutable. Add a new migration instead of editing an old one.
 
@@ -396,7 +487,7 @@ Current security constraints:
 
 ## 11. Python Sidecars
 
-Current root Python sidecar/agent files: 16 files, 7,727 lines.
+Current root Python sidecar/agent files: 18 files, 9,345 lines.
 
 | Server | Port | Primary Surface | Token Auth | Current Status |
 |---|---:|---|---|---|
@@ -447,6 +538,10 @@ Important product requirement from current work:
 - The model should answer the user's question directly instead of objecting that it is "not DugBee" when it is selected as the backing model.
 - Wake words or persona labels should not be passed as confusing user intent when a different model is selected for TTS or chat.
 - Voice response latency should aim for a short first-audio delay, with streaming/pipelined TTS preferred over waiting for a full long response.
+- Bee TTS startup can take close to a minute on some machines. A temporary `/speak returned null` warning during warm-up should be treated as a readiness state, not as proof that the polished voice is unavailable.
+- Fallback Web Speech should be presented as temporary fallback/warming behavior unless the Bee TTS server actually fails readiness after the configured grace window.
+- Conversation/voice control state should remain user-controlled; the app should not silently turn off microphone or conversation mode after a single command.
+- CPP/BitNet-style voice runtime models can be selected by Talk To/Spokesperson, but should be excluded from normal Chat choices while reserved for the voice lane.
 
 Known related areas:
 
@@ -480,6 +575,8 @@ Security expectations:
 Current Playwright specs:
 
 - `codex-remediation.spec.ts`
+- `coe-awareness.spec.ts`
+- `coe-phase15.spec.ts`
 - `doccreator.spec.ts`
 - `email-reputation.spec.ts`
 - `features.spec.ts`
@@ -505,11 +602,11 @@ node scripts\test_renderer_boundary_contract.cjs
 node scripts\measure_frontend_performance.cjs
 ```
 
-Document refresh checks performed on 2026-06-06:
+Document refresh checks performed on 2026-06-09:
 
-- `node scripts\scan_ipc.cjs`: 1,714 registered Rust handlers, 932 frontend literal invokes, 0 missing handlers.
+- `node scripts\scan_ipc.cjs`: 1,726 registered Rust handlers, 948 frontend literal invokes, 0 missing handlers.
 - Current `dist/assets` inspected for app shell and deferred chunk sizes.
-- Current migrations inspected: 283 SQL migrations, latest `0306_agent_policy_require_approval_default.sql`.
+- Current migrations inspected: 284 SQL migrations, latest `0307_pricing_provenance.sql`.
 - Current CSP and Tauri capability files inspected directly.
 - Current Monaco worker/language-service wiring inspected directly.
 
@@ -621,5 +718,5 @@ Future audits should pay special attention to:
 
 ---
 
-*More AI by Trier OS v1.0.8 - Engineering Specification - Updated 2026-06-06*  
+*More AI by Trier OS v1.0.8 - Engineering Specification - Updated 2026-06-09*
 *Copyright 2026 Doug Trier / Trier OS. All Rights Reserved.*

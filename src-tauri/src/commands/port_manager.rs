@@ -362,7 +362,9 @@ pub fn force_kill_stale_port(port: u16) -> bool {
             }
             let ok = kill_pid(pid);
             if ok {
-                println!("[More AI] startup pass 3: force-killed stale PID {pid} on managed port {port}");
+                println!(
+                    "[More AI] startup pass 3: force-killed stale PID {pid} on managed port {port}"
+                );
                 release_owned_process(port, pid);
             }
             ok
@@ -575,7 +577,9 @@ pub fn force_kill_managed_port(app: tauri::AppHandle, port: u16) -> Result<(), S
 
     // Never kill ourselves
     if pid == std::process::id() {
-        return Err(format!("PID {pid} is the More AI process itself — refused."));
+        return Err(format!(
+            "PID {pid} is the More AI process itself — refused."
+        ));
     }
 
     let _ = app.emit(

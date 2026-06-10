@@ -20,7 +20,7 @@
 // NOTE: tauri.conf.json must have http://127.0.0.1:* in connect-src and
 //       blob: in media-src or the fetch silently fails and falls to Web Speech.
 
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -28,8 +28,107 @@ import { useTranslation } from '../i18n';
 import theBeeImg from '../assets/TheBeeBot.png';
 import VoiceControlCenter from './VoiceControlCenter';
 import { coeLocate, extractPointDirectives } from '../lib/coeLocate';
+import { answerCoeAppAwarenessQuestion, resolveHumanUiNavigationTarget } from '../lib/uiMap';
+import { queueAiWebViewOpen } from '../lib/aiWebViewOpenBridge';
+import {
+  DUGBEE_JOKE_TOPICS,
+  classifyDugBeePersonalityIntent,
+  type DugBeeGlowColor,
+  type DugBeeJokeTopic,
+  type DugBeePersonalityIntent,
+  type DugBeeVisualAction,
+} from '../lib/dugbeePersonality';
+import type { CoeCapabilityDecisionSummary } from '../lib/coeCapabilityRegistry';
 import { beeTtsAuthHeaders, beeTtsJsonHeaders } from '../lib/beeTtsAuth';
 import beeVoiceContract from '../lib/beeVoiceContract.json';
+import {
+  COE_SPEECH_MODE_LABELS,
+  COE_SPEECH_MODES,
+  chunkCoeSpeechText,
+  classifyCoeVoiceDocumentRequest,
+  classifyCoeVoiceDocumentRepeatRequest,
+  coeSpeechModeForText,
+  coeSpeechPauseMs,
+  coeSpeechRate,
+  formatSpellingForSpeech,
+  formatSpellingForTts,
+  parseCoeSpeechMode,
+  prepareCoeSpeechText,
+  type CoeVoiceDocumentIntent,
+  type CoeSpeechMode,
+} from '../lib/coeVoiceDocumentContract';
+import {
+  buildCoeSessionRecallResponse,
+  isCoeRecallRequest,
+  sanitizeCoeSessionTurns,
+  type CoeSessionTurn,
+} from '../lib/coeSessionMemoryContract';
+import {
+  buildLocationAnswer,
+  buildLocationContextFromSavedProfile,
+  classifyLocationRequest,
+  requestPermissionedCurrentLocationContext,
+  type SavedLocationProfile,
+} from '../lib/coeLocationContext';
+import {
+  buildLiveContextCacheKey,
+  buildSportsLookupInput,
+  buildWeatherLookupInput,
+  classifyLiveContextRequest,
+  composeNewsEventsProviderUnavailable,
+  composeSportsLiveContextAnswer,
+  composeWeatherLiveContextAnswer,
+  getLiveContextCacheTtlMs,
+  inferWeatherResponseMode,
+  resolveLiveContextLocation,
+  type CoeLiveContextAnswer,
+  type CoeSportsToolResult,
+  type CoeWeatherToolResult,
+} from '../lib/coeLiveContextContract';
+import {
+  buildSessionIntentSummary,
+  clearSessionIntentsForNewSession,
+  inferSessionIntentFromText,
+  pushSessionIntent,
+  sessionIntentToolForLocationIntent,
+  toRecentLiveIntents,
+  type CoeSessionIntentSummary,
+} from '../lib/coeSessionIntentCarryoverContract';
+import { applyCoeSpeechPolicy } from '../lib/coeSpeechPolicy';
+import {
+  COE_LOCAL_MODEL_STARTING_EVENT,
+  COE_PREWARM_EVENT,
+  createCoeLatencyTracker,
+  finishCoeLatencyTracker,
+  isLocalCoeBrain,
+  markCoeTrackerFirstAudio,
+  markCoeTrackerFirstText,
+  performanceNow,
+  recordCoeLatencyMetric,
+  type CoeFastPathDecision,
+  type CoeLatencyTracker,
+  type CoePrewarmDetail,
+} from '../lib/coeLatencyContract';
+import { COE_PANIC_STOP_EVENT } from '../lib/coePermissionModeContract';
+import { requestCoeAgentInterrupt } from '../lib/coeAgentInterruptContract';
+import {
+  COE_VOICE_BARGE_IN_EVENT,
+  COE_VOICE_BARGE_IN_UNAVAILABLE_EVENT,
+  DEFAULT_COE_VOICE_BARGE_IN_MONITOR,
+  buildVoiceBargeInCorrectionPrompt,
+  createVoiceBargeInDetail,
+  nextVoiceBargeInState,
+  shouldStartVoiceBargeInMonitor,
+  type CoeVoiceBargeInDetail,
+  type CoeVoiceConversationState,
+} from '../lib/coeVoiceBargeInContract';
+import {
+  COE_GUIDED_ONBOARDING_EVENT,
+  COE_PENDING_ONBOARDING_SESSION_KEY,
+  buildGuidedOnboardingPlan,
+  classifyGuidedOnboardingRequest,
+  redactOnboardingSecrets,
+} from '../lib/coeGuidedOnboardingContract';
 import './BeeStrip.css';
 
 // ---------------------------------------------------------------------------
@@ -44,6 +143,29 @@ type BeeState =
   | 'happy'
   | 'muted'
   | 'listening';
+
+type BeeMotionMode = 'normal' | 'dance' | 'fire' | 'magic';
+
+interface CoeLatencyTurnMeta {
+  tracker: CoeLatencyTracker;
+  brainId?: string;
+  brainLabel?: string;
+  source?: string;
+}
+
+interface LastVoiceDocumentTask {
+  intent: Extract<CoeVoiceDocumentIntent, 'spell_text' | 'read_slowly' | 'dictate_text' | 'transcribe_text'>;
+  targetText: string | null;
+  responseText: string;
+  speechText: string;
+  speechMode: CoeSpeechMode;
+}
+
+interface CoeSpeakOptions {
+  allowBargeIn?: boolean;
+  speechMode?: CoeSpeechMode;
+  preserveText?: boolean;
+}
 
 interface BeeResponse {
   response: string;
@@ -98,6 +220,26 @@ interface EdgeVoiceEntry {
   gender: string;
   style: string;
   active: boolean;
+}
+
+interface CoeSubmitDetail {
+  text?: string;
+  mode?: string;
+  tab?: string;
+  contextLabel?: string;
+  brainId?: string;
+  brainLabel?: string;
+  brainMode?: string;
+  source?: string;
+  speakReplies?: boolean;
+  capabilityDecision?: CoeCapabilityDecisionSummary;
+  latencyTurnId?: string;
+  startedAtMs?: number;
+  fastPath?: CoeFastPathDecision | null;
+}
+
+interface BeeSubmitOptions extends CoeSubmitDetail {
+  source?: 'coe-command-bar' | 'dugbee-input' | 'voice';
 }
 
 // ---------------------------------------------------------------------------
@@ -201,13 +343,26 @@ function brainArgForWakeWordId(id: string): Record<string, unknown> | null {
   }
 }
 
+const DUGBEE_INTERFACE_NAME_PATTERN = String.raw`(?:dug\s*bee|dugbee|dugbe|dub\s*bee|dubbee|dubbe|doug\s*bee|dougbee|dougbe|duck\s*bee|duckbee|coe|c\s*o\s*e|cognitive\s+operating\s+environment|the\s+bee|bee)`;
+
 function stripDugBeeAddress(text: string): string {
+  const interfaceName = DUGBEE_INTERFACE_NAME_PATTERN;
   const cleaned = text
     .trim()
-    .replace(/^(?:hey|hi|hello|ok|okay)\s+(?:dug\s*bee|dugbee|duck\s*bee|duckbee)[\s,;:.-]+/i, '')
-    .replace(/^(?:dug\s*bee|dugbee|duck\s*bee|duckbee)[\s,;:.-]+/i, '')
+    .replace(new RegExp(`^(?:hey|hi|hello|ok|okay)[\\s,;:.-]+${interfaceName}[\\s,;:.-]+`, 'i'), '')
+    .replace(new RegExp(`^${interfaceName}[\\s,;:.-]+`, 'i'), '')
     .trim();
   return cleaned || text.trim();
+}
+
+function isDugBeeWakeOnly(text: string): boolean {
+  const interfaceName = DUGBEE_INTERFACE_NAME_PATTERN;
+  return new RegExp(`^(?:(?:hey|hi|hello|ok|okay)[\\s,;:.-]+)?${interfaceName}[\\s,;:.-]*$`, 'i')
+    .test(text.trim());
+}
+
+function getActiveAppTabForCoe(): string {
+  try { return localStorage.getItem('app_active_tab') ?? 'chat'; } catch { return 'chat'; }
 }
 
 // Bee flight physics — slow horizontal drift with gentle vertical sine float
@@ -220,10 +375,63 @@ const FLOAT_FREQ       = 0.007; // rad/frame for sine float (≈ one wave per ~9
 const ATTN_SPRING      = 0.007;
 const ATTN_DAMPING     = 0.82;
 const ATTN_HOVER_AMP   = 0.10;  // tiny hover buzz amplitude when holding position
+const TTS_STARTUP_GRACE_MS = 8000;
+const TTS_ECHO_SUPPRESSION_MS = 1400;
+const TTS_WARMUP_TEXT = 'DugBee voice warmup.';
+const TTS_ENGINE_RESPONSE_HEADER = 'X-More-AI-TTS-Engine';
+const DEFAULT_BEE_TTS_ENGINE_LABEL = 'DugBee Local TTS';
+const WEB_SPEECH_TTS_ENGINE_LABEL = 'Web Speech API';
+const BEE_TOP_LAYER_Z_INDEX = 2147483647;
+
+type TtsStartupStatus = 'warming' | 'ready' | 'fallback';
+
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+function splitSpellingTtsUnits(text: string): string[] {
+  const units = text
+    .split(/\.\s*(?:\.\.\.\s*)?/)
+    .map(part => part.trim())
+    .filter(Boolean);
+  if (units.length <= 1) return [];
+  return units.every(unit => unit.length <= 40) ? units : [];
+}
+
+function normalizeEchoText(text: string): string {
+  return stripDugBeeAddress(text)
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isLikelyDugBeeEcho(transcript: string, spokenText: string): boolean {
+  const heard = normalizeEchoText(transcript);
+  const spoken = normalizeEchoText(spokenText);
+  if (!heard || !spoken || heard.length < 8) return false;
+  if (spoken.includes(heard) || heard.includes(spoken)) return true;
+  const heardWords = heard.split(' ').filter(word => word.length > 2);
+  if (heardWords.length < 3) return false;
+  const spokenWords = new Set(spoken.split(' ').filter(word => word.length > 2));
+  const overlap = heardWords.filter(word => spokenWords.has(word)).length;
+  return overlap / heardWords.length >= 0.75;
+}
+
+function readBeeGlowPreference(): DugBeeGlowColor {
+  try {
+    const saved = localStorage.getItem('bee_glow_color') as DugBeeGlowColor | null;
+    if (saved && ['default', 'red', 'blue', 'green', 'gold', 'purple', 'pink', 'white'].includes(saved)) {
+      return saved;
+    }
+  } catch { /* localStorage may be unavailable */ }
+  return 'default';
+}
 
 // Human-readable labels for navigation routes (matches bee_templates navigate_to values)
 const NAV_LABELS: Record<string, string> = {
   'chat':            'Chat',
+  'build':           'Build',
+  'create':          'Create',
+  'platform':        'Platform',
   'ide':             'IDE',
   'swarm':           'Swarm Mode',
   'colosseum':       'AI Colosseum',
@@ -231,9 +439,15 @@ const NAV_LABELS: Record<string, string> = {
   'webview':         'AI WebView',
   'music':           'Music Studio',
   'voice':           'Voice Studio',
+  'growth':          'Grow Content',
   'settings':        'Settings',
+  'ai':              'Connect AI',
   'agents':          'Agents LLM/API',
   'catalog':         'Model Catalog',
+  'openrouter':      'OpenRouter',
+  'bridge':          'Bridge Agent',
+  'mcp':             'MCP Servers',
+  'apps':            'External Apps',
   'scheduler':       'Scheduler',
   'metrics':         'Metrics',
   'skills':          'Skill Builder',
@@ -274,6 +488,9 @@ const TAB_GREETINGS: Record<string, string> = {
 // Maps Bee route keys → App.tsx TabId values (fire 'navigate:tab' to switch)
 const ROUTE_TO_TAB: Record<string, string> = {
   'chat':            'chat',
+  'build':           'ide',
+  'create':          'music',
+  'platform':        'agents',
   'ide':             'ide',
   'swarm':           'swarm',
   'colosseum':       'colosseum',
@@ -281,9 +498,15 @@ const ROUTE_TO_TAB: Record<string, string> = {
   'webview':         'webview',
   'music':           'music',
   'voice':           'voice',
+  'growth':          'growth',
   'settings':        'settings',
+  'ai':              'ai',
   'agents':          'agents',
   'catalog':         'catalog',
+  'openrouter':      'openrouter',
+  'bridge':          'bridge',
+  'mcp':             'mcp',
+  'apps':            'apps',
   'scheduler':       'scheduler',
   'metrics':         'metrics',
   'skills':          'skills',
@@ -319,15 +542,39 @@ const QUICK_NAV: Array<{ words: string[]; route: string }> = [
   // Chat
   { words: ['take me to chat', 'go to chat', 'open chat', 'chat tab', 'chat page', 'chat please',
             'back to chat', 'go back to chat', 'multi-model chat', 'chat'], route: 'chat' },
+  // Top navigation dropdown labels
+  { words: ['take me to build', 'go to build', 'open build', 'switch to build', 'build tab',
+            'build menu', 'build dropdown', 'build category', 'build'], route: 'build' },
   // Colosseum / Games
-  { words: ['take me to colosseum', 'go to colosseum', 'open colosseum', 'ai colosseum', 'game arena',
-            'colosseum tab', 'colosseum please', 'games', 'game tab', 'arena', 'colosseum'], route: 'colosseum' },
+  { words: ['take me to ai colosseum', 'go to ai colosseum', 'open ai colosseum', 'ai colosseum',
+            'take me to colosseum', 'go to colosseum', 'open colosseum', 'colosseum tab',
+            'colosseum please', 'take me to ai coliseum', 'go to ai coliseum', 'open ai coliseum',
+            'ai coliseum', 'take me to coliseum', 'go to coliseum', 'open coliseum',
+            'coliseum tab', 'coliseum please', 'collosseum', 'ai collosseum', 'colliseum',
+            'ai column cs', 'ai column c s', 'ai columns', 'ai column', 'game arena',
+            'ai game arena', 'games', 'game tab', 'arena', 'colosseum', 'coliseum'], route: 'colosseum' },
+  // Top navigation standalone/category labels
+  { words: ['take me to ai webview', 'go to ai webview', 'open ai webview', 'ai webview',
+            'take me to ai web view', 'go to ai web view', 'open ai web view', 'ai web view',
+            'take me to ai web', 'go to ai web', 'open ai web', 'ai web'], route: 'webview' },
+  { words: ['take me to collaborate', 'go to collaborate', 'open collaborate', 'collaborate tab',
+            'collaboration', 'collaborate'], route: 'collaborate' },
+  { words: ['take me to create', 'go to create', 'open create', 'switch to create', 'create tab',
+            'create menu', 'create dropdown', 'create category', 'creation', 'create'], route: 'create' },
+  { words: ['take me to platform', 'go to platform', 'open platform', 'switch to platform',
+            'platform tab', 'platform menu', 'platform dropdown', 'platform category',
+            'platforms', 'plat form', 'flat form', 'the platform', 'platform'], route: 'platform' },
   // Music
   { words: ['take me to music', 'go to music', 'open music', 'music studio', 'music tab',
-            'music please', 'music generation', 'make music', 'music'], route: 'music' },
+            'music please', 'music generation', 'make music', 'sounds', 'sound', 'sound studio',
+            'audio studio', 'audio', 'music'], route: 'music' },
   // Voice
   { words: ['take me to voice', 'go to voice', 'open voice', 'voice studio', 'voice tab',
             'voice please', 'voice clone', 'voice changer', 'tts', 'voice'], route: 'voice' },
+  // Grow Content
+  { words: ['take me to content', 'go to content', 'open content', 'content', 'grow content',
+            'growth content', 'growth engine', 'content engine', 'content workspace',
+            'take me to grow content', 'go to grow content', 'open grow content'], route: 'growth' },
   // Swarm
   { words: ['take me to swarm', 'go to swarm', 'open swarm', 'swarm mode', 'swarm tab',
             'swarm please', 'swarm'], route: 'swarm' },
@@ -344,8 +591,9 @@ const QUICK_NAV: Array<{ words: string[]; route: string }> = [
   { words: ['take me to metrics', 'go to metrics', 'open metrics', 'metrics tab',
             'metrics please', 'usage stats', 'metrics'], route: 'metrics' },
   // Skills
-  { words: ['take me to skills', 'go to skills', 'open skills', 'skill builder', 'skills tab',
-            'skills please', 'skills'], route: 'skills' },
+  { words: ['take me to skills', 'go to skills', 'open skills', 'skill builder', 'build a skill',
+            'take me to build a skill', 'go to build a skill', 'open build a skill',
+            'skills tab', 'skills please', 'skills'], route: 'skills' },
   // Translation
   { words: ['take me to translation', 'go to translation', 'open translation', 'translation tab',
             'translation please', 'translate', 'translation'], route: 'translation' },
@@ -374,27 +622,70 @@ const QUICK_NAV: Array<{ words: string[]; route: string }> = [
   { words: ['take me to playbooks', 'go to playbooks', 'open playbooks', 'playbooks tab',
             'yaml contracts', 'smart contracts', 'playbook', 'playbooks'], route: 'playbooks' },
   // Agents LLM/API (Connections hub)
-  { words: ['take me to agents', 'go to agents', 'open agents', 'agents tab', 'llm settings',
-            'api providers', 'provider settings', 'agent connections', 'agents hub', 'agents'], route: 'agents' },
+  { words: ['take me to agents llm api', 'go to agents llm api', 'open agents llm api',
+            'agents llm api', 'agents l l m api', 'agents and models', 'agents models',
+            'agents and model', 'agents model', 'take me to agents', 'go to agents',
+            'open agents', 'agents tab', 'llm api', 'l l m api', 'llm settings',
+            'api providers', 'provider settings', 'agent connections', 'agents hub',
+            'connections', 'agents'], route: 'agents' },
+  // Connect AI / Model Registry
+  { words: ['take me to connect ai', 'go to connect ai', 'open connect ai', 'connect ai',
+            'connect a i', 'model registry', 'ai registry', 'api keys', 'api key settings',
+            'model connections', 'cloud model connections', 'configure ai', 'configure a i'], route: 'ai' },
   // Catalog
   { words: ['take me to catalog', 'go to catalog', 'open catalog', 'catalog tab',
-            'model catalog', 'model index', 'catalog'], route: 'catalog' },
+            'model catalog', 'model index', 'platform catalog', 'catalog'], route: 'catalog' },
+  // OpenRouter
+  { words: ['take me to openrouter', 'go to openrouter', 'open openrouter', 'openrouter',
+            'open router', 'browse models', 'model marketplace', 'openrouter marketplace',
+            'open router marketplace', 'browse openrouter', 'browse open router',
+            'open router catalog', 'openrouter catalog', 'router catalog'], route: 'openrouter' },
+  // Bridge Agent
+  { words: ['take me to bridge agent', 'go to bridge agent', 'open bridge agent', 'bridge agent',
+            'take me to bridge', 'go to bridge', 'open bridge', 'bridge tab', 'bridge nodes',
+            'distributed bridge', 'distributed inference', 'bridge'], route: 'bridge' },
+  // MCP Servers
+  { words: ['take me to mcp servers', 'go to mcp servers', 'open mcp servers', 'mcp servers',
+            'take me to mcp server', 'go to mcp server', 'open mcp server', 'mcp server',
+            'take me to mcp', 'go to mcp', 'open mcp', 'm c p servers', 'm c p server',
+            'm c p', 'tool integrations', 'tool integration', 'mcp'], route: 'mcp' },
+  // External Apps
+  { words: ['take me to external apps', 'go to external apps', 'open external apps',
+            'external apps', 'external applications', 'take me to ext apps', 'go to ext apps',
+            'open ext apps', 'ext apps', 'ext app', 'app registry', 'desktop apps',
+            'authorized apps', 'apps registry', 'apps'], route: 'apps' },
+  // Usage & Cost / Metrics
+  { words: ['take me to usage and cost', 'go to usage and cost', 'open usage and cost',
+            'usage and cost', 'usage cost', 'usage costs', 'usage and costs', 'usage metrics',
+            'token usage', 'cost estimates', 'model performance', 'usage cost metrics',
+            'usage'], route: 'metrics' },
   // Email Reputation / DMARC
   { words: ['take me to email reputation', 'go to email reputation', 'open email reputation',
-            'dmarc', 'dmarc monitor', 'email reputation', 'email health', 'emailrep'], route: 'emailrep' },
+            'email reputation section', 'e mail reputation', 'email rep', 'email reputation monitor',
+            'dmarc', 'd marc', 'd mark', 'dmarc monitor', 'd marc monitor', 'd mark monitor',
+            'domain reputation', 'email health', 'deliverability', 'spf', 'dkim', 'emailrep'], route: 'emailrep' },
   // Doc Extractor
   { words: ['take me to doc extractor', 'go to doc extractor', 'open doc extractor',
-            'document extractor', 'doc extraction', 'extract documents', 'doc extractor'], route: 'docextractor' },
+            'take me to extractor', 'go to extractor', 'open extractor', 'extractor',
+            'document extractor', 'doc extraction', 'extract documents', 'document extraction',
+            'extract docs', 'doc extractor'], route: 'docextractor' },
   // Video Editor
   { words: ['take me to video editor', 'go to video editor', 'open video editor', 'video editor',
+            'take me to video', 'go to video', 'open video', 'video', 'videos',
             'session editor', 'session polish', 'edit video', 'video tab', 'editor tab', 'editor'], route: 'editor' },
   // Picture Editor
   { words: ['take me to picture editor', 'go to picture editor', 'open picture editor',
+            'take me to picture', 'go to picture', 'open picture', 'picture', 'pictures',
+            'take me to images', 'go to images', 'open images', 'images', 'image',
+            'take me to image editor', 'go to image editor', 'open image editor',
             'picture editor', 'image editor', 'image studio', 'edit an image', 'edit a photo',
             'crop an image', 'resize a photo', 'photo editor', 'piceditor'], route: 'piceditor' },
   // Doc Creator / Schematic Creator
   { words: ['take me to doc creator', 'go to doc creator', 'open doc creator', 'doc creator',
-            'document creator', 'create a document', 'create document', 'make a resume', 'make a schematic',
+            'take me to creator', 'go to creator', 'open creator', 'creator',
+            'take me to document creator', 'go to document creator', 'open document creator',
+            'document creator', 'documents', 'document', 'docs', 'go to documents',
+            'create a document', 'create document', 'make a resume', 'make a schematic',
             'schematic creator', 'doc schematic', 'document studio', 'doccreator'], route: 'doccreator' },
   // Today's Brief / Briefing (CAT-2-004)
   { words: ['take me to briefing', 'go to briefing', 'open briefing', 'today\'s brief',
@@ -404,29 +695,281 @@ const QUICK_NAV: Array<{ words: string[]; route: string }> = [
             'thought journal', 'journal tab', 'journal'], route: 'journal' },
 ];
 
+interface WebShortcut {
+  label: string;
+  url: string;
+  words: string[];
+}
+
+const WEB_SHORTCUTS: WebShortcut[] = [
+  {
+    label: 'More AI repo',
+    url: 'https://github.com/DougTrier/MoreAI',
+    words: ['more ai repo', 'more ai repository', 'more ai github', 'more ai git hub', 'more ai source', 'more ai source code', 'trier os repo'],
+  },
+  {
+    label: 'YouTube',
+    url: 'https://www.youtube.com/',
+    words: ['youtube', 'you tube', 'youtub', 'you tub', 'yt', 'youtube com', 'you tube com'],
+  },
+  {
+    label: 'Google',
+    url: 'https://www.google.com/',
+    words: ['google', 'goggle', 'google com'],
+  },
+  {
+    label: 'Craigslist',
+    url: 'https://www.craigslist.org/',
+    words: ['craigslist', 'craigs list', 'craiglist', 'craig list', 'craigslist com', 'craigs list com'],
+  },
+  {
+    label: 'eBay',
+    url: 'https://www.ebay.com/',
+    words: ['ebay', 'e bay', 'ebay com', 'e bay com'],
+  },
+  {
+    label: 'Bing',
+    url: 'https://www.bing.com/',
+    words: ['bing', 'bing com'],
+  },
+  {
+    label: 'GitHub',
+    url: 'https://github.com/',
+    words: ['github', 'git hub', 'github com', 'git hub com'],
+  },
+  {
+    label: 'Reddit',
+    url: 'https://www.reddit.com/',
+    words: ['reddit', 'redit', 'reddit com'],
+  },
+  {
+    label: 'Amazon',
+    url: 'https://www.amazon.com/',
+    words: ['amazon', 'amazon com'],
+  },
+  {
+    label: 'Walmart',
+    url: 'https://www.walmart.com/',
+    words: ['walmart', 'wal mart', 'walmart com', 'wal mart com'],
+  },
+  {
+    label: 'Facebook',
+    url: 'https://www.facebook.com/',
+    words: ['facebook', 'face book', 'facebook com'],
+  },
+  {
+    label: 'X',
+    url: 'https://x.com/',
+    words: ['x', 'twitter', 'x com', 'twitter com'],
+  },
+  {
+    label: 'LinkedIn',
+    url: 'https://www.linkedin.com/',
+    words: ['linkedin', 'linked in', 'linkedin com', 'linked in com'],
+  },
+  {
+    label: 'Wikipedia',
+    url: 'https://www.wikipedia.org/',
+    words: ['wikipedia', 'wiki pedia', 'wikipedia org'],
+  },
+  {
+    label: 'DuckDuckGo',
+    url: 'https://duckduckgo.com/',
+    words: ['duckduckgo', 'duck duck go', 'duckduckgo com'],
+  },
+];
+
 /**
  * Resolve user input to a quick-nav route, or null.
  * Matches exact input, "go <dest>", "<dest> tab/page/section",
  * "take me to <dest>", "dugbee take me to <dest>", etc.
  * Longer phrases in each entry are listed first; iteration order ensures specificity.
  */
-function resolveQuickNav(input: string): string | null {
-  const lower = input.toLowerCase().trim()
-    // Strip leading "dugbee" so "dugbee ide" → "ide"
-    .replace(/^dugbee\s+/, '')
-    // Strip common filler prefixes
-    .replace(/^(?:please\s+)?(?:take me to|go to|open|switch to|navigate to|show me|open the|go)\s+(?:the\s+)?/, '')
-    // Strip trailing decorators
-    .replace(/\s+(?:tab|page|section|workspace|studio|panel|now|please)$/, '')
+function normalizeQuickNav(input: string): string {
+  let text = input
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/&/g, ' and ')
+    .replace(/[-_]/g, ' ')
+    .replace(/[^a-z0-9'\s]/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
+
+  text = text
+    // Common speech-to-text variants for the AI Colosseum tab.
+    .replace(/\b(?:collosseum|colliseum|coliseum|kolosseum)\b/g, 'colosseum')
+    .replace(/\b(?:a\s*i|ai)\s+column\s+(?:c\s*s|cs)\b/g, 'ai colosseum')
+    .replace(/\b(?:a\s*i|ai)\s+columns?\b/g, 'ai colosseum')
+    .replace(/\b(?:plat\s+form|flat\s+form|plant\s+form)\b/g, 'platform')
+    .replace(/\bai\s+games?\b/g, 'ai game arena')
+    .replace(/\bgame\s+arena\b/g, 'ai game arena');
+
+  text = text
+    // Strip common speech-recognition lead-in noise, e.g. "OI want to go to..."
+    .replace(/^(?:oi|oh|o|uh|um)\s+(?=(?:i\s+)?(?:want|wanna|need|would)|take|go|open|show|switch|navigate|bring|send)/, '')
+    // Strip direct address so "DugBee take me to voice" behaves like "take me to voice".
+    .replace(/^(?:please\s+)?(?:(?:hey|ok|okay)\s+)?(?:dugbee\s+)?(?:please\s+)?/, '')
+    .trim();
+
+  const commandPrefixes = [
+    /^(?:i\s+)?(?:want|wanna|need)\s+(?:to\s+)?(?:go|switch|navigate|move)\s+(?:to\s+)?(?:the\s+)?/,
+    /^i\s+would\s+like\s+to\s+(?:go|switch|navigate|move)\s+(?:to\s+)?(?:the\s+)?/,
+    /^(?:take me to|bring me to|send me to|go to|open|switch to|navigate to|show me|show|open the|go)\s+(?:the\s+)?/,
+  ];
+
+  for (const prefix of commandPrefixes) {
+    text = text.replace(prefix, '').trim();
+  }
+
+  return text
+    .replace(/\s+(?:tab|page|section|workspace|studio|panel|screen|surface|area|now|please)$/, '')
+    .trim();
+}
+
+/**
+ * Resolve user input to a quick-nav route, or null.
+ * Matches direct destinations and natural phrases such as "I want to go to
+ * Picture Editor", "take me to sounds", or noisy STT like "OI want to go to
+ * image editor".
+ */
+function resolveQuickNav(input: string): string | null {
+  const lower = normalizeQuickNav(input);
+  if (!lower) return null;
+
+  const candidates = new Set<string>([lower]);
+  if (lower.endsWith(' editor')) candidates.add(lower.replace(/\s+editor$/, ''));
+  if (lower.endsWith(' creator')) candidates.add(lower.replace(/\s+creator$/, ''));
+  if (lower.endsWith(' extractor')) candidates.add(lower.replace(/\s+extractor$/, ''));
+  if (lower.endsWith(' workspace')) candidates.add(lower.replace(/\s+workspace$/, ''));
 
   for (const entry of QUICK_NAV) {
     for (const word of entry.words) {
-      const wl = word.toLowerCase();
-      if (lower === wl) return entry.route;
+      const normalizedWord = normalizeQuickNav(word);
+      if (candidates.has(normalizedWord)) return entry.route;
     }
   }
   return null;
+}
+
+function normalizeWebShortcutTarget(input: string): string {
+  return normalizeQuickNav(input)
+    .replace(/\b(?:website|web site|site|page|homepage|home page)\b/g, ' ')
+    .replace(/\b(?:in|inside|with|using)\s+(?:the\s+)?(?:ai\s+)?(?:webview|web view|browser|pop out|popout)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function resolveWebShortcut(input: string): WebShortcut | null {
+  const target = normalizeWebShortcutTarget(input);
+  if (!target) return null;
+
+  const candidates = new Set<string>([
+    target,
+    target.replace(/\s+/g, ''),
+  ]);
+
+  for (const shortcut of WEB_SHORTCUTS) {
+    for (const word of shortcut.words) {
+      const normalizedWord = normalizeWebShortcutTarget(word);
+      if (candidates.has(normalizedWord) || candidates.has(normalizedWord.replace(/\s+/g, ''))) {
+        return shortcut;
+      }
+    }
+  }
+  return null;
+}
+
+function isLikelyMisheardWorkspaceNav(input: string): boolean {
+  const normalized = normalizeQuickNav(input);
+  if (!normalized || resolveQuickNav(input)) return false;
+
+  const raw = input
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/[^a-z0-9'\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const wordCount = normalized.split(/\s+/).length;
+  const hasNavCommand =
+    /^(?:please\s+)?(?:(?:hey|ok|okay)\s+)?(?:dugbee\s+)?(?:please\s+)?(?:take me to|bring me to|send me to|go to|open|switch to|navigate to|show me|show)\b/.test(raw);
+  const mentionsTabSurface =
+    /\b(?:tab|page|section|workspace|work space|screen|surface|menu|dropdown)\b/.test(raw);
+  const looksLikeAiTab =
+    /^(?:a\s*i|ai)\s+(?:col|coll|cole|call|column|columns|web|game|games)\b/.test(normalized);
+  const hasInternalNavWord =
+    /\b(?:chat|build|create|platform|webview|web|collaborate|collaboration|colosseum|column|columns|coliseum|collosseum|colliseum|arena|game|games|voice|music|settings|catalog|agents|manual|metrics|swarm|orchestra|email|reputation|dmarc|mcp|bridge|external|apps|usage|cost|connect|openrouter)\b/.test(normalized);
+
+  return wordCount <= 5 && hasInternalNavWord && (hasNavCommand || mentionsTabSurface || looksLikeAiTab);
+}
+
+const DUGBEE_SESSION_INTRO_KEY = 'more_ai_dugbee_intro_spoken_session';
+const DUGBEE_SESSION_UNKNOWN_KEY = 'more_ai_dugbee_unknown_spoken_session';
+const DUGBEE_SESSION_UNKNOWN_ROTATION_KEY = 'more_ai_dugbee_unknown_clarification_index';
+
+const DUGBEE_UNKNOWN_CLARIFICATIONS = [
+  'I may have missed that. Which workspace, feature, or setting did you want?',
+  'Could you say that another way? I can open a workspace, explain a feature, or take you to Manual.',
+  'I caught part of that, but not enough to act. Try naming the tab or feature you want.',
+  'That sounded unclear on my end. Do you want me to navigate somewhere, answer a question, or open Manual?',
+];
+
+function normalizeDugBeeResponseSignature(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/[-_]/g, ' ')
+    .replace(/[^a-z0-9'\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function markSessionMessageOnce(key: string): boolean {
+  try {
+    if (sessionStorage.getItem(key) === 'true') return false;
+    sessionStorage.setItem(key, 'true');
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function nextSessionClarification(): string {
+  try {
+    const current = parseInt(sessionStorage.getItem(DUGBEE_SESSION_UNKNOWN_ROTATION_KEY) ?? '0', 10);
+    const index = Number.isFinite(current) ? current : 0;
+    sessionStorage.setItem(
+      DUGBEE_SESSION_UNKNOWN_ROTATION_KEY,
+      String((index + 1) % DUGBEE_UNKNOWN_CLARIFICATIONS.length),
+    );
+    return DUGBEE_UNKNOWN_CLARIFICATIONS[index % DUGBEE_UNKNOWN_CLARIFICATIONS.length];
+  } catch {
+    return DUGBEE_UNKNOWN_CLARIFICATIONS[0];
+  }
+}
+
+function applyDugBeeSessionResponseRules(res: BeeResponse, displayResponse: string): string {
+  const signature = normalizeDugBeeResponseSignature(displayResponse);
+  const isIntro =
+    res.template_id === 'empty_input' ||
+    signature.includes("i'm dugbee ask me anything") ||
+    signature.includes("hey i'm dugbee your more ai guide");
+  if (isIntro) {
+    return markSessionMessageOnce(DUGBEE_SESSION_INTRO_KEY)
+      ? displayResponse
+      : 'I am here. What would you like to do next?';
+  }
+
+  const isUnknown =
+    res.source === 'fallback' ||
+    signature.includes("i'm dugbee and i'm not sure about that one yet") ||
+    signature.includes('try asking about a specific feature workspace or setting');
+  if (isUnknown) {
+    return markSessionMessageOnce(DUGBEE_SESSION_UNKNOWN_KEY)
+      ? displayResponse
+      : nextSessionClarification();
+  }
+
+  return displayResponse;
 }
 
 // ---------------------------------------------------------------------------
@@ -451,15 +994,98 @@ function isSpeechAvailable(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
 
+const TTS_PRONUNCIATION_LEXICON_KEY = 'more_ai_tts_pronunciation_lexicon_v1';
+
+interface TtsPronunciationRule {
+  term: string;
+  spoken: string;
+  updatedAt: string;
+  source?: string;
+}
+
+const DEFAULT_TTS_PRONUNCIATIONS: TtsPronunciationRule[] = [
+  { term: 'Trier OS', spoken: 'Tree-er O S', updatedAt: 'builtin', source: 'builtin' },
+  { term: 'Trier', spoken: 'Tree-er', updatedAt: 'builtin', source: 'builtin' },
+];
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function sanitizePronunciationPart(text: string, maxLen: number): string {
+  return text
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/^["'\s]+|["'\s]+$/g, '')
+    .replace(/[.!?]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen)
+    .trim();
+}
+
+function readUserTtsPronunciations(): TtsPronunciationRule[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(TTS_PRONUNCIATION_LEXICON_KEY) ?? '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((rule): TtsPronunciationRule | null => {
+        const term = sanitizePronunciationPart(String(rule?.term ?? ''), 80);
+        const spoken = sanitizePronunciationPart(String(rule?.spoken ?? ''), 120);
+        if (!term || !spoken) return null;
+        return {
+          term,
+          spoken,
+          updatedAt: String(rule?.updatedAt ?? new Date().toISOString()),
+          source: String(rule?.source ?? 'user'),
+        };
+      })
+      .filter((rule): rule is TtsPronunciationRule => Boolean(rule));
+  } catch {
+    return [];
+  }
+}
+
+function writeUserTtsPronunciation(rule: TtsPronunciationRule): void {
+  try {
+    const existing = readUserTtsPronunciations()
+      .filter(item => item.term.toLowerCase() !== rule.term.toLowerCase());
+    localStorage.setItem(TTS_PRONUNCIATION_LEXICON_KEY, JSON.stringify([rule, ...existing].slice(0, 100)));
+  } catch { /* localStorage may be unavailable */ }
+}
+
+function parsePronunciationTeaching(input: string): TtsPronunciationRule | null {
+  const text = sanitizePronunciationPart(stripDugBeeAddress(input), 180);
+  const patterns = [
+    /^(?:please\s+)?(?:teach|set|save|remember|correct|fix|change)\s+(?:the\s+)?(?:pronunciation\s+of\s+)?(?:pronounce\s+)?["']?(.+?)["']?\s+(?:as|like|to)\s+["']?(.+?)["']?$/i,
+    /^(?:please\s+)?(?:i\s+)?pronounce\s+["']?(.+?)["']?\s+(?:as|like|to)\s+["']?(.+?)["']?$/i,
+    /^(?:please\s+)?(?:i\s+)?say\s+["']?(.+?)["']?\s+(?:as|like)\s+["']?(.+?)["']?$/i,
+    /^["']?(.+?)["']?\s+is\s+pronounced\s+["']?(.+?)["']?$/i,
+  ];
+  for (const pattern of patterns) {
+    const match = text.match(pattern);
+    if (!match) continue;
+    const term = sanitizePronunciationPart(match[1] ?? '', 80);
+    const spoken = sanitizePronunciationPart(match[2] ?? '', 120);
+    if (term.length >= 2 && spoken.length >= 2) {
+      return { term, spoken, updatedAt: new Date().toISOString(), source: 'user' };
+    }
+  }
+  return null;
+}
+
+function applyTtsPronunciationLexicon(raw: string): string {
+  const rules = [...readUserTtsPronunciations(), ...DEFAULT_TTS_PRONUNCIATIONS]
+    .sort((a, b) => b.term.length - a.term.length);
+  return rules.reduce((text, rule) => {
+    const pattern = new RegExp(`\\b${escapeRegExp(rule.term)}\\b`, 'gi');
+    return text.replace(pattern, rule.spoken);
+  }, raw);
+}
+
 /** Strip emojis, markdown, and noise that makes TTS sound robotic or choppy. */
 function cleanForTTS(raw: string): string {
   return raw
-    // ── Phonetic brand substitutions ──────────────────────────────────────────
-    // "Trier" is pronounced "Tree-er" (like the German city).
-    // TTS engines default to "TRY-er" which is wrong.
-    // "Treear" = "tree" + "ear" — two clean syllables, Edge Neural / Piper read it correctly.
-    .replace(/Trier\s+OS/gi, 'Treear OS')
-    .replace(/\bTrier\b/gi, 'Treear')
     // Remove emoji (broad unicode ranges)
     .replace(/[\u{1F300}-\u{1FAFF}]/gu, '')
     .replace(/[\u{2600}-\u{27BF}]/gu, '')
@@ -479,6 +1105,15 @@ function cleanForTTS(raw: string): string {
     .replace(/\n/g, ' ')               // single newlines → space
     .replace(/\s{2,}/g, ' ')           // collapse whitespace
     .trim();
+}
+
+function applyTtsPronunciationHints(raw: string): string {
+  return applyTtsPronunciationLexicon(raw)
+    // Context-sensitive "record": More AI's Record button is the verb, not a vinyl album.
+    .replace(/\b(album|vinyl|music)\s+record\b/gi, '$1 reckerd')
+    .replace(/\brecord(?=\s+(?:player|album|vinyl|label|collection|store|needle|pressing|sleeve|scratch|sales|history|ledger|entry|row|database|data|result|results|of\b))/gi, 'reckerd')
+    .replace(/\brecord(?=\s+(?:button|captures?|starts?|stops?|is|will|a|an|the|this|that|your|my|video|screen|session|meeting|audio|voice|clip|webcam|stream|broadcast|file|mp4|now|again|it|them|something))/gi, 'rih-kord')
+    .replace(/\brecord\b/gi, 'rih-kord');
 }
 
 // ---------------------------------------------------------------------------
@@ -513,19 +1148,27 @@ export default function BeeStrip() {
 
   // ── Core state ─────────────────────────────────────────────────────────────
   const [beeState, setBeeState]     = useState<BeeState>('idle');
+  const [beeGlow, setBeeGlow]       = useState<DugBeeGlowColor>(readBeeGlowPreference);
+  const [beeMotion, setBeeMotion]   = useState<BeeMotionMode>('normal');
+  const [beeVanished, setBeeVanished] = useState(false);
+  const [beeRoaming, setBeeRoaming] = useState(false);
   const [responseText, setResponseText] = useState('');
   const [intentLabel, setIntentLabel]   = useState('');
   const [inputValue, setInputValue]     = useState('');
   const [isMuted, setIsMuted] = useState<boolean>(() => {
     try { return localStorage.getItem('bee_muted') === 'true'; } catch { return false; }
   });
-  // COE-5-4: user-configurable silence patience window (0.8s / 1.5s / 3s)
+  // COE-5-4: user-configurable silence grace window (0.8s / 1.5s / 3s)
   const [silenceThresholdMs, setSilenceThresholdMs] = useState<number>(() => {
     try { return parseInt(localStorage.getItem('coe_silence_ms') ?? '', 10) || 1500; } catch { return 1500; }
+  });
+  const [coeSpeechMode, setCoeSpeechMode] = useState<CoeSpeechMode>(() => {
+    try { return parseCoeSpeechMode(localStorage.getItem('coe_speech_mode')); } catch { return 'normal'; }
   });
   // micStatus tracked internally; VCC Audio Test shows the state to the user
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory]         = useState<HistoryRow[]>([]);
+  const [historyDrawerStyle, setHistoryDrawerStyle] = useState<CSSProperties>({});
   const [showVCC, setShowVCC]         = useState(false);
   // ── Push-to-Talk + Conversation Mode state ────────────────────────────────
   // SAFETY: only ONE SpeechRecognition instance ever exists at a time.
@@ -539,14 +1182,16 @@ export default function BeeStrip() {
   const conversationModeRef = useRef(false); // mirror for closure access
   const convPendingRef   = useRef(false);            // set after STT result; triggers mic reopen after TTS
   const prevBeeStateRef  = useRef<BeeState>('idle'); // detect speaking→idle transition
-  const startPTTRef      = useRef<(() => void) | null>(null); // always-current PTT fn for conv reopen
+  const startPTTRef      = useRef<((opts?: { manual?: boolean }) => void) | null>(null); // always-current PTT fn for conv reopen
   const recognitionRef = useRef<SpeechRecognition | null>(null);
+  const isListeningRef = useRef(false);
 
   // Persist conversation mode preference and keep ref in sync
   useEffect(() => {
     try { localStorage.setItem('bee_conv_mode', String(conversationMode)); } catch {}
     conversationModeRef.current = conversationMode;
   }, [conversationMode]);
+  useEffect(() => { isListeningRef.current = isListening; }, [isListening]);
   const [agentAttribution, setAgentAttribution] = useState<string | null>(null); // "Claude" | "ChatGPT" | null
 
   // ── Voice chat log — running Q&A with the selected brain ─────────────────────
@@ -571,6 +1216,8 @@ export default function BeeStrip() {
   // Voice Library
   // Actual port bee_server.py is listening on (may differ from 7874 if fallback fired)
   const [beePort, setBeePort]                 = useState(7874);
+  const [ttsStartupStatus, setTtsStartupStatus] = useState<TtsStartupStatus>('warming');
+  const [ttsEngineLabel, setTtsEngineLabel]   = useState(DEFAULT_BEE_TTS_ENGINE_LABEL);
   const [showVoiceLib, setShowVoiceLib]       = useState(false);
   const [piperVoices, setPiperVoices]         = useState<PiperVoiceEntry[]>([]);
   const [edgeVoices, setEdgeVoices]           = useState<EdgeVoiceEntry[]>([]);
@@ -589,16 +1236,43 @@ export default function BeeStrip() {
   const silenceStartRef  = useRef<number | null>(null);
   // ── Conversation session state machine ────────────────────────────────────
   // Counts how many agent responses have arrived since the user last spoke.
-  // Resets to 0 in rec.onresult; increments in bee:chat-response-ready.
-  // Used to decide whether a patience phrase or closing phrase fires at 10 s.
+  // Conversation mode itself stays enabled until the user turns it off.
   const unansweredAgentTurnsRef  = useRef(0);
-  // Always-fresh reference to `speak` so the async patience/closing callbacks
-  // never capture a stale closure from an earlier render.
-  const speakRef         = useRef<(text: string) => Promise<void>>(async () => {});
+  // Always-fresh reference to `speak` for async voice callbacks.
+  const speakRef         = useRef<(text: string, options?: CoeSpeakOptions) => Promise<void>>(async () => {});
+  const coeLatencyTurnRef = useRef<CoeLatencyTurnMeta | null>(null);
+  const liveContextCacheRef = useRef<Map<string, { expiresAt: number; answer: CoeLiveContextAnswer }>>(new Map());
+  const recentIntentsRef = useRef<CoeSessionIntentSummary[]>([]);
+  const recentIntentSessionRef = useRef<string | null>(null);
+  const voiceConversationStateRef = useRef<CoeVoiceConversationState>('idle');
+  const coeSpeechModeRef = useRef<CoeSpeechMode>(coeSpeechMode);
+  const lastVoiceDocumentTaskRef = useRef<LastVoiceDocumentTask | null>(null);
   const floaterRef       = useRef<HTMLDivElement>(null);
   const controlsRef      = useRef<HTMLDivElement>(null);
   const inputRef         = useRef<HTMLInputElement>(null);
+  const historyButtonRef = useRef<HTMLButtonElement>(null);
   const historyDrawerRef = useRef<HTMLDivElement>(null);
+
+  const positionHistoryDrawer = useCallback(() => {
+    const button = historyButtonRef.current;
+    if (!button) return;
+    const rect = button.getBoundingClientRect();
+    const gap = 8;
+    const viewportPadding = 12;
+    const width = Math.min(360, Math.max(260, window.innerWidth - viewportPadding * 2));
+    const top = rect.bottom + gap;
+    const availableBelow = Math.max(160, window.innerHeight - top - viewportPadding);
+    const left = Math.min(
+      Math.max(viewportPadding, rect.right - width),
+      Math.max(viewportPadding, window.innerWidth - width - viewportPadding),
+    );
+    setHistoryDrawerStyle({
+      top,
+      left,
+      width,
+      maxHeight: Math.min(320, availableBelow),
+    });
+  }, []);
 
   // COE-5-4 — silence threshold mirror (ms) for use inside startPTT closure
   const silenceThresholdRef = useRef(silenceThresholdMs);
@@ -617,10 +1291,38 @@ export default function BeeStrip() {
   const maxXRef       = useRef(400); // updated live from controlsRef
   // Bee flight state — horizontal drift direction + sine float phase
   const isAttentionRef  = useRef(false);
+  const attentionTargetXRef = useRef<number | null>(null);
   const driftDirRef     = useRef(1);                           // +1 = right, -1 = left
   const floatPhaseRef   = useRef(Math.random() * Math.PI * 2); // randomise starting float phase
+  const beeRoamingRef   = useRef(false);
+  const roamVelRef      = useRef({ x: 2.6, y: 1.55 });
+  const roamTargetRef   = useRef({ x: window.innerWidth * 0.66, y: window.innerHeight * 0.58 });
+  const roamManualHoldUntilRef = useRef(0);
+  const roamDragRef = useRef<{ active: boolean; moved: boolean; offsetX: number; offsetY: number }>({
+    active: false,
+    moved: false,
+    offsetX: 0,
+    offsetY: 0,
+  });
+  const beeVisualTimerRef = useRef<number | null>(null);
+  const beeMotionTimerRef = useRef<number | null>(null);
+  const beeVanishTimerRef = useRef<number | null>(null);
+  const discoSynthRef = useRef<{ ctx: AudioContext; stop: () => void; timeout: number | null } | null>(null);
+  const voiceOutputGuardUntilRef = useRef(0);
+  const lastDugBeeJokeTopicRef = useRef<DugBeeJokeTopic | null>(null);
+  const lastDugBeeJokeTextRef = useRef<string | null>(null);
   // TTS playback handle — lets us stop the current voice before starting a new one
   const ttsStopRef = useRef<(() => void) | null>(null);
+  const ttsFetchAbortRef = useRef<AbortController | null>(null);
+  const ttsSpeakSeqRef = useRef(0);
+  const ttsReadyRef = useRef(false);
+  const ttsEngineLabelRef = useRef(DEFAULT_BEE_TTS_ENGINE_LABEL);
+  const ttsStartupPromiseRef = useRef<Promise<boolean> | null>(null);
+  const voiceBargeInStopRef = useRef<(() => void) | null>(null);
+  const voiceBargeInUnavailableRef = useRef(false);
+  const voiceBargeInCooldownUntilRef = useRef(0);
+  const currentSpokenTextRef = useRef('');
+  const bargeInAwaitingCorrectionRef = useRef<CoeVoiceBargeInDetail | null>(null);
   // Streaming TTS sentence queue — sentences arrive from ChatWorkspace as chunks complete
   const sentenceQueueRef   = useRef<string[]>([]);
   const queueDrainingRef   = useRef(false);
@@ -645,13 +1347,50 @@ export default function BeeStrip() {
       const maxX   = maxXRef.current;
       const stripH = stripHeightRef.current;
 
+      if (beeRoamingRef.current) {
+        const maxRoamX = Math.max(0, window.innerWidth - BEE_SIZE - 12);
+        const maxRoamY = Math.max(0, window.innerHeight - BEE_SIZE - 12);
+        if (Date.now() >= roamManualHoldUntilRef.current) {
+          const target = roamTargetRef.current;
+          const dx = target.x - pos.x;
+          const dy = target.y - pos.y;
+          const distance = Math.max(0.001, Math.hypot(dx, dy));
+          if (distance < 28) {
+            roamTargetRef.current = {
+              x: 24 + Math.random() * Math.max(24, maxRoamX - 32),
+              y: 40 + Math.random() * Math.max(40, maxRoamY - 64),
+            };
+          } else {
+            const roam = roamVelRef.current;
+            const speed = 2.3 + Math.sin(timestamp / 900) * 0.55;
+            roam.x = roam.x * 0.82 + (dx / distance) * speed * 0.18;
+            roam.y = roam.y * 0.82 + (dy / distance) * speed * 0.18;
+            pos.x = Math.max(8, Math.min(maxRoamX, pos.x + roam.x));
+            pos.y = Math.max(8, Math.min(maxRoamY, pos.y + roam.y + Math.sin(timestamp / 420) * 0.38));
+            if (pos.x <= 8 || pos.x >= maxRoamX || pos.y <= 8 || pos.y >= maxRoamY) {
+              roamTargetRef.current = {
+                x: 24 + Math.random() * Math.max(24, maxRoamX - 32),
+                y: 40 + Math.random() * Math.max(40, maxRoamY - 64),
+              };
+            }
+          }
+        }
+        vel.x = 0;
+        vel.y = 0;
+        if (floaterRef.current) {
+          floaterRef.current.style.transform = `translate(${pos.x}px, ${pos.y}px)`;
+        }
+        rafRef.current = requestAnimationFrame(animate);
+        return;
+      }
+
       const floatAmt = stripH * FLOAT_FRACTION; // ±5% of strip height
       const yMin = Math.max(0,               homeY - floatAmt);
       const yMax = Math.min(stripH - BEE_SIZE, homeY + floatAmt);
 
       if (isAttn) {
         // ── Attention: spring to a steady hover position + tiny buzz ─────────
-        const attnX = Math.max(20, maxX * 0.72);
+        const attnX = attentionTargetXRef.current ?? Math.max(20, maxX * 0.72);
         vel.x += (attnX - pos.x) * ATTN_SPRING;
         vel.y += (homeY  - pos.y) * ATTN_SPRING;
         vel.x *= ATTN_DAMPING;
@@ -710,12 +1449,25 @@ export default function BeeStrip() {
   useEffect(() => {
     if (!showHistory) return;
     const handler = (e: MouseEvent) => {
-      if (historyDrawerRef.current && !historyDrawerRef.current.contains(e.target as Node))
-        setShowHistory(false);
+      const target = e.target as Node;
+      if (historyButtonRef.current?.contains(target)) return;
+      if (historyDrawerRef.current?.contains(target)) return;
+      setShowHistory(false);
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [showHistory]);
+
+  useEffect(() => {
+    if (!showHistory) return;
+    positionHistoryDrawer();
+    window.addEventListener('resize', positionHistoryDrawer);
+    window.addEventListener('scroll', positionHistoryDrawer, true);
+    return () => {
+      window.removeEventListener('resize', positionHistoryDrawer);
+      window.removeEventListener('scroll', positionHistoryDrawer, true);
+    };
+  }, [positionHistoryDrawer, showHistory]);
 
   // ── Close diagnostics panel on outside click ─────────────────────────────────
   useEffect(() => {
@@ -724,6 +1476,7 @@ export default function BeeStrip() {
       const target = e.target as Node;
       // Don't close if clicking the toggle button or inside the panel
       if (diagBtnRef.current?.contains(target)) return;
+      if (target instanceof Element && target.closest('[data-voice-control-center="true"], [data-bee-diag-trigger="true"]')) return;
       const panel = document.querySelector('.bee-diag-panel');
       if (panel && panel.contains(target)) return;
       setShowDiag(false);
@@ -738,11 +1491,37 @@ export default function BeeStrip() {
     try { localStorage.setItem('bee_muted', String(isMuted)); } catch {}
   }, [isMuted]);
 
+  useEffect(() => {
+    try { localStorage.setItem('bee_glow_color', beeGlow); } catch {}
+  }, [beeGlow]);
+
+  useEffect(() => () => {
+    if (beeVisualTimerRef.current) window.clearTimeout(beeVisualTimerRef.current);
+    if (beeMotionTimerRef.current) window.clearTimeout(beeMotionTimerRef.current);
+    if (beeVanishTimerRef.current) window.clearTimeout(beeVanishTimerRef.current);
+    if (discoSynthRef.current) discoSynthRef.current.stop();
+  }, []);
+
   // ── Persist silence threshold + keep ref in sync (COE-5-4) ──────────────────
   useEffect(() => {
     silenceThresholdRef.current = silenceThresholdMs;
     try { localStorage.setItem('coe_silence_ms', String(silenceThresholdMs)); } catch {}
   }, [silenceThresholdMs]);
+
+  useEffect(() => {
+    coeSpeechModeRef.current = coeSpeechMode;
+    try { localStorage.setItem('coe_speech_mode', coeSpeechMode); } catch {}
+    window.dispatchEvent(new CustomEvent('coe:speech-mode-changed', { detail: { mode: coeSpeechMode } }));
+  }, [coeSpeechMode]);
+
+  useEffect(() => {
+    const onSpeechMode = (event: Event) => {
+      const nextMode = parseCoeSpeechMode((event as CustomEvent<{ mode?: unknown }>).detail?.mode, coeSpeechModeRef.current);
+      setCoeSpeechMode(nextMode);
+    };
+    window.addEventListener('coe:speech-mode', onSpeechMode);
+    return () => window.removeEventListener('coe:speech-mode', onSpeechMode);
+  }, []);
 
   // ── Sync active brain ID from TalkToSelector ─────────────────────────────
   // Use CustomEvent ('bee:brain-changed') for same-window sync — window.storage
@@ -755,11 +1534,8 @@ export default function BeeStrip() {
         setActiveBrainId(detail.id);
         // Auto-enable conversation mode when a real model is selected so the
         // mic stays live for fluid back-and-forth — feels like talking to a person.
-        // Switching back to dugbee_local turns it off.
         if (detail.id !== 'dugbee_local') {
           setConversationMode(true);
-        } else {
-          setConversationMode(false);
         }
       }
     };
@@ -844,6 +1620,488 @@ export default function BeeStrip() {
     document.addEventListener('mouseup', onUp);
   }, [ctrlWidth]);
 
+  const stopDiscoSynth = useCallback(() => {
+    const active = discoSynthRef.current;
+    if (!active) return;
+    discoSynthRef.current = null;
+    if (active.timeout !== null) window.clearTimeout(active.timeout);
+    active.stop();
+  }, []);
+
+  const playDiscoSynth = useCallback((durationMs = 7000) => {
+    stopDiscoSynth();
+    const AudioContextCtor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextCtor) return;
+
+    const ctx = new AudioContextCtor();
+    const startedAt = ctx.currentTime;
+    const stopAt = startedAt + durationMs / 1000;
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.0001, startedAt);
+    master.gain.exponentialRampToValueAtTime(0.15, startedAt + 0.04);
+    master.connect(ctx.destination);
+
+    const scheduleTone = (type: OscillatorType, freq: number, start: number, length: number, level: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, level), start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, Math.min(stopAt, start + length));
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(start);
+      osc.stop(Math.min(stopAt + 0.02, start + length + 0.03));
+    };
+
+    const bass = [55, 55, 82.41, 73.42, 65.41, 65.41, 98, 82.41];
+    const lead = [440, 523.25, 659.25, 783.99, 659.25, 587.33, 523.25, 392];
+    for (let beat = 0; beat < durationMs / 250; beat += 1) {
+      const t = startedAt + beat * 0.25;
+      scheduleTone('square', bass[beat % bass.length], t, 0.16, beat % 2 === 0 ? 0.11 : 0.075);
+      if (beat % 2 === 0) scheduleTone('sawtooth', lead[(beat / 2) % lead.length], t + 0.055, 0.11, 0.035);
+      scheduleTone('triangle', beat % 2 === 0 ? 6200 : 4800, t + 0.12, 0.045, 0.018);
+    }
+
+    void ctx.resume().catch(() => {});
+    let timeout: number | null = null;
+    let stopped = false;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      if (timeout !== null) window.clearTimeout(timeout);
+      if (discoSynthRef.current?.ctx === ctx) discoSynthRef.current = null;
+      const now = ctx.currentTime;
+      try {
+        master.gain.cancelScheduledValues(now);
+        master.gain.setTargetAtTime(0.0001, now, 0.04);
+      } catch { /* ignore */ }
+      window.setTimeout(() => {
+        try { ctx.close(); } catch { /* ignore */ }
+      }, 180);
+    };
+    timeout = window.setTimeout(stop, durationMs);
+    discoSynthRef.current = { ctx, stop, timeout };
+    voiceOutputGuardUntilRef.current = Math.max(voiceOutputGuardUntilRef.current, Date.now() + durationMs + 250);
+  }, [stopDiscoSynth]);
+
+  const applyDugBeeVisualAction = useCallback((visual?: DugBeeVisualAction) => {
+    if (!visual) return;
+
+    const clearMotionTimer = () => {
+      if (beeMotionTimerRef.current) {
+        window.clearTimeout(beeMotionTimerRef.current);
+        beeMotionTimerRef.current = null;
+      }
+    };
+    const enterRoamMode = () => {
+      clearMotionTimer();
+      stopDiscoSynth();
+      const stripRect = stripRef.current?.getBoundingClientRect();
+      const startX = Math.max(8, Math.min(window.innerWidth - BEE_SIZE - 12, (stripRect?.left ?? 0) + posRef.current.x));
+      const currentY = (stripRect?.top ?? 0) + posRef.current.y;
+      const launchY = Math.max(currentY, window.innerHeight * 0.26);
+      const startY = Math.max(8, Math.min(window.innerHeight - BEE_SIZE - 12, launchY));
+      posRef.current = { x: startX, y: startY };
+      velRef.current = { x: 0, y: 0 };
+      roamVelRef.current = {
+        x: Math.random() > 0.5 ? 2.7 : -2.7,
+        y: 2.0,
+      };
+      roamTargetRef.current = {
+        x: 24 + Math.random() * Math.max(24, window.innerWidth - BEE_SIZE - 56),
+        y: Math.max(window.innerHeight * 0.34, 40 + Math.random() * Math.max(40, window.innerHeight - BEE_SIZE - 104)),
+      };
+      attentionTargetXRef.current = null;
+      beeRoamingRef.current = true;
+      setBeeRoaming(true);
+      setBeeVanished(false);
+      setBeeMotion('normal');
+      if (floaterRef.current) {
+        floaterRef.current.style.transform = `translate(${startX}px, ${startY}px)`;
+      }
+    };
+    const returnToBox = () => {
+      if (beeVisualTimerRef.current) {
+        window.clearTimeout(beeVisualTimerRef.current);
+        beeVisualTimerRef.current = null;
+      }
+      if (beeVanishTimerRef.current) {
+        window.clearTimeout(beeVanishTimerRef.current);
+        beeVanishTimerRef.current = null;
+      }
+      clearMotionTimer();
+      stopDiscoSynth();
+      beeRoamingRef.current = false;
+      setBeeRoaming(false);
+      attentionTargetXRef.current = null;
+      posRef.current = { x: HOME_X, y: homeYRef.current };
+      velRef.current = { x: 0, y: 0 };
+      driftDirRef.current = 1;
+      setBeeVanished(false);
+      setBeeMotion('normal');
+      if (floaterRef.current) {
+        floaterRef.current.style.transform = `translate(${HOME_X}px, ${homeYRef.current}px)`;
+      }
+    };
+
+    if (visual.type === 'glow') {
+      setBeeGlow(visual.color);
+      return;
+    }
+
+    if (visual.type === 'normal_movement') {
+      returnToBox();
+      voiceOutputGuardUntilRef.current = 0;
+      return;
+    }
+
+    if (visual.type === 'box') {
+      returnToBox();
+      voiceOutputGuardUntilRef.current = 0;
+      return;
+    }
+
+    if (visual.type === 'roam' || visual.type === 'escape') {
+      enterRoamMode();
+      return;
+    }
+
+    if (visual.type === 'move') {
+      const maxX = Math.max(0, maxXRef.current);
+      const targetX =
+        visual.target === 'left' ? Math.max(0, maxX * 0.08) :
+        visual.target === 'right' ? Math.max(0, maxX * 0.92) :
+        visual.target === 'center' ? Math.max(0, maxX * 0.50) :
+        HOME_X;
+      attentionTargetXRef.current = targetX;
+      posRef.current.x = targetX;
+      driftDirRef.current = visual.target === 'right' ? -1 : 1;
+      if (floaterRef.current) {
+        floaterRef.current.style.transform = `translate(${targetX}px, ${posRef.current.y}px)`;
+      }
+      if (beeVisualTimerRef.current) window.clearTimeout(beeVisualTimerRef.current);
+      beeVisualTimerRef.current = window.setTimeout(() => {
+        attentionTargetXRef.current = null;
+      }, 6500);
+      return;
+    }
+
+    if (visual.type === 'disappear') {
+      if (beeVanishTimerRef.current) window.clearTimeout(beeVanishTimerRef.current);
+      setBeeVanished(true);
+      beeVanishTimerRef.current = window.setTimeout(() => {
+        setBeeVanished(false);
+        beeVanishTimerRef.current = null;
+      }, 3000);
+      return;
+    }
+
+    if (visual.type === 'fire') {
+      clearMotionTimer();
+      stopDiscoSynth();
+      setBeeVanished(false);
+      setBeeMotion('fire');
+      beeMotionTimerRef.current = window.setTimeout(() => {
+        setBeeMotion('normal');
+        beeMotionTimerRef.current = null;
+      }, 6200);
+      return;
+    }
+
+    if (visual.type === 'magic') {
+      clearMotionTimer();
+      stopDiscoSynth();
+      setBeeVanished(false);
+      setBeeMotion('magic');
+      beeMotionTimerRef.current = window.setTimeout(() => {
+        setBeeMotion('normal');
+        beeMotionTimerRef.current = null;
+      }, 12000);
+      return;
+    }
+
+    if (visual.type === 'card_table') {
+      window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'colosseum' }));
+      clearMotionTimer();
+      stopDiscoSynth();
+      setBeeVanished(false);
+      setBeeMotion('magic');
+      beeMotionTimerRef.current = window.setTimeout(() => {
+        setBeeMotion('normal');
+        beeMotionTimerRef.current = null;
+      }, 5000);
+      return;
+    }
+
+    if (visual.type === 'dance') {
+      setBeeMotion('dance');
+      clearMotionTimer();
+      playDiscoSynth(7000);
+      beeMotionTimerRef.current = window.setTimeout(() => {
+        setBeeMotion('normal');
+        setBeeState(prev => prev === 'happy' ? 'idle' : prev);
+        stopDiscoSynth();
+        beeMotionTimerRef.current = null;
+      }, 7000);
+    }
+  }, [playDiscoSynth, stopDiscoSynth]);
+
+  const stopVoiceBargeInMonitor = useCallback(() => {
+    if (voiceBargeInStopRef.current) {
+      voiceBargeInStopRef.current();
+      voiceBargeInStopRef.current = null;
+    }
+  }, []);
+
+  const handleVoiceBargeInDetected = useCallback((interruptedText: string) => {
+    const spokenText = interruptedText || currentSpokenTextRef.current;
+    const detail = createVoiceBargeInDetail({
+      stateBefore: voiceConversationStateRef.current,
+      interruptedText: spokenText,
+      sessionId: sessionId.current,
+    });
+    bargeInAwaitingCorrectionRef.current = detail;
+    voiceBargeInCooldownUntilRef.current = Date.now() + DEFAULT_COE_VOICE_BARGE_IN_MONITOR.cooldownMs;
+    voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'user_speech_detected');
+    sentenceQueueRef.current = [];
+    queueDrainingRef.current = false;
+    convPendingRef.current = false;
+    stopVoiceBargeInMonitor();
+    ttsSpeakSeqRef.current += 1;
+    if (ttsFetchAbortRef.current) {
+      try { ttsFetchAbortRef.current.abort(); } catch { /* ignore */ }
+      ttsFetchAbortRef.current = null;
+    }
+    if (ttsStopRef.current) {
+      ttsStopRef.current();
+      ttsStopRef.current = null;
+    }
+    window.speechSynthesis?.cancel();
+    requestCoeAgentInterrupt({
+      source: 'voice-barge-in',
+      target: 'all',
+      reason: 'User spoke over DugBee; stop current speech/model/tool work and wait for correction.',
+      sessionId: sessionId.current,
+      currentPhase: 'speaking',
+      lastAction: spokenText,
+      correctionPrompt: detail.correctionPrompt,
+      nextCheckpointOnly: true,
+    });
+    window.dispatchEvent(new CustomEvent(COE_VOICE_BARGE_IN_EVENT, { detail }));
+    setIntentLabel('voice barge-in');
+    setResponseText('Stopped. What would you like to change?');
+    setBeeState('listening');
+    setTimeout(() => {
+      if (bargeInAwaitingCorrectionRef.current) startPTTRef.current?.();
+    }, 120);
+  }, [stopVoiceBargeInMonitor]);
+
+  const markVoiceBargeInUnavailable = useCallback((reason: string) => {
+    voiceBargeInUnavailableRef.current = true;
+    const detail = {
+      reason,
+      fallback: 'Phase 14D.5 push-to-interrupt remains available through Stop / Change Direction, panic stop, Escape, and Ctrl+.',
+      disabledAt: new Date().toISOString(),
+    };
+    window.dispatchEvent(new CustomEvent(COE_VOICE_BARGE_IN_UNAVAILABLE_EVENT, { detail }));
+  }, []);
+
+  const startVoiceBargeInMonitor = useCallback((interruptedText: string) => {
+    stopVoiceBargeInMonitor();
+    if (Date.now() < voiceBargeInCooldownUntilRef.current) return;
+    const hasMediaDevices = Boolean(navigator.mediaDevices?.getUserMedia);
+    const isSpeaking = voiceConversationStateRef.current === 'speaking' || beeStateRef.current === 'speaking';
+    if (!shouldStartVoiceBargeInMonitor({
+      conversationMode: conversationModeRef.current,
+      isMuted,
+      isSpeaking,
+      vadUnavailable: voiceBargeInUnavailableRef.current,
+      hasMediaDevices,
+    })) return;
+
+    let cancelled = false;
+    let stream: MediaStream | null = null;
+    let audioCtx: AudioContext | null = null;
+    let frameTimer: ReturnType<typeof setTimeout> | null = null;
+    const config = DEFAULT_COE_VOICE_BARGE_IN_MONITOR;
+    const startedAt = Date.now();
+
+    const cleanup = () => {
+      cancelled = true;
+      if (frameTimer) clearTimeout(frameTimer);
+      frameTimer = null;
+      try { audioCtx?.close(); } catch { /* ignore */ }
+      audioCtx = null;
+      if (stream) {
+        for (const track of stream.getTracks()) track.stop();
+      }
+      stream = null;
+    };
+
+    voiceBargeInStopRef.current = cleanup;
+    navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    }).then(micStream => {
+      if (cancelled) {
+        for (const track of micStream.getTracks()) track.stop();
+        return;
+      }
+      stream = micStream;
+      const AudioContextCtor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioContextCtor) {
+        markVoiceBargeInUnavailable('AudioContext unavailable for voice barge-in VAD.');
+        cleanup();
+        return;
+      }
+      audioCtx = new AudioContextCtor();
+      const source = audioCtx.createMediaStreamSource(micStream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(analyser);
+      const data = new Uint8Array(analyser.fftSize);
+      let speechFrames = 0;
+
+      const sample = () => {
+        if (cancelled) return;
+        analyser.getByteTimeDomainData(data);
+        let sumSquares = 0;
+        for (let i = 0; i < data.length; i += 1) {
+          const centered = (data[i] - 128) / 128;
+          sumSquares += centered * centered;
+        }
+        const rms = Math.sqrt(sumSquares / data.length);
+        if (Date.now() - startedAt >= config.startupGraceMs && rms >= config.rmsThreshold) {
+          speechFrames += 1;
+        } else {
+          speechFrames = 0;
+        }
+        if (speechFrames >= config.minSpeechFrames) {
+          cleanup();
+          handleVoiceBargeInDetected(interruptedText);
+          return;
+        }
+        frameTimer = setTimeout(sample, config.sampleMs);
+      };
+
+      frameTimer = setTimeout(sample, config.sampleMs);
+    }).catch(err => {
+      markVoiceBargeInUnavailable(`Microphone VAD unavailable: ${String(err)}`);
+      cleanup();
+    });
+  }, [handleVoiceBargeInDetected, isMuted, markVoiceBargeInUnavailable, stopVoiceBargeInMonitor]);
+
+  const markTtsStartupStatus = useCallback((status: TtsStartupStatus, engineLabel?: string) => {
+    const nextEngineLabel = (engineLabel || '').trim()
+      || (status === 'fallback' ? WEB_SPEECH_TTS_ENGINE_LABEL : ttsEngineLabelRef.current)
+      || DEFAULT_BEE_TTS_ENGINE_LABEL;
+    ttsEngineLabelRef.current = nextEngineLabel;
+    setTtsEngineLabel(nextEngineLabel);
+    setTtsStartupStatus(status);
+
+    (window as Window & {
+      __moreAiDugBeeTtsStatus?: { status: TtsStartupStatus; engineLabel: string; updatedAt: number };
+    }).__moreAiDugBeeTtsStatus = {
+      status,
+      engineLabel: nextEngineLabel,
+      updatedAt: Date.now(),
+    };
+
+    const eventName =
+      status === 'ready' ? 'dugbee:tts-ready' :
+      status === 'fallback' ? 'dugbee:tts-fallback' :
+      'dugbee:tts-warming';
+    window.dispatchEvent(new CustomEvent(eventName, {
+      detail: { status, engineLabel: nextEngineLabel },
+    }));
+  }, []);
+
+  const startPremiumTtsWarmup = useCallback((): Promise<boolean> => {
+    if (ttsReadyRef.current) return Promise.resolve(true);
+    if (ttsStartupPromiseRef.current) return ttsStartupPromiseRef.current;
+
+    const startup = (async () => {
+      markTtsStartupStatus('warming', DEFAULT_BEE_TTS_ENGINE_LABEL);
+      const deadline = Date.now() + TTS_STARTUP_GRACE_MS;
+
+      try {
+        await invoke('start_bee_tts_server');
+      } catch (err) {
+        console.warn('[BeeStrip] Bee TTS startup warmup could not start server yet:', err);
+      }
+
+      while (Date.now() < deadline) {
+        let port = beePort;
+        try {
+          const nextPort = await invoke<number>('bee_tts_port');
+          if (nextPort > 0) {
+            port = nextPort;
+            setBeePort(nextPort);
+          }
+        } catch { /* keep current port */ }
+
+        try {
+          const headers = await beeTtsAuthHeaders();
+          const diagRes = await fetch(`http://127.0.0.1:${port}/diagnostics`, {
+            headers,
+            signal: AbortSignal.timeout(1500),
+          });
+
+          if (diagRes.ok) {
+            const warmupMs = Math.max(1500, Math.min(6000, deadline - Date.now()));
+            const jsonHeaders = await beeTtsJsonHeaders();
+            const warmRes = await fetch(`http://127.0.0.1:${port}/speak`, {
+              method: 'POST',
+              headers: jsonHeaders,
+              body: JSON.stringify({ text: TTS_WARMUP_TEXT }),
+              signal: AbortSignal.timeout(warmupMs),
+            });
+            if (warmRes.ok) {
+              await warmRes.arrayBuffer().catch(() => undefined);
+              ttsReadyRef.current = true;
+              markTtsStartupStatus(
+                'ready',
+                warmRes.headers.get(TTS_ENGINE_RESPONSE_HEADER) || DEFAULT_BEE_TTS_ENGINE_LABEL,
+              );
+              return true;
+            }
+          }
+        } catch {
+          // The server is still starting. Keep polling during the startup grace.
+        }
+
+        await wait(350);
+      }
+
+      ttsReadyRef.current = false;
+      markTtsStartupStatus('fallback', WEB_SPEECH_TTS_ENGINE_LABEL);
+      return false;
+    })();
+
+    ttsStartupPromiseRef.current = startup.finally(() => {
+      if (!ttsReadyRef.current) ttsStartupPromiseRef.current = null;
+    });
+    return ttsStartupPromiseRef.current;
+  }, [beePort, markTtsStartupStatus]);
+
+  const waitForPremiumTtsReady = useCallback(async (timeoutMs = TTS_STARTUP_GRACE_MS): Promise<boolean> => {
+    if (ttsReadyRef.current) return true;
+    const startup = startPremiumTtsWarmup();
+    return Promise.race([
+      startup,
+      wait(timeoutMs).then(() => false),
+    ]);
+  }, [startPremiumTtsWarmup]);
+
+  useEffect(() => {
+    void startPremiumTtsWarmup();
+  }, [startPremiumTtsWarmup]);
+
   // ── TTS — Edge Neural (via bee_server) → Web Speech fallback ───────────────
   //
   // SPEAKER ARBITRATION: this function is the single gateway for all TTS output.
@@ -855,8 +2113,16 @@ export default function BeeStrip() {
   // callers that do `await speak(...)` block until the voice finishes speaking —
   // the mic reopen logic in bee:chat-response-ready therefore fires AFTER TTS ends,
   // with an additional 500 ms debounce from the speaking→idle useEffect.
-  const speak = useCallback(async (rawText: string) => {
+  const speak = useCallback(async (rawText: string, options: CoeSpeakOptions = {}) => {
     if (isMuted) return;
+    const allowBargeIn = options.allowBargeIn !== false;
+    const speakSeq = ttsSpeakSeqRef.current + 1;
+    ttsSpeakSeqRef.current = speakSeq;
+    if (ttsFetchAbortRef.current) {
+      try { ttsFetchAbortRef.current.abort(); } catch { /* ignore */ }
+      ttsFetchAbortRef.current = null;
+    }
+    window.speechSynthesis?.cancel();
 
     // ── Speaker arbitration — kill the mic before playing TTS ─────────────────
     // If the speech recognizer is running (e.g. during a no-speech restart cycle),
@@ -870,25 +2136,190 @@ export default function BeeStrip() {
     }
 
     // Stop whatever TTS is currently playing before starting a new one
+    stopVoiceBargeInMonitor();
     if (ttsStopRef.current) { ttsStopRef.current(); ttsStopRef.current = null; }
 
-    // Strip emojis and markdown so the neural voice stays smooth and natural
-    const text = cleanForTTS(rawText);
+    // Strip work-channel material before TTS so code, logs, JSON, and diffs never get read aloud.
+    // Exact "say" playback skips this cleanup because the user asked DugBee to repeat literal text.
+    const speechText = options.preserveText
+      ? rawText.replace(/\r\n?/g, '\n').trim()
+      : applyCoeSpeechPolicy(rawText, { maxWords: 220 }).speechText;
+    const preferredSpeechMode = options.speechMode ?? coeSpeechModeRef.current;
+    const activeSpeechMode = coeSpeechModeForText(speechText, preferredSpeechMode);
+    const baseText = applyTtsPronunciationHints(options.preserveText ? speechText : cleanForTTS(speechText));
+    const speechSegments = chunkCoeSpeechText(prepareCoeSpeechText(baseText, activeSpeechMode), activeSpeechMode);
+    const text = speechSegments.join(activeSpeechMode === 'normal' ? ' ' : '. ... ');
     if (!text) return;
+    const spellingTtsUnits = activeSpeechMode === 'spelling' ? splitSpellingTtsUnits(text) : [];
+    const ttsUtterances = spellingTtsUnits.length ? spellingTtsUnits : [text];
+    const spellingPauseMs = spellingTtsUnits.length ? coeSpeechPauseMs('spelling') : 0;
+    currentSpokenTextRef.current = text;
+    voiceOutputGuardUntilRef.current = Math.max(
+      voiceOutputGuardUntilRef.current,
+      Date.now() + TTS_ECHO_SUPPRESSION_MS,
+    );
+    const markCoeFirstAudio = () => {
+      const active = coeLatencyTurnRef.current;
+      if (!active) return;
+      markCoeTrackerFirstAudio(active.tracker, {
+        brainId: active.brainId,
+        brainLabel: active.brainLabel,
+        source: active.source ?? 'dugbee_tts',
+        status: 'ok',
+      });
+    };
 
+    if (!ttsReadyRef.current) {
+      await waitForPremiumTtsReady(TTS_STARTUP_GRACE_MS);
+    }
+
+    let speakTimedOut = false;
+    let speakTimeout: number | null = null;
     try {
       const headers = await beeTtsJsonHeaders();
-      const res = await fetch(`http://127.0.0.1:${beePort}/speak`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ text }),
-        signal: AbortSignal.timeout(15000),
-      });
+      const speakAbort = new AbortController();
+      ttsFetchAbortRef.current = speakAbort;
+      speakTimeout = window.setTimeout(() => {
+        speakTimedOut = true;
+        speakAbort.abort();
+      }, Math.max(15000, Math.min(60000, (ttsUtterances.length * 6000) + (spellingPauseMs * Math.max(0, ttsUtterances.length - 1)))));
 
-      if (res.ok) {
+      const fetchTtsAudioBuffer = async (utteranceText: string): Promise<{ buffer: ArrayBuffer; engineLabel: string | null }> => {
+        const res = await fetch(`http://127.0.0.1:${beePort}/speak`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ text: utteranceText }),
+          signal: speakAbort.signal,
+        });
+        if (!res.ok) throw new Error(`bee_server /speak returned ${res.status}`);
+        const engineLabel = res.headers.get(TTS_ENGINE_RESPONSE_HEADER);
+        return { buffer: await res.arrayBuffer(), engineLabel };
+      };
+
+      if (activeSpeechMode === 'spelling' && ttsUtterances.length > 1) {
+        const audioBufferPromises = ttsUtterances.map(fetchTtsAudioBuffer);
+        const ctx = new AudioContext();
+        const activeSources = new Set<AudioBufferSourceNode>();
+        let stopped = false;
+        let playbackFinished = false;
+        let resolvePlayback!: () => void;
+        const playbackDone = new Promise<void>(resolve => { resolvePlayback = resolve; });
+        const finishPlayback = () => {
+          if (playbackFinished) return;
+          playbackFinished = true;
+          if (speakSeq === ttsSpeakSeqRef.current) {
+            setBeeState('idle');
+            voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_finished');
+            voiceOutputGuardUntilRef.current = Math.max(
+              voiceOutputGuardUntilRef.current,
+              Date.now() + TTS_ECHO_SUPPRESSION_MS,
+            );
+          }
+          stopVoiceBargeInMonitor();
+          try { ctx.close(); } catch { /* ignore */ }
+          if (speakTimeout !== null) window.clearTimeout(speakTimeout);
+          if (ttsFetchAbortRef.current === speakAbort) ttsFetchAbortRef.current = null;
+          ttsStopRef.current = null;
+          resolvePlayback();
+        };
+
+        ttsStopRef.current = () => {
+          stopped = true;
+          try { speakAbort.abort(); } catch { /* ignore */ }
+          for (const source of activeSources) {
+            try { source.stop(); } catch { /* ignore */ }
+          }
+          finishPlayback();
+        };
+
+        try {
+          ttsReadyRef.current = true;
+          markTtsStartupStatus('ready');
+          window.speechSynthesis?.cancel();
+          setBeeState('speaking');
+          voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_started');
+
+          for (let i = 0; i < audioBufferPromises.length; i += 1) {
+            const audioResult = await audioBufferPromises[i];
+            const arrayBuf = audioResult.buffer;
+            if (audioResult.engineLabel) markTtsStartupStatus('ready', audioResult.engineLabel);
+            if (speakSeq !== ttsSpeakSeqRef.current) {
+              finishPlayback();
+              return;
+            }
+            if (stopped) return;
+
+            const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+            if (stopped || speakSeq !== ttsSpeakSeqRef.current) return;
+
+            const source = ctx.createBufferSource();
+            source.buffer = decoded;
+            source.playbackRate.value = 1;
+            source.connect(ctx.destination);
+            activeSources.add(source);
+            voiceOutputGuardUntilRef.current = Math.max(
+              voiceOutputGuardUntilRef.current,
+              Date.now() + (decoded.duration * 1000) + spellingPauseMs + TTS_ECHO_SUPPRESSION_MS,
+            );
+            const segmentDone = new Promise<void>((resolveSegment, rejectSegment) => {
+              source.onended = () => {
+                activeSources.delete(source);
+                resolveSegment();
+              };
+              try { source.start(0); } catch (startErr) { rejectSegment(startErr); }
+            });
+            if (i === 0) markCoeFirstAudio();
+            await Promise.race([segmentDone, playbackDone]);
+            if (stopped || speakSeq !== ttsSpeakSeqRef.current) return;
+
+            if (i < audioBufferPromises.length - 1) {
+              voiceOutputGuardUntilRef.current = Math.max(
+                voiceOutputGuardUntilRef.current,
+                Date.now() + spellingPauseMs + TTS_ECHO_SUPPRESSION_MS,
+              );
+              await Promise.race([wait(spellingPauseMs), playbackDone]);
+              if (stopped || speakSeq !== ttsSpeakSeqRef.current) return;
+            }
+          }
+
+          finishPlayback();
+          await playbackDone;
+          return;
+        } catch (spellingErr) {
+          if (stopped || speakSeq !== ttsSpeakSeqRef.current) return;
+          try { ctx.close(); } catch { /* ignore */ }
+          if (speakTimeout !== null) window.clearTimeout(speakTimeout);
+          if (ttsFetchAbortRef.current === speakAbort) ttsFetchAbortRef.current = null;
+          ttsStopRef.current = null;
+          resolvePlayback();
+          throw spellingErr;
+        }
+      }
+
+      const audioBuffers: { buffer: ArrayBuffer; engineLabel: string | null }[] = [];
+      let serverStatus: number | null = null;
+      for (const utteranceText of ttsUtterances) {
+        try {
+          audioBuffers.push(await fetchTtsAudioBuffer(utteranceText));
+        } catch (fetchErr) {
+          serverStatus = fetchErr instanceof Error && /returned (\d+)/.test(fetchErr.message)
+            ? Number(fetchErr.message.match(/returned (\d+)/)?.[1])
+            : null;
+          break;
+        }
+      }
+      window.clearTimeout(speakTimeout);
+      if (ttsFetchAbortRef.current === speakAbort) ttsFetchAbortRef.current = null;
+      if (speakSeq !== ttsSpeakSeqRef.current) return;
+
+      if (audioBuffers.length === ttsUtterances.length) {
+        ttsReadyRef.current = true;
+        markTtsStartupStatus(
+          'ready',
+          audioBuffers.find(result => result.engineLabel)?.engineLabel || DEFAULT_BEE_TTS_ENGINE_LABEL,
+        );
         // Decode with Web Audio API — most reliable in Tauri WebView,
         // bypasses autoplay-policy edge cases that can corrupt HTMLAudioElement.
-        const arrayBuf = await res.arrayBuffer();
         const ctx      = new AudioContext();
         let   stopped  = false;
 
@@ -900,22 +2331,113 @@ export default function BeeStrip() {
 
         ttsStopRef.current = () => {
           stopped = true;
+          stopVoiceBargeInMonitor();
           try { ctx.close(); } catch { /* ignore */ }
-          setBeeState('idle');
+          if (speakSeq === ttsSpeakSeqRef.current) {
+            setBeeState('idle');
+            voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_finished');
+            voiceOutputGuardUntilRef.current = Math.max(
+              voiceOutputGuardUntilRef.current,
+              Date.now() + TTS_ECHO_SUPPRESSION_MS,
+            );
+          }
           resolvePlayback(); // unblock any awaiting caller
         };
 
+        const arrayBuf = audioBuffers[0].buffer;
+
         try {
+          if (activeSpeechMode === 'spelling' && audioBuffers.length > 1) {
+            window.speechSynthesis?.cancel();
+            setBeeState('speaking');
+            voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_started');
+            markCoeFirstAudio();
+
+            for (let i = 0; i < audioBuffers.length; i += 1) {
+              const audioResult = audioBuffers[i];
+              if (audioResult.engineLabel) markTtsStartupStatus('ready', audioResult.engineLabel);
+              const decoded = await ctx.decodeAudioData(audioResult.buffer);
+              if (speakSeq !== ttsSpeakSeqRef.current) {
+                try { ctx.close(); } catch { /* ignore */ }
+                resolvePlayback();
+                return;
+              }
+              if (stopped) { resolvePlayback(); return; }
+
+              const source = ctx.createBufferSource();
+              source.buffer = decoded;
+              source.playbackRate.value = 1;
+              source.connect(ctx.destination);
+              voiceOutputGuardUntilRef.current = Math.max(
+                voiceOutputGuardUntilRef.current,
+                Date.now() + (decoded.duration * 1000) + spellingPauseMs + TTS_ECHO_SUPPRESSION_MS,
+              );
+              const segmentDone = new Promise<void>((resolveSegment, rejectSegment) => {
+                source.onended = () => resolveSegment();
+                try { source.start(0); } catch (startErr) { rejectSegment(startErr); }
+              });
+              await Promise.race([segmentDone, playbackDone]);
+              if (stopped || speakSeq !== ttsSpeakSeqRef.current) return;
+
+              if (i < audioBuffers.length - 1) {
+                voiceOutputGuardUntilRef.current = Math.max(
+                  voiceOutputGuardUntilRef.current,
+                  Date.now() + spellingPauseMs + TTS_ECHO_SUPPRESSION_MS,
+                );
+                await Promise.race([wait(spellingPauseMs), playbackDone]);
+                if (stopped || speakSeq !== ttsSpeakSeqRef.current) return;
+              }
+            }
+
+            if (!stopped && speakSeq === ttsSpeakSeqRef.current) setBeeState('idle');
+            stopVoiceBargeInMonitor();
+            if (speakSeq === ttsSpeakSeqRef.current) {
+              voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_finished');
+              voiceOutputGuardUntilRef.current = Math.max(
+                voiceOutputGuardUntilRef.current,
+                Date.now() + TTS_ECHO_SUPPRESSION_MS,
+              );
+            }
+            try { ctx.close(); } catch { /* ignore */ }
+            ttsStopRef.current = null;
+            resolvePlayback();
+            await playbackDone;
+            return;
+          }
+
           const decoded = await ctx.decodeAudioData(arrayBuf);
+          if (speakSeq !== ttsSpeakSeqRef.current) {
+            try { ctx.close(); } catch { /* ignore */ }
+            resolvePlayback();
+            return;
+          }
           if (stopped) { resolvePlayback(); return; }
 
           const source = ctx.createBufferSource();
+          const playbackRate = 1;
           source.buffer = decoded;
+          source.playbackRate.value = playbackRate;
           source.connect(ctx.destination);
+          window.speechSynthesis?.cancel();
+          voiceOutputGuardUntilRef.current = Math.max(
+            voiceOutputGuardUntilRef.current,
+            Date.now() + ((decoded.duration / playbackRate) * 1000) + TTS_ECHO_SUPPRESSION_MS,
+          );
           setBeeState('speaking');
+          voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_started');
+          markCoeFirstAudio();
           source.start(0);
+          if (allowBargeIn) startVoiceBargeInMonitor(text);
           source.onended = () => {
-            if (!stopped) setBeeState('idle');
+            if (!stopped && speakSeq === ttsSpeakSeqRef.current) setBeeState('idle');
+            stopVoiceBargeInMonitor();
+            if (speakSeq === ttsSpeakSeqRef.current) {
+              voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_finished');
+              voiceOutputGuardUntilRef.current = Math.max(
+                voiceOutputGuardUntilRef.current,
+                Date.now() + TTS_ECHO_SUPPRESSION_MS,
+              );
+            }
             try { ctx.close(); } catch { /* ignore */ }
             ttsStopRef.current = null;
             resolvePlayback(); // audio done — unblock caller
@@ -931,13 +2453,20 @@ export default function BeeStrip() {
         await playbackDone; // wait until audio finishes or is stopped
         return;
       } else {
-        console.warn('[BeeStrip] bee_server /speak returned', res.status, '— falling back to Web Speech');
+        console.warn('[BeeStrip] bee_server /speak returned', serverStatus, '— falling back to Web Speech');
       }
     } catch (err) {
+      if (speakTimeout !== null) window.clearTimeout(speakTimeout);
+      const isAbortError = err instanceof DOMException && err.name === 'AbortError';
+      if (isAbortError && !speakTimedOut) return;
+      if (speakSeq !== ttsSpeakSeqRef.current) return;
       console.warn('[BeeStrip] bee_server /speak failed:', err, '— falling back to Web Speech');
     }
 
     // Web Speech API — last-resort fallback (only fires if server is unreachable)
+    if (speakSeq !== ttsSpeakSeqRef.current) return;
+    ttsReadyRef.current = false;
+    markTtsStartupStatus('fallback', WEB_SPEECH_TTS_ENGINE_LABEL);
     if (!isSpeechAvailable()) {
       setBeeState('happy');
       setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 1200);
@@ -945,21 +2474,107 @@ export default function BeeStrip() {
     }
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
-    utter.rate   = 1.0;
+    utter.rate   = coeSpeechRate(activeSpeechMode);
     utter.pitch  = 1.0;
     utter.volume = 0.9;
-    utter.onstart = () => setBeeState('speaking');
+      utter.onstart = () => {
+      if (speakSeq !== ttsSpeakSeqRef.current) return;
+      const estimatedSpeechMs = Math.min(30000, Math.max(1000, text.split(/\s+/).length * 360));
+      voiceOutputGuardUntilRef.current = Math.max(
+        voiceOutputGuardUntilRef.current,
+        Date.now() + estimatedSpeechMs + TTS_ECHO_SUPPRESSION_MS,
+      );
+      setBeeState('speaking');
+      voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_started');
+      markCoeFirstAudio();
+      if (allowBargeIn) startVoiceBargeInMonitor(text);
+    };
     // Await completion so the mic never reopens while the utterance is playing
     await new Promise<void>(resolve => {
-      utter.onend   = () => { setBeeState('idle'); resolve(); };
-      utter.onerror = () => { setBeeState('idle'); resolve(); };
+      ttsStopRef.current = () => {
+        stopVoiceBargeInMonitor();
+        window.speechSynthesis.cancel();
+        if (speakSeq === ttsSpeakSeqRef.current) {
+          setBeeState('idle');
+          voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_finished');
+          voiceOutputGuardUntilRef.current = Math.max(
+            voiceOutputGuardUntilRef.current,
+            Date.now() + TTS_ECHO_SUPPRESSION_MS,
+          );
+        }
+        resolve();
+      };
+      utter.onend   = () => {
+        stopVoiceBargeInMonitor();
+        ttsStopRef.current = null;
+        if (speakSeq === ttsSpeakSeqRef.current) {
+          setBeeState('idle');
+          voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_finished');
+          voiceOutputGuardUntilRef.current = Math.max(
+            voiceOutputGuardUntilRef.current,
+            Date.now() + TTS_ECHO_SUPPRESSION_MS,
+          );
+        }
+        resolve();
+      };
+      utter.onerror = () => {
+        stopVoiceBargeInMonitor();
+        ttsStopRef.current = null;
+        if (speakSeq === ttsSpeakSeqRef.current) {
+          setBeeState('idle');
+          voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'error');
+          voiceOutputGuardUntilRef.current = Math.max(
+            voiceOutputGuardUntilRef.current,
+            Date.now() + TTS_ECHO_SUPPRESSION_MS,
+          );
+        }
+        resolve();
+      };
       window.speechSynthesis.speak(utter);
     });
-  }, [isMuted, beePort]);
+  }, [isMuted, beePort, markTtsStartupStatus, startVoiceBargeInMonitor, stopVoiceBargeInMonitor, waitForPremiumTtsReady]);
 
   // Keep speakRef always pointing at the latest speak closure so that async
-  // callbacks in startPTT (patience / closing phrases) never go stale.
+  // callbacks in startPTT never go stale.
   useEffect(() => { speakRef.current = speak; }, [speak]);
+
+  const markCoeFirstText = useCallback(() => {
+    const active = coeLatencyTurnRef.current;
+    if (!active) return;
+    markCoeTrackerFirstText(active.tracker, {
+      brainId: active.brainId,
+      brainLabel: active.brainLabel,
+      source: active.source ?? 'coe_response',
+      status: 'ok',
+    });
+  }, []);
+
+  const finishCoeLatencyTurn = useCallback((status: 'ok' | 'cancelled' | 'failed' = 'ok') => {
+    const active = coeLatencyTurnRef.current;
+    if (!active) return;
+    finishCoeLatencyTracker(active.tracker, status, {
+      brainId: active.brainId,
+      brainLabel: active.brainLabel,
+      source: active.source ?? 'coe_turn',
+    });
+    coeLatencyTurnRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    const onCoeSpeakText = (event: Event) => {
+      const detail = (event as CustomEvent<{ text?: string; displayText?: string; mode?: CoeSpeechMode }>).detail;
+      const text = detail?.text?.trim();
+      if (!text) return;
+      const speechMode = detail?.mode;
+      if (speechMode && speechMode !== 'spelling') {
+        setCoeSpeechMode(parseCoeSpeechMode(speechMode, coeSpeechModeRef.current));
+      }
+      if (detail?.displayText?.trim()) setResponseText(detail.displayText.trim());
+      speakRef.current(text, speechMode ? { speechMode } : undefined);
+    };
+    window.addEventListener('coe:speak-text', onCoeSpeakText);
+    return () => window.removeEventListener('coe:speak-text', onCoeSpeakText);
+  }, []);
 
   // Keep beeStateRef in sync so COE event handlers can read current state without
   // capturing stale closures.
@@ -1006,18 +2621,77 @@ export default function BeeStrip() {
   //     with the correct 500 ms debounce
   useEffect(() => {
     const handler = async (e: Event) => {
-      const { text } = (e as CustomEvent<{ text: string; modelName: string }>).detail;
+      const detail = (e as CustomEvent<{
+        text: string;
+        modelName: string;
+        speak?: boolean;
+        speechText?: string;
+        speechPolicy?: {
+          blocked?: boolean;
+          blockedReasons?: string[];
+          workChannelRequired?: boolean;
+        };
+        beeSessionId?: string;
+        inputText?: string;
+        source?: string;
+        coe?: {
+          mode?: string;
+          tab?: string;
+          contextLabel?: string;
+          inputSource?: string;
+          sessionId?: string;
+          brainId?: string;
+          brainLabel?: string;
+          latencyTurnId?: string;
+          startedAtMs?: number;
+        } | null;
+      }>).detail;
+      const { text } = detail;
       if (!text) return;
+      if (detail.coe?.latencyTurnId && detail.coe.startedAtMs !== undefined) {
+        const active = coeLatencyTurnRef.current;
+        if (active?.tracker.turnId !== detail.coe.latencyTurnId) {
+          coeLatencyTurnRef.current = {
+            tracker: createCoeLatencyTracker(detail.coe.latencyTurnId, detail.coe.startedAtMs),
+            brainId: detail.coe.brainId,
+            brainLabel: detail.coe.brainLabel,
+            source: detail.source ?? 'chat_model',
+          };
+        }
+      }
+      if (detail.coe) markCoeFirstText();
       // Agent responded — track for conversation session state machine.
       // (reset to 0 happens in rec.onresult when user speaks)
+      invoke('bee_log_turn', {
+        sessionId: detail.beeSessionId ?? sessionId.current, turn: 'bee',
+        inputText: detail.inputText ?? '', responseText: text,
+        responseSource: detail.source ?? (detail.coe ? 'coe_chat_response' : 'chat_model'),
+        intent: detail.coe ? `coe_chat_response:${detail.coe.mode ?? 'ask'}` : 'chat_response',
+        intentConfidence: null, latencyMs: null,
+      }).catch(() => {});
+      const coeResponseSessionId = detail.coe ? (detail.coe.sessionId ?? (() => {
+        try { return localStorage.getItem('coe_session_id') ?? undefined; } catch { return undefined; }
+      })()) : undefined;
+      if (coeResponseSessionId) {
+        invoke('coe_log_turn', {
+          sessionId: coeResponseSessionId,
+          role: 'assistant',
+          content: text,
+          tabContext: detail.coe?.tab ?? detail.coe?.contextLabel ?? '',
+        }).catch(() => {});
+      }
+      if (detail.speak === false) {
+        if (detail.coe) finishCoeLatencyTurn('ok');
+        return;
+      }
       unansweredAgentTurnsRef.current += 1;
-      // Truncate to first 200 words so a long essay doesn't become a lecture
-      const words = text.replace(/```[\s\S]*?```/g, '').trim().split(/\s+/);
-      const speakText = words.length > 200
-        ? words.slice(0, 200).join(' ') + '…'
-        : words.join(' ');
+      const speechPolicy = applyCoeSpeechPolicy(detail.speechText ?? text, {
+        maxWords: 200,
+        fallbackSummary: 'The model response is ready in the work panel. I will keep the spoken version short.',
+      });
       // speak() aborts any live SR, sets 'speaking', plays audio, sets 'idle' when done
-      await speak(speakText);
+      await speak(speechPolicy.speechText);
+      if (detail.coe) finishCoeLatencyTurn('ok');
     };
     window.addEventListener('bee:chat-response-ready', handler);
     return () => window.removeEventListener('bee:chat-response-ready', handler);
@@ -1042,10 +2716,34 @@ export default function BeeStrip() {
     };
 
     const handler = (e: Event) => {
-      const { text } = (e as CustomEvent<{ text: string }>).detail;
+      const { text, speechText, coe } = (e as CustomEvent<{
+        text: string;
+        speechText?: string;
+        coe?: {
+          latencyTurnId?: string;
+          startedAtMs?: number;
+          brainId?: string;
+          brainLabel?: string;
+          source?: string;
+        } | null;
+      }>).detail;
       if (!text?.trim()) return;
+      if (coe?.latencyTurnId && coe.startedAtMs !== undefined) {
+        const active = coeLatencyTurnRef.current;
+        if (active?.tracker.turnId !== coe.latencyTurnId) {
+          coeLatencyTurnRef.current = {
+            tracker: createCoeLatencyTracker(coe.latencyTurnId, coe.startedAtMs),
+            brainId: coe.brainId,
+            brainLabel: coe.brainLabel,
+            source: coe.source ?? 'chat_sentence_stream',
+          };
+        }
+        markCoeFirstText();
+      }
       unansweredAgentTurnsRef.current += 1;
-      sentenceQueueRef.current.push(text.trim());
+      const policy = applyCoeSpeechPolicy(speechText ?? text, { maxWords: 60, streaming: true });
+      if (!policy.speechText) return;
+      sentenceQueueRef.current.push(policy.speechText.trim());
       drainQueue();
     };
 
@@ -1057,6 +2755,66 @@ export default function BeeStrip() {
   }, []); // speakRef + unansweredAgentTurnsRef are refs — stable, no deps needed
 
   // ── COE-6: Per-Tab Collaboration Mode listeners ──────────────────────────────
+  useEffect(() => {
+    const handler = async (event: Event) => {
+      const detail = (event as CustomEvent<CoePrewarmDetail>).detail;
+      const brainId = detail?.brainId;
+      if (!brainId) return;
+      const startedAtMs = performanceNow();
+      const turnId = `prewarm-${Date.now().toString(36)}`;
+
+      if (!isLocalCoeBrain(brainId)) {
+        recordCoeLatencyMetric({
+          turnId,
+          name: 'model_startup',
+          valueMs: 0,
+          at: Date.now(),
+          brainId,
+          brainLabel: detail.brainLabel,
+          source: detail.source ?? 'coe_prewarm',
+          status: 'ok',
+        });
+        return;
+      }
+
+      window.dispatchEvent(new CustomEvent(COE_LOCAL_MODEL_STARTING_EVENT, {
+        detail: {
+          brainId,
+          brainLabel: detail.brainLabel,
+          startedAtMs,
+        },
+      }));
+
+      try {
+        const alive = await invoke<boolean>('dugbee_ping_brain', { brainId });
+        if (!alive) await invoke('dugbee_start_local_brain', { brainId });
+        recordCoeLatencyMetric({
+          turnId,
+          name: 'model_startup',
+          valueMs: Math.max(0, Math.round(performanceNow() - startedAtMs)),
+          at: Date.now(),
+          brainId,
+          brainLabel: detail.brainLabel,
+          source: detail.source ?? 'coe_prewarm',
+          status: 'ok',
+        });
+      } catch {
+        recordCoeLatencyMetric({
+          turnId,
+          name: 'model_startup',
+          valueMs: Math.max(0, Math.round(performanceNow() - startedAtMs)),
+          at: Date.now(),
+          brainId,
+          brainLabel: detail.brainLabel,
+          source: detail.source ?? 'coe_prewarm',
+          status: 'failed',
+        });
+      }
+    };
+    window.addEventListener(COE_PREWARM_EVENT, handler);
+    return () => window.removeEventListener(COE_PREWARM_EVENT, handler);
+  }, []);
+
   // Each workspace dispatches typed custom events when significant things happen.
   // BeeStrip announces them via DugBee voice when COE is active.
   // 60 s cooldown per event type prevents repetitive narration.
@@ -1073,10 +2831,15 @@ export default function BeeStrip() {
       return state !== 'speaking' && state !== 'thinking';
     };
     const isCoeOn = () => localStorage.getItem('coe_active') === 'true';
+    const coeAllowsSpeech = () => {
+      try { return localStorage.getItem('coe_speak_replies') !== 'false'; }
+      catch { return true; }
+    };
+    const canNarrate = () => isCoeOn() && coeAllowsSpeech() && canSpeak();
 
     // COE-6-2: Music generation
     const onMusic = (e: Event) => {
-      if (!isCoeOn() || !canSpeak()) return;
+      if (!canNarrate()) return;
       const { type, style, duration, hasAudio } =
         (e as CustomEvent<{ type: string; style?: string; duration?: number; hasAudio?: boolean }>).detail;
       if (type === 'generating') {
@@ -1094,7 +2857,7 @@ export default function BeeStrip() {
 
     // COE-6-3: AI Web navigation
     const onWeb = (e: Event) => {
-      if (!isCoeOn() || !canSpeak() || !guard('web:nav')) return;
+      if (!canNarrate() || !guard('web:nav')) return;
       const { url, title } = (e as CustomEvent<{ url: string; title: string }>).detail;
       let hostname = url;
       try { hostname = new URL(url).hostname; } catch { /* keep raw url */ }
@@ -1104,7 +2867,7 @@ export default function BeeStrip() {
 
     // COE-6-4: Colosseum match events
     const onColosseum = (e: Event) => {
-      if (!isCoeOn() || !canSpeak()) return;
+      if (!canNarrate()) return;
       const { type, matchType, outcome } =
         (e as CustomEvent<{ type: string; matchType?: string; outcome?: string }>).detail;
       if (type === 'started') {
@@ -1123,7 +2886,7 @@ export default function BeeStrip() {
 
     // COE-6-5: P2P peer events
     const onPeer = (e: Event) => {
-      if (!isCoeOn() || !canSpeak()) return;
+      if (!canNarrate()) return;
       const { type } = (e as CustomEvent<{ type: string }>).detail;
       if (type === 'connected') {
         if (!guard('p2p:join', 30_000)) return;
@@ -1136,15 +2899,14 @@ export default function BeeStrip() {
 
     // COE-6-1: Chat response read-back (non-voice-triggered)
     const onChatResp = (e: Event) => {
-      if (!isCoeOn() || !canSpeak() || !guard('chat:resp', 15_000)) return;
-      const { text } = (e as CustomEvent<{ text: string }>).detail;
+      if (!canNarrate() || !guard('chat:resp', 15_000)) return;
+      const { text, speechText } = (e as CustomEvent<{ text: string; speechText?: string }>).detail;
       if (!text) return;
-      // Speak just the first 120 chars as a brief acknowledgement
-      const snippet = text.replace(/```[\s\S]*?```/g, '').trim().slice(0, 120);
-      const brief = snippet.length < text.replace(/```[\s\S]*?```/g, '').trim().length
-        ? snippet + '…'
-        : snippet;
-      speakRef.current(`Chat response: ${brief}`);
+      const policy = applyCoeSpeechPolicy(speechText ?? text, {
+        maxWords: 35,
+        fallbackSummary: 'Chat response is ready in the work panel.',
+      });
+      speakRef.current(`Chat response: ${policy.speechText}`);
     };
 
     window.addEventListener('coe:music_event',    onMusic);
@@ -1185,27 +2947,687 @@ export default function BeeStrip() {
   }, []); // speakRef is a ref — stable
 
   // ── Submit ──────────────────────────────────────────────────────────────────
-  const handleSubmit = useCallback(async (text: string) => {
+  const handleSubmit = useCallback(async (text: string, options: BeeSubmitOptions = {}) => {
     const trimmed = text.trim();
     if (!trimmed || beeState === 'thinking') return;
+    const cleanedTrimmed = stripDugBeeAddress(trimmed);
+    const pendingBargeIn = options.source === 'voice' ? bargeInAwaitingCorrectionRef.current : null;
+    const bargeInCorrectionText = pendingBargeIn
+      ? buildVoiceBargeInCorrectionPrompt(cleanedTrimmed, pendingBargeIn.interruptedText)
+      : null;
+    if (pendingBargeIn) {
+      bargeInAwaitingCorrectionRef.current = null;
+      voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'speech_final');
+    }
+    if (options.source === 'voice') {
+      voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'model_started');
+    }
+    const coeActiveNow = (() => {
+      try { return localStorage.getItem('coe_active') === 'true'; } catch { return false; }
+    })();
+    const isCoeTurn = options.source === 'coe-command-bar' || coeActiveNow;
+    const coeTab = options.tab ?? getActiveAppTabForCoe();
+    const coeSpeakReplies = options.source === 'coe-command-bar'
+      ? options.speakReplies !== false
+      : true;
+    const coeSessionId = isCoeTurn ? (() => {
+      try { return localStorage.getItem('coe_session_id') ?? undefined; } catch { return undefined; }
+    })() : undefined;
+    const carryoverSessionId = coeSessionId ?? sessionId.current;
+    recentIntentsRef.current = clearSessionIntentsForNewSession(
+      recentIntentSessionRef.current,
+      carryoverSessionId,
+      recentIntentsRef.current,
+    );
+    recentIntentSessionRef.current = carryoverSessionId;
+    if (isCoeTurn && options.latencyTurnId && options.startedAtMs !== undefined) {
+      coeLatencyTurnRef.current = {
+        tracker: createCoeLatencyTracker(options.latencyTurnId, options.startedAtMs),
+        brainId: options.brainId,
+        brainLabel: options.brainLabel,
+        source: options.fastPath ? `deterministic:${options.fastPath.route}` : options.source ?? 'coe_command',
+      };
+    }
+    const logCoeTurn = (role: 'user' | 'assistant' | 'bee', content: string, tabContext = coeTab) => {
+      if (!isCoeTurn || !coeSessionId || !content.trim()) return;
+      invoke('coe_log_turn', {
+        sessionId: coeSessionId,
+        role,
+        content,
+        tabContext,
+      }).catch(() => {});
+    };
+    const rememberIntent = (intent: CoeSessionIntentSummary | null | undefined) => {
+      recentIntentsRef.current = pushSessionIntent(recentIntentsRef.current, intent);
+    };
+    const makeCoeMeta = () => isCoeTurn ? {
+      mode: options.mode ?? 'ask',
+      tab: coeTab,
+      contextLabel: options.contextLabel ?? coeTab,
+      brainId: options.brainId,
+      brainLabel: options.brainLabel,
+      brainMode: options.brainMode,
+      sessionId: coeSessionId,
+      speakReplies: coeSpeakReplies,
+      inputSource: options.source ?? 'dugbee-input',
+      capabilityDecision: options.capabilityDecision,
+      latencyTurnId: options.latencyTurnId,
+      startedAtMs: options.startedAtMs,
+      recentIntents: recentIntentsRef.current.slice(0, 3),
+    } : null;
+
+    if (options.source === 'voice' && isDugBeeWakeOnly(trimmed)) {
+      conversationModeRef.current = true;
+      setConversationMode(true);
+      convPendingRef.current = false;
+      silenceStartRef.current = Date.now();
+      setIntentLabel('wake word');
+      setResponseText('Listening...');
+      setBeeState('idle');
+      voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'mic_started');
+      return;
+    }
+
+    const personalityIntent: DugBeePersonalityIntent | null = classifyDugBeePersonalityIntent(cleanedTrimmed, {
+      lastJokeTopic: lastDugBeeJokeTopicRef.current,
+      lastJokeText: lastDugBeeJokeTextRef.current,
+    });
+    if (personalityIntent) {
+      applyDugBeeVisualAction(personalityIntent.visual);
+      const response = personalityIntent.response;
+      const speechText = personalityIntent.speechText ?? response;
+      const isPlayfulVisual = ['dance', 'fire', 'magic', 'card_table', 'disappear', 'roam', 'escape'].includes(personalityIntent.visual?.type ?? '');
+      if (personalityIntent.source === 'dugbee_joke') {
+        const topic = personalityIntent.intent.split(':')[1] as DugBeeJokeTopic | undefined;
+        if (topic && DUGBEE_JOKE_TOPICS.includes(topic)) {
+          lastDugBeeJokeTopicRef.current = topic;
+          lastDugBeeJokeTextRef.current = response;
+        }
+      }
+      setBeeState(isPlayfulVisual ? 'happy' : 'speaking');
+      setIntentLabel(personalityIntent.intent);
+      setResponseText(response);
+      markCoeFirstText();
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'user',
+        inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
+        intent: null, intentConfidence: null, latencyMs: null,
+      }).catch(() => {});
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: cleanedTrimmed, responseText: response, responseSource: personalityIntent.source,
+        intent: personalityIntent.intent, intentConfidence: 1.0, latencyMs: 0,
+      }).catch(() => {});
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', response);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'app',
+        tool: 'app.surface_awareness',
+        source: 'coe_awareness',
+        label: personalityIntent.intent,
+        tab: coeTab,
+      }));
+      if (!isMuted && coeSpeakReplies && speechText.trim()) await speak(speechText, { allowBargeIn: false });
+      else if (!isPlayfulVisual) setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn('ok');
+      return;
+    }
+
+    const pronunciationRule = parsePronunciationTeaching(cleanedTrimmed);
+    if (pronunciationRule) {
+      writeUserTtsPronunciation(pronunciationRule);
+      const response = `Got it. I will pronounce ${pronunciationRule.term} as ${pronunciationRule.spoken}.`;
+      setBeeState('speaking');
+      setIntentLabel('voice:pronunciation');
+      setResponseText(response);
+      markCoeFirstText();
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'user',
+        inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
+        intent: null, intentConfidence: null, latencyMs: null,
+      }).catch(() => {});
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: cleanedTrimmed, responseText: response, responseSource: 'tts_pronunciation',
+        intent: 'voice:pronunciation', intentConfidence: 1.0, latencyMs: 0,
+      }).catch(() => {});
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', response);
+      if (!isMuted && coeSpeakReplies) await speak(response);
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn('ok');
+      return;
+    }
+
+    const onboardingRequest = classifyGuidedOnboardingRequest(cleanedTrimmed);
+    if (onboardingRequest) {
+      setBeeState(onboardingRequest.kind === 'credential_guard' ? 'alert' : 'thinking');
+      setIntentLabel('coe:onboarding');
+      const plan = buildGuidedOnboardingPlan(onboardingRequest);
+      const safeInputText = redactOnboardingSecrets(cleanedTrimmed);
+      if (plan.pendingIntent) {
+        try {
+          sessionStorage.setItem(COE_PENDING_ONBOARDING_SESSION_KEY, JSON.stringify(plan.pendingIntent));
+        } catch { /* session storage may be unavailable */ }
+      }
+      window.dispatchEvent(new CustomEvent(COE_GUIDED_ONBOARDING_EVENT, { detail: plan }));
+      setBeeState(onboardingRequest.kind === 'credential_guard' ? 'alert' : 'speaking');
+      setResponseText(plan.response);
+      markCoeFirstText();
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'user',
+        inputText: safeInputText, responseText: '', responseSource: 'user',
+        intent: null, intentConfidence: null, latencyMs: null,
+      }).catch(() => {});
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: safeInputText, responseText: plan.response, responseSource: 'coe_guided_onboarding',
+        intent: plan.intentLabel, intentConfidence: 1.0, latencyMs: 0,
+      }).catch(() => {});
+      logCoeTurn('user', safeInputText);
+      logCoeTurn('assistant', plan.response);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'app',
+        tool: 'app.surface_awareness',
+        source: 'capability_broker',
+        label: `${plan.request.capability}:${plan.primaryReadiness.providerId}`,
+        tab: coeTab,
+      }));
+      if (!isMuted && coeSpeakReplies) await speak(plan.speechText);
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn(onboardingRequest.kind === 'credential_guard' ? 'failed' : 'ok');
+      return;
+    }
+
+    const locationIntent = classifyLocationRequest(cleanedTrimmed);
+    if (locationIntent) {
+      setBeeState('thinking');
+      setIntentLabel(locationIntent);
+      let savedProfile: SavedLocationProfile | null = null;
+      try {
+        savedProfile = await invoke<SavedLocationProfile | null>('get_location_profile');
+      } catch {
+        savedProfile = null;
+      }
+      let locationContext = buildLocationContextFromSavedProfile(savedProfile);
+      if (!locationContext && locationIntent === 'location:current') {
+        const notice = 'I need one-time current-location permission for this. I will use it for this request only and will not save it unless you choose to save it in Settings.';
+        setResponseText(notice);
+        markCoeFirstText();
+        locationContext = await requestPermissionedCurrentLocationContext();
+      }
+      const answer = buildLocationAnswer(cleanedTrimmed, [locationContext]);
+      if (answer) {
+        setBeeState('speaking');
+        setResponseText(answer.response);
+        markCoeFirstText();
+        setIntentLabel(answer.intent);
+        invoke('bee_log_turn', {
+          sessionId: sessionId.current, turn: 'user',
+          inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
+          intent: null, intentConfidence: null, latencyMs: null,
+        }).catch(() => {});
+        invoke('bee_log_turn', {
+          sessionId: sessionId.current, turn: 'bee',
+          inputText: cleanedTrimmed, responseText: answer.response, responseSource: 'location_context',
+          intent: answer.intent, intentConfidence: answer.confidence === 'exact' ? 1.0 : answer.confidence === 'high' ? 0.9 : answer.confidence === 'medium' ? 0.65 : 0.35, latencyMs: 0,
+        }).catch(() => {});
+        logCoeTurn('user', cleanedTrimmed);
+        logCoeTurn('assistant', answer.response);
+        rememberIntent(buildSessionIntentSummary({
+          topic: 'location',
+          tool: sessionIntentToolForLocationIntent(answer.intent),
+          source: 'location_context',
+          locationContext,
+          label: answer.intent,
+          tab: coeTab,
+        }));
+        if (!isMuted && coeSpeakReplies) await speak(answer.response);
+        else setBeeState(isMuted ? 'muted' : 'idle');
+        finishCoeLatencyTurn('ok');
+        return;
+      }
+    }
+
+    const liveContextIntent = classifyLiveContextRequest(cleanedTrimmed, toRecentLiveIntents(recentIntentsRef.current));
+    if (liveContextIntent) {
+      setBeeState('thinking');
+      setIntentLabel(liveContextIntent.tool);
+      let savedProfile: SavedLocationProfile | null = null;
+      try {
+        savedProfile = await invoke<SavedLocationProfile | null>('get_location_profile');
+      } catch {
+        savedProfile = null;
+      }
+
+      const savedLocationContext = buildLocationContextFromSavedProfile(savedProfile);
+      let liveLocationContext = resolveLiveContextLocation(cleanedTrimmed, [savedLocationContext]);
+      if (liveContextIntent.topic === 'weather' && liveContextIntent.needsLocation && liveLocationContext.source === 'unknown') {
+        const notice = 'I need a location before I can check live weather. I can try a one-time current-location lookup for this request, and I will not save it.';
+        setResponseText(notice);
+        markCoeFirstText();
+        const permissionedContext = await requestPermissionedCurrentLocationContext();
+        liveLocationContext = resolveLiveContextLocation(cleanedTrimmed, [savedLocationContext, permissionedContext]);
+      }
+
+      let answer: CoeLiveContextAnswer;
+      if (liveContextIntent.topic === 'weather') {
+        const responseMode = inferWeatherResponseMode(cleanedTrimmed);
+        const cacheKey = `${buildLiveContextCacheKey(liveContextIntent, liveLocationContext)}:${responseMode}`;
+        const cached = liveContextCacheRef.current.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+          answer = cached.answer;
+        } else {
+          try {
+            const result = await invoke<CoeWeatherToolResult>('lookup_weather_live_context', {
+              input: buildWeatherLookupInput(liveContextIntent, liveLocationContext),
+            });
+            answer = composeWeatherLiveContextAnswer(liveContextIntent, result, liveLocationContext, responseMode);
+            if (answer.status === 'ok') {
+              liveContextCacheRef.current.set(cacheKey, {
+                expiresAt: Date.now() + answer.cacheTtlMs,
+                answer,
+              });
+            }
+          } catch (error) {
+            const response = `I could not reach the live weather provider just now. ${String(error)}`;
+            answer = {
+              response,
+              speechText: response,
+              source: 'weather_open_meteo',
+              status: 'error',
+              intent: liveContextIntent,
+              cacheTtlMs: getLiveContextCacheTtlMs(liveContextIntent.tool),
+            };
+          }
+        }
+      } else if (liveContextIntent.topic === 'sports') {
+        const responseMode = inferWeatherResponseMode(cleanedTrimmed);
+        const cacheKey = `${buildLiveContextCacheKey(liveContextIntent, null)}:${responseMode}`;
+        const cached = liveContextCacheRef.current.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+          answer = cached.answer;
+        } else {
+          try {
+            const result = await invoke<CoeSportsToolResult>('lookup_sports_live_context', {
+              input: buildSportsLookupInput(liveContextIntent),
+            });
+            answer = composeSportsLiveContextAnswer(liveContextIntent, result, responseMode);
+            if (answer.status === 'ok') {
+              liveContextCacheRef.current.set(cacheKey, {
+                expiresAt: Date.now() + answer.cacheTtlMs,
+                answer,
+              });
+            }
+          } catch (error) {
+            const response = `I could not reach the live sports provider just now. ${String(error)}`;
+            answer = {
+              response,
+              speechText: response,
+              source: 'sports_espn',
+              status: 'error',
+              intent: liveContextIntent,
+              cacheTtlMs: getLiveContextCacheTtlMs(liveContextIntent.tool),
+            };
+          }
+        }
+      } else {
+        ttsReadyRef.current = false;
+        markTtsStartupStatus('fallback', WEB_SPEECH_TTS_ENGINE_LABEL);
+        answer = composeNewsEventsProviderUnavailable(liveContextIntent, liveLocationContext);
+      }
+
+      setBeeState(answer.status === 'ok' ? 'speaking' : 'alert');
+      setResponseText(answer.response);
+      markCoeFirstText();
+      setIntentLabel(answer.intent.tool);
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'user',
+        inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
+        intent: null, intentConfidence: null, latencyMs: null,
+      }).catch(() => {});
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: cleanedTrimmed, responseText: answer.response, responseSource: 'live_context',
+        intent: answer.intent.tool, intentConfidence: answer.status === 'ok' ? 0.95 : 0.7, latencyMs: null,
+      }).catch(() => {});
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', answer.response);
+      if (answer.status === 'ok' || answer.status === 'needs_provider') {
+        rememberIntent(buildSessionIntentSummary({
+          topic: answer.intent.topic,
+          tool: answer.intent.tool,
+          source: 'live_context',
+          locationContext: liveLocationContext,
+          locationRef: answer.intent.topic === 'sports' ? (answer.intent.sportsTeam ?? answer.intent.query) : undefined,
+          label: answer.intent.query,
+          tab: coeTab,
+          dayOffset: answer.intent.dayOffset,
+          forecastDays: answer.intent.forecastDays,
+          sportsLeague: answer.intent.sportsLeague,
+          sportsTeam: answer.intent.sportsTeam,
+        }));
+      }
+      if (!isMuted && coeSpeakReplies) await speak(answer.speechText);
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn(answer.status === 'error' ? 'failed' : 'ok');
+      return;
+    }
+
+    if (isCoeTurn && isCoeRecallRequest(cleanedTrimmed)) {
+      setBeeState('thinking');
+      setIntentLabel('coe_session:recap');
+      let rows: CoeSessionTurn[] = [];
+      if (coeSessionId) {
+        try {
+          rows = sanitizeCoeSessionTurns(await invoke<CoeSessionTurn[]>('coe_get_session_history', {
+            sessionId: coeSessionId,
+            limit: 24,
+          }));
+        } catch {
+          rows = [];
+        }
+      }
+      const response = buildCoeSessionRecallResponse(rows);
+      setBeeState('speaking');
+      setResponseText(response);
+      markCoeFirstText();
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'user',
+        inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
+        intent: null, intentConfidence: null, latencyMs: null,
+      }).catch(() => {});
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: cleanedTrimmed, responseText: response, responseSource: 'coe_session_recall',
+        intent: 'coe_session:recap', intentConfidence: 1.0, latencyMs: 0,
+      }).catch(() => {});
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', response);
+      if (!isMuted && coeSpeakReplies) await speak(response);
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn('ok');
+      return;
+    }
+
+    const voiceRepeatIntent = classifyCoeVoiceDocumentRepeatRequest(cleanedTrimmed);
+    if (voiceRepeatIntent) {
+      const lastTask = lastVoiceDocumentTaskRef.current;
+      let response = 'Tell me what you want me to repeat, and I will say it slowly.';
+      let speechText = response;
+      let speechMode: CoeSpeechMode = 'slow';
+      let intentLabel = 'voice:repeat';
+      let targetLabel = 'repeat_last';
+
+      if (lastTask) {
+        if (voiceRepeatIntent === 'spell_last' && lastTask.targetText) {
+          response = formatSpellingForSpeech(lastTask.targetText);
+          speechText = formatSpellingForTts(lastTask.targetText);
+          speechMode = 'spelling';
+          intentLabel = 'voice:spelling';
+          targetLabel = lastTask.targetText;
+          lastVoiceDocumentTaskRef.current = {
+            intent: 'spell_text',
+            targetText: lastTask.targetText,
+            responseText: response,
+            speechText,
+            speechMode,
+          };
+        } else {
+          response = lastTask.responseText;
+          speechText = lastTask.speechText;
+          speechMode = lastTask.speechMode;
+          intentLabel =
+            lastTask.intent === 'spell_text' ? 'voice:spelling' :
+            lastTask.intent === 'read_slowly' ? 'voice:slow_read' :
+            'voice:dictation';
+          targetLabel = lastTask.targetText || lastTask.intent;
+        }
+      }
+
+      setBeeState('speaking');
+      setResponseText(response);
+      markCoeFirstText();
+      setIntentLabel(intentLabel);
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', response);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'voice_document',
+        tool: intentLabel === 'voice:spelling' ? 'voice.spell_text' : 'voice.read_slowly',
+        source: 'voice_document',
+        label: targetLabel,
+        tab: coeTab,
+      }));
+      if (!isMuted && coeSpeakReplies) await speak(speechText, { allowBargeIn: false, speechMode });
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn(lastTask ? 'ok' : 'failed');
+      return;
+    }
+
+    const voiceDocIntent = classifyCoeVoiceDocumentRequest(cleanedTrimmed);
+    if (voiceDocIntent.intent === 'set_speech_mode') {
+      setCoeSpeechMode(voiceDocIntent.speechMode);
+      coeSpeechModeRef.current = voiceDocIntent.speechMode;
+      const label = COE_SPEECH_MODE_LABELS[voiceDocIntent.speechMode];
+      const response = `${label} speaking mode is on.`;
+      setBeeState('speaking');
+      setResponseText(response);
+      markCoeFirstText();
+      setIntentLabel('voice:speech_mode');
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', response);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'voice_document',
+        tool: 'voice.speech_mode',
+        source: 'voice_document',
+        label: voiceDocIntent.speechMode,
+        tab: coeTab,
+      }));
+      if (!isMuted && coeSpeakReplies) await speak(response);
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn('ok');
+      return;
+    }
+    if (voiceDocIntent.intent === 'spell_text') {
+      const target = voiceDocIntent.targetText;
+      const response = target
+        ? formatSpellingForSpeech(target)
+        : 'Tell me the word or phrase you want spelled, and I will say it slowly letter by letter.';
+      const speechText = target ? formatSpellingForTts(target) : response;
+      if (target) {
+        lastVoiceDocumentTaskRef.current = {
+          intent: 'spell_text',
+          targetText: target,
+          responseText: response,
+          speechText,
+          speechMode: 'spelling',
+        };
+      }
+      setBeeState('speaking');
+      setResponseText(response);
+      markCoeFirstText();
+      setIntentLabel('voice:spelling');
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', response);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'voice_document',
+        tool: 'voice.spell_text',
+        source: 'voice_document',
+        label: target || 'spell_text',
+        tab: coeTab,
+      }));
+      if (!isMuted && coeSpeakReplies) await speak(speechText, { allowBargeIn: false, speechMode: target ? 'spelling' : 'slow' });
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn('ok');
+      return;
+    }
+    if (voiceDocIntent.intent === 'read_slowly' || voiceDocIntent.intent === 'dictate_text') {
+      const target = voiceDocIntent.targetText;
+      const shouldPersistSpeechMode = !target;
+      if (shouldPersistSpeechMode) {
+        setCoeSpeechMode(voiceDocIntent.speechMode);
+        coeSpeechModeRef.current = voiceDocIntent.speechMode;
+      }
+      const response = target
+        ? target
+        : `${COE_SPEECH_MODE_LABELS[voiceDocIntent.speechMode]} mode is on. I will speak in shorter chunks so you can write or type along.`;
+      if (target) {
+        lastVoiceDocumentTaskRef.current = {
+          intent: voiceDocIntent.intent,
+          targetText: target,
+          responseText: response,
+          speechText: response,
+          speechMode: voiceDocIntent.speechMode,
+        };
+      }
+      setBeeState('speaking');
+      setResponseText(response);
+      markCoeFirstText();
+      setIntentLabel(voiceDocIntent.intent === 'dictate_text' ? 'voice:dictation' : 'voice:slow_read');
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', response);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'voice_document',
+        tool: voiceDocIntent.intent === 'dictate_text' ? 'voice.dictation' : 'voice.read_slowly',
+        source: 'voice_document',
+        label: target || voiceDocIntent.intent,
+        tab: coeTab,
+      }));
+      if (!isMuted && coeSpeakReplies) await speak(response, {
+        allowBargeIn: false,
+        speechMode: target ? voiceDocIntent.speechMode : undefined,
+      });
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn('ok');
+      return;
+    }
 
     // ── Quick-nav shortcuts — "IDE", "chat", "colosseum", "go to music" etc. ──
     // Runs BEFORE the template engine so short inputs navigate instantly.
-    const quickRoute = resolveQuickNav(trimmed);
+    const webShortcut = resolveWebShortcut(cleanedTrimmed);
+    if (webShortcut) {
+      const response = `Opening ${webShortcut.label} in AI WebView.`;
+      setResponseText(response);
+      markCoeFirstText();
+      setIntentLabel('web navigation');
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: trimmed, responseText: response, responseSource: 'quick_nav',
+        intent: 'web_navigation', intentConfidence: 1.0, latencyMs: 0,
+      }).catch(() => {});
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', response);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'app',
+        tool: 'app.navigation',
+        source: 'quick_nav',
+        label: webShortcut.label,
+        tab: 'webview',
+      }));
+      window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'webview' }));
+      queueAiWebViewOpen({ url: webShortcut.url, label: webShortcut.label, source: 'dugbee' });
+      setBeeState('happy');
+      if (!isMuted && coeSpeakReplies) await speak(response, { allowBargeIn: false });
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn('ok');
+      return;
+    }
+
+    const quickRoute = resolveQuickNav(cleanedTrimmed);
     if (quickRoute) {
       const label = NAV_LABELS[quickRoute] ?? quickRoute;
       const tabId = ROUTE_TO_TAB[quickRoute] ?? quickRoute;
       setResponseText(`➡️ Taking you to ${label} now.`);
+      markCoeFirstText();
       setIntentLabel('navigation');
       invoke('bee_log_turn', {
         sessionId: sessionId.current, turn: 'bee',
         inputText: trimmed, responseText: `Taking you to ${label} now.`, responseSource: 'quick_nav',
         intent: 'navigation', intentConfidence: 1.0, latencyMs: 0,
       }).catch(() => {});
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', `Taking you to ${label} now.`);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'app',
+        tool: 'app.navigation',
+        source: 'quick_nav',
+        label,
+        tab: tabId,
+      }));
       window.dispatchEvent(new CustomEvent('navigate:tab', { detail: tabId }));
       setBeeState('happy');
-      if (!isMuted) speak(`Taking you to ${label} now.`);
-      setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 2000);
+      if (!isMuted && coeSpeakReplies) await speak(`Taking you to ${label} now.`, { allowBargeIn: false });
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn('ok');
+      return;
+    }
+
+    const uiNavTarget = resolveHumanUiNavigationTarget(cleanedTrimmed, coeTab);
+    if (uiNavTarget) {
+      const tabId = uiNavTarget.routeId;
+      const targetLabel = uiNavTarget.kind === 'surface'
+        ? uiNavTarget.tabLabel
+        : `${uiNavTarget.label} in ${uiNavTarget.tabLabel}`;
+      const response = uiNavTarget.kind === 'control' && uiNavTarget.isCurrentSurface
+        ? `${uiNavTarget.label} is here on ${uiNavTarget.tabLabel}.`
+        : `Taking you to ${targetLabel} now.`;
+      setResponseText(`-> ${response}`);
+      markCoeFirstText();
+      setIntentLabel('ui navigation');
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: trimmed, responseText: response, responseSource: 'quick_nav_ui_map',
+        intent: 'navigation', intentConfidence: 0.92, latencyMs: 0,
+      }).catch(() => {});
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', response);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'app',
+        tool: 'app.navigation',
+        source: 'quick_nav',
+        label: targetLabel,
+        tab: tabId,
+      }));
+      window.dispatchEvent(new CustomEvent('navigate:tab', { detail: tabId }));
+      if (uiNavTarget.pointTarget) {
+        window.setTimeout(() => {
+          const coeWin = window as Window & { setCoeAiCursor?: (pos: { x: number; y: number } | null, target?: string) => void };
+          const coord = coeLocate(uiNavTarget.pointTarget);
+          if (coord && coeWin.setCoeAiCursor) coeWin.setCoeAiCursor(coord, uiNavTarget.pointTarget);
+        }, uiNavTarget.isCurrentSurface ? 80 : 350);
+      }
+      setBeeState('happy');
+      if (!isMuted && coeSpeakReplies) await speak(response, { allowBargeIn: false });
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn('ok');
+      return;
+    }
+
+    if (isLikelyMisheardWorkspaceNav(trimmed)) {
+      const heard = normalizeQuickNav(trimmed);
+      const response =
+        `I heard "${heard}", but I don't know that tab. Try Chat, Build, AI Colosseum, AI WebView, Collaborate, Create, or Platform.`;
+      setBeeState('alert');
+      setResponseText(response);
+      markCoeFirstText();
+      setIntentLabel('navigation');
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: trimmed, responseText: response, responseSource: 'quick_nav_unknown',
+        intent: 'navigation_unknown', intentConfidence: 0.55, latencyMs: 0,
+      }).catch(() => {});
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', response);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'app',
+        tool: 'app.navigation',
+        source: 'quick_nav_unknown',
+        label: heard || 'unknown tab',
+        tab: coeTab,
+      }));
+      if (!isMuted && coeSpeakReplies) await speak(response);
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn('failed');
       return;
     }
 
@@ -1214,10 +3636,11 @@ export default function BeeStrip() {
       trimmed.match(/^(?:dugbee\s+)?say\s+(.+)/i) ??
       trimmed.match(/^simon says?\s+(.+)/i);
     if (simonMatch) {
-      const textToSay = simonMatch[1].trim();
-      if (textToSay) {
+        const textToSay = simonMatch[1].trim();
+        if (textToSay) {
         setBeeState('speaking');
         setResponseText(`🗣️ "${textToSay}"`);
+        markCoeFirstText();
         setIntentLabel('echo');
         invoke('bee_log_turn', {
           sessionId: sessionId.current, turn: 'user',
@@ -1229,8 +3652,11 @@ export default function BeeStrip() {
           inputText: trimmed, responseText: textToSay, responseSource: 'echo',
           intent: 'echo', intentConfidence: 1.0, latencyMs: 0,
         }).catch(() => {});
-        if (!isMuted) await speak(textToSay);
-        else setBeeState('muted');
+        logCoeTurn('user', cleanedTrimmed);
+        logCoeTurn('assistant', textToSay);
+        if (!isMuted && coeSpeakReplies) await speak(textToSay, { preserveText: true });
+        else setBeeState(isMuted ? 'muted' : 'idle');
+        finishCoeLatencyTurn('ok');
         return;
       }
     }
@@ -1244,8 +3670,89 @@ export default function BeeStrip() {
     // question so "Hey there, how are you?" is NOT accidentally intercepted.
     // Supported prefixes: ok, okay, hey, hi, hello
     // Supported model phrases: see WAKE_WORD_BRAIN_IDS above (includes spaced variants)
-    let activeText = trimmed;
-    const wakeMatch = trimmed.match(
+    const awareness = answerCoeAppAwarenessQuestion(cleanedTrimmed, coeTab);
+    if (awareness) {
+      setBeeState('speaking');
+      setResponseText(awareness.response);
+      markCoeFirstText();
+      setIntentLabel(awareness.intent);
+      if (awareness.pointTarget) {
+        const coeWin = window as Window & { setCoeAiCursor?: (pos: { x: number; y: number } | null, target?: string) => void };
+        const coord = coeLocate(awareness.pointTarget);
+        if (coord && coeWin.setCoeAiCursor) coeWin.setCoeAiCursor(coord, awareness.pointTarget);
+      }
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'user',
+        inputText: trimmed, responseText: '', responseSource: 'user',
+        intent: null, intentConfidence: null, latencyMs: null,
+      }).catch(() => {});
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: trimmed, responseText: awareness.response, responseSource: 'coe_awareness',
+        intent: awareness.intent, intentConfidence: 1.0, latencyMs: 0,
+      }).catch(() => {});
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', awareness.response);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'app',
+        tool: 'app.surface_awareness',
+        source: 'coe_awareness',
+        label: awareness.intent,
+        tab: coeTab,
+      }));
+      if (!isMuted && coeSpeakReplies) await speak(awareness.response);
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn('ok');
+      return;
+    }
+
+    const capabilityDecision = isCoeTurn ? options.capabilityDecision : undefined;
+    if (capabilityDecision && (capabilityDecision.path !== 'answer_directly' || capabilityDecision.permissionBlocked)) {
+      const notice = capabilityDecision.visibleStatus || capabilityDecision.safeUserMessage;
+      const isUnavailable = capabilityDecision.path === 'explain_unavailable';
+      setBeeState(isUnavailable ? 'alert' : 'happy');
+      setResponseText(notice);
+      markCoeFirstText();
+      setIntentLabel(capabilityDecision.taskType ? `coe:${capabilityDecision.taskType}` : 'coe:capability');
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'user',
+        inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
+        intent: null, intentConfidence: null, latencyMs: null,
+      }).catch(() => {});
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: cleanedTrimmed, responseText: notice, responseSource: 'coe_capability_broker',
+        intent: capabilityDecision.taskType ? `coe:${capabilityDecision.taskType}` : capabilityDecision.path,
+        intentConfidence: 1.0, latencyMs: 0,
+      }).catch(() => {});
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', notice);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'app',
+        tool: 'app.surface_awareness',
+        source: 'capability_broker',
+        label: capabilityDecision.taskType ?? capabilityDecision.path,
+        tab: coeTab,
+      }));
+      window.dispatchEvent(new CustomEvent('coe:capability-handoff', { detail: capabilityDecision }));
+      if (capabilityDecision.path === 'delegate' && capabilityDecision.primarySurfaceId) {
+        window.dispatchEvent(new CustomEvent('navigate:tab', { detail: capabilityDecision.primarySurfaceId }));
+      }
+
+      const selectedBrainNow = (() => {
+        try { return localStorage.getItem('bee_talk_to_active') ?? 'dugbee_local'; } catch { return 'dugbee_local'; }
+      })();
+      if (isUnavailable || selectedBrainNow === 'dugbee_local') {
+        if (!isMuted && coeSpeakReplies) await speak(notice);
+        else setBeeState(isMuted ? 'muted' : 'idle');
+        setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 2500);
+        finishCoeLatencyTurn(isUnavailable ? 'failed' : 'ok');
+        return;
+      }
+    }
+
+    let activeText = cleanedTrimmed;
+    const wakeMatch = cleanedTrimmed.match(
       /^(?:ok|okay|hey|hi|hello)\s+([\w]+(?:\s+[\w]+){0,2})\s*[-–—,]\s*(.+)/i
     );
     if (wakeMatch) {
@@ -1303,6 +3810,14 @@ export default function BeeStrip() {
             if (!alive) {
               setBeeState('thinking');
               setResponseText(`⏳ Starting ${modelKey} server — just a moment…`);
+              markCoeFirstText();
+              window.dispatchEvent(new CustomEvent(COE_LOCAL_MODEL_STARTING_EVENT, {
+                detail: {
+                  brainId,
+                  brainLabel: modelKey,
+                  startedAtMs: performanceNow(),
+                },
+              }));
               await invoke('dugbee_start_local_brain', { brainId });
               // Poll until up or 30 s timeout
               const deadline = Date.now() + 30_000;
@@ -1317,6 +3832,7 @@ export default function BeeStrip() {
                 setResponseText(`⚠️ ${modelKey} server didn't start in time. Is the engine installed?`);
                 setBeeState('alert');
                 setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 4000);
+                finishCoeLatencyTurn('failed');
                 return;
               }
             } else {
@@ -1339,9 +3855,24 @@ export default function BeeStrip() {
       try { return localStorage.getItem('bee_talk_to_active') ?? 'dugbee_local'; } catch { return 'dugbee_local'; }
     })();
     if (effectiveBrainId !== 'dugbee_local') {
-      const chatText = stripDugBeeAddress(activeText);
+      const userChatText = stripDugBeeAddress(activeText);
+      const chatText = bargeInCorrectionText ?? userChatText;
+      rememberIntent(inferSessionIntentFromText(userChatText, coeTab));
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'user',
+        inputText: userChatText, responseText: '', responseSource: options.source === 'coe-command-bar' ? 'coe_command_bar' : 'dugbee_chat_bridge',
+        intent: isCoeTurn ? 'coe_chat_bridge' : 'chat_bridge', intentConfidence: null, latencyMs: null,
+      }).catch(() => {});
+      logCoeTurn('user', userChatText);
       window.dispatchEvent(new CustomEvent('bee:send-to-chat', {
-        detail: { text: chatText, talkToId: effectiveBrainId },
+        detail: {
+          text: chatText,
+          talkToId: effectiveBrainId,
+          source: options.source ?? 'dugbee-input',
+          speakReplies: coeSpeakReplies,
+          beeSessionId: sessionId.current,
+          coe: makeCoeMeta(),
+        },
       }));
       setBeeState('happy');
       const friendlyName = (() => {
@@ -1358,6 +3889,7 @@ export default function BeeStrip() {
         try { return localStorage.getItem('bee_talk_to_label') ?? 'Chat'; } catch { return 'Chat'; }
       })();
       setResponseText(`📤 Sent to ${friendlyName} in Chat`);
+      markCoeFirstText();
       setTimeout(() => { setResponseText(''); setBeeState(isMuted ? 'muted' : 'idle'); }, 2500);
       return;
     }
@@ -1367,7 +3899,8 @@ export default function BeeStrip() {
     setIntentLabel('');
     const startMs = Date.now();
     try {
-      const res = await invoke<BeeResponse>('bee_get_response', { userText: activeText });
+      const brainRequestText = bargeInCorrectionText ?? activeText;
+      const res = await invoke<BeeResponse>('bee_get_response', { userText: brainRequestText });
       const latencyMs = Date.now() - startMs;
 
       // COE-3-4: extract [POINT: selector] directives and strip from display/spoken text
@@ -1381,11 +3914,13 @@ export default function BeeStrip() {
           }
         }
       }
-      const displayResponse = pointSelectors.length > 0 ? cleanedResponse : res.response;
+      const rawDisplayResponse = pointSelectors.length > 0 ? cleanedResponse : res.response;
+      const displayResponse = applyDugBeeSessionResponseRules(res, rawDisplayResponse);
 
       const attrMatch = displayResponse.match(/^(Claude|ChatGPT|the local model)\s+says?:\s*/i);
       setAgentAttribution(attrMatch ? attrMatch[1] : null);
       setResponseText(displayResponse);
+      markCoeFirstText();
       setIntentLabel(res.intent ?? '');
       invoke('bee_log_turn', {
         sessionId: sessionId.current, turn: 'user',
@@ -1394,9 +3929,11 @@ export default function BeeStrip() {
       }).catch(() => {});
       invoke('bee_log_turn', {
         sessionId: sessionId.current, turn: 'bee',
-        inputText: activeText, responseText: res.response, responseSource: res.source,
+        inputText: activeText, responseText: displayResponse, responseSource: res.source,
         intent: res.intent, intentConfidence: res.confidence, latencyMs,
       }).catch(() => {});
+      logCoeTurn('user', stripDugBeeAddress(activeText));
+      logCoeTurn('assistant', displayResponse);
 
       // ── Voice log — push to inline chat log if this came from a real brain ──
       // (template/fallback responses are DugBee answering from skills, not a model)
@@ -1433,24 +3970,32 @@ export default function BeeStrip() {
 
       }
 
-      if (!isMuted) await speak(displayResponse); else setBeeState('muted');
+      if (!isMuted && coeSpeakReplies) await speak(displayResponse);
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn('ok');
 
       if (res.navigate_to) {
         const label = NAV_LABELS[res.navigate_to] ?? res.navigate_to;
         const tabId = ROUTE_TO_TAB[res.navigate_to] ?? res.navigate_to;
+        const navDoneResponse = t('bee.nav.done', 'Done! You\'re now in {label}.').replace('{label}', label);
         window.dispatchEvent(new CustomEvent('navigate:tab', { detail: tabId }));
-        setResponseText(t('bee.nav.done', 'Done! You\'re now in {label}.').replace('{label}', label));
+        setResponseText(navDoneResponse);
+        markCoeFirstText();
         setBeeState('happy');
-        if (!isMuted) speak(t('bee.nav.done', 'Done! You\'re now in {label}.').replace('{label}', label));
-        setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 2000);
+        if (!isMuted && coeSpeakReplies) await speak(navDoneResponse, { allowBargeIn: false });
+        else setBeeState(isMuted ? 'muted' : 'idle');
       }
     } catch (err) {
+      ttsReadyRef.current = false;
+      markTtsStartupStatus('fallback', WEB_SPEECH_TTS_ENGINE_LABEL);
       console.error('[BeeStrip] bee_get_response error:', err);
       setResponseText(t('bee.error', 'I hit a snag — try again in a moment.'));
       setBeeState('alert');
+      markCoeFirstText();
+      finishCoeLatencyTurn('failed');
       setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 3000);
     }
-  }, [beeState, isMuted, speak]);
+  }, [applyDugBeeVisualAction, beeState, finishCoeLatencyTurn, isMuted, markCoeFirstText, markTtsStartupStatus, speak]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') { handleSubmit(inputValue); setInputValue(''); }
@@ -1458,6 +4003,17 @@ export default function BeeStrip() {
   const handleSendClick = () => {
     handleSubmit(inputValue); setInputValue(''); inputRef.current?.focus();
   };
+
+  useEffect(() => {
+    const onCoeSubmit = (event: Event) => {
+      const detail = (event as CustomEvent<CoeSubmitDetail>).detail;
+      const text = detail?.text?.trim();
+      if (!text) return;
+      handleSubmit(text, { ...detail, source: 'coe-command-bar' });
+    };
+    window.addEventListener('coe:submit-text', onCoeSubmit);
+    return () => window.removeEventListener('coe:submit-text', onCoeSubmit);
+  }, [handleSubmit]);
 
   // executeNavigation removed — navigation fires immediately in handleSubmit
 
@@ -1506,13 +4062,13 @@ export default function BeeStrip() {
     return () => clearInterval(timer);
   }, [showDiag, diagData?.server, fetchDiag]);
 
-  const toggleDiag = useCallback(() => {
+  const toggleDiag = useCallback((anchorRect?: DOMRect) => {
     setShowDiag(prev => {
       if (!prev) {
         fetchDiag(); // refresh on open
         // Calculate viewport position for the fixed portal panel
-        if (diagBtnRef.current) {
-          const rect = diagBtnRef.current.getBoundingClientRect();
+        const rect = anchorRect ?? diagBtnRef.current?.getBoundingClientRect();
+        if (rect) {
           const PANEL_W = 334;
           // Open BELOW the button, LEFT-aligned to button's right edge
           // so the panel grows downward and to the left
@@ -1522,11 +4078,16 @@ export default function BeeStrip() {
             top: rect.bottom + 6,
             left: clampedLeft,
           });
+        } else {
+          setDiagPos({
+            top: 96,
+            left: Math.max(8, window.innerWidth - 342),
+          });
         }
       }
       return !prev;
     });
-  }, [beePort, fetchDiag]);
+  }, [fetchDiag]);
 
   const startBeeServer = useCallback(async () => {
     setDiagAction('starting');
@@ -1727,7 +4288,17 @@ export default function BeeStrip() {
   const toggleMute = useCallback(() => {
     setIsMuted(prev => {
       const next = !prev;
-      if (next) { window.speechSynthesis?.cancel(); setBeeState('muted'); }
+      if (next) {
+        ttsSpeakSeqRef.current += 1;
+        if (ttsFetchAbortRef.current) {
+          try { ttsFetchAbortRef.current.abort(); } catch { /* ignore */ }
+          ttsFetchAbortRef.current = null;
+        }
+        if (ttsStopRef.current) { ttsStopRef.current(); ttsStopRef.current = null; }
+        stopDiscoSynth();
+        window.speechSynthesis?.cancel();
+        setBeeState('muted');
+      }
       else       { setBeeState('idle'); }
       return next;
     });
@@ -1735,18 +4306,28 @@ export default function BeeStrip() {
 
   // ── Push-to-Talk helpers ────────────────────────────────────────────────────
   const stopListening = useCallback(() => {
-    silenceStartRef.current = null; // clear patience window on explicit stop
+    silenceStartRef.current = null; // clear silence grace window on explicit stop
     if (recognitionRef.current) {
       try { recognitionRef.current.abort(); } catch { /* ignore */ }
       recognitionRef.current = null;
     }
+    isListeningRef.current = false;
     setIsListening(false);
     setBeeState(prev => prev === 'listening' ? 'idle' : prev);
-  }, []);
+  }, [stopDiscoSynth]);
 
-  const startPTT = useCallback(() => {
-    // Toggle — if already listening, cancel
-    if (isListening) { stopListening(); return; }
+  const startPTT = useCallback((opts?: { manual?: boolean }) => {
+    const manual = opts?.manual === true;
+    if (!manual && Date.now() < voiceOutputGuardUntilRef.current) return;
+    // Manual mic clicks toggle listening. Automatic conversation-mode restarts
+    // are idempotent so they cannot accidentally turn the feature off.
+    if (isListeningRef.current || recognitionRef.current) {
+      if (manual) {
+        if (conversationModeRef.current) setConversationMode(false);
+        stopListening();
+      }
+      return;
+    }
 
     const SR =
       (window as unknown as { SpeechRecognition?: typeof globalThis.SpeechRecognition }).SpeechRecognition ??
@@ -1772,14 +4353,33 @@ export default function BeeStrip() {
     // Local flag: this session ended because of no-speech (should restart, not stop).
     let noSpeechRestart = false;
 
-    rec.onstart = () => { setIsListening(true); setBeeState('listening'); };
+    rec.onstart = () => {
+      voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'mic_started');
+      isListeningRef.current = true;
+      setIsListening(true);
+      setBeeState('listening');
+    };
 
     rec.onresult = (event: SpeechRecognitionEvent) => {
       silenceStartRef.current = null;       // user spoke — reset silence tracking
       unansweredAgentTurnsRef.current = 0;  // user responded — reset session counter
       const text = event.results[0]?.[0]?.transcript?.trim() ?? '';
+      const guardActive = Date.now() < voiceOutputGuardUntilRef.current
+        || beeStateRef.current === 'speaking'
+        || voiceConversationStateRef.current === 'speaking';
+      if (text && (guardActive || isLikelyDugBeeEcho(text, currentSpokenTextRef.current))) {
+        // Ignore DugBee's own speaker audio. Conversation mode remains enabled
+        // and will reopen after the output guard expires.
+        if (conversationModeRef.current) {
+          silenceStartRef.current = Date.now();
+          noSpeechRestart = true;
+        }
+        stopListening();
+        return;
+      }
       if (text) {
-        handleSubmit(text);
+        voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'speech_final');
+        handleSubmit(text, { source: 'voice' });
         // If conversation mode is on, schedule mic reopen AFTER DugBee finishes speaking.
         // The actual reopen fires in the beeState speaking→idle useEffect below.
         if (conversationModeRef.current) convPendingRef.current = true;
@@ -1789,8 +4389,14 @@ export default function BeeStrip() {
 
     rec.onerror = (event: SpeechRecognitionErrorEvent) => {
       if (event.error === 'no-speech') {
-        // Track cumulative silence. The Web Speech API fires this after ~5 s of
-        // no audio — we restart transparently until 10 s of total silence passes.
+        if (conversationModeRef.current) {
+          silenceStartRef.current = Date.now();
+          noSpeechRestart = true;
+          return;
+        }
+
+        // Track cumulative silence. Plain push-to-talk gets a short grace
+        // window; conversation mode above stays armed until the user turns it off.
         const now = Date.now();
         if (silenceStartRef.current === null) silenceStartRef.current = now;
         const silenceMs = now - silenceStartRef.current;
@@ -1800,40 +4406,15 @@ export default function BeeStrip() {
           return;                 // don't call stopListening()
         }
 
-        // ≥ threshold ms of silence — fire conversation session state machine
+        // >= threshold ms of silence: let this one-shot push-to-talk session end.
         silenceStartRef.current = null;
         noSpeechRestart = false;
-
-        if (conversationModeRef.current) {
-          const turns = unansweredAgentTurnsRef.current;
-
-          if (turns < 2) {
-            // ── Patience phrase ───────────────────────────────────────────────
-            // The user is thinking. Speak a scripted phrase (no API call) and
-            // reopen the mic after TTS finishes so the conversation continues.
-            const PATIENCE_PHRASES = [
-              "Take your time, I'm still here.",
-              "No rush — I'm listening when you're ready.",
-              "Still here. Just let me know when you want to continue.",
-            ];
-            const phrase = PATIENCE_PHRASES[Math.floor(Math.random() * PATIENCE_PHRASES.length)];
-            unansweredAgentTurnsRef.current += 1;
-            convPendingRef.current = true; // mic reopens via speaking→idle effect
-            stopListening();
-            speakRef.current(phrase);      // async — state machine handles mic reopen
-          } else {
-            // ── Closing phrase ────────────────────────────────────────────────
-            // Agent has spoken twice with no user response. Politely close
-            // the session. User can push the mic button to start again.
-            unansweredAgentTurnsRef.current = 0;
-            convPendingRef.current = false; // mic stays closed after TTS
-            stopListening();
-            speakRef.current("I'll be here whenever you're ready to continue.");
-          }
-          return;
-        }
+      } else if (event.error === 'aborted') {
+        silenceStartRef.current = null;
+        noSpeechRestart = false;
       } else {
         console.warn('[DugBee PTT] error:', event.error);
+        voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'error');
         setBeeState('alert');
         setIntentLabel('voice input degraded');
         setResponseText(`${beeVoiceContract.asr.degradedMessage} (${event.error})`);
@@ -1844,14 +4425,22 @@ export default function BeeStrip() {
 
     rec.onend = () => {
       recognitionRef.current = null;
+      isListeningRef.current = false;
       setIsListening(false);
       setBeeState(prev => prev === 'listening' ? 'idle' : prev);
       // Restart immediately if we got a no-speech (user is thinking — keep mic hot)
       if (noSpeechRestart && silenceStartRef.current !== null) {
         noSpeechRestart = false;
         setTimeout(() => {
-          // Only restart if still within the patience window and not already listening
-          if (silenceStartRef.current !== null) startPTTRef.current?.();
+          // Only restart if the user has not disabled listening and no session is active.
+          if (
+            conversationModeRef.current &&
+            silenceStartRef.current !== null &&
+            !isListeningRef.current &&
+            !recognitionRef.current
+          ) {
+            startPTTRef.current?.();
+          }
         }, 150);
       }
     };
@@ -1865,10 +4454,49 @@ export default function BeeStrip() {
       setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 5000);
       stopListening();
     }
-  }, [isListening, isMuted, stopListening, handleSubmit]);
+  }, [isMuted, stopListening, handleSubmit]);
 
   // Keep ref current so the conv-mode auto-reopen can always call latest startPTT
   startPTTRef.current = startPTT;
+
+  // Conversation mode stays armed until the user turns it off. Browser ASR can
+  // end individual recognition sessions after silence, so More AI restarts the
+  // session while the feature remains enabled.
+  useEffect(() => {
+    if (!conversationMode || isMuted || isListeningRef.current || recognitionRef.current) return;
+    if (beeState === 'speaking' || beeState === 'thinking' || beeState === 'muted') return;
+    const outputGuardDelayMs = voiceOutputGuardUntilRef.current - Date.now();
+    if (outputGuardDelayMs > 0) {
+      const t = window.setTimeout(() => {
+        if (
+          conversationModeRef.current &&
+          !isListeningRef.current &&
+          !recognitionRef.current &&
+          beeStateRef.current !== 'speaking' &&
+          beeStateRef.current !== 'thinking' &&
+          beeStateRef.current !== 'muted' &&
+          Date.now() >= voiceOutputGuardUntilRef.current
+        ) {
+          startPTTRef.current?.();
+        }
+      }, outputGuardDelayMs + 120);
+      return () => window.clearTimeout(t);
+    }
+    const t = window.setTimeout(() => {
+      if (
+        conversationModeRef.current &&
+        !isListeningRef.current &&
+        !recognitionRef.current &&
+        beeStateRef.current !== 'speaking' &&
+        beeStateRef.current !== 'thinking' &&
+        beeStateRef.current !== 'muted' &&
+        Date.now() >= voiceOutputGuardUntilRef.current
+      ) {
+        startPTTRef.current?.();
+      }
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [conversationMode, isListening, isMuted, beeState, beeMotion]);
 
   // ── Conversation mode: auto-reopen mic after TTS finishes speaking ──────────
   // Fires only when beeState transitions FROM 'speaking' → 'idle' with a pending
@@ -1876,9 +4504,10 @@ export default function BeeStrip() {
   useEffect(() => {
     if (beeState === 'idle' && prevBeeStateRef.current === 'speaking' && convPendingRef.current) {
       convPendingRef.current = false;
+      const delayMs = Math.max(500, voiceOutputGuardUntilRef.current - Date.now() + 120);
       const t = setTimeout(() => {
         if (conversationModeRef.current) startPTTRef.current?.();
-      }, 500);
+      }, delayMs);
       return () => clearTimeout(t);
     }
     prevBeeStateRef.current = beeState;
@@ -1887,16 +4516,32 @@ export default function BeeStrip() {
   // ── STOP ALL — interrupt TTS + listening + conversation mode ──────────────
   const stopAll = useCallback(() => {
     convPendingRef.current = false;          // cancel any pending conv-mode reopen
+    bargeInAwaitingCorrectionRef.current = null;
     unansweredAgentTurnsRef.current = 0;     // reset conversation session state
     stopListening();                         // also clears silenceStartRef
+    stopVoiceBargeInMonitor();
+    ttsSpeakSeqRef.current += 1;
+    if (ttsFetchAbortRef.current) {
+      try { ttsFetchAbortRef.current.abort(); } catch { /* ignore */ }
+      ttsFetchAbortRef.current = null;
+    }
     if (ttsStopRef.current) { ttsStopRef.current(); ttsStopRef.current = null; }
+    stopDiscoSynth();
     window.speechSynthesis?.cancel();
     setBeeState('idle');
+    voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'stop_all');
+    finishCoeLatencyTurn('cancelled');
     invoke('vc_stop_all').catch(() => {});
-  }, [stopListening]);
+  }, [finishCoeLatencyTurn, stopDiscoSynth, stopListening, stopVoiceBargeInMonitor]);
+
+  useEffect(() => {
+    const onCoePanicStop = () => stopAll();
+    window.addEventListener(COE_PANIC_STOP_EVENT, onCoePanicStop);
+    return () => window.removeEventListener(COE_PANIC_STOP_EVENT, onCoePanicStop);
+  }, [stopAll]);
 
   // ── History ─────────────────────────────────────────────────────────────────
-  const toggleHistory = async () => {
+  const toggleHistory = useCallback(async () => {
     if (!showHistory) {
       try {
         const rows = await invoke<HistoryRow[]>('bee_get_history', {
@@ -1906,7 +4551,59 @@ export default function BeeStrip() {
       } catch {}
     }
     setShowHistory(v => !v);
-  };
+  }, [showHistory]);
+
+  useEffect(() => {
+    const onOpenHistory = () => {
+      if (!showHistory) void toggleHistory();
+    };
+    window.addEventListener('coe:open-history', onOpenHistory);
+    return () => window.removeEventListener('coe:open-history', onOpenHistory);
+  }, [showHistory, toggleHistory]);
+
+  const onBeeAvatarMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (!beeRoamingRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = floaterRef.current?.getBoundingClientRect();
+    const offsetX = e.clientX - (rect?.left ?? posRef.current.x);
+    const offsetY = e.clientY - (rect?.top ?? posRef.current.y);
+    roamDragRef.current = { active: true, moved: false, offsetX, offsetY };
+    roamManualHoldUntilRef.current = Date.now() + 60_000;
+    document.body.style.cursor = 'grabbing';
+
+    const onMove = (ev: MouseEvent) => {
+      if (!roamDragRef.current.active) return;
+      roamDragRef.current.moved = true;
+      const maxRoamX = Math.max(0, window.innerWidth - BEE_SIZE - 12);
+      const maxRoamY = Math.max(0, window.innerHeight - BEE_SIZE - 12);
+      const nextX = Math.max(8, Math.min(maxRoamX, ev.clientX - roamDragRef.current.offsetX));
+      const nextY = Math.max(8, Math.min(maxRoamY, ev.clientY - roamDragRef.current.offsetY));
+      posRef.current = { x: nextX, y: nextY };
+      roamTargetRef.current = { x: nextX, y: nextY };
+      roamVelRef.current = { x: 0, y: 0 };
+      if (floaterRef.current) {
+        floaterRef.current.style.transform = `translate(${nextX}px, ${nextY}px)`;
+      }
+    };
+
+    const onUp = () => {
+      roamDragRef.current.active = false;
+      document.body.style.cursor = '';
+      roamManualHoldUntilRef.current = Date.now() + 1200;
+      const maxRoamX = Math.max(0, window.innerWidth - BEE_SIZE - 12);
+      const maxRoamY = Math.max(0, window.innerHeight - BEE_SIZE - 12);
+      roamTargetRef.current = {
+        x: 24 + Math.random() * Math.max(24, maxRoamX - 32),
+        y: 40 + Math.random() * Math.max(40, maxRoamY - 64),
+      };
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, []);
 
   // ── Derived brain label — shown in indicator row + push-to-talk title ───────
   // `trigger` is the exact routing phrase shown inline so the user always
@@ -1939,18 +4636,43 @@ export default function BeeStrip() {
   const effectiveState: BeeState = isMuted ? 'muted' : beeState;
   const displayText =
     effectiveState === 'thinking' ? '' :
+    responseText                  ? responseText :
     effectiveState === 'muted'    ? t('bee.placeholder.muted', 'Muted — I can still see you.') :
-    responseText                  || t('bee.placeholder', 'Ask Bee anything…');
+    t('bee.placeholder', 'Ask Bee anything…');
   const responseClass = [
     'bee-response-text',
     !responseText && effectiveState !== 'muted' && effectiveState !== 'thinking' ? 'bee-response--idle' : '',
     effectiveState === 'alert' ? 'bee-response--alert' : '',
   ].filter(Boolean).join(' ');
+  const ttsStatusLabel =
+    ttsStartupStatus === 'ready' ? 'Voice: ready' :
+    ttsStartupStatus === 'fallback' ? 'Voice: fallback' :
+    'Voice: warming';
+  const ttsStatusColor =
+    ttsStartupStatus === 'ready' ? '#86efac' :
+    ttsStartupStatus === 'fallback' ? '#fca5a5' :
+    '#facc15';
+  const stripClass = [
+    'bee-strip',
+    beeMotion === 'dance' ? 'bee-strip--disco' : '',
+    beeRoaming ? 'bee-strip--roaming' : '',
+  ].filter(Boolean).join(' ');
+  const floaterClass = [
+    'bee-floater',
+    beeRoaming ? 'bee-floater--roaming' : '',
+  ].filter(Boolean).join(' ');
+  const avatarClass = [
+    'bee-avatar-wrap',
+    `bee-state--${effectiveState}`,
+    `bee-glow--${beeGlow}`,
+    beeMotion !== 'normal' ? `bee-motion--${beeMotion}` : '',
+    beeVanished ? 'bee-vanished' : '',
+  ].filter(Boolean).join(' ');
 
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
     <div
-      className="bee-strip"
+      className={stripClass}
       ref={stripRef}
       style={{ height: stripHeight }}
       role="complementary"
@@ -1967,14 +4689,22 @@ export default function BeeStrip() {
       {/* ── Floating bee — position:absolute, roams full strip width ── */}
       <div
         ref={floaterRef}
-        className="bee-floater"
+        className={floaterClass}
         style={{ transform: `translate(${HOME_X}px, ${homeYRef.current}px)` }}
         aria-hidden="true"
       >
         <div
-          className={`bee-avatar-wrap bee-state--${effectiveState}`}
-          onClick={() => inputRef.current?.focus()}
-          title={t('bee.focus', 'Click to focus the Bee input')}
+          className={avatarClass}
+          onMouseDown={onBeeAvatarMouseDown}
+          onClick={(e) => {
+            if (beeRoamingRef.current) {
+              e.preventDefault();
+              e.stopPropagation();
+              return;
+            }
+            inputRef.current?.focus();
+          }}
+          title={beeRoaming ? 'Drag DugBee to place him. Say "go home" or "get back in the box" to return.' : t('bee.focus', 'Click to focus the Bee input')}
         >
           <img src={theBeeImg} alt="Bee Bot" className="bee-avatar-img" draggable={false} />
           <div className="bee-think-ring" aria-hidden="true" />
@@ -2042,16 +4772,23 @@ export default function BeeStrip() {
             >›</button>
           </div>
 
-          <div style={{ position: 'relative', flexShrink: 0 }}>
+          <div style={{ display: 'none', position: 'relative', flexShrink: 0 }}>
             <button
+              ref={historyButtonRef}
               className="bee-history-btn"
               onClick={toggleHistory}
               title={t('bee.btn.history', 'Conversation history')}
               aria-label="Bee Bot conversation history"
               aria-expanded={showHistory}
             >📜</button>
-            {showHistory && (
-              <div className="bee-history-drawer" ref={historyDrawerRef}>
+            {showHistory && typeof document !== 'undefined' && createPortal(
+              <div
+                className="bee-history-drawer"
+                ref={historyDrawerRef}
+                style={historyDrawerStyle}
+                role="dialog"
+                aria-label={t('bee.btn.history', 'Conversation history')}
+              >
                 {history.length === 0 ? (
                   <div className="bee-history-empty">{t('bee.history.empty', 'No conversation yet this session.')}</div>
                 ) : (
@@ -2067,7 +4804,8 @@ export default function BeeStrip() {
                     </div>
                   ))
                 )}
-              </div>
+              </div>,
+              document.body,
             )}
           </div>
 
@@ -2083,7 +4821,7 @@ export default function BeeStrip() {
           {/* ── Push-to-Talk mic button ── */}
           <button
             className={`bee-ptt-btn${isListening ? ' bee-ptt-btn--active' : ''}`}
-            onClick={startPTT}
+            onClick={() => startPTT({ manual: true })}
             title={isListening
               ? 'Listening… click to cancel'
               : brainLabel
@@ -2098,8 +4836,12 @@ export default function BeeStrip() {
           <button
             className={`bee-conv-btn${conversationMode ? ' bee-conv-btn--active' : ''}`}
             onClick={() => setConversationMode(v => {
-              if (v) { convPendingRef.current = false; }
-              return !v;
+              if (v) {
+                convPendingRef.current = false;
+                stopListening();
+                return false;
+              }
+              return true;
             })}
             title={conversationMode
               ? `${beeVoiceContract.conversation.shortHint}${brainLabel ? ` Active target: ${brainLabel.name}.` : ''} Click to stop.`
@@ -2110,10 +4852,34 @@ export default function BeeStrip() {
           >{conversationMode ? '💬' : '💬'}</button>
 
           {/* ── COE-5-4: Silence threshold selector ── */}
+          <div
+            style={{ display: 'none', alignItems: 'center', gap: 2, flexShrink: 0 }}
+            title="DugBee speaking speed - applies to COE, Chat, IDE agents, and document agents"
+            aria-label="DugBee speaking speed"
+          >
+            {COE_SPEECH_MODES.map(mode => (
+              <button
+                key={mode}
+                onClick={() => setCoeSpeechMode(mode)}
+                style={{
+                  fontSize: 10, padding: '2px 5px', borderRadius: 4, cursor: 'pointer', lineHeight: 1.2,
+                  background: coeSpeechMode === mode ? 'rgba(245,158,11,0.25)' : 'rgba(255,255,255,0.07)',
+                  color: coeSpeechMode === mode ? '#fbbf24' : '#64748b',
+                  border: coeSpeechMode === mode ? '1px solid rgba(245,158,11,0.55)' : '1px solid rgba(255,255,255,0.08)',
+                  fontWeight: coeSpeechMode === mode ? 700 : 400,
+                }}
+                title={`${COE_SPEECH_MODE_LABELS[mode]} speaking speed`}
+                aria-pressed={coeSpeechMode === mode}
+              >
+                {mode === 'normal' ? 'Normal' : mode === 'slow' ? 'Slow' : 'Dict'}
+              </button>
+            ))}
+          </div>
+
           {conversationMode && (
             <div
-              style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}
-              title="Silence patience window — how long DugBee waits before ending your turn"
+              style={{ display: 'none', alignItems: 'center', gap: 2, flexShrink: 0 }}
+              title="Silence grace window - push-to-talk timeout; conversation mode stays armed"
             >
               {([800, 1500, 3000] as const).map(ms => (
                 <button
@@ -2146,11 +4912,34 @@ export default function BeeStrip() {
           >🗣️</button>
 
           {/* ── Voice diagnostics button ── */}
-          <div style={{ flexShrink: 0 }}>
+          <span
+            className={`bee-tts-status bee-tts-status--${ttsStartupStatus}`}
+            title={ttsStartupStatus === 'ready'
+              ? `Polished DugBee TTS is ready. Engine: ${ttsEngineLabel}.`
+              : ttsStartupStatus === 'fallback'
+                ? `Polished DugBee TTS did not become ready in time. Current engine: ${ttsEngineLabel}.`
+                : `Warming polished DugBee TTS before first speech. Engine: ${ttsEngineLabel}.`}
+            style={{
+              display: 'none',
+              flexShrink: 0,
+              fontSize: 10,
+              lineHeight: 1,
+              padding: '4px 6px',
+              borderRadius: 5,
+              color: ttsStatusColor,
+              border: `1px solid ${ttsStatusColor}66`,
+              background: 'rgba(15,23,42,0.78)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {ttsStatusLabel}
+          </span>
+
+          <div style={{ display: 'none', flexShrink: 0 }}>
             <button
               ref={diagBtnRef}
               className={`bee-diag-btn${showDiag ? ' bee-diag-btn--active' : ''}`}
-              onClick={toggleDiag}
+              onClick={() => toggleDiag()}
               title="Voice diagnostics — current engine, latency, fallback reason"
               aria-label="DugBee voice diagnostics"
               aria-expanded={showDiag}
@@ -2162,7 +4951,7 @@ export default function BeeStrip() {
                   position: 'fixed',
                   top: diagPos.top,
                   left: diagPos.left,
-                  zIndex: 999999,
+                  zIndex: BEE_TOP_LAYER_Z_INDEX,
                 }}
               >
                 <div className="bee-diag-header">
@@ -2486,6 +5275,15 @@ export default function BeeStrip() {
           isListening={isListening}
           onStartListening={startPTT}
           isConversationMode={conversationMode}
+          beeSessionId={sessionId.current}
+          speechMode={coeSpeechMode}
+          onSpeechModeChange={setCoeSpeechMode}
+          silenceThresholdMs={silenceThresholdMs}
+          onSilenceThresholdChange={setSilenceThresholdMs}
+          ttsStartupStatus={ttsStartupStatus}
+          ttsEngineLabel={ttsEngineLabel}
+          diagnosticsOpen={showDiag}
+          onOpenDiagnostics={toggleDiag}
         />,
         document.body
       )}

@@ -8,7 +8,13 @@
 
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use tauri::Emitter;
+
+lazy_static::lazy_static! {
+    static ref OLLAMA_PULL_CANCEL_REQUESTS: tokio::sync::Mutex<HashSet<String>> =
+        tokio::sync::Mutex::new(HashSet::new());
+}
 
 #[derive(Serialize, Clone)]
 pub struct PullProgress {
@@ -31,6 +37,7 @@ struct OllamaChunk {
 
 #[tauri::command]
 pub async fn pull_ollama_model(app: tauri::AppHandle, model_name: String) -> Result<(), String> {
+    clear_ollama_pull_cancel(&model_name).await;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(7200))
         .build()
@@ -58,6 +65,21 @@ pub async fn pull_ollama_model(app: tauri::AppHandle, model_name: String) -> Res
     let mut buf = String::new();
 
     while let Some(chunk) = byte_stream.next().await {
+        if take_ollama_pull_cancel(&model_name).await {
+            let _ = app.emit(
+                "ollama:pull_progress",
+                PullProgress {
+                    model: model_name.clone(),
+                    status: "canceled".to_string(),
+                    total: None,
+                    completed: None,
+                    percent: None,
+                    done: false,
+                    error: Some("Download canceled by user.".to_string()),
+                },
+            );
+            return Err("Download canceled by user.".to_string());
+        }
         let chunk = chunk.map_err(|e| format!("Stream error: {}", e))?;
         buf.push_str(&String::from_utf8_lossy(&chunk));
 
@@ -116,6 +138,23 @@ pub async fn pull_ollama_model(app: tauri::AppHandle, model_name: String) -> Res
 
     // Stream ended without a "success" line — treat as an error, not success
     Err("Pull ended without confirmation from Ollama — model may not be available in the Ollama library.".to_string())
+}
+
+#[tauri::command]
+pub async fn cancel_ollama_pull(model_name: String) -> Result<(), String> {
+    OLLAMA_PULL_CANCEL_REQUESTS
+        .lock()
+        .await
+        .insert(model_name);
+    Ok(())
+}
+
+async fn clear_ollama_pull_cancel(model_name: &str) {
+    OLLAMA_PULL_CANCEL_REQUESTS.lock().await.remove(model_name);
+}
+
+async fn take_ollama_pull_cancel(model_name: &str) -> bool {
+    OLLAMA_PULL_CANCEL_REQUESTS.lock().await.remove(model_name)
 }
 
 #[tauri::command]

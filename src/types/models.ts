@@ -13,6 +13,7 @@ export type SourceClass =
   | 'local_llm'
   | 'local_image'
   | 'local_video'
+  | 'local_audio'
   | 'online_api'
   | 'local_api'
   | 'bridge'
@@ -23,6 +24,7 @@ export const SOURCE_CLASS_LABELS: Record<SourceClass, string> = {
   local_llm:        'Local LLM',
   local_image:      'Local Image Generation',
   local_video:      'Local Video Generation',
+  local_audio:      'Local Audio/Music Generation',
   online_api:       'Online API',
   local_api:        'Local API',
   bridge:           'Bridge Node',
@@ -89,6 +91,9 @@ export interface ModelRecord {
   health_status: string | null;
   last_seen_at: string | null;
   last_latency_ms: number | null;
+  availability_status?: 'available' | 'deprecated' | 'preview' | 'unavailable' | 'unknown' | string;
+  deprecated_at?: string | null;
+  deprecated_reason?: string | null;
   cost_tier: string;
   shareable: boolean;
   max_context_tokens: number | null;
@@ -96,6 +101,12 @@ export interface ModelRecord {
   pricing_url: string | null;
   input_cost_per_mtok: number | null;
   output_cost_per_mtok: number | null;
+  pricing_source_kind?: string;
+  pricing_source_url?: string | null;
+  pricing_checked_at?: string | null;
+  pricing_observed_at?: string | null;
+  pricing_confidence?: string;
+  pricing_note?: string | null;
   created_at: string;
   updated_at: string;
   selection_status: 'selectable' | 'hidden' | 'blocked' | 'temporarily_unavailable' | string;
@@ -109,6 +120,16 @@ export interface ModelRecord {
   role_badges: string[];
   /** Normalized catalog offering_id — present when this model has been ingested into model_offerings. */
   offering_id?: string | null;
+  /** Optional intended-use tags supplied by catalog/provider metadata. */
+  use_case_tags?: string[] | null;
+  /** Optional provider retirement date, ISO-8601 where available. */
+  sunset_date?: string | null;
+  /** Optional recommended successor model id/name when a model is retiring. */
+  replacement_model_id?: string | null;
+  /** Optional provider changelog or pricing/source note. */
+  provider_changelog?: string | null;
+  /** Optional direct-provider pricing freshness date. Prefer pricing_checked_at for new code. */
+  pricing_updated_at?: string | null;
 }
 
 /**
@@ -158,4 +179,3 @@ export interface ConnectionTestResult {
   status_code: number | null;
   error: string | null;
 }
-

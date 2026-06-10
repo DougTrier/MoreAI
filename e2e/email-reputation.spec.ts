@@ -1,18 +1,12 @@
 import { test, expect } from '@playwright/test';
-import { mockTauriIPC } from './mock-tauri';
+import { goToTab as goToCurrentTab, setupApp } from './helpers';
 
 async function setup(page: any) {
-  await page.addInitScript(mockTauriIPC);
-  await page.addInitScript(() => {
-    localStorage.setItem('more_ai_role', 'everything');
-    localStorage.setItem('more_ai_goal_screen_dismissed', 'true');
-  });
-  await page.goto('/');
+  await setupApp(page);
 }
 
 async function goToTab(page: any, catLabel: string, tabLabel: string) {
-  await page.locator('.app-cat-pill', { hasText: catLabel }).first().click();
-  await page.locator('.app-nav-tab', { hasText: tabLabel }).first().click();
+  await goToCurrentTab(page, catLabel, tabLabel);
 }
 
 test.describe('Email Reputation Workspace', () => {
@@ -20,7 +14,7 @@ test.describe('Email Reputation Workspace', () => {
 
   test('should render Email Reputation workspace and perform basic interactions', async ({ page }) => {
     // Navigate
-    await goToTab(page, 'Grow', 'Email Reputation');
+    await goToTab(page, 'Platform', 'Email Reputation');
 
     // Check UI renders without crash
     await expect(page.locator('h1:has-text("Email Reputation")')).toBeVisible();
@@ -59,5 +53,4 @@ test.describe('Email Reputation Workspace', () => {
     await expect(page.locator('h3:has-text("Connect IMAP Mailbox")').first()).toBeVisible();
   });
 });
-
 

@@ -2428,11 +2428,181 @@ fn extract_app_launch_target(input: &str) -> Option<&str> {
                 " my computer",
             ],
         )
+        || is_internal_workspace_launch_target(target)
+        || is_known_web_launch_target(target)
     {
         return None;
     }
 
     Some(target)
+}
+
+fn is_known_web_launch_target(input: &str) -> bool {
+    let normalized = input
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let compact = normalized.replace(' ', "");
+
+    let website_targets = [
+        "amazon",
+        "amazoncom",
+        "bing",
+        "bingcom",
+        "craigslist",
+        "craigslistcom",
+        "craiglist",
+        "craigslistorg",
+        "duckduckgo",
+        "duckduckgocom",
+        "ebay",
+        "ebaycom",
+        "facebook",
+        "facebookcom",
+        "github",
+        "githubcom",
+        "google",
+        "googlecom",
+        "linkedin",
+        "linkedincom",
+        "reddit",
+        "redditcom",
+        "twitter",
+        "twittercom",
+        "walmart",
+        "walmartcom",
+        "wikipedia",
+        "wikipediaorg",
+        "x",
+        "xcom",
+        "youtube",
+        "youtubecom",
+        "youtub",
+    ];
+
+    website_targets
+        .iter()
+        .any(|target| normalized == *target || compact == *target)
+}
+
+fn is_internal_workspace_launch_target(input: &str) -> bool {
+    let normalized = input
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    if normalized.is_empty() {
+        return false;
+    }
+
+    let exact_tabs = [
+        "chat",
+        "build",
+        "create",
+        "platform",
+        "settings",
+        "manual",
+        "catalog",
+        "metrics",
+        "skills",
+        "translation",
+        "scheduler",
+        "orchestra",
+        "swarm",
+        "agents",
+        "catalog",
+        "emailrep",
+        "openrouter",
+        "bridge",
+        "mcp",
+        "apps",
+        "ai",
+    ];
+    if exact_tabs.iter().any(|tab| normalized == *tab) {
+        return true;
+    }
+
+    contains_any(
+        &normalized,
+        &[
+            "ai colosseum",
+            "ai coliseum",
+            "ai column cs",
+            "ai column c s",
+            "ai column",
+            "ai columns",
+            "collosseum",
+            "colliseum",
+            "colosseum",
+            "coliseum",
+            "game arena",
+            "ai game",
+            "ai webview",
+            "ai web view",
+            "ai web",
+            "collaborate",
+            "collaboration",
+            "agents llm api",
+            "agents l l m api",
+            "agents and models",
+            "connect ai",
+            "connect a i",
+            "model registry",
+            "ai registry",
+            "api key settings",
+            "model connections",
+            "model catalog",
+            "platform catalog",
+            "browse models",
+            "model marketplace",
+            "openrouter",
+            "open router",
+            "bridge agent",
+            "bridge nodes",
+            "distributed bridge",
+            "mcp servers",
+            "mcp server",
+            "m c p",
+            "tool integrations",
+            "external apps",
+            "external applications",
+            "ext apps",
+            "ext app",
+            "app registry",
+            "desktop apps",
+            "usage and cost",
+            "usage cost",
+            "usage metrics",
+            "token usage",
+            "model performance",
+            "email reputation",
+            "e mail reputation",
+            "email rep",
+            "dmarc",
+            "d marc",
+            "d mark",
+            "domain reputation",
+            "email health",
+            "deliverability",
+            "spf",
+            "dkim",
+            "voice studio",
+            "music studio",
+            "build menu",
+            "build dropdown",
+            "create menu",
+            "create dropdown",
+            "platform menu",
+            "platform dropdown",
+            "settings panel",
+            "workspace",
+            "work space",
+        ],
+    )
 }
 
 fn strip_spoken_app_article(input: &str) -> &str {
@@ -3277,6 +3447,27 @@ mod tests {
             None
         );
         assert_eq!(extract_app_launch_target("run on my system?"), None);
+        assert_eq!(extract_app_launch_target("open ai colosseum"), None);
+        assert_eq!(extract_app_launch_target("open ai column cs."), None);
+        assert_eq!(extract_app_launch_target("open platform"), None);
+        assert_eq!(extract_app_launch_target("open email reputation"), None);
+        assert_eq!(extract_app_launch_target("open mcp servers"), None);
+        assert_eq!(extract_app_launch_target("open external apps"), None);
+        assert_eq!(extract_app_launch_target("open usage and cost"), None);
+        assert_eq!(extract_app_launch_target("open bridge agent"), None);
+        assert_eq!(extract_app_launch_target("open connect ai"), None);
+        assert_eq!(extract_app_launch_target("open craigslist"), None);
+        assert_eq!(extract_app_launch_target("open craigs list"), None);
+        assert_eq!(extract_app_launch_target("open youtube"), None);
+        assert_eq!(
+            extract_app_launch_target("open github desktop"),
+            Some("github desktop")
+        );
+        assert!(is_internal_workspace_launch_target("ai column cs."));
+        assert!(is_internal_workspace_launch_target("email rep"));
+        assert!(is_internal_workspace_launch_target("browse models"));
+        assert!(is_known_web_launch_target("craigslist"));
+        assert!(is_known_web_launch_target("you tube"));
     }
 
     #[test]

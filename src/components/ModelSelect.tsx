@@ -10,6 +10,16 @@ import { type ModelCapProfile, refreshProfileCache, getCachedProfile } from '../
 import { COST_COLORS } from '../utils/costColors';
 import { useTranslation } from '../i18n';
 import { parseQuant, quantClass, isBitNet } from '../utils/quantUtils';
+import {
+  MODEL_USE_CASE_OPTIONS,
+  compareDirectRoutePreference,
+  dedupeModelsByIdentity,
+  getModelRouteInfo,
+  getRecommendedSortValue,
+  isModelSelectable,
+  modelMatchesUseCase,
+  type ModelUseCase,
+} from '../lib/modelUtils';
 import './ModelSelect.css';
 
 // Thin adaptor: converts a Rust-side ModelCapProfile into the ModelCap shape
@@ -78,6 +88,7 @@ export default function ModelSelect({
   const [open, setOpen]     = useState(false);
   const [search, setSearch] = useState('');
   const [pill, setPill]     = useState(0); // index into FILTER_PILLS
+  const [purpose, setPurpose] = useState<ModelUseCase>('all');
   const [showDeprecated, setShowDeprecated] = useState(false);
   const [peerModels, setPeerModels] = useState<ModelRecord[]>([]);
   const ref = useRef<HTMLDivElement>(null);
@@ -155,22 +166,25 @@ export default function ModelSelect({
   }, [open]);
 
   const visible = useMemo(() => {
-    let list = [...models, ...peerModels];
+    let list = dedupeModelsByIdentity([...models, ...peerModels], true);
     if (filterKinds && filterKinds.length > 0) {
       list = list.filter(m => filterKinds.includes(resolveCapFor(m).kind));
     }
     if (pill > 0) list = list.filter(FILTER_TESTS[pill]);
+    if (purpose !== 'all') list = list.filter(m => modelMatchesUseCase(m, purpose));
     if (search.trim()) {
       const q = search.toLowerCase();
       list = list.filter(m => m.display_name.toLowerCase().includes(q) || m.model_name.toLowerCase().includes(q));
     }
-    if (!showDeprecated) {
-      list = list.filter(m => m.selection_status !== 'hidden');
-    }
-    return list;
-  }, [models, peerModels, filterKinds, pill, search, showDeprecated]);
+    if (!showDeprecated) list = list.filter(m => isModelSelectable(m, { purpose }));
+    return list.sort((a, b) => (
+      getRecommendedSortValue(a) - getRecommendedSortValue(b)
+      || compareDirectRoutePreference(a, b)
+      || a.display_name.localeCompare(b.display_name, undefined, { numeric: true, sensitivity: 'base' })
+    ));
+  }, [models, peerModels, filterKinds, pill, purpose, search, showDeprecated]);
 
-  const allAvailableModels = [...models, ...peerModels];
+  const allAvailableModels = dedupeModelsByIdentity([...models, ...peerModels], true);
   const selected = allAvailableModels.find(m => m.id === value) ?? null;
   const selCap   = selected ? resolveCapFor(selected) : null;
 
@@ -250,6 +264,19 @@ export default function ModelSelect({
             />
           </div>
 
+          <div className="ms-purpose-row">
+            <select
+              className="ms-purpose-select"
+              value={purpose}
+              onChange={e => setPurpose(e.target.value as ModelUseCase)}
+              title="Filter models by what you want to do"
+            >
+              {MODEL_USE_CASE_OPTIONS.map(option => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </div>
+
           {/* Filter pills */}
           <div className="ms-pills">
             {[
@@ -288,7 +315,8 @@ export default function ModelSelect({
               const cc    = COST_COLORS[cost];
               const sel   = m.id === value;
               const quant = parseQuant(m.model_name);
-              const isDisabled = m.selection_status && m.selection_status !== 'selectable';
+              const isDisabled = !isModelSelectable(m);
+              const routeInfo = getModelRouteInfo(m);
               return (
                 <div key={m.id}
                   className={`ms-option${sel ? ' ms-selected' : ''}${isDisabled ? ' ms-disabled' : ''}`}
@@ -346,7 +374,7 @@ export default function ModelSelect({
                     </span>
                   </div>
                   <div className="ms-opt-sub">
-                    {m.model_name} · {m.source_class === 'p2p_friend_share' ? 'P2P Friend Share' : (cap.isLocal ? t('modelsel.localLlm', 'Local LLM') : t('modelsel.cloudApi', 'Cloud API'))}
+                    {m.model_name} · {routeInfo.label} route · {m.source_class === 'p2p_friend_share' ? 'P2P Friend Share' : (cap.isLocal ? t('modelsel.localLlm', 'Local LLM') : t('modelsel.cloudApi', 'Cloud API'))}
                   </div>
                 </div>
               );

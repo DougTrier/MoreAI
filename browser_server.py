@@ -17,6 +17,7 @@ import os
 import hashlib
 import json
 import random
+from contextlib import asynccontextmanager
 from playwright.async_api import async_playwright, Page, BrowserContext, Browser
 try:
     from playwright_stealth import stealth_async as _stealth_async
@@ -25,7 +26,24 @@ except ImportError:
     STEALTH_AVAILABLE = False
     _stealth_async = None
 
-app = FastAPI()
+@asynccontextmanager
+async def app_lifespan(_app: FastAPI):
+    await startup_browser()
+    try:
+        yield
+    finally:
+        await shutdown_browser()
+
+app = FastAPI(lifespan=app_lifespan)
+
+CHROMIUM_LAUNCH_ARGS = [
+    "--disable-blink-features=AutomationControlled",
+    "--disable-dev-shm-usage",
+    "--no-sandbox",
+    "--disable-setuid-sandbox",
+    "--disable-infobars",
+    "--disable-extensions",
+]
 
 # CAT-5-002: Token auth middleware
 import os as _os, sys as _sys
@@ -155,26 +173,49 @@ async def get_page(session_id: str) -> Page:
         return page
     return pages[0]
 
-@app.on_event("startup")
-async def startup_event():
+async def startup_browser():
     global _playwright, _browser, _ready
     _playwright = await async_playwright().start()
-    _browser = await _playwright.chromium.launch(
-        headless=True,
-        args=[
-            "--disable-blink-features=AutomationControlled",
-            "--disable-dev-shm-usage",
-            "--no-sandbox",
-            "--disable-setuid-sandbox",
-            "--disable-infobars",
-            "--disable-extensions",
-        ]
-    )
+    _browser = await launch_chromium_browser()
     _ready = True
     asyncio.create_task(cleanup_task())
 
-@app.on_event("shutdown")
-async def shutdown_event():
+async def launch_chromium_browser():
+    try:
+        return await _playwright.chromium.launch(
+            headless=True,
+            args=CHROMIUM_LAUNCH_ARGS,
+        )
+    except Exception as first_error:
+        first_message = str(first_error)
+        browser_missing = (
+            "Executable doesn't exist" in first_message
+            or "playwright install" in first_message
+        )
+        if not browser_missing:
+            raise
+
+        fallback_errors = []
+        for label, channel in (("Google Chrome", "chrome"), ("Microsoft Edge", "msedge")):
+            try:
+                print(
+                    f"[browser_server] Bundled Chromium unavailable; using {label}.",
+                    flush=True,
+                )
+                return await _playwright.chromium.launch(
+                    channel=channel,
+                    headless=True,
+                    args=CHROMIUM_LAUNCH_ARGS,
+                )
+            except Exception as fallback_error:
+                fallback_errors.append(f"{label}: {fallback_error}")
+
+        raise RuntimeError(
+            "Playwright Chromium is unavailable and installed browser fallback failed. "
+            f"Original error: {first_message}. Fallback errors: {' | '.join(fallback_errors)}"
+        )
+
+async def shutdown_browser():
     global _playwright, _browser
     if _browser:
         await _browser.close()

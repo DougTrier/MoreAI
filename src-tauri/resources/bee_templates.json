@@ -687,7 +687,7 @@
     "id": "skill_os_features",
     "category": "os_skill",
     "triggers": ["what else can you do", "new features", "other skills", "os features", "outside the app", "outside app features", "beyond the app", "real world skills", "assistant skills", "smart assistant"],
-    "response": "Beyond guiding you through More AI, I can also act as your OS assistant: open any app ('open Spotify'), check the news ('what's in the news' or 'tech news'), get weather ('weather in Seattle' or just 'what's the weather'), find your location ('where am I'), look up distance ('how far is Dallas from Austin'), spell any word ('spell necessary'), and do quick math ('what is 144 divided by 12'). Just ask!",
+    "response": "Beyond guiding you through More AI, I can also act as your OS assistant: open any app ('open Spotify'), check the news ('what's in the news' or 'tech news'), get weather for a named place, use your saved location profile when you add one, look up distance ('how far is Dallas from Austin'), spell any word ('spell necessary'), and do quick math ('what is 144 divided by 12'). Just ask!",
     "emoji": "⚡"
   },
   {
@@ -701,7 +701,7 @@
     "id": "skill_location_help",
     "category": "os_skill",
     "triggers": ["can you detect my location", "can you find my location", "location help", "do you know where i am", "can you tell where i am"],
-    "response": "Yes — say 'where am I' and I'll detect your approximate location from your external IP address. This is how I know which city to use for weather, distance 'from here', and local time zone. Note: IP location is city-level accuracy, not GPS.",
+    "response": "I can use a saved location profile or ask for one-time device location permission when a live tool needs it. I will not guess your exact ZIP or address from IP data.",
     "emoji": "📍"
   }
 ]

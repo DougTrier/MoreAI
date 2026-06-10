@@ -1916,6 +1916,47 @@
   min-height: 0;
 }
 
+.ide-coe-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 7px 10px;
+  border-top: 1px solid rgba(250, 204, 21, 0.18);
+  border-bottom: 1px solid rgba(250, 204, 21, 0.22);
+  background: linear-gradient(90deg, rgba(250, 204, 21, 0.12), rgba(124, 58, 237, 0.1));
+  color: #fde68a;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.ide-coe-banner-label {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border: 1px solid rgba(250, 204, 21, 0.35);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.22);
+  color: #facc15;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.ide-coe-banner-close {
+  margin-left: auto;
+  border: 1px solid rgba(250, 204, 21, 0.22);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.18);
+  color: #fde68a;
+  cursor: pointer;
+  width: 22px;
+  height: 22px;
+  line-height: 18px;
+}
+
+.ide-coe-banner-close:hover {
+  background: rgba(250, 204, 21, 0.14);
+}
+
 /* ── Status bar ── */
 .ide-status-bar {
   display: flex;
@@ -1944,6 +1985,11 @@
 
 .ide-status-dirty {
   color: #f59e0b;
+}
+
+.ide-status-diagnostics {
+  color: #fca5a5;
+  text-transform: none;
 }
 
 /* ── Dirty / save indicator ── */
@@ -3063,6 +3109,46 @@
   background: rgba(167, 139, 250, 0.10);
   border-bottom: 1px solid rgba(167, 139, 250, 0.30);
   color: #a78bfa;
+}
+.ide-agent-interrupt-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  background: rgba(251, 191, 36, 0.10);
+  border-bottom: 1px solid rgba(251, 191, 36, 0.30);
+  color: #fbbf24;
+  font-size: 0.78rem;
+  flex-shrink: 0;
+  animation: fadeInDown 0.25s ease;
+}
+.ide-agent-interrupt-banner strong {
+  color: #fde68a;
+  white-space: nowrap;
+}
+.ide-agent-interrupt-banner span {
+  color: rgba(253, 230, 138, 0.86);
+}
+.ide-agent-interrupt-banner button {
+  margin-left: auto;
+  padding: 3px 8px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 6px;
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+  cursor: pointer;
+}
+.ide-agent-interrupt-banner button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.ide-agent-interrupt-banner--checkpointed {
+  background: rgba(20, 184, 166, 0.10);
+  border-bottom-color: rgba(20, 184, 166, 0.30);
+}
+.ide-agent-interrupt-banner--checkpointed strong,
+.ide-agent-interrupt-banner--checkpointed span {
+  color: #5eead4;
 }
 .ide-collab-banner-close {
   margin-left: auto;

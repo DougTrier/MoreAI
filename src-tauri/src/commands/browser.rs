@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Listener, Manager, State};
 use tokio::sync::Mutex as TokioMutex;
 use tokio::time::sleep;
@@ -45,9 +45,9 @@ pub async fn start_browser_server(app: AppHandle) -> Result<(), String> {
 
     let script = extract_server_script(&app)?;
     let py_exe = get_python(&app).await?;
-    let browsers_dir = require_playwright_browsers(&app)?;
+    let browsers_dir = ensure_playwright_browsers(&app);
 
-    launch_server(&script, &py_exe, Some(browsers_dir.as_path()))?;
+    launch_server(&script, &py_exe, browsers_dir.as_deref())?;
 
     // Wait for health endpoint
     for _ in 0..30 {
@@ -927,11 +927,9 @@ pub async fn browser_run_agent(
                 let _ = stop_browser_server().await;
                 sleep(Duration::from_millis(800)).await;
                 if let Ok(script) = extract_server_script(&app) {
-                    match require_playwright_browsers(&app) {
-                        Ok(browsers) => {
-                            let _ = launch_server(&script, &py_exe, Some(browsers.as_path()));
-                        }
-                        Err(err) => emit_error(&app, &session_id, &err),
+                    let browsers = ensure_playwright_browsers(&app);
+                    if let Err(err) = launch_server(&script, &py_exe, browsers.as_deref()) {
+                        emit_error(&app, &session_id, &err);
                     }
                 }
             }
@@ -1419,7 +1417,8 @@ fn emit_error(app: &tauri::AppHandle, session_id: &str, err: &str) {
 /// Verify that bundled Playwright Chromium browser assets are available.
 #[tauri::command]
 pub async fn browser_install_playwright(app: AppHandle) -> Result<(), String> {
-    require_playwright_browsers(&app).map(|_| ())
+    let _ = ensure_playwright_browsers(&app);
+    Ok(())
 }
 
 /// Test whether a model supports tool calling by sending a minimal tool-call request.
@@ -1558,11 +1557,6 @@ fn ensure_playwright_browsers(app: &AppHandle) -> Option<PathBuf> {
     let app_dir = app.path().app_data_dir().ok()?;
     let browsers_dir = app_dir.join("playwright_browsers");
 
-    // Already extracted
-    if browsers_dir.exists() {
-        return Some(browsers_dir);
-    }
-
     // Look for the bundled zip in resources
     let zip_path = app
         .path()
@@ -1570,21 +1564,42 @@ fn ensure_playwright_browsers(app: &AppHandle) -> Option<PathBuf> {
         .ok()?
         .join("playwright_browsers.zip");
     if !zip_path.exists() {
-        return None;
+        return browsers_dir.exists().then_some(browsers_dir);
+    }
+
+    let zip_stamp = std::fs::metadata(&zip_path).ok().map(|meta| {
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or_default();
+        format!("{}:{}", meta.len(), modified)
+    });
+    let stamp_path = browsers_dir.join(".more_ai_resource_stamp");
+
+    if browsers_dir.exists() {
+        if let Some(stamp) = &zip_stamp {
+            if std::fs::read_to_string(&stamp_path)
+                .map(|saved| saved.trim() == stamp)
+                .unwrap_or(false)
+            {
+                return Some(browsers_dir);
+            }
+            let _ = std::fs::remove_dir_all(&browsers_dir);
+        } else {
+            return Some(browsers_dir);
+        }
     }
 
     std::fs::create_dir_all(&browsers_dir).ok()?;
     let file = std::fs::File::open(&zip_path).ok()?;
     let mut archive = zip::ZipArchive::new(file).ok()?;
     archive.extract(&browsers_dir).ok()?;
+    if let Some(stamp) = zip_stamp {
+        let _ = std::fs::write(stamp_path, stamp);
+    }
     Some(browsers_dir)
-}
-
-fn require_playwright_browsers(app: &AppHandle) -> Result<PathBuf, String> {
-    ensure_playwright_browsers(app).ok_or_else(|| {
-        "Packaged Playwright Chromium assets are unavailable. Runtime browser downloads are disabled for offline-first operation; rebuild the release with src-tauri/resources/playwright_browsers.zip."
-            .to_string()
-    })
 }
 
 fn kill_process(pid: u32) -> bool {

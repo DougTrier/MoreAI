@@ -97,11 +97,17 @@
   padding: 6px 10px;
   border-radius: 6px;
   border: 1px solid var(--glass-border);
-  background: rgba(14,16,24,0.8);
-  color: var(--color-text-primary);
+  background: #0d1117;
+  color: #f8fafc;
   font-size: 12px;
   outline: none;
   cursor: pointer;
+  color-scheme: dark;
+}
+
+.catalog-select option {
+  background: #0d1117;
+  color: #f8fafc;
 }
 
 .catalog-toggle {
@@ -189,6 +195,26 @@
   z-index: 1;
 }
 
+.catalog-sort-th {
+  cursor: pointer;
+  user-select: none;
+}
+
+.catalog-sort-th:hover,
+.catalog-sort-th--active {
+  color: var(--color-accent);
+}
+
+.catalog-sort-indicator {
+  margin-left: 6px;
+  font-size: 10px;
+  color: rgba(255,255,255,0.35);
+}
+
+.catalog-sort-th--active .catalog-sort-indicator {
+  color: var(--color-accent);
+}
+
 .catalog-table tbody tr {
   border-bottom: 1px solid rgba(255,255,255,0.04);
   transition: background 0.1s;
@@ -272,6 +298,8 @@
 .catalog-status-blocked     { color: #ef4444; }
 .catalog-status-hidden      { color: #6b7280; }
 .catalog-status-temporarily_unavailable { color: #f59e0b; }
+.catalog-status-deprecated  { color: #fb7185; }
+.catalog-status-unavailable { color: #f59e0b; }
 
 .catalog-tier-badge {
   font-size: 11px;
@@ -284,6 +312,68 @@
   color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.catalog-price-value {
+  color: var(--color-text-primary);
+}
+
+.catalog-price-unknown {
+  color: #75829b;
+}
+
+.catalog-price-high {
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+.catalog-price-extreme {
+  color: #fb7185;
+  font-weight: 800;
+}
+
+.catalog-price-source-badge {
+  display: inline-block;
+  min-width: 58px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.catalog-price-source-link {
+  text-decoration: none;
+}
+
+.catalog-price-source-link:hover {
+  filter: brightness(1.2);
+  text-decoration: underline;
+}
+
+.catalog-price-source-live,
+.catalog-price-source-provider {
+  background: rgba(16, 185, 129, 0.12);
+  color: #34d399;
+}
+
+.catalog-price-source-official,
+.catalog-price-source-verified {
+  background: rgba(59, 130, 246, 0.12);
+  color: #60a5fa;
+}
+
+.catalog-price-source-stale {
+  background: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+}
+
+.catalog-price-source-unknown {
+  background: rgba(117, 130, 155, 0.14);
+  color: #9aa6bb;
 }
 
 .catalog-ctx {
@@ -435,6 +525,29 @@
   background: rgba(var(--color-accent-rgb), 0.12);
   border-color: rgba(var(--color-accent-rgb), 0.4);
   color: var(--color-accent);
+}
+
+.catalog-key-availability {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 7px 20px;
+  border-bottom: 1px solid var(--glass-border);
+  background: rgba(16, 185, 129, 0.055);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+  flex-shrink: 0;
+}
+
+.catalog-key-availability strong {
+  color: var(--color-text-primary);
+  font-weight: 700;
+}
+
+.catalog-key-availability-hint {
+  color: var(--color-warning);
 }
 
 .catalog-key-panel {

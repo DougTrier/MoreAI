@@ -132,6 +132,17 @@
   text-overflow: ellipsis;
 }
 
+.registry-item-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.registry-item-name-row .registry-item-name {
+  flex: 1;
+}
+
 .registry-item-sub {
   font-size: 11px;
   color: var(--color-text-dim);
@@ -190,6 +201,16 @@
   flex-shrink: 0;
 }
 
+.registry-route-note {
+  font-size: 10px;
+  color: var(--color-text-secondary, #94a3b8);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(148, 163, 184, 0.08);
+  border-radius: 4px;
+  padding: 1px 5px;
+  flex-shrink: 0;
+}
+
 /* ── Context / Capabilities / Pricing meta row ── */
 .registry-item-meta {
   display: flex;
@@ -227,6 +248,24 @@
 .registry-meta-tier--mid     { background: rgba(245,158,11,0.15); color: #fbbf24; border-color: rgba(245,158,11,0.3); }
 .registry-meta-tier--premium { background: rgba(239,68,68,0.15);  color: #f87171; border-color: rgba(239,68,68,0.3); }
 .registry-meta-tier--local   { background: rgba(168,85,247,0.15); color: #c084fc; border-color: rgba(168,85,247,0.3); }
+
+.registry-meta-freshness {
+  background: rgba(14,165,233,0.12);
+  color: #7dd3fc;
+  border: 1px solid rgba(14,165,233,0.28);
+  text-decoration: none;
+}
+
+.registry-meta-freshness:hover {
+  border-color: rgba(14,165,233,0.5);
+  color: #bae6fd;
+}
+
+.registry-meta-sunset {
+  background: rgba(248,113,113,0.14);
+  color: #fca5a5;
+  border: 1px solid rgba(248,113,113,0.32);
+}
 
 /* ── Provider Groups ── */
 .registry-provider-group {
@@ -398,4 +437,3 @@
 .test-badge--ok      { background: rgba(52,211,153,0.12); color: var(--color-success); border: 1px solid rgba(52,211,153,0.25); }
 .test-badge--fail    { background: rgba(248,113,113,0.12); color: var(--color-error);  border: 1px solid rgba(248,113,113,0.25); }
 .test-badge--testing { background: rgba(96,165,250,0.12);  color: var(--color-streaming); border: 1px solid rgba(96,165,250,0.25); }
-

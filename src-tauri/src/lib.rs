@@ -579,12 +579,12 @@ pub fn run() {
                             }
                         });
 
-                        // Bee TTS server — 6-second delayed start (after browser, low priority).
+                        // Bee TTS server: start immediately so DugBee's polished voice is ready
+                        // before the first spoken startup response.
                         // Downloads Piper binary + voice model on first run (~100 MB total).
                         let app_for_bee_tts      = app_handle.clone();
                         let app_for_bee_watchdog = app_handle.clone();
                         tauri::async_runtime::spawn(async move {
-                            tokio::time::sleep(std::time::Duration::from_secs(6)).await;
                             if let Err(e) = commands::bee_tts::start_bee_tts_server(app_for_bee_tts).await {
                                 eprintln!("[More AI] Bee TTS server failed to start: {e}");
                             }
@@ -659,6 +659,8 @@ pub fn run() {
             commands::models::clear_hf_token,
             commands::models::list_configured_providers,
             commands::models::apply_known_model_pricing,
+            commands::first_run_bootstrap::run_first_run_ai_bootstrap,
+            commands::runtime_dependencies::list_runtime_dependency_status,
             commands::easy_swarm::list_bitnet_browser_models,
             commands::easy_swarm::list_bitnet_candidates,
             commands::easy_swarm::check_local_swarm_config,
@@ -697,6 +699,7 @@ pub fn run() {
             commands::sessions::list_conversations_with_preview,
             commands::fs::read_dir,
             commands::fs::read_file_content,
+            commands::fs::read_workspace_image_data_url,
             commands::fs::write_file_content,
             commands::fs::read_conductor_file,
             commands::fs::write_conductor_file,
@@ -787,9 +790,14 @@ pub fn run() {
             commands::image_editor::stop_image_server,
             commands::image_editor::image_server_health,
             commands::image_editor::get_image_gpu_info,
+            commands::image_editor::get_image_generation_capabilities,
+            commands::image_editor::install_image_generation_runtime,
             commands::image_editor::remove_background,
             commands::image_editor::upscale_image,
             commands::image_editor::adjust_image,
+            commands::image_editor::image_file_data_url,
+            commands::image_editor::generate_image,
+            commands::image_editor::generate_online_image,
             commands::image_editor::list_image_models,
             commands::image_editor::download_image_model,
             commands::image_editor::capture_screen_to_temp,
@@ -834,6 +842,7 @@ pub fn run() {
             commands::p2p::recording::upload_to_youtube,
             commands::catalogue::list_catalogue_models,
             commands::catalogue::refresh_catalogue_category,
+            commands::catalogue::refresh_curated_model_manifest,
             commands::catalogue::search_ollama_library,
             // Phase 6 / 0300: normalized catalog query commands
             commands::route_catalog::list_vendors,
@@ -845,7 +854,9 @@ pub fn run() {
             commands::route_catalog::cancel_gateway_execution,
             commands::hf_download::download_hf_model,
             commands::hf_download::download_bitnet_gguf,
+            commands::hf_download::cancel_bitnet_gguf_download,
             commands::ollama::pull_ollama_model,
+            commands::ollama::cancel_ollama_pull,
             commands::ollama::pull_ollama_model_queue,
             commands::ollama::check_ollama_status,
             commands::ollama::launch_ollama,
@@ -897,6 +908,12 @@ pub fn run() {
             commands::voice::save_voice_profile,
             commands::voice::delete_voice_profile,
             commands::voice::get_voice_profiles_dir,
+            commands::location_profile::get_location_profile,
+            commands::location_profile::save_location_profile,
+            commands::location_profile::clear_location_profile,
+            commands::location_profile::get_location_profile_storage_path,
+            commands::live_context::lookup_weather_live_context,
+            commands::live_context::lookup_sports_live_context,
             commands::voice::generate_voice_clone,
             commands::voice::stop_voice_server,
             // Gate 13.4 — music integration
@@ -1189,9 +1206,13 @@ pub fn run() {
             commands::unified_agent::update_quality_gate_config,
             // Phase 30 — External Application Control Layer
             commands::external_apps::get_known_app_templates,
+            commands::external_apps::detect_compatible_ai_desktop_apps,
+            commands::external_apps::approve_desktop_ai_app_bridge,
             commands::external_apps::register_external_app,
             commands::external_apps::list_external_apps,
             commands::external_apps::get_external_app,
+            commands::external_apps::test_external_app_connection,
+            commands::external_apps::query_external_app_data,
             commands::external_apps::revoke_external_app,
             commands::external_apps::restore_external_app,
             commands::external_apps::delete_external_app,
@@ -2063,6 +2084,8 @@ pub fn run() {
             memory::audit::rollback_governance_change,
             // Easy Button / Auto-Swarm (The Swarm Task List)
             commands::hardware_scan::scan_hardware,
+            commands::hardware_scan::score_model_hardware_fit,
+            commands::hardware_scan::get_shared_hardware_profile,
             commands::swarm_headroom::calculate_headroom,
             commands::swarm_headroom::get_conductor_team_recommendation,
             // BitNet Engine
@@ -2077,6 +2100,9 @@ pub fn run() {
             commands::bitnet_server::rollback_bitnet_engine,
             commands::bitnet_server::scan_local_bitnet_models,
             commands::bitnet_server::import_gguf_file,
+            // Offline installer export
+            commands::offline_export::estimate_offline_export,
+            commands::offline_export::export_offline_installer,
             // API Catalog
             api_catalog::list_api_catalog,
             api_catalog::refresh_api_catalog_models,
@@ -2549,6 +2575,7 @@ pub fn run() {
             commands::coe_context::get_coe_context,
             // COE-4: Spokesperson Session Persistence
             commands::coe_context::coe_start_session,
+            commands::coe_session::coe_log_turn,
             commands::coe_session::coe_get_session_history,
             commands::coe_session::coe_clear_session,
         ])

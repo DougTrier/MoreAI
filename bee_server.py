@@ -582,6 +582,7 @@ app.add_middleware(
     allow_origins=["tauri://localhost", "http://tauri.localhost", "http://localhost:1420", "http://127.0.0.1:1420"],       # localhost sidecar — no external traffic
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-More-AI-TTS-Engine"],
 )
 
 
@@ -779,7 +780,11 @@ async def speak(req: SpeakRequest):
             _last_error = ""
             _last_fallback_reason = ""
             _edge_success_count += 1
-            return Response(content=mp3, media_type="audio/mpeg")
+            return Response(
+                content=mp3,
+                media_type="audio/mpeg",
+                headers={"X-More-AI-TTS-Engine": _last_engine_used},
+            )
         except asyncio.TimeoutError:
             _last_error = "edge-tts timeout (>10 s)"
             _last_fallback_reason = "edge-tts timed out — no internet or Azure blocked"
@@ -795,7 +800,11 @@ async def speak(req: SpeakRequest):
         _last_latency_ms = (_time.monotonic() - _t0) * 1000
         _last_engine_used = f"piper ({_active_piper_voice})"
         _piper_success_count += 1
-        return Response(content=wav, media_type="audio/wav")
+        return Response(
+            content=wav,
+            media_type="audio/wav",
+            headers={"X-More-AI-TTS-Engine": _last_engine_used},
+        )
     except Exception as e:
         _last_error = f"piper: {e}"
         _last_fallback_reason = f"piper exception: {type(e).__name__}"

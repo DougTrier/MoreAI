@@ -18,7 +18,8 @@
 use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use tauri::State;
+use std::collections::HashSet;
+use tauri::{Emitter, State};
 
 // ── OR API response types ─────────────────────────────────────────────────────
 
@@ -85,13 +86,19 @@ struct ModelToTest {
 
 // ── Pricing helper ────────────────────────────────────────────────────────────
 
+fn parse_openrouter_price_per_token(raw: &str) -> Option<f64> {
+    raw.parse::<f64>()
+        .ok()
+        .filter(|price| price.is_finite() && *price >= 0.0)
+}
+
 /// Convert per-token OR pricing strings to cost_tier + per-million cost floats.
 fn or_pricing_tier(
     prompt: Option<&str>,
     completion: Option<&str>,
 ) -> (String, Option<f64>, Option<f64>) {
-    let input_per_tok = prompt.and_then(|p| p.parse::<f64>().ok());
-    let output_per_tok = completion.and_then(|p| p.parse::<f64>().ok());
+    let input_per_tok = prompt.and_then(parse_openrouter_price_per_token);
+    let output_per_tok = completion.and_then(parse_openrouter_price_per_token);
     let tier = input_per_tok
         .map(|price| {
             if price == 0.0 {
@@ -137,11 +144,23 @@ pub async fn sync_openrouter_catalog(state: State<'_, AppState>) -> Result<OrSyn
     let pool = &*state.pool;
     let now = chrono::Utc::now().to_rfc3339();
     let or_endpoint = "https://openrouter.ai/api/v1";
-    let or_key_ref = "credential:marketplace:openrouter:default";
+    let or_key_ref = "openrouter_api_key";
+    let has_or_key = {
+        let canonical = crate::key_store::retrieve_key("openrouter_api_key")
+            .await
+            .unwrap_or_default();
+        let alias = crate::key_store::retrieve_key("direct_key_openrouter")
+            .await
+            .unwrap_or_default();
+        !canonical.is_empty() || !alias.is_empty()
+    };
+    let or_enabled: i64 = if has_or_key { 1 } else { 0 };
     let mut catalog_synced = 0usize;
     let mut models_imported = 0usize;
+    let mut returned_ids: HashSet<String> = HashSet::new();
 
     for m in &resp.data {
+        returned_ids.insert(m.id.clone());
         let modality = m
             .architecture
             .as_ref()
@@ -188,9 +207,29 @@ pub async fn sync_openrouter_catalog(state: State<'_, AppState>) -> Result<OrSyn
         // ── 2. Auto-import into models table ─────────────────────────────────
         let (cost_tier, input_cost, output_cost) =
             or_pricing_tier(p_prompt.as_deref(), p_compl.as_deref());
+        let has_price = input_cost.is_some() || output_cost.is_some();
+        let pricing_source_kind = if has_price {
+            "marketplace_api"
+        } else {
+            "unknown"
+        };
+        let pricing_confidence = if has_price {
+            "provider_reported"
+        } else {
+            "unknown"
+        };
+        let pricing_source_url = "https://openrouter.ai/api/v1/models";
+        let pricing_observed_at = if has_price { Some(now.as_str()) } else { None };
+        let pricing_note = if has_price {
+            "Live OpenRouter catalog pricing; values converted from per-token to $/1M tokens."
+        } else {
+            "OpenRouter returned no normal fixed token price for this model."
+        };
 
         let exists: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM models WHERE model_name = ? AND api_key_ref = 'openrouter_api_key'",
+            "SELECT COUNT(*) FROM models
+             WHERE model_name = ? AND endpoint_url LIKE '%openrouter.ai%'
+               AND COALESCE(user_deleted, 0) = 0",
         )
         .bind(&m.id)
         .fetch_one(pool)
@@ -207,19 +246,32 @@ pub async fn sync_openrouter_catalog(state: State<'_, AppState>) -> Result<OrSyn
                    (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
                     model_name, enabled, supports_streaming, cert_fingerprint,
                     cost_tier, shareable, max_context_tokens, supports_vision,
-                    input_cost_per_mtok, output_cost_per_mtok, created_at, updated_at)
-                 VALUES (?, ?, 'custom_openai', ?, 'online_api', ?, ?, 0, 1, '', ?, 0, ?, ?, ?, ?, ?, ?)",
+                    input_cost_per_mtok, output_cost_per_mtok,
+                    availability_status, last_seen_at,
+                    pricing_source_kind, pricing_source_url, pricing_checked_at,
+                    pricing_observed_at, pricing_confidence, pricing_note,
+                     created_at, updated_at)
+                 VALUES (?, ?, 'custom_openai', ?, 'online_api', ?, ?, ?, 1, '', ?, 0, ?, ?, ?, ?,
+                          'available', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&new_id)
             .bind(&m.name)
             .bind(or_endpoint)
             .bind(or_key_ref)
             .bind(&m.id)
+            .bind(or_enabled)
             .bind(&cost_tier)
             .bind(m.context_length)
             .bind(has_vision)
             .bind(input_cost)
             .bind(output_cost)
+            .bind(&now)
+            .bind(pricing_source_kind)
+            .bind(pricing_source_url)
+            .bind(&now)
+            .bind(pricing_observed_at)
+            .bind(pricing_confidence)
+            .bind(pricing_note)
             .bind(&now)
             .bind(&now)
             .execute(pool)
@@ -232,16 +284,65 @@ pub async fn sync_openrouter_catalog(state: State<'_, AppState>) -> Result<OrSyn
             // Update pricing on existing OR models in case prices changed
             let _ = sqlx::query(
                 "UPDATE models SET
+                   enabled = CASE WHEN ? = 1 THEN 1 ELSE enabled END,
+                   api_key_ref = CASE WHEN ? = 1 THEN 'openrouter_api_key' ELSE api_key_ref END,
                    cost_tier = ?, input_cost_per_mtok = ?, output_cost_per_mtok = ?,
-                   max_context_tokens = COALESCE(?, max_context_tokens), supports_vision = ?
-                 WHERE model_name = ? AND api_key_ref = 'openrouter_api_key'",
+                   max_context_tokens = COALESCE(?, max_context_tokens), supports_vision = ?,
+                   availability_status = 'available',
+                   deprecated_at = NULL,
+                   deprecated_reason = NULL,
+                   last_seen_at = ?,
+                   pricing_source_kind = ?,
+                   pricing_source_url = ?,
+                   pricing_checked_at = ?,
+                   pricing_observed_at = ?,
+                   pricing_confidence = ?,
+                   pricing_note = ?
+                 WHERE model_name = ? AND endpoint_url LIKE '%openrouter.ai%'
+                   AND COALESCE(user_deleted, 0) = 0",
             )
+            .bind(or_enabled)
+            .bind(or_enabled)
             .bind(&cost_tier)
             .bind(input_cost)
             .bind(output_cost)
             .bind(m.context_length)
             .bind(has_vision)
+            .bind(&now)
+            .bind(pricing_source_kind)
+            .bind(pricing_source_url)
+            .bind(&now)
+            .bind(pricing_observed_at)
+            .bind(pricing_confidence)
+            .bind(pricing_note)
             .bind(&m.id)
+            .execute(pool)
+            .await;
+        }
+    }
+
+    let existing_openrouter_models: Vec<(String,)> = sqlx::query_as(
+        "SELECT model_name FROM models
+         WHERE endpoint_url LIKE '%openrouter.ai%'
+           AND COALESCE(user_deleted, 0) = 0",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    for (model_name,) in existing_openrouter_models {
+        if !returned_ids.contains(&model_name) {
+            let _ = sqlx::query(
+                "UPDATE models SET
+                    availability_status = 'deprecated',
+                    deprecated_at = COALESCE(deprecated_at, ?),
+                    deprecated_reason = COALESCE(deprecated_reason, 'not_returned_by_openrouter_catalog'),
+                    updated_at = ?
+                 WHERE model_name = ? AND endpoint_url LIKE '%openrouter.ai%'
+                   AND COALESCE(user_deleted, 0) = 0",
+            )
+            .bind(&now)
+            .bind(&now)
+            .bind(&model_name)
             .execute(pool)
             .await;
         }
@@ -335,11 +436,11 @@ pub async fn add_openrouter_model(
         let input_price_per_tok = row
             .pricing_prompt
             .as_deref()
-            .and_then(|p| p.parse::<f64>().ok());
+            .and_then(parse_openrouter_price_per_token);
         let output_price_per_tok = row
             .pricing_completion
             .as_deref()
-            .and_then(|p| p.parse::<f64>().ok());
+            .and_then(parse_openrouter_price_per_token);
         let tier = input_price_per_tok
             .map(|price| {
                 if price == 0.0 {
@@ -421,20 +522,29 @@ pub async fn get_added_openrouter_models(
 /// Save the user's OpenRouter API key to the key store.
 /// Also re-enables all OpenRouter models so the swarm builder finds them.
 #[tauri::command]
-pub async fn save_openrouter_key(state: State<'_, AppState>, key: String) -> Result<(), String> {
+pub async fn save_openrouter_key(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+    key: String,
+) -> Result<(), String> {
     crate::key_store::store_key("openrouter_api_key", &key).await?;
+    crate::key_store::store_key("direct_key_openrouter", &key).await?;
 
     let now = chrono::Utc::now().to_rfc3339();
     let _ = sqlx::query(
         "UPDATE models SET enabled = 1,
+            api_key_ref = 'openrouter_api_key',
             health_status = CASE WHEN health_status = 'offline' THEN NULL ELSE health_status END,
             updated_at = ?
-         WHERE api_key_ref = 'openrouter_api_key'
+         WHERE endpoint_url LIKE '%openrouter.ai%'
+           AND source_class = 'online_api'
            AND COALESCE(user_deleted, 0) = 0",
     )
     .bind(&now)
     .execute(&*state.pool)
     .await;
+    let _ = app.emit("models:updated", ());
+    let _ = app.emit("swarms:updated", ());
 
     Ok(())
 }
@@ -446,19 +556,32 @@ pub async fn get_openrouter_key_hint(
 ) -> Result<Option<String>, String> {
     match crate::key_store::retrieve_key("openrouter_api_key").await {
         Ok(k) if !k.is_empty() => Ok(Some(crate::key_store::key_hint(&k))),
-        _ => Ok(None),
+        _ => match crate::key_store::retrieve_key("direct_key_openrouter").await {
+            Ok(k) if !k.is_empty() => Ok(Some(crate::key_store::key_hint(&k))),
+            _ => Ok(None),
+        },
     }
 }
 
 /// Clear the stored OR API key and disable all OpenRouter models so they
 /// don't appear as swarm candidates while the key is absent.
 #[tauri::command]
-pub async fn clear_openrouter_key(state: State<'_, AppState>) -> Result<(), String> {
+pub async fn clear_openrouter_key(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
     crate::key_store::delete_key("openrouter_api_key").await?;
+    let _ = crate::key_store::delete_key("direct_key_openrouter").await;
 
-    let _ = sqlx::query("UPDATE models SET enabled = 0 WHERE api_key_ref = 'openrouter_api_key'")
+    let _ = sqlx::query(
+        "UPDATE models SET enabled = 0, health_status = 'offline'
+         WHERE endpoint_url LIKE '%openrouter.ai%'
+           AND source_class = 'online_api'",
+    )
         .execute(&*state.pool)
         .await;
+    let _ = app.emit("models:updated", ());
+    let _ = app.emit("swarms:updated", ());
 
     Ok(())
 }
@@ -474,6 +597,7 @@ pub async fn refresh_openrouter_pricing(state: State<'_, AppState>) -> Result<us
     sync_openrouter_catalog(State::clone(&state)).await?;
 
     let pool = &*state.pool;
+    let now = chrono::Utc::now().to_rfc3339();
 
     // 2. For every model in the registry that points at openrouter.ai, look up its
     //    model_name in the fresh catalog and write updated pricing.
@@ -499,11 +623,11 @@ pub async fn refresh_openrouter_pricing(state: State<'_, AppState>) -> Result<us
             let input_per_tok = c
                 .pricing_prompt
                 .as_deref()
-                .and_then(|p| p.parse::<f64>().ok());
+                .and_then(parse_openrouter_price_per_token);
             let output_per_tok = c
                 .pricing_completion
                 .as_deref()
-                .and_then(|p| p.parse::<f64>().ok());
+                .and_then(parse_openrouter_price_per_token);
             let tier = input_per_tok
                 .map(|price| {
                     if price == 0.0 {
@@ -519,16 +643,46 @@ pub async fn refresh_openrouter_pricing(state: State<'_, AppState>) -> Result<us
                 .unwrap_or("mid");
             let input_mtok = input_per_tok.map(|p| p * 1_000_000.0);
             let output_mtok = output_per_tok.map(|p| p * 1_000_000.0);
+            let has_price = input_mtok.is_some() || output_mtok.is_some();
+            let pricing_source_kind = if has_price {
+                "marketplace_api"
+            } else {
+                "unknown"
+            };
+            let pricing_confidence = if has_price {
+                "provider_reported"
+            } else {
+                "unknown"
+            };
+            let pricing_observed_at = if has_price { Some(now.as_str()) } else { None };
+            let pricing_note = if has_price {
+                "Live OpenRouter catalog pricing; values converted from per-token to $/1M tokens."
+            } else {
+                "OpenRouter returned no normal fixed token price for this model."
+            };
 
-            sqlx::query!(
-                r#"UPDATE models SET
-                   cost_tier = ?, input_cost_per_mtok = ?, output_cost_per_mtok = ?
-                   WHERE id = ?"#,
-                tier,
-                input_mtok,
-                output_mtok,
-                m.id
+            sqlx::query(
+                "UPDATE models SET
+                   cost_tier = ?,
+                   input_cost_per_mtok = ?,
+                   output_cost_per_mtok = ?,
+                   pricing_source_kind = ?,
+                   pricing_source_url = 'https://openrouter.ai/api/v1/models',
+                   pricing_checked_at = ?,
+                   pricing_observed_at = ?,
+                   pricing_confidence = ?,
+                   pricing_note = ?
+                 WHERE id = ?",
             )
+            .bind(tier)
+            .bind(input_mtok)
+            .bind(output_mtok)
+            .bind(pricing_source_kind)
+            .bind(&now)
+            .bind(pricing_observed_at)
+            .bind(pricing_confidence)
+            .bind(pricing_note)
+            .bind(&m.id)
             .execute(pool)
             .await
             .map_err(|e| format!("DB error: {e}"))?;
@@ -1071,7 +1225,9 @@ pub async fn refresh_openrouter_pricing_pool(pool: &SqlitePool) -> Result<usize,
         .map_err(|e| format!("Parse error: {e}"))?;
 
     let now = chrono::Utc::now().to_rfc3339();
+    let mut returned_ids: HashSet<String> = HashSet::new();
     for m in &resp.data {
+        returned_ids.insert(m.id.clone());
         let modality = m
             .architecture
             .as_ref()
@@ -1110,6 +1266,33 @@ pub async fn refresh_openrouter_pricing_pool(pool: &SqlitePool) -> Result<usize,
         .await;
     }
 
+    let existing_openrouter_models: Vec<(String,)> = sqlx::query_as(
+        "SELECT model_name FROM models
+         WHERE endpoint_url LIKE '%openrouter.ai%'
+           AND COALESCE(user_deleted, 0) = 0",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    for (model_name,) in existing_openrouter_models {
+        if !returned_ids.contains(&model_name) {
+            let _ = sqlx::query(
+                "UPDATE models SET
+                    availability_status = 'deprecated',
+                    deprecated_at = COALESCE(deprecated_at, ?),
+                    deprecated_reason = COALESCE(deprecated_reason, 'not_returned_by_openrouter_catalog'),
+                    updated_at = ?
+                 WHERE model_name = ? AND endpoint_url LIKE '%openrouter.ai%'
+                   AND COALESCE(user_deleted, 0) = 0",
+            )
+            .bind(&now)
+            .bind(&now)
+            .bind(&model_name)
+            .execute(pool)
+            .await;
+        }
+    }
+
     // 2. Update all registered models that route through openrouter.ai.
     let registry_models = sqlx::query!(
         "SELECT id, model_name FROM models WHERE endpoint_url LIKE '%openrouter.ai%' AND enabled = 1"
@@ -1127,11 +1310,11 @@ pub async fn refresh_openrouter_pricing_pool(pool: &SqlitePool) -> Result<usize,
             let in_tok = c
                 .pricing_prompt
                 .as_deref()
-                .and_then(|p| p.parse::<f64>().ok());
+                .and_then(parse_openrouter_price_per_token);
             let out_tok = c
                 .pricing_completion
                 .as_deref()
-                .and_then(|p| p.parse::<f64>().ok());
+                .and_then(parse_openrouter_price_per_token);
             let tier = in_tok
                 .map(|p| {
                     if p == 0.0 {
@@ -1147,10 +1330,47 @@ pub async fn refresh_openrouter_pricing_pool(pool: &SqlitePool) -> Result<usize,
                 .unwrap_or("mid");
             let in_mtok = in_tok.map(|p| p * 1_000_000.0);
             let out_mtok = out_tok.map(|p| p * 1_000_000.0);
-            let _ = sqlx::query!(
-                "UPDATE models SET cost_tier = ?, input_cost_per_mtok = ?, output_cost_per_mtok = ? WHERE id = ?",
-                tier, in_mtok, out_mtok, m.id
-            ).execute(pool).await;
+            let has_price = in_mtok.is_some() || out_mtok.is_some();
+            let pricing_source_kind = if has_price {
+                "marketplace_api"
+            } else {
+                "unknown"
+            };
+            let pricing_confidence = if has_price {
+                "provider_reported"
+            } else {
+                "unknown"
+            };
+            let pricing_observed_at = if has_price { Some(now.as_str()) } else { None };
+            let pricing_note = if has_price {
+                "Live OpenRouter catalog pricing; values converted from per-token to $/1M tokens."
+            } else {
+                "OpenRouter returned no normal fixed token price for this model."
+            };
+            let _ = sqlx::query(
+                "UPDATE models SET
+                    cost_tier = ?,
+                    input_cost_per_mtok = ?,
+                    output_cost_per_mtok = ?,
+                    pricing_source_kind = ?,
+                    pricing_source_url = 'https://openrouter.ai/api/v1/models',
+                    pricing_checked_at = ?,
+                    pricing_observed_at = ?,
+                    pricing_confidence = ?,
+                    pricing_note = ?
+                 WHERE id = ?",
+            )
+            .bind(tier)
+            .bind(in_mtok)
+            .bind(out_mtok)
+            .bind(pricing_source_kind)
+            .bind(&now)
+            .bind(pricing_observed_at)
+            .bind(pricing_confidence)
+            .bind(pricing_note)
+            .bind(&m.id)
+            .execute(pool)
+            .await;
             updated += 1;
         }
     }

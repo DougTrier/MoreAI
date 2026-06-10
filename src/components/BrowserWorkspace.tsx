@@ -609,12 +609,12 @@ const BrowserWorkspace: React.FC = () => {
 
   const handleInstallPlaywright = async () => {
     setIsInstallingPlaywright(true);
-    setCurrentStatus('Checking packaged Playwright Chromium assets...');
+    setCurrentStatus('Checking browser engine assets...');
     try {
       await invoke('browser_install_playwright');
-      setCurrentStatus('Packaged Playwright Chromium is ready. You can now launch the agent.');
+      setCurrentStatus('Browser engine is ready. More AI will use packaged Chromium when available, or installed Chrome/Edge as a fallback.');
     } catch (e: any) {
-      setCurrentStatus(`Packaged browser check failed: ${e}`);
+      setCurrentStatus(`Browser engine check failed: ${e}`);
     } finally {
       setIsInstallingPlaywright(false);
     }
@@ -873,7 +873,7 @@ const BrowserWorkspace: React.FC = () => {
                   onClick={handleInstallPlaywright}
                   disabled={isInstallingPlaywright}
                 >
-                  {isInstallingPlaywright ? 'Installing...' : 'Install Playwright'}
+                  {isInstallingPlaywright ? 'Checking...' : 'Check Browser Engine'}
                 </button>
               )}
             </div>

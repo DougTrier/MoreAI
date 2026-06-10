@@ -10,6 +10,8 @@
  * Philosophy: NEVER auto-inject. User explicitly clicks "Attach Debug Context."
  */
 
+import { redactPreciseLocationText } from './coeLocationContext';
+
 const MAX_ENTRIES = 100;
 
 export interface LogEntry {
@@ -50,14 +52,14 @@ function stripAnsi(s: string): string {
 }
 
 function push(level: LogEntry['level'], args: any[]) {
-  const message = stripAnsi(
+  const message = redactPreciseLocationText(stripAnsi(
     args
       .map(a => {
         if (typeof a === 'string') return a;
         try { return JSON.stringify(a); } catch { return String(a); }
       })
       .join(' ')
-  );
+  ));
   if (isNoise(message)) return;
   buffer.push({ level, message, ts: ts() });
   if (buffer.length > MAX_ENTRIES) buffer.shift();
@@ -123,4 +125,3 @@ export function buildDebugContext(maxEntries = 40): string {
 export function clearLogs() {
   buffer.length = 0;
 }
-

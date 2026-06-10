@@ -1,25 +1,14 @@
 import { test, expect } from '@playwright/test';
-import { mockTauriIPC } from './mock-tauri';
+import { goToTab as goToCurrentTab, setupApp } from './helpers';
 
 async function setup(page: any) {
   page.on('console', (msg: any) => console.log('BROWSER CONSOLE:', msg.text()));
   page.on('pageerror', (err: any) => console.log('BROWSER ERROR:', err.message));
-  await page.addInitScript(mockTauriIPC);
-  await page.addInitScript(() => {
-    localStorage.setItem('more_ai_role', 'everything');
-    localStorage.setItem('more_ai_goal_screen_dismissed', 'true');
-    localStorage.setItem('ide_first_run_complete', 'true');
-    localStorage.setItem('ide_first_agent_complete', 'true');
-  });
-  await page.goto('/');
+  await setupApp(page);
 }
 
 async function goToTab(page: any, catLabel: string, tabLabel: string) {
-  const tab = page.locator('.app-nav-tab', { hasText: tabLabel }).first();
-  if (!(await tab.isVisible().catch(() => false))) {
-    await page.locator('.app-cat-pill', { hasText: catLabel }).first().click();
-  }
-  await tab.click();
+  await goToCurrentTab(page, catLabel, tabLabel);
 }
 
 test.describe('App Smoke Tests', () => {

@@ -1,0 +1,84 @@
+name: More AI CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - develop
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  core-quality-gates:
+    name: Core quality gates
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Lint frontend
+        run: npm run lint
+
+      - name: Typecheck frontend
+        run: npm run typecheck
+
+      - name: Run contract tests
+        shell: pwsh
+        run: |
+          npm run test:setup-language
+          npm run test:model-management
+          npm run test:picture-generation
+          npm run test:external-apps
+          npm run test:runtime-dependencies
+          npm run test:offline-export
+          npm run test:hardware-profile
+          npm run test:clean-machine-acceptance
+          npm run test:bee-voice
+
+      - name: Check Tauri backend
+        run: cargo check --manifest-path src-tauri/Cargo.toml
+
+      - name: Run focused Rust tests
+        shell: pwsh
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml hardware_fit --lib
+          cargo test --manifest-path src-tauri/Cargo.toml vendor_detection --lib
+
+  dependency-audit:
+    name: Dependency audit
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: npm audit
+        run: npm audit --audit-level=moderate
+
+      - name: Rust dependency audit
+        uses: rustsec/audit-check@v2
+        with:
+          working-directory: src-tauri

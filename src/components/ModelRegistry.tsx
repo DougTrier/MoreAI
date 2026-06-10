@@ -26,9 +26,11 @@ import type { ModelRecord, ConnectionTestResult, ProviderType } from '../types/m
 import { PROVIDER_LABELS } from '../types/models';
 import type { ModelTrustConfig } from '../types/governance';
 import { evaluateTrustPolicy } from '../types/governance';
+import { getModelRouteInfo } from '../lib/modelUtils';
 import AddEditModelModal from './AddEditModelModal';
 import GenerateInviteModal from './GenerateInviteModal';
 import ImportInviteModal from './ImportInviteModal';
+import ModelRouteBadge from './ModelRouteBadge';
 import ModelPerformancePanel from './ModelPerformancePanel';
 import { useTranslation } from '../i18n';
 import './ModelRegistry.css';
@@ -238,9 +240,14 @@ export default function ModelRegistry() {
       loadModels();
     });
 
+    const unlistenModels = listen('models:updated', () => {
+      loadModels();
+    });
+
     return () => {
       unlistenFocus.then(f => f());
       unlistenHealth.then(f => f());
+      unlistenModels.then(f => f());
     };
   }, [loadModels]);
 
@@ -272,6 +279,53 @@ export default function ModelRegistry() {
     return <span className="test-badge test-badge--fail" title={r.error ?? ''}>{t('models.unreachable', 'Unreachable')}</span>;
   };
 
+  const pricingFreshnessLabel = (model: ModelRecord) => {
+    const checked = model.pricing_checked_at ?? model.pricing_updated_at ?? null;
+    const source = model.pricing_source_url ?? model.provider_changelog ?? null;
+    if (!checked && !source) return null;
+    const title = [
+      checked ? `Checked: ${checked}` : null,
+      model.pricing_source_kind ? `Source type: ${model.pricing_source_kind.replace(/_/g, ' ')}` : null,
+      model.pricing_confidence ? `Confidence: ${model.pricing_confidence.replace(/_/g, ' ')}` : null,
+      source ? `Source: ${source}` : null,
+    ].filter(Boolean).join(' · ');
+    const label = `${t('models.priceFreshness', 'Price checked')} ${checked ? checked.slice(0, 10) : 'source'}`;
+    if (model.pricing_source_url) {
+      return (
+        <a
+          className="registry-meta-badge registry-meta-freshness"
+          href={model.pricing_source_url}
+          target="_blank"
+          rel="noreferrer"
+          title={title}
+        >
+          {label}
+        </a>
+      );
+    }
+    return (
+      <span className="registry-meta-badge registry-meta-freshness" title={title}>
+        {label}
+      </span>
+    );
+  };
+
+  const sunsetWarning = (model: ModelRecord) => {
+    if (!model.sunset_date) return null;
+    const sunsetTime = new Date(model.sunset_date).getTime();
+    if (!Number.isFinite(sunsetTime)) return null;
+    const days = Math.ceil((sunsetTime - Date.now()) / 86_400_000);
+    if (days > 60) return null;
+    const title = model.replacement_model_id
+      ? `Replacement: ${model.replacement_model_id}`
+      : 'No replacement model recorded';
+    return (
+      <span className="registry-meta-badge registry-meta-sunset" title={title}>
+        {days < 0 ? t('models.sunsetPast', 'Retired') : t('models.sunsetSoon', 'Retires soon')}
+      </span>
+    );
+  };
+
   const renderModelRow = (model: ModelRecord) => (
     <li
       key={model.id}
@@ -286,7 +340,10 @@ export default function ModelRegistry() {
           aria-label={model.enabled ? t('models.disableModel', 'Disable model') : t('models.enableModel', 'Enable model')}
         />
         <div className="registry-item-info">
-          <span className="registry-item-name">{model.display_name}</span>
+          <span className="registry-item-name-row">
+            <span className="registry-item-name">{model.display_name}</span>
+            <ModelRouteBadge model={model} />
+          </span>
           <span className="registry-item-sub">
             {model.model_name}
             {model.provider_type === 'bridge' && model.health_status && (
@@ -382,6 +439,9 @@ export default function ModelRegistry() {
       </div>
 
       <div className="registry-item-bottom">
+        <span className="registry-route-note" title={getModelRouteInfo(model).title}>
+          {getModelRouteInfo(model).label} route
+        </span>
         <span className="registry-item-url" title={model.endpoint_url}>
           {model.endpoint_url}
         </span>
@@ -439,6 +499,8 @@ export default function ModelRegistry() {
             {refreshingPricing[model.id] ? '…' : '⟳'}
           </button>
         )}
+        {pricingFreshnessLabel(model)}
+        {sunsetWarning(model)}
       </div>
 
       {trustConfig && (() => {

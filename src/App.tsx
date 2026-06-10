@@ -24,6 +24,58 @@ import OptimizationNotificationPanel from './components/OptimizationNotification
 import { getRoleById, type RoleId } from './lib/roles';
 import { BrainProvider, useBrainAction } from './lib/brainContext';
 import { UIContextProvider, useUIContext, SHOW_WORKFLOW_PREFS, type UIContextId } from './lib/uiContext';
+import { UI_MAP } from './lib/uiMap';
+import {
+  buildCoeCapabilityVisibleStatus,
+  planCoeCapabilityDelegation,
+  summarizeCoeDelegationDecision,
+} from './lib/coeCapabilityRegistry';
+import {
+  buildCoeActionConfirmationPrompt,
+  COE_PERMISSION_AUDIT_EVENT,
+  COE_PERMISSION_MODE_SEMANTICS,
+  requestCoePanicStop,
+  type CoePermissionAuditEntry,
+  type CoePermissionMode,
+} from './lib/coePermissionModeContract';
+import {
+  buildCoeSessionContinuitySummary,
+  COE_PROJECT_MEMORY_APPROVAL_KEY,
+  sanitizeCoeSessionTurns,
+  type CoeSessionTurn,
+} from './lib/coeSessionMemoryContract';
+import {
+  COE_LATENCY_METRIC_EVENT,
+  COE_LOCAL_MODEL_STARTING_EVENT,
+  COE_PREWARM_EVENT,
+  classifyCoeFastPath,
+  isLocalCoeBrain,
+  makeCoeLatencyTurnId,
+  performanceNow,
+  recordCoeLatencyMetric,
+  type CoeFastPathDecision,
+  type CoeLatencyMetric,
+  type CoeLocalModelStartingDetail,
+} from './lib/coeLatencyContract';
+import {
+  buildCoeStartupContextFromStorage,
+  buildCoeStartupWelcomeModel,
+  choiceToStartupAction,
+  COE_ACTIVE_STORAGE_KEY,
+  COE_STARTUP_DISMISSED_SESSION_KEY,
+  COE_STARTUP_QUIET_MODE_KEY,
+  COE_STARTUP_RECEPTION_BRAIN_ID,
+  COE_STARTUP_RECEPTION_BRAIN_LABEL,
+  COE_STARTUP_RESPONSE_TARGET_MS,
+  COE_STARTUP_SEEN_KEY,
+  COE_STARTUP_WELCOME_CHOICE_EVENT,
+  COE_STARTUP_WELCOME_EVENT,
+  readCoeStartupActiveState,
+  readCoeStartupBrainId,
+  readCoeStartupBrainMode,
+  type CoeStartupWelcomeChoiceId,
+  type CoeStartupWelcomeModel,
+} from './lib/coeStartupWelcomeContract';
 import NegotiationOverlay from './components/NegotiationPanel';
 import TokenNegotiationModal from './components/TokenNegotiationModal';
 import { useGuidedMode } from './lib/guidedMode';
@@ -43,6 +95,8 @@ import SavingsMeter from './components/SavingsMeter';
 import BeeStrip from './components/BeeStrip';
 import AiCursor from './components/AiCursor';
 import './App.css';
+
+const DUGBEE_TTS_STARTUP_GRACE_MS = 8000;
 
 const ModelRegistry = lazy(() => import('./components/ModelRegistry'));
 const ModelPerformancePanel = lazy(() => import('./components/ModelPerformancePanel'));
@@ -91,11 +145,53 @@ const WorkLedgerPanel = lazy(() => import('./components/WorkLedgerPanel'));
 const ColosseumWorkspace = lazy(() => import('./components/ColosseumWorkspace'));
 
 type TabId = 'p2p' | 'webview' | 'colosseum' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'webagent' | 'docextractor' | 'doccreator' | 'piceditor' | 'emailrep' | 'folderwatchers' | 'playbooks' | 'agents' | 'catalog' | 'editor';
-type SettingsSection = 'governance' | 'models' | 'performance' | 'services' | 'terminal' | 'autonomy';
+type SettingsSection = 'governance' | 'models' | 'performance' | 'services' | 'terminal' | 'autonomy' | 'myprofile' | 'dugbee';
 type CategoryId = 'create' | 'build' | 'grow' | 'platform';
+type CoeMode = CoePermissionMode;
+type CoeBrainMode = 'inherit' | 'dedicated';
+
+interface CoeBrainStateDetail {
+  active: boolean;
+  mode: CoeBrainMode;
+  brainId: string;
+  brainLabel: string;
+  voiceLabel: string;
+  unavailable: boolean;
+  notice: string;
+}
+
+interface FirstRunBootstrapStatus {
+  completed: boolean;
+  starter_required: boolean;
+  notice: string;
+  inventory?: {
+    huggingface_cache_model_count: number;
+    more_ai_hf_model_count: number;
+    more_ai_managed_model_count: number;
+    comfyui_checkpoint_count: number;
+    lm_studio_folder_model_count: number;
+    lm_studio_live_server_count: number;
+    lm_studio_live_model_count: number;
+    discovered_image_asset_count: number;
+    scanned_paths: string[];
+  };
+  actions?: string[];
+  warnings?: string[];
+  starter_pack?: {
+    next_action?: string;
+  };
+}
 
 interface NavTab { id: TabId; label: string; sub: string; title: string; }
 interface NavCategory { id: CategoryId; label: string; tabs: NavTab[]; }
+
+const COE_MODE_LABELS: Record<CoeMode, string> = {
+  ask: 'Ask',
+  guide: 'Guide',
+  draft: 'Draft',
+  do: 'Do',
+  play: 'Play',
+};
 
 // Tabs where Brain, instance count, and Local Server are contextually relevant.
 // On all other tabs these controls are hidden to reduce toolbar noise.
@@ -124,6 +220,14 @@ function readInitialActiveTab(): TabId {
   } catch {
     return 'chat';
   }
+}
+
+function readAppStorage(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+function writeAppStorage(key: string, value: string): void {
+  try { localStorage.setItem(key, value); } catch { /* storage unavailable */ }
 }
 
 function AppInner() {
@@ -211,9 +315,76 @@ function AppInner() {
   // Stored in localStorage so IdeWorkspace + any future consumer can read it.
   // A storage event broadcasts the change to all components on change.
   const [coeActive, setCoeActiveRaw] = useState<boolean>(() => {
-    try { return localStorage.getItem('coe_active') === 'true'; } catch { return false; }
+    try { return readCoeStartupActiveState(readAppStorage, writeAppStorage); } catch { return true; }
   });
   const [coeInfoOpen, setCoeInfoOpen] = useState(false);
+  const [coeMode, setCoeMode] = useState<CoeMode>(() => {
+    try {
+      const saved = localStorage.getItem('coe_permission_mode') as CoeMode | null;
+      return saved && saved in COE_MODE_LABELS ? saved : 'ask';
+    } catch { return 'ask'; }
+  });
+  const [coeCommandText, setCoeCommandText] = useState('');
+  const [coeCommandNotice, setCoeCommandNotice] = useState('');
+  const [firstRunBootstrapNotice, setFirstRunBootstrapNotice] = useState('');
+  const [coeLatencyMetrics, setCoeLatencyMetrics] = useState<CoeLatencyMetric[]>([]);
+  const [coeFastPathNotice, setCoeFastPathNotice] = useState<CoeFastPathDecision | null>(null);
+  const [coeLocalModelStarting, setCoeLocalModelStarting] = useState<CoeLocalModelStartingDetail | null>(null);
+  const [lastCoeAuditEntry, setLastCoeAuditEntry] = useState<CoePermissionAuditEntry | null>(null);
+  const [coeHistoryOpen, setCoeHistoryOpen] = useState(false);
+  const [coeHistoryLoading, setCoeHistoryLoading] = useState(false);
+  const [coeHistoryError, setCoeHistoryError] = useState('');
+  const [coeSessionTurns, setCoeSessionTurns] = useState<CoeSessionTurn[]>([]);
+  const [coeProjectMemoryApproved, setCoeProjectMemoryApproved] = useState<boolean>(() => {
+    try { return localStorage.getItem(COE_PROJECT_MEMORY_APPROVAL_KEY) === 'true'; } catch { return false; }
+  });
+  const [coeSpeakReplies, setCoeSpeakReplies] = useState<boolean>(() => {
+    try { return localStorage.getItem('coe_speak_replies') !== 'false'; } catch { return true; }
+  });
+  const [coeBrainState, setCoeBrainState] = useState<CoeBrainStateDetail>(() => {
+    let brainLabel = COE_STARTUP_RECEPTION_BRAIN_LABEL;
+    let notice = '';
+    let brainId = COE_STARTUP_RECEPTION_BRAIN_ID;
+    let mode: CoeBrainMode = 'dedicated';
+    try {
+      mode = readCoeStartupBrainMode(readAppStorage, writeAppStorage);
+      brainId = readCoeStartupBrainId(readAppStorage, writeAppStorage);
+      brainLabel = localStorage.getItem('coe_brain_effective_label') || (brainId === COE_STARTUP_RECEPTION_BRAIN_ID ? COE_STARTUP_RECEPTION_BRAIN_LABEL : brainLabel);
+      notice = localStorage.getItem('coe_brain_notice') || '';
+    } catch {}
+    return {
+      active: true,
+      mode,
+      brainId,
+      brainLabel,
+      voiceLabel: 'DugBee Voice: active',
+      unavailable: false,
+      notice,
+    };
+  });
+  const [coeStartupWelcome, setCoeStartupWelcome] = useState<CoeStartupWelcomeModel | null>(null);
+  const coeCommandInputRef = useRef<HTMLTextAreaElement>(null);
+
+  const coeSurface = UI_MAP[activeTab] ?? UI_MAP.chat;
+  const coeContextLabel = `${coeSurface.label}${coeSurface.subtitle ? ` / ${coeSurface.subtitle}` : ''}`;
+  const coeModeDescription = COE_PERMISSION_MODE_SEMANTICS[coeMode].shortDescription;
+  const coeContinuitySummary = useMemo(
+    () => buildCoeSessionContinuitySummary(coeSessionTurns),
+    [coeSessionTurns],
+  );
+  const coeLatencySummary = useMemo(() => {
+    const latestByName = new Map<CoeLatencyMetric['name'], CoeLatencyMetric>();
+    for (const metric of coeLatencyMetrics) {
+      if (!latestByName.has(metric.name)) latestByName.set(metric.name, metric);
+    }
+    const parts = [
+      latestByName.has('time_to_first_text') ? `Text ${latestByName.get('time_to_first_text')!.valueMs}ms` : null,
+      latestByName.has('time_to_first_audio') ? `Audio ${latestByName.get('time_to_first_audio')!.valueMs}ms` : null,
+      latestByName.has('total_latency') ? `Total ${latestByName.get('total_latency')!.valueMs}ms` : null,
+      latestByName.has('model_startup') ? `Start ${latestByName.get('model_startup')!.valueMs}ms` : null,
+    ].filter((part): part is string => Boolean(part));
+    return parts.join(' | ');
+  }, [coeLatencyMetrics]);
 
   // Persist navigation state so the app survives a refresh
   useEffect(() => { try { localStorage.setItem('app_active_tab', activeTab); } catch {} }, [activeTab]);
@@ -221,6 +392,160 @@ function AppInner() {
   useEffect(() => { try { localStorage.setItem('app_ai_sub_tab', aiSubTab); } catch {} }, [aiSubTab]);
   useEffect(() => { try { localStorage.setItem('app_expanded_cat', expandedCat ?? ''); } catch {} }, [expandedCat]);
   useEffect(() => { try { localStorage.setItem('app_settings_section', settingsSection); } catch {} }, [settingsSection]);
+  useEffect(() => { try { localStorage.setItem('coe_permission_mode', coeMode); } catch {} }, [coeMode]);
+  useEffect(() => { try { localStorage.setItem('coe_speak_replies', String(coeSpeakReplies)); } catch {} }, [coeSpeakReplies]);
+  useEffect(() => {
+    try { localStorage.setItem(COE_PROJECT_MEMORY_APPROVAL_KEY, String(coeProjectMemoryApproved)); } catch {}
+  }, [coeProjectMemoryApproved]);
+
+  useEffect(() => {
+    const onPermissionAudit = (event: Event) => {
+      const detail = (event as CustomEvent<CoePermissionAuditEntry>).detail;
+      if (!detail?.actionId) return;
+      setLastCoeAuditEntry(detail);
+    };
+    window.addEventListener(COE_PERMISSION_AUDIT_EVENT, onPermissionAudit);
+    return () => window.removeEventListener(COE_PERMISSION_AUDIT_EVENT, onPermissionAudit);
+  }, []);
+
+  useEffect(() => {
+    const onBrainStateChanged = (event: Event) => {
+      const detail = (event as CustomEvent<CoeBrainStateDetail>).detail;
+      if (detail?.brainLabel) setCoeBrainState(detail);
+    };
+    window.addEventListener('coe:brain-state-changed', onBrainStateChanged);
+    return () => window.removeEventListener('coe:brain-state-changed', onBrainStateChanged);
+  }, []);
+
+  useEffect(() => {
+    const onLatencyMetric = (event: Event) => {
+      const detail = (event as CustomEvent<CoeLatencyMetric>).detail;
+      if (!detail?.turnId || !detail.name) return;
+      setCoeLatencyMetrics(prev => [detail, ...prev].slice(0, 8));
+      if (detail.name === 'model_startup') setCoeLocalModelStarting(null);
+    };
+    const onLocalModelStarting = (event: Event) => {
+      const detail = (event as CustomEvent<CoeLocalModelStartingDetail>).detail;
+      if (detail?.brainId) setCoeLocalModelStarting(detail);
+    };
+    window.addEventListener(COE_LATENCY_METRIC_EVENT, onLatencyMetric);
+    window.addEventListener(COE_LOCAL_MODEL_STARTING_EVENT, onLocalModelStarting);
+    return () => {
+      window.removeEventListener(COE_LATENCY_METRIC_EVENT, onLatencyMetric);
+      window.removeEventListener(COE_LOCAL_MODEL_STARTING_EVENT, onLocalModelStarting);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!coeActive) {
+      setCoeFastPathNotice(null);
+      setCoeLocalModelStarting(null);
+      return;
+    }
+
+    window.dispatchEvent(new CustomEvent(COE_PREWARM_EVENT, {
+      detail: {
+        brainId: coeBrainState.brainId,
+        brainLabel: coeBrainState.brainLabel,
+        requestedAt: Date.now(),
+        source: 'coe-toggle',
+      },
+    }));
+
+    if (isLocalCoeBrain(coeBrainState.brainId)) {
+      setCoeLocalModelStarting({
+        brainId: coeBrainState.brainId,
+        brainLabel: coeBrainState.brainLabel,
+        startedAtMs: performanceNow(),
+      });
+      setCoeCommandNotice(`Starting local model for COE: ${coeBrainState.brainLabel}.`);
+    } else {
+      setCoeCommandNotice(`Pre-warming COE Brain: ${coeBrainState.brainLabel}.`);
+    }
+  }, [coeActive, coeBrainState.brainId, coeBrainState.brainLabel]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let cleanupVoiceWait: (() => void) | null = null;
+    try {
+      if (sessionStorage.getItem(COE_STARTUP_DISMISSED_SESSION_KEY)) return;
+    } catch {}
+
+    const model = buildCoeStartupWelcomeModel(buildCoeStartupContextFromStorage(readAppStorage));
+    if (!model.shouldShow) return;
+
+    setCoeStartupWelcome(model);
+    writeAppStorage(COE_STARTUP_SEEN_KEY, 'true');
+    window.dispatchEvent(new CustomEvent(COE_STARTUP_WELCOME_EVENT, {
+      detail: {
+        firstTime: model.firstTime,
+        responseTargetMs: model.responseTargetMs,
+        brainId: model.receptionBrain.brainId,
+        safety: model.safety,
+        at: Date.now(),
+      },
+    }));
+
+    const waitForDugBeeTtsReady = () => new Promise<void>((resolve) => {
+      const currentTtsStatus = (window as Window & {
+        __moreAiDugBeeTtsStatus?: { status?: string; engineLabel?: string; updatedAt?: number };
+      }).__moreAiDugBeeTtsStatus?.status;
+      if (currentTtsStatus === 'ready' || currentTtsStatus === 'fallback') {
+        resolve();
+        return;
+      }
+
+      let done = false;
+      const waitTimerRef: { current?: number } = {};
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (waitTimerRef.current !== undefined) {
+          window.clearTimeout(waitTimerRef.current);
+        }
+        window.removeEventListener('dugbee:tts-ready', finish);
+        window.removeEventListener('dugbee:tts-fallback', finish);
+        cleanupVoiceWait = null;
+        resolve();
+      };
+      waitTimerRef.current = window.setTimeout(finish, DUGBEE_TTS_STARTUP_GRACE_MS);
+      window.addEventListener('dugbee:tts-ready', finish, { once: true });
+      window.addEventListener('dugbee:tts-fallback', finish, { once: true });
+      cleanupVoiceWait = finish;
+    });
+
+    const delay = Math.max(0, Math.min(COE_STARTUP_RESPONSE_TARGET_MS - 250, 650));
+    const timer = window.setTimeout(() => {
+      void waitForDugBeeTtsReady().then(() => {
+        if (cancelled || !coeSpeakReplies) return;
+        window.dispatchEvent(new CustomEvent('coe:speak-text', {
+          detail: { text: model.speechText, mode: 'normal', source: 'coe-startup-welcome' },
+        }));
+      });
+    }, delay);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      cleanupVoiceWait?.();
+    };
+  // Startup welcome should fire once per renderer launch, not on every state change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey && event.altKey && event.key.toLowerCase() === 'c')) return;
+      event.preventDefault();
+      if (!coeActive) {
+        setCoeCommandNotice('COE is off. Turn COE On to use the screen-aware command bar.');
+        return;
+      }
+      coeCommandInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [coeActive]);
 
   // COE-3-2: AI Cursor state — position and label exposed via window.setCoeAiCursor
   const [aiCursorPos,    setAiCursorPos]    = useState<{ x: number; y: number } | null>(null);
@@ -240,11 +565,216 @@ function AppInner() {
   const toggleCoe = () => {
     setCoeActiveRaw(v => {
       const next = !v;
-      try { localStorage.setItem('coe_active', String(next)); } catch {}
+      try { localStorage.setItem(COE_ACTIVE_STORAGE_KEY, String(next)); } catch {}
       // Notify IdeWorkspace + any listener without prop drilling
-      window.dispatchEvent(new StorageEvent('storage', { key: 'coe_active', newValue: String(next) }));
+      window.dispatchEvent(new StorageEvent('storage', { key: COE_ACTIVE_STORAGE_KEY, newValue: String(next) }));
       return next;
     });
+  };
+  const submitCoeCommand = () => {
+    const text = coeCommandText.trim();
+    if (!coeActive) {
+      setCoeCommandNotice('COE is off. Turn COE On to use the screen-aware command bar.');
+      return;
+    }
+    if (!text) return;
+    const latencyTurnId = makeCoeLatencyTurnId();
+    const startedAtMs = performanceNow();
+    const fastPath = classifyCoeFastPath(text);
+    setCoeFastPathNotice(fastPath);
+    if (fastPath) {
+      recordCoeLatencyMetric({
+        turnId: latencyTurnId,
+        name: 'time_to_first_text',
+        valueMs: 0,
+        at: Date.now(),
+        brainId: coeBrainState.brainId,
+        brainLabel: coeBrainState.brainLabel,
+        source: `deterministic:${fastPath.route}`,
+        status: 'ok',
+      });
+    }
+    let delegationDecision = planCoeCapabilityDelegation(text, {
+      surfaceId: activeTab,
+      activeTab,
+      selectedBrainId: coeBrainState.brainId,
+      selectedBrainLabel: coeBrainState.brainLabel,
+      selectedBrainMode: coeBrainState.mode,
+      permissionMode: coeMode,
+    });
+    let capabilityDecision = summarizeCoeDelegationDecision(delegationDecision);
+
+    if (capabilityDecision.path === 'delegate' && capabilityDecision.confirmationRequired && !capabilityDecision.confirmationSatisfied) {
+      const confirmed = window.confirm(buildCoeActionConfirmationPrompt({
+        actionLabel: capabilityDecision.capabilityName ?? 'COE delegated action',
+        reasons: delegationDecision.capability?.confirmationReasons,
+        intent: text,
+      }));
+      if (!confirmed) {
+        setCoeCommandNotice(`COE did not hand this off. Confirmation was cancelled for ${capabilityDecision.capabilityName ?? 'the requested action'}.`);
+        return;
+      }
+      delegationDecision = planCoeCapabilityDelegation(text, {
+        surfaceId: activeTab,
+        activeTab,
+        selectedBrainId: coeBrainState.brainId,
+        selectedBrainLabel: coeBrainState.brainLabel,
+        selectedBrainMode: coeBrainState.mode,
+        permissionMode: coeMode,
+        confirmed: true,
+      });
+      capabilityDecision = summarizeCoeDelegationDecision(delegationDecision);
+    }
+
+    window.dispatchEvent(new CustomEvent('coe:submit-text', {
+      detail: {
+        text,
+        mode: coeMode,
+        tab: activeTab,
+        source: 'coe-command-bar',
+        brainId: coeBrainState.brainId,
+        brainLabel: coeBrainState.brainLabel,
+        brainMode: coeBrainState.mode,
+        contextLabel: coeContextLabel,
+        speakReplies: coeSpeakReplies,
+        capabilityDecision,
+        latencyTurnId,
+        startedAtMs,
+        fastPath,
+      },
+    }));
+    setCoeCommandText('');
+    const routingNotice = buildCoeCapabilityVisibleStatus(capabilityDecision);
+    setCoeCommandNotice(capabilityDecision.path === 'answer_directly' && !capabilityDecision.permissionBlocked
+      ? `${fastPath ? `Fast-path ${fastPath.route}; ` : ''}Sent to COE in ${COE_MODE_LABELS[coeMode]} mode through ${coeBrainState.brainLabel}${coeSpeakReplies ? '.' : ' silently.'}`
+      : routingNotice);
+  };
+  const stopCoeAction = () => {
+    const detail = requestCoePanicStop('coe-command-bar', 'User pressed Stop COE Action in the command bar.');
+    setCoeCommandNotice(`Stop signal sent to COE at ${new Date(detail.requestedAt).toLocaleTimeString()}. Current COE action should cancel or stop at its next safe checkpoint.`);
+  };
+  const dismissCoeStartupWelcome = (reason = 'dismiss') => {
+    if (!coeStartupWelcome) return;
+    setCoeStartupWelcome(null);
+    writeAppStorage(COE_STARTUP_SEEN_KEY, 'true');
+    try { sessionStorage.setItem(COE_STARTUP_DISMISSED_SESSION_KEY, reason); } catch {}
+  };
+  const speakStartupText = (text: string) => {
+    if (!text.trim() || !coeSpeakReplies) return;
+    window.dispatchEvent(new CustomEvent('coe:speak-text', {
+      detail: { text, mode: 'normal', source: 'coe-startup-welcome' },
+    }));
+  };
+  const submitStartupText = (text: string) => {
+    window.dispatchEvent(new CustomEvent('coe:submit-text', {
+      detail: {
+        text,
+        mode: coeMode,
+        tab: activeTab,
+        source: 'coe-startup-welcome',
+        brainId: coeBrainState.brainId,
+        brainLabel: coeBrainState.brainLabel,
+        brainMode: coeBrainState.mode,
+        contextLabel: coeContextLabel,
+        speakReplies: coeSpeakReplies,
+      },
+    }));
+  };
+  const handleCoeStartupChoice = (choiceId: CoeStartupWelcomeChoiceId) => {
+    const model = coeStartupWelcome;
+    const action = choiceToStartupAction(choiceId, model);
+    window.dispatchEvent(new CustomEvent(COE_STARTUP_WELCOME_CHOICE_EVENT, {
+      detail: {
+        choiceId,
+        action: action.action,
+        brainId: model?.receptionBrain.brainId ?? COE_STARTUP_RECEPTION_BRAIN_ID,
+        at: Date.now(),
+      },
+    }));
+    dismissCoeStartupWelcome(`choice:${choiceId}`);
+    setCoeCommandNotice(action.notice);
+    speakStartupText(action.speechText);
+
+    if (action.action === 'guided_onboarding' && action.submitText) {
+      submitStartupText(action.submitText);
+      return;
+    }
+
+    if (action.action === 'guided_tour') {
+      setCoeCommandText('Give me a quick tour of More AI');
+      setTimeout(() => coeCommandInputRef.current?.focus(), 50);
+      return;
+    }
+
+    if ((action.action === 'focus_prompt' || action.action === 'continue_last_task') && action.commandText) {
+      setCoeCommandText(action.commandText);
+      setTimeout(() => coeCommandInputRef.current?.focus(), 50);
+    }
+  };
+  const currentCoeSessionId = () => {
+    try { return localStorage.getItem('coe_session_id'); } catch { return null; }
+  };
+  const loadCoeSessionHistory = async () => {
+    const sessionId = currentCoeSessionId();
+    if (!sessionId) {
+      setCoeSessionTurns([]);
+      setCoeHistoryError(coeActive ? 'COE is starting a session. Try Refresh in a moment.' : 'COE is off. Turn COE on to start a session.');
+      return;
+    }
+    setCoeHistoryLoading(true);
+    setCoeHistoryError('');
+    try {
+      const rows = await invoke<CoeSessionTurn[]>('coe_get_session_history', { sessionId, limit: 50 });
+      setCoeSessionTurns(sanitizeCoeSessionTurns(rows));
+    } catch (error) {
+      setCoeHistoryError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCoeHistoryLoading(false);
+    }
+  };
+  const openCoeHistory = () => {
+    setCoeHistoryOpen(value => {
+      const next = !value;
+      if (next) void loadCoeSessionHistory();
+      return next;
+    });
+  };
+  const forgetCoeSession = async () => {
+    const sessionId = currentCoeSessionId();
+    if (!sessionId) {
+      setCoeSessionTurns([]);
+      setCoeCommandNotice('There is no active COE session to forget.');
+      return;
+    }
+    const confirmed = window.confirm('Forget this COE session? This clears the current typed and voice COE memory used for cross-tab continuity.');
+    if (!confirmed) return;
+    try {
+      await invoke('coe_clear_session', { sessionId });
+      if (coeActive) {
+        const nextSessionId = crypto.randomUUID();
+        try { localStorage.setItem('coe_session_id', nextSessionId); } catch {}
+        await invoke('coe_start_session', { sessionId: nextSessionId });
+      } else {
+        try { localStorage.removeItem('coe_session_id'); } catch {}
+      }
+      setCoeSessionTurns([]);
+      setCoeHistoryError('');
+      setCoeCommandNotice('COE forgot this session. A fresh session is ready.');
+      window.dispatchEvent(new CustomEvent('coe:session-forgotten'));
+    } catch (error) {
+      setCoeHistoryError(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const toggleProjectMemory = () => {
+    if (coeProjectMemoryApproved) {
+      setCoeProjectMemoryApproved(false);
+      setCoeCommandNotice('COE project-scoped memory is off. Session memory remains temporary.');
+      return;
+    }
+    const confirmed = window.confirm('Allow COE to use project-scoped memory? This is optional and should only be enabled when you want safe, redacted continuity beyond the current session.');
+    if (!confirmed) return;
+    setCoeProjectMemoryApproved(true);
+    setCoeCommandNotice('COE project-scoped memory is approved. Only redacted, safe continuity should be persisted.');
   };
   const [workflowPrefsOpen, setWorkflowPrefsOpen] = useState(false);
   const [savingsModalOpen, setSavingsModalOpen] = useState(false);
@@ -392,20 +922,49 @@ function AppInner() {
 
   const [ollamaNumParallel, setOllamaNumParallel] = useState(1);
 
-  // First-run detection — navigate to Settings → Local LLM on first launch.
-  // GPU detection runs in parallel so VRAM data is ready before the user opens any tab.
+  // First-run readiness check: scan/import local AI first, then surface a
+  // Starter Pack notice only when no usable local model is available.
   useEffect(() => {
+    let cancelled = false;
     invoke<{ name: string; dedicated_mb: number; source: string }[]>('get_vram_detail')
       .then(setGpuVram)
       .catch(() => {});
 
-    invoke<boolean>('is_onboarding_completed').then(done => {
-      if (!done) {
-        setSettingsSection('models');
-        setActiveTab('settings');
-        invoke('set_onboarding_completed').catch(() => {});
-      }
-    }).catch(() => {});
+    invoke<FirstRunBootstrapStatus>('run_first_run_ai_bootstrap')
+      .then(status => {
+        if (cancelled) return;
+        if (status.notice) {
+          const visibleNotice = status.starter_required
+            ? `${status.notice} ${status.starter_pack?.next_action ?? 'Open Settings > Local LLM to continue.'}`
+            : status.notice;
+          setFirstRunBootstrapNotice(visibleNotice);
+          setCoeCommandNotice(status.starter_required
+            ? 'No usable local AI model was found. Settings > Local LLM has the Starter Pack setup.'
+            : status.notice);
+        }
+        if (status.starter_required) {
+          setSettingsSection('models');
+          setActiveTab('settings');
+          return;
+        }
+        invoke<boolean>('is_onboarding_completed').then(done => {
+          if (!cancelled && !done) {
+            setSettingsSection('models');
+            setActiveTab('settings');
+            invoke('set_onboarding_completed').catch(() => {});
+          }
+        }).catch(() => {});
+      })
+      .catch(() => {
+        invoke<boolean>('is_onboarding_completed').then(done => {
+          if (!cancelled && !done) {
+            setSettingsSection('models');
+            setActiveTab('settings');
+            invoke('set_onboarding_completed').catch(() => {});
+          }
+        }).catch(() => {});
+      });
+    return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -577,6 +1136,235 @@ function AppInner() {
             );
           })()}
         </nav>
+        <section
+          className={`coe-command-bar${coeActive ? ' coe-command-bar--active' : ' coe-command-bar--inactive'}`}
+          aria-label="COE command bar"
+          data-testid="coe-command-bar"
+          onPointerDownCapture={event => {
+            const target = event.target as HTMLElement | null;
+            if (target?.closest('button, textarea, select, input')) return;
+            if (!coeActive) setCoeCommandNotice('COE is off. Turn COE On to use the screen-aware command bar.');
+          }}
+        >
+          <div className="coe-command-bar__top">
+            <span className="coe-command-bar__context" data-testid="coe-context-chip">
+              Context: {coeContextLabel}
+            </span>
+            <span
+              className={`coe-command-bar__brain${coeBrainState.unavailable ? ' coe-command-bar__brain--warn' : ''}`}
+              data-testid="coe-brain-chip"
+              title={coeBrainState.mode === 'dedicated' ? 'Dedicated COE Brain' : 'COE follows the current Talk To model'}
+            >
+              COE Brain: {coeBrainState.brainLabel}
+            </span>
+            <span className="coe-command-bar__voice" data-testid="coe-voice-chip">
+              DugBee Voice: active
+            </span>
+            <span
+              className="coe-command-bar__mode-chip"
+              data-testid="coe-mode-chip"
+              title={coeModeDescription}
+            >
+              Mode: {COE_MODE_LABELS[coeMode]}
+            </span>
+            <label
+              className="coe-command-bar__speak"
+              title="Speak typed COE replies through DugBee TTS. Turn off for silent typed mode."
+            >
+              <input
+                type="checkbox"
+                checked={coeSpeakReplies}
+                onChange={event => setCoeSpeakReplies(event.target.checked)}
+                disabled={!coeActive}
+                data-testid="coe-speak-replies-toggle"
+              />
+              Speak replies
+            </label>
+            <span className="coe-command-bar__shortcut">Ctrl+Alt+C</span>
+            <button
+              type="button"
+              className="coe-command-bar__history"
+              onClick={openCoeHistory}
+              title="Open full COE / DugBee conversation history"
+              aria-label="Open COE conversation history"
+            >
+              History
+            </button>
+          </div>
+          <div className="coe-command-bar__input-row">
+            <select
+              className="coe-command-bar__mode"
+              value={coeMode}
+              onChange={event => setCoeMode(event.target.value as CoeMode)}
+              disabled={!coeActive}
+              aria-label="COE permission mode"
+              data-testid="coe-mode-selector"
+              title="COE permission mode"
+            >
+              {Object.entries(COE_MODE_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+            <textarea
+              ref={coeCommandInputRef}
+              className="coe-command-bar__input"
+              value={coeCommandText}
+              onChange={event => setCoeCommandText(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  submitCoeCommand();
+                }
+              }}
+              disabled={!coeActive}
+              rows={1}
+              maxLength={800}
+              placeholder={coeActive ? 'Ask COE about this screen...' : 'Turn COE On to ask about this screen...'}
+              aria-label="Ask COE about this screen"
+              data-testid="coe-command-input"
+            />
+            {coeActive ? (
+              <>
+                <button
+                  type="button"
+                  className="coe-command-bar__send"
+                  onClick={submitCoeCommand}
+                  disabled={!coeCommandText.trim()}
+                  aria-label="Send COE command"
+                  data-testid="coe-command-send"
+                >
+                  Send
+                </button>
+                <button
+                  type="button"
+                  className="coe-command-bar__stop"
+                  onClick={stopCoeAction}
+                  aria-label="Stop current COE action"
+                  data-testid="coe-panic-stop"
+                  title="Send a panic/stop signal to cancel the current COE action"
+                >
+                  Stop
+                </button>
+                <button
+                  type="button"
+                  className="coe-command-bar__toggle coe-command-bar__toggle--on"
+                  onClick={toggleCoe}
+                  aria-label="Turn COE off"
+                  data-testid="coe-toggle"
+                  title={`COE ON - COE Brain: ${coeBrainState.brainLabel}. DugBee Voice is active. Click to turn COE off.`}
+                >
+                  Turn COE Off
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="coe-command-bar__enable coe-command-bar__toggle"
+                onClick={event => { event.stopPropagation(); toggleCoe(); setCoeCommandNotice('COE is on. Type a screen-aware request.'); }}
+                aria-label="Turn COE on from command bar"
+                data-testid="coe-toggle"
+                title={`COE OFF - turn on to use DugBee voice or typing with screen-aware COE context. COE Brain is set to ${coeBrainState.brainLabel}.`}
+              >
+                Turn COE On
+              </button>
+            )}
+            <button
+              type="button"
+              className="coe-command-bar__info"
+              title="COE info - learn what the Cognitive Operating Environment does and how to use it"
+              aria-label="Open COE info"
+              data-testid="coe-info-button"
+              onClick={() => setCoeInfoOpen(true)}
+            >
+              i
+            </button>
+          </div>
+          {coeCommandNotice && (
+            <div className="coe-command-bar__notice" role="status" data-testid="coe-command-notice">
+              {coeCommandNotice}
+            </div>
+          )}
+          {!coeCommandNotice && coeFastPathNotice && (
+            <div className="coe-command-bar__notice" role="status" data-testid="coe-fast-path-notice">
+              Fast-path router: {coeFastPathNotice.route} - {coeFastPathNotice.reason}
+            </div>
+          )}
+          {coeLocalModelStarting && (
+            <div className="coe-command-bar__notice coe-command-bar__notice--warn" role="status" data-testid="coe-local-model-starting">
+              Starting local model: {coeLocalModelStarting.brainLabel}
+            </div>
+          )}
+          {coeLatencySummary && (
+            <div className="coe-command-bar__metrics" data-testid="coe-latency-metrics" title="COE latency metrics">
+              {coeLatencySummary}
+            </div>
+          )}
+          {!coeCommandNotice && lastCoeAuditEntry && (
+            <div className="coe-command-bar__notice" role="status" data-testid="coe-audit-notice">
+              Last Do audit: {lastCoeAuditEntry.actionLabel} - {lastCoeAuditEntry.status}
+            </div>
+          )}
+          {coeHistoryOpen && (
+            <div
+              className="coe-session-panel"
+              data-testid="coe-session-history-panel"
+              role="region"
+              aria-label="COE session history and continuity"
+            >
+              <div className="coe-session-panel__header">
+                <div>
+                  <strong>COE Session Memory</strong>
+                  <span>{coeContinuitySummary.turnCount} safe turns across {coeContinuitySummary.surfaces.length || 1} surface{coeContinuitySummary.surfaces.length === 1 ? '' : 's'}</span>
+                </div>
+                <div className="coe-session-panel__actions">
+                  <button type="button" onClick={() => void loadCoeSessionHistory()} disabled={coeHistoryLoading}>
+                    {coeHistoryLoading ? 'Refreshing...' : 'Refresh'}
+                  </button>
+                  <button type="button" onClick={() => void forgetCoeSession()} className="coe-session-panel__danger">
+                    Forget Session
+                  </button>
+                  <button type="button" onClick={() => setCoeHistoryOpen(false)} aria-label="Close COE session history">
+                    Close
+                  </button>
+                </div>
+              </div>
+              <div className="coe-session-panel__summary">
+                <span>Project memory: {coeProjectMemoryApproved ? 'approved' : 'session-only'}</span>
+                <button
+                  type="button"
+                  onClick={toggleProjectMemory}
+                  data-testid="coe-project-memory-toggle"
+                >
+                  {coeProjectMemoryApproved ? 'Turn Project Memory Off' : 'Approve Project Memory'}
+                </button>
+              </div>
+              <div className="coe-session-panel__continuity" data-testid="coe-continuity-summary">
+                {coeContinuitySummary.lastUserRequest
+                  ? `Last request: ${coeContinuitySummary.lastUserRequest}`
+                  : 'No safe prior COE request is available yet.'}
+              </div>
+              {coeHistoryError && (
+                <div className="coe-session-panel__error" role="alert">
+                  {coeHistoryError}
+                </div>
+              )}
+              <div className="coe-session-panel__list">
+                {coeSessionTurns.length === 0 && !coeHistoryError ? (
+                  <div className="coe-session-panel__empty">No COE session turns yet. Ask COE something, then refresh this panel.</div>
+                ) : coeSessionTurns.slice(-12).reverse().map((turn) => (
+                  <div key={turn.id} className="coe-session-panel__turn">
+                    <div className="coe-session-panel__turn-meta">
+                      <span>{turn.role === 'user' ? 'You' : 'COE'}</span>
+                      <span>{turn.tab_context || 'unknown surface'}</span>
+                      <span>{new Date(turn.timestamp).toLocaleTimeString()}</span>
+                    </div>
+                    <div className="coe-session-panel__turn-text">{turn.content}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
           </div>{/* end nav-row */}
 
         {/* ── Bee Bot strip — grid col 1 only, never reaches the support panel ── */}
@@ -743,8 +1531,8 @@ function AppInner() {
           <LiveTokenMeters />
           {/* Talk TO: brain selector — directly below token meters */}
           <TalkToSelector />
-          {/* About + COE toggle — same row */}
-          <div className="app-header-support__links" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {/* App utilities. COE activation lives only in the global command bar. */}
+          <div className="app-header-support__links app-header-support__links--utilities">
             <button
               id="btn-about"
               className="btn-about"
@@ -754,26 +1542,6 @@ function AppInner() {
             >
               {t('app.about', 'About')}
             </button>
-            {/* ── Global COE toggle — right of About ── */}
-            <button
-              id="btn-coe"
-              className={`btn-about${coeActive ? ' ide-coe-toggle--active' : ''}`}
-              onClick={toggleCoe}
-              title={coeActive
-                ? 'COE ON — AI companion traverses the full app with you. Click to disable.'
-                : 'COE — Cognitive Operating Environment. Turn on to have your AI spokesperson accompany you across every tab.'}
-            >
-              {coeActive ? '⚡ COE' : '○ COE'}
-            </button>
-            <button
-              title="COE info — learn what the Cognitive Operating Environment does and how to use it"
-              onClick={() => setCoeInfoOpen(true)}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#888', fontSize: 13, padding: '2px 3px', lineHeight: 1, opacity: 0.7 }}
-            >ℹ️</button>
-          </div>
-          {/* COE info modal — rendered via portal so it always sits above all panels */}
-          {/* Language + Manual — moved from toolbar */}
-          <div className="app-header-support__links">
             <button
               className="btn-about btn-lang-picker"
               onClick={cycleLang}
@@ -799,6 +1567,29 @@ function AppInner() {
       </header>
 
       {/* ── Body ── */}
+      {firstRunBootstrapNotice && (
+        <div className="first-run-bootstrap-banner" role="status" data-testid="first-run-bootstrap-banner">
+          <span>{firstRunBootstrapNotice}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setSettingsSection('models');
+              setActiveTab('settings');
+            }}
+          >
+            Local LLM
+          </button>
+          <button
+            type="button"
+            className="first-run-bootstrap-banner__dismiss"
+            aria-label="Dismiss first-run AI setup notice"
+            onClick={() => setFirstRunBootstrapNotice('')}
+          >
+            x
+          </button>
+        </div>
+      )}
+
       <div className="app-body">
         <Suspense fallback={<div className="workspace-loading">Loading workspace...</div>}>
         <div style={{ display: activeTab === 'journal' ? 'block' : 'none', width: '100%', height: '100%' }}>
@@ -1017,6 +1808,79 @@ function AppInner() {
       {/* ── About modal ── */}
       <AboutModal isOpen={aboutOpen} onClose={() => setAboutOpen(false)} />
 
+      {coeStartupWelcome?.shouldShow && createPortal(
+        <div
+          className="coe-startup-welcome"
+          data-testid="coe-startup-welcome"
+          onClick={() => dismissCoeStartupWelcome('outside-click')}
+        >
+          <section
+            className="coe-startup-welcome__panel"
+            role="dialog"
+            aria-modal="true"
+            aria-label="DugBee startup welcome"
+            onClick={event => event.stopPropagation()}
+          >
+            <div className="coe-startup-welcome__header">
+              <div>
+                <span className="coe-startup-welcome__eyebrow">DugBee Welcome</span>
+                <h2>{coeStartupWelcome.title}</h2>
+              </div>
+              <button
+                type="button"
+                className="coe-startup-welcome__close"
+                onClick={() => dismissCoeStartupWelcome('close-button')}
+                aria-label="Dismiss DugBee welcome"
+              >
+                x
+              </button>
+            </div>
+            <div className="coe-startup-welcome__body">
+              {coeStartupWelcome.body.map((line, index) => (
+                <p key={`${line}-${index}`}>{line}</p>
+              ))}
+              {coeStartupWelcome.summary.length > 0 && (
+                <ul className="coe-startup-welcome__summary" data-testid="coe-startup-returning-context">
+                  {coeStartupWelcome.summary.map((line, index) => (
+                    <li key={`${line}-${index}`}>{line}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="coe-startup-welcome__choices">
+              {coeStartupWelcome.choices.map(choice => (
+                <button
+                  key={choice.id}
+                  type="button"
+                  className="coe-startup-welcome__choice"
+                  onClick={() => handleCoeStartupChoice(choice.id)}
+                  title={choice.description}
+                  data-testid={`coe-startup-choice-${choice.id}`}
+                >
+                  {choice.label}
+                </button>
+              ))}
+            </div>
+            <div className="coe-startup-welcome__footer">
+              <span>COE is active for context and guidance. It will not act until you ask.</span>
+              <button
+                type="button"
+                className="coe-startup-welcome__quiet"
+                onClick={() => {
+                  writeAppStorage(COE_STARTUP_QUIET_MODE_KEY, 'true');
+                  dismissCoeStartupWelcome('quiet-mode');
+                  setCoeCommandNotice('Startup quiet mode is on. COE stays active in the command bar.');
+                }}
+                data-testid="coe-startup-quiet-mode"
+              >
+                Quiet startup
+              </button>
+            </div>
+          </section>
+        </div>,
+        document.body
+      )}
+
       {/* ── Goal Entry Screen (UX-8) ── */}
       {goalScreenOpen && (
         <GoalEntryScreen
@@ -1115,6 +1979,10 @@ function AppInner() {
           onClick={() => setCoeInfoOpen(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="COE information"
+            data-testid="coe-info-modal"
             style={{
               position: 'relative',
               background: '#0d0d0d',
@@ -1145,25 +2013,38 @@ function AppInner() {
             {/* Title row */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 18, paddingRight: 36 }}>
               <span style={{ fontSize: 22 }}>⚡</span>
-              <span style={{ fontSize: 17, fontWeight: 700, color: '#f87171' }}>COE — Cognitive Operating Environment</span>
+              <span style={{ fontSize: 17, fontWeight: 700, color: '#f87171' }}>COE - Cognitive Operating Environment</span>
             </div>
 
             <p style={{ fontSize: 13, lineHeight: 1.75, color: '#ccc', marginBottom: 16 }}>
-              COE turns your selected AI spokesperson into a <strong style={{ color: '#fff' }}>persistent companion</strong> that travels with you across every part of the application. It sees what you see, knows which tab you're in, and can guide, assist, or collaborate in real time.
+              COE is the app-wide companion layer for More AI. When COE is on, it follows the surface you are using and adds screen-aware context to DugBee, so you can use COE by <strong style={{ color: '#fff' }}>voice or typing</strong>.
             </p>
 
             <div style={{ fontSize: 11, fontWeight: 700, color: '#666', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 8 }}>What COE does</div>
             <ul style={{ margin: '0 0 16px', paddingLeft: 18, fontSize: 12.5, lineHeight: 2.1, color: '#ccc' }}>
-              <li>Follows you across <strong>every tab</strong> — Chat, IDE, Music, Web, Collaborate</li>
-              <li>Speaks when you switch tabs: <em>"What would you like to do here?"</em> — once, not repeatedly</li>
-              <li>In the IDE: knows your active file, cursor line, running agent, and last agent message</li>
-              <li>Feeds live context into every AI turn so the agent always knows where you are</li>
-              <li>Voice-connected — your spokesperson communicates through DugBee's voice channel</li>
-              <li>Can guide you visually — AI cursor points to relevant UI elements when helping</li>
+              <li>Works by <strong>voice or typing</strong>: speak to DugBee, or type in the DugBee Ask box.</li>
+              <li>Powered by <strong>DugBee's voice channel</strong>: DugBee is the voice and typing doorway; COE adds app-wide awareness.</li>
+              <li>Follows your current surface across Chat, IDE, Music, Web, Collaborate, Create, and Platform.</li>
+              <li>Can answer "what am I looking at," "what can I do here," and "where is this button?" using human-facing names.</li>
+              <li>Can guide you visually when COE is on by pointing the AI cursor at relevant UI elements.</li>
+            </ul>
+
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#666', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 8 }}>Choose who COE is</div>
+            <p style={{ fontSize: 12.5, lineHeight: 1.75, color: '#ccc', margin: '0 0 16px' }}>
+              COE can inherit the current <strong style={{ color: '#fff' }}>Talk To</strong> model or use a dedicated <strong style={{ color: '#fff' }}>COE Brain</strong>. The COE Brain controls live directly under Talk To and use the same local, API, catalog, and bridge model list.
+            </p>
+
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#666', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 8 }}>Permission modes</div>
+            <ul style={{ margin: '0 0 16px', paddingLeft: 18, fontSize: 12.5, lineHeight: 2.0, color: '#ccc' }}>
+              <li><strong style={{ color: '#fff' }}>Ask:</strong> answer questions and explain the current screen.</li>
+              <li><strong style={{ color: '#fff' }}>Guide:</strong> point to controls and walk you through steps.</li>
+              <li><strong style={{ color: '#fff' }}>Draft:</strong> prepare text, code, lyrics, or document content without applying it.</li>
+              <li><strong style={{ color: '#fff' }}>Do:</strong> perform a governed action only after confirmation.</li>
+              <li><strong style={{ color: '#fff' }}>Play:</strong> act as an opponent, teammate, coach, narrator, or rules explainer without changing app settings.</li>
             </ul>
 
             <div style={{ background: 'rgba(220,38,38,0.07)', border: '1px solid rgba(239,68,68,0.22)', borderRadius: 8, padding: '10px 14px', fontSize: 12.5, color: '#ccc', lineHeight: 1.65, marginBottom: 20 }}>
-              <strong style={{ color: '#f87171' }}>⚡ When COE is ON:</strong> your spokesperson is always present. You code together, browse together, make music together — the AI is a genuine collaborator, not a tool you pick up and put down.
+              <strong style={{ color: '#f87171' }}>⚡ When COE is ON:</strong> DugBee stays your communication channel, while COE keeps the active screen, visible controls, and permission mode in context.
             </div>
 
             <div style={{ display: 'flex', gap: 10 }}>

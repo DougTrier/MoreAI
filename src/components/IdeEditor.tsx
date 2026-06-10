@@ -12,6 +12,7 @@ import CssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker';
 import HtmlWorker from 'monaco-editor/esm/vs/language/html/html.worker?worker';
 import JsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker';
 import TsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker';
+import type { CoeIdeDiagnostic } from '../lib/coeIdeContract';
 
 // Use the locally-bundled Monaco rather than the CDN — required inside Tauri's WebView
 loader.config({ monaco: monacoEditor });
@@ -152,6 +153,8 @@ interface IdeEditorProps {
   onChangeRaw?: (changes: monacoEditor.editor.IModelContentChange[]) => void;
   onSave?: () => void;
   onCursorChange?: (line: number, col: number) => void;
+  onSelectionChange?: (text: string) => void;
+  onDiagnosticsChange?: (diagnostics: CoeIdeDiagnostic[]) => void;
 }
 
 export default function IdeEditor({
@@ -162,6 +165,8 @@ export default function IdeEditor({
   onChangeRaw,
   onSave,
   onCursorChange,
+  onSelectionChange,
+  onDiagnosticsChange,
 }: IdeEditorProps) {
   const editorRef = useRef<monacoEditor.editor.IStandaloneCodeEditor | null>(null);
   const language = detectLanguage(filename);
@@ -169,6 +174,38 @@ export default function IdeEditor({
   const handleMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
     configureMonacoLanguageServices(monaco);
+
+    const markerSeverityLabel = (severity: number): CoeIdeDiagnostic['severity'] => {
+      if (severity === monaco.MarkerSeverity.Error) return 'error';
+      if (severity === monaco.MarkerSeverity.Warning) return 'warning';
+      if (severity === monaco.MarkerSeverity.Info) return 'info';
+      return 'hint';
+    };
+    const emitSelection = () => {
+      const model = editor.getModel();
+      const selection = editor.getSelection();
+      if (!model || !selection || selection.isEmpty()) {
+        onSelectionChange?.('');
+        return;
+      }
+      onSelectionChange?.(model.getValueInRange(selection));
+    };
+    const emitDiagnostics = () => {
+      const model = editor.getModel();
+      if (!model) {
+        onDiagnosticsChange?.([]);
+        return;
+      }
+      const markers: monacoEditor.editor.IMarker[] = monaco.editor.getModelMarkers({ resource: model.uri });
+      onDiagnosticsChange?.(markers.map((marker) => ({
+        message: marker.message,
+        severity: markerSeverityLabel(marker.severity),
+        line: marker.startLineNumber,
+        column: marker.startColumn,
+        source: marker.source,
+        code: typeof marker.code === 'string' ? marker.code : marker.code?.value,
+      })));
+    };
 
     // Ctrl+S / Cmd+S → save
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => onSave?.());
@@ -182,6 +219,19 @@ export default function IdeEditor({
     editor.onDidChangeModelContent(e => {
       onChangeRaw?.(e.changes);
     });
+
+    const selectionDisposable = editor.onDidChangeCursorSelection(emitSelection);
+    const markerDisposable = monaco.editor.onDidChangeMarkers((uris: readonly monacoEditor.Uri[]) => {
+      const model = editor.getModel();
+      if (!model) return;
+      if (uris.some((uri: monacoEditor.Uri) => uri.toString() === model.uri.toString())) emitDiagnostics();
+    });
+    editor.onDidDispose(() => {
+      selectionDisposable.dispose();
+      markerDisposable.dispose();
+    });
+    emitSelection();
+    setTimeout(emitDiagnostics, 0);
   };
 
   // Keep editor value in sync when parent switches files

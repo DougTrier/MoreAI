@@ -5,6 +5,7 @@
 // (same as ambient_context) so bee_get_response can call it without State.
 
 use crate::AppState;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::sync::OnceLock;
@@ -20,6 +21,79 @@ pub fn init_module_pool(pool: SqlitePool) {
 
 fn module_pool() -> Option<&'static SqlitePool> {
     MODULE_POOL.get()
+}
+
+fn replace_pattern(input: &str, pattern: &str, replacement: &str) -> String {
+    Regex::new(pattern)
+        .map(|re| re.replace_all(input, replacement).to_string())
+        .unwrap_or_else(|_| input.to_string())
+}
+
+fn clip_chars(input: &str, max_chars: usize) -> String {
+    if input.chars().count() <= max_chars {
+        return input.to_string();
+    }
+    let mut out: String = input.chars().take(max_chars.saturating_sub(3)).collect();
+    out.push_str("...");
+    out
+}
+
+/// Redact secrets before COE session text is persisted or used for continuity.
+pub fn redact_coe_memory_text(input: &str) -> String {
+    let mut out = input.trim().to_string();
+    let replacements = [
+        (r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b", "[redacted-api-key]"),
+        (r"\bsk-ant-[A-Za-z0-9_-]{20,}\b", "[redacted-api-key]"),
+        (r"\bsk-or-[A-Za-z0-9_-]{20,}\b", "[redacted-api-key]"),
+        (r"\bAIza[0-9A-Za-z_-]{20,}\b", "[redacted-api-key]"),
+        (r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b", "[redacted-api-key]"),
+        (r"\bAKIA[0-9A-Z]{16}\b", "[redacted-api-key]"),
+        (
+            r"(?i)\b(?:Bearer|Token)\s+[A-Za-z0-9._~+/=-]{12,}\b",
+            "Bearer [redacted-secret]",
+        ),
+        (r"\b(?:\d[ -]*?){13,19}\b", "[redacted-payment-data]"),
+        (r"\b\d{3}-\d{2}-\d{4}\b", "[redacted-payment-data]"),
+        (
+            r"\b[A-Za-z]:\\(?:Users|Documents and Settings)\\[^\s]+",
+            "[redacted-local-path]",
+        ),
+        (
+            r"\b-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}\b",
+            "[redacted-location]",
+        ),
+        (
+            r"(?i)\b(?:lat(?:itude)?|lon(?:gitude)?)\s*[:=]?\s*-?\d{1,3}\.\d{4,}\b",
+            "[redacted-location]",
+        ),
+        (
+            r"(?i)\b(?:my\s+home|home|my|current|saved)\s+(?:zip|zipcode|zip code|postal code)\s*(?:is|:|=)?\s*\d{5}(?:-\d{4})?\b",
+            "[redacted-zip]",
+        ),
+        (
+            r"(?i)\b\d{1,6}\s+[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,4}\s+(?:street|st|avenue|ave|road|rd|drive|dr|lane|ln|court|ct|boulevard|blvd|circle|cir|way|parkway|pkwy)\b\.?",
+            "[redacted-address]",
+        ),
+    ];
+    for (pattern, replacement) in replacements {
+        out = replace_pattern(&out, pattern, replacement);
+    }
+    out = replace_pattern(
+        &out,
+        r#"(?i)\b(?P<label>api[_\s-]?key|password|passcode|secret|token|authorization|auth[_\s-]?token|client[_\s-]?secret)\s*[:=]\s*["']?[^"'\s,;]{4,}"#,
+        "${label}: [redacted-secret]",
+    );
+    out = replace_pattern(
+        &out,
+        r"(?i)\b(?P<label>cvv|cvc|card number|credit card|payment field)\s*[:=]\s*[^;\n]+",
+        "${label}: [redacted-payment-data]",
+    );
+    out = replace_pattern(
+        &out,
+        r"(?i)\b(?P<label>private|hidden)\s+(?:field|input|form field)\s*[:=]\s*[^;\n]+",
+        "${label} field: [redacted-private-field]",
+    );
+    clip_chars(&out.split_whitespace().collect::<Vec<_>>().join(" "), 1800)
 }
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -39,13 +113,20 @@ pub struct CoeTurn {
 /// Append one turn to the session log.  Silently no-ops if pool not ready.
 pub async fn log_turn(session_id: &str, role: &str, content: &str, tab_context: &str) {
     let Some(pool) = module_pool() else { return };
+    let safe_role = match role {
+        "user" => "user",
+        "assistant" | "bee" => "assistant",
+        _ => "assistant",
+    };
+    let safe_content = redact_coe_memory_text(content);
+    let safe_tab_context = redact_coe_memory_text(tab_context);
     let _ = sqlx::query(
         "INSERT INTO coe_turns (session_id, role, content, tab_context) VALUES (?, ?, ?, ?)",
     )
     .bind(session_id)
-    .bind(role)
-    .bind(content)
-    .bind(tab_context)
+    .bind(safe_role)
+    .bind(&safe_content)
+    .bind(&safe_tab_context)
     .execute(pool)
     .await;
 }
@@ -74,8 +155,11 @@ pub async fn get_recent_turns(session_id: &str, limit: i64) -> Vec<CoeTurn> {
             id: r.get::<i64, _>("id"),
             session_id: r.get::<String, _>("session_id"),
             role: r.get::<String, _>("role"),
-            content: r.get::<String, _>("content"),
-            tab_context: r.try_get::<String, _>("tab_context").ok(),
+            content: redact_coe_memory_text(&r.get::<String, _>("content")),
+            tab_context: r
+                .try_get::<String, _>("tab_context")
+                .ok()
+                .map(|value| redact_coe_memory_text(&value)),
             timestamp: r.get::<String, _>("timestamp"),
         })
         .collect();
@@ -108,6 +192,35 @@ pub async fn get_session_history_text(session_id: &str, limit: i64) -> Option<St
 
 // ── Tauri commands ────────────────────────────────────────────────────────────
 
+/// Append a frontend-routed COE turn to the same session store used by DugBee brains.
+#[tauri::command]
+pub async fn coe_log_turn(
+    session_id: String,
+    role: String,
+    content: String,
+    tab_context: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let normalized_role = match role.as_str() {
+        "user" => "user".to_string(),
+        "assistant" | "bee" => "assistant".to_string(),
+        _ => "assistant".to_string(),
+    };
+    let tab = redact_coe_memory_text(&tab_context.unwrap_or_default());
+    let safe_content = redact_coe_memory_text(&content);
+    sqlx::query(
+        "INSERT INTO coe_turns (session_id, role, content, tab_context) VALUES (?, ?, ?, ?)",
+    )
+    .bind(&session_id)
+    .bind(&normalized_role)
+    .bind(&safe_content)
+    .bind(&tab)
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Retrieve recent turns for a session (for the frontend history view).
 #[tauri::command]
 pub async fn coe_get_session_history(
@@ -135,8 +248,11 @@ pub async fn coe_get_session_history(
             id: r.get::<i64, _>("id"),
             session_id: r.get::<String, _>("session_id"),
             role: r.get::<String, _>("role"),
-            content: r.get::<String, _>("content"),
-            tab_context: r.try_get::<String, _>("tab_context").ok(),
+            content: redact_coe_memory_text(&r.get::<String, _>("content")),
+            tab_context: r
+                .try_get::<String, _>("tab_context")
+                .ok()
+                .map(|value| redact_coe_memory_text(&value)),
             timestamp: r.get::<String, _>("timestamp"),
         })
         .collect();

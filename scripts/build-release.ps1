@@ -278,7 +278,12 @@ $TempConfig = "$env:TEMP\tauri-release-config.json"
 $hasBitNet     = Test-Path $BitNetExe
 $hasPlaywright = Test-Path $PlaywrightZipOut
 
-$resources = @{ "resources/python_env.zip" = "python_env.zip" }
+$resources = @{
+    "resources/python_env.zip"                = "python_env.zip"
+    "resources/model_registry.json"           = "model_registry.json"
+    "resources/model_manifest.fallback.json"  = "model_manifest.fallback.json"
+    "resources/dependency_manifest.json"      = "dependency_manifest.json"
+}
 if ($hasBitNet)     { $resources["resources/bitnet_engine"]          = "bitnet_engine" }
 if ($hasPlaywright) { $resources["resources/playwright_browsers.zip"] = "playwright_browsers.zip" }
 

@@ -135,6 +135,124 @@
 
 /* ── Body layout ─────────────────────────────────────────────────────────── */
 
+/* COE Play mode dock */
+
+.col-coe-play-dock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 14px;
+  align-items: center;
+  padding: 10px 20px;
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.96), rgba(30, 41, 59, 0.86));
+  border-bottom: 1px solid rgba(99, 102, 241, 0.22);
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+
+.col-coe-play-dock--active {
+  border-bottom-color: rgba(34, 197, 94, 0.42);
+  box-shadow: inset 0 1px 0 rgba(34, 197, 94, 0.16);
+}
+
+.col-coe-play-dock__main,
+.col-coe-play-dock__controls {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+
+.col-coe-play-dock__pill,
+.col-coe-play-dock__state {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.col-coe-play-dock__pill {
+  background: rgba(99, 102, 241, 0.18);
+  color: #c4b5fd;
+  border: 1px solid rgba(129, 140, 248, 0.35);
+}
+
+.col-coe-play-dock__state {
+  background: rgba(100, 116, 139, 0.18);
+  color: #94a3b8;
+}
+
+.col-coe-play-dock--active .col-coe-play-dock__state {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+}
+
+.col-coe-play-dock__summary {
+  color: var(--color-text-primary);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.col-coe-play-dock__reason {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.col-coe-play-dock__label {
+  color: #94a3b8;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+.col-coe-play-dock__select,
+.col-coe-play-dock__button {
+  border-radius: 8px;
+  border: 1px solid rgba(129, 140, 248, 0.3);
+  background: rgba(15, 23, 42, 0.9);
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.col-coe-play-dock__select {
+  padding: 5px 8px;
+}
+
+.col-coe-play-dock__button {
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.col-coe-play-dock__button:hover {
+  border-color: rgba(167, 139, 250, 0.7);
+  background: rgba(79, 70, 229, 0.25);
+}
+
+.col-coe-play-dock__guardrail,
+.col-coe-play-dock__notice {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.col-coe-play-dock__guardrail {
+  color: #fbbf24;
+}
+
+.col-coe-play-dock__notice {
+  color: #c4b5fd;
+  max-height: 120px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
 .col-body {
   display: flex;
   flex: 1;

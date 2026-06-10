@@ -34,11 +34,22 @@
  *   delete_trained_voice_model   — remove voice model directory
  */
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { open as dialogOpen } from '@tauri-apps/plugin-dialog';
 import { useTranslation } from '../i18n';
+import type { CoeCapabilityDecisionSummary } from '../lib/coeCapabilityRegistry';
+import { registerCoeSurfaceAdapter } from '../lib/coeSurfaceContract';
+import {
+  COE_VOICE_ACTIONS,
+  buildCoeVoiceSafeSummary,
+  formatSpellingForSpeech,
+  formatSpellingForTts,
+  parseCoeSpeechMode,
+  type CoeSpeechMode,
+  type CoeVoiceSnapshot,
+} from '../lib/coeVoiceDocumentContract';
 import './VoiceWorkspace.css';
 
 // ── Model catalogue ───────────────────────────────────────────────────────────
@@ -291,8 +302,139 @@ export default function VoiceWorkspace() {
   const [sfxVariations,        setSfxVariations]        = useState(1);
   const [sfxRunning,           setSfxRunning]           = useState(false);
   const [sfxProgress,          setSfxProgress]          = useState<SfxProgress | null>(null);
+  const [coeVoiceNotice,       setCoeVoiceNotice]       = useState('');
+  const [coeSpeechMode,        setCoeSpeechMode]        = useState<CoeSpeechMode>(() => {
+    try { return parseCoeSpeechMode(localStorage.getItem('coe_speech_mode')); } catch { return 'normal'; }
+  });
 
   const previewRef = useRef<HTMLAudioElement>(null);
+
+  const coeVoiceSnapshot = useMemo<CoeVoiceSnapshot>(() => ({
+    profileCount: profiles.length,
+    selectedProfileName: selected?.name ?? null,
+    selectedView: rightView,
+    voiceModelCount: voiceModels.length,
+    selectedVoiceModelName: selectedVoiceModel?.name ?? null,
+    extractRunning,
+    trainRunning,
+    cloneRunning,
+    sfxRunning,
+    audioDeviceError: audioDeviceError || null,
+    speechMode: coeSpeechMode,
+  }), [
+    audioDeviceError,
+    cloneRunning,
+    coeSpeechMode,
+    extractRunning,
+    profiles.length,
+    rightView,
+    selected?.name,
+    selectedVoiceModel?.name,
+    sfxRunning,
+    trainRunning,
+    voiceModels.length,
+  ]);
+
+  useEffect(() => {
+    const onSpeechMode = (event: Event) => {
+      setCoeSpeechMode(parseCoeSpeechMode((event as CustomEvent<{ mode?: unknown }>).detail?.mode, coeSpeechMode));
+    };
+    const onSpeechModeChanged = (event: Event) => {
+      setCoeSpeechMode(parseCoeSpeechMode((event as CustomEvent<{ mode?: unknown }>).detail?.mode, coeSpeechMode));
+    };
+    window.addEventListener('coe:speech-mode', onSpeechMode);
+    window.addEventListener('coe:speech-mode-changed', onSpeechModeChanged);
+    return () => {
+      window.removeEventListener('coe:speech-mode', onSpeechMode);
+      window.removeEventListener('coe:speech-mode-changed', onSpeechModeChanged);
+    };
+  }, [coeSpeechMode]);
+
+  useEffect(() => {
+    return registerCoeSurfaceAdapter({
+      surfaceId: 'voice',
+      actions: COE_VOICE_ACTIONS,
+      contextProvider: (base) => ({
+        ...base,
+        surfaceLabel: 'Voice Studio',
+        selectedItem: selected
+          ? { kind: 'voice_profile', id: selected.id, label: selected.name }
+          : selectedVoiceModel
+            ? { kind: 'voice_model', label: selectedVoiceModel.name, path: selectedVoiceModel.dir_path }
+            : null,
+        safeSummary: buildCoeVoiceSafeSummary(coeVoiceSnapshot),
+        availableActions: COE_VOICE_ACTIONS,
+        lastError: audioDeviceError || null,
+        metadata: {
+          ...base.metadata,
+          voice: coeVoiceSnapshot,
+        },
+      }),
+      actionHandlers: {
+        'voice.ask_state': (request, context) => ({
+          status: 'success',
+          actionId: request.actionId,
+          surfaceId: context.surfaceId,
+          message: buildCoeVoiceSafeSummary(coeVoiceSnapshot),
+        }),
+        'voice.set_speech_mode': (request, context) => {
+          const mode = parseCoeSpeechMode(request.input?.mode, 'normal');
+          window.dispatchEvent(new CustomEvent('coe:speech-mode', { detail: { mode } }));
+          setCoeVoiceNotice(`COE set DugBee speaking mode to ${mode}. This applies to every model or agent speaking through DugBee.`);
+          return {
+            status: 'success',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: `DugBee speaking mode set to ${mode}.`,
+          };
+        },
+        'voice.spell_text': (request, context) => {
+          const text = String(request.input?.text ?? request.intent ?? '').trim();
+          setCoeVoiceNotice('COE routed spelling through DugBee spelling cadence.');
+          if (text) window.dispatchEvent(new CustomEvent('coe:speak-text', { detail: { text: formatSpellingForTts(text), displayText: formatSpellingForSpeech(text), mode: 'spelling' } }));
+          return {
+            status: text ? 'success' : 'needs_approval',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: text ? 'Spelling request sent to DugBee.' : 'COE needs the word or phrase to spell.',
+          };
+        },
+        'voice.transcribe_dictation': (request, context) => {
+          setCoeVoiceNotice('COE routes dictated text cleanup and save-as-document work through Doc Creator so file writes require confirmation.');
+          window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'doccreator' }));
+          return {
+            status: 'needs_approval',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: 'Dictation save work is governed by Doc Creator confirmation.',
+            needsApprovalReason: 'Saving a transcript may create files and must be confirmed in Doc Creator.',
+          };
+        },
+      },
+    });
+  }, [
+    audioDeviceError,
+    coeVoiceSnapshot,
+    selected,
+    selectedVoiceModel,
+  ]);
+
+  useEffect(() => {
+    const handleCoeCapabilityHandoff = (event: Event) => {
+      const detail = (event as CustomEvent<CoeCapabilityDecisionSummary>).detail;
+      if (!detail || detail.path !== 'delegate' || detail.primarySurfaceId !== 'voice') return;
+      setCoeVoiceNotice(
+        detail.taskType === 'voice_work'
+          ? `${detail.capabilityName ?? 'COE'} is using Voice Studio context. Review the current voice profile, model, and audio settings before starting jobs.`
+          : 'COE routes dictation save work through Doc Creator so file writes require confirmation.',
+      );
+      if (detail.taskType === 'transcription') {
+        window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'doccreator' }));
+      }
+    };
+    window.addEventListener('coe:capability-handoff', handleCoeCapabilityHandoff);
+    return () => window.removeEventListener('coe:capability-handoff', handleCoeCapabilityHandoff);
+  }, []);
 
   // ── Profile loading ──────────────────────────────────────────────────────
 
@@ -819,6 +961,30 @@ export default function VoiceWorkspace() {
               {t('voice.soundFx', 'Sound FX')}
             </button>
           </div>
+          {coeVoiceNotice && (
+            <div
+              data-testid="voice-coe-banner"
+              style={{
+                marginTop: 8,
+                padding: '7px 9px',
+                borderRadius: 8,
+                border: '1px solid rgba(245,158,11,0.35)',
+                background: 'rgba(245,158,11,0.09)',
+                color: '#f8d38a',
+                fontSize: 11,
+                lineHeight: 1.35,
+              }}
+            >
+              <strong style={{ color: '#fbbf24' }}>COE:</strong> {coeVoiceNotice}
+              <button
+                onClick={() => setCoeVoiceNotice('')}
+                style={{ float: 'right', background: 'transparent', border: 'none', color: '#f8d38a', cursor: 'pointer' }}
+                aria-label="Dismiss COE voice notice"
+              >
+                x
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="vs-library-scroll">

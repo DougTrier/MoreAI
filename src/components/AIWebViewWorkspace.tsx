@@ -13,6 +13,27 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { useTranslation } from '../i18n';
+import { registerCoeSurfaceAdapter } from '../lib/coeSurfaceContract';
+import {
+  AI_WEBVIEW_OPEN_EVENT,
+  clearQueuedAiWebViewOpen,
+  consumeQueuedAiWebViewOpen,
+  type AiWebViewOpenDetail,
+} from '../lib/aiWebViewOpenBridge';
+import {
+  COE_WEBVIEW_ACTIONS,
+  COE_WEBVIEW_POP_OUT_CONTRACT,
+  buildCoeWebViewDraftFormPrompt,
+  buildCoeWebViewNoPermissionMessage,
+  buildCoeWebViewSafeSummary,
+  buildCoeWebViewSummaryPrompt,
+  canCoeActOnWebView,
+  canCoeInspectWebView,
+  classifyCoeWebViewSensitivity,
+  sanitizeCoeWebViewSelectedText,
+  type CoeWebViewPermissionState,
+  type CoeWebViewSnapshot,
+} from '../lib/coeWebViewContract';
 import './AIWebViewWorkspace.css';
 
 type ActionTier = 'read_only' | 'interactive' | 'form_fill' | 'transactional';
@@ -46,6 +67,13 @@ interface FeedItem {
   kind: 'info' | 'success' | 'warning' | 'error';
   text: string;
   at: string;
+}
+
+interface PageTextResult {
+  url: string;
+  title: string;
+  text: string;
+  word_count: number;
 }
 
 const HOME_URL = '';
@@ -97,6 +125,16 @@ export default function AIWebViewWorkspace() {
   const [permissionCeiling, setPermissionCeiling] = useState<ActionTier>('read_only');
   const [controlState, setControlState] = useState<ControlState>('user_control');
   const [feedCollapsed, setFeedCollapsed] = useState(false);
+  const [inspectPermission, setInspectPermission] = useState<CoeWebViewPermissionState>('not_requested');
+  const [actionPermission, setActionPermission] = useState<CoeWebViewPermissionState>('not_requested');
+  const [selectedTextDraft, setSelectedTextDraft] = useState('');
+  const [approvedSelectedText, setApprovedSelectedText] = useState('');
+  const [selectedTextUpdatedAt, setSelectedTextUpdatedAt] = useState<string | null>(null);
+  const [browserWindowCreated, setBrowserWindowCreated] = useState(false);
+  const [coeWebNotice, setCoeWebNotice] = useState<string | null>(null);
+  const [coePageSummary, setCoePageSummary] = useState<string | null>(null);
+  const [coeDraftFormText, setCoeDraftFormText] = useState('');
+  const [coeBusy, setCoeBusy] = useState(false);
   const [feed, setFeed] = useState<FeedItem[]>([
     {
       id: 'welcome',
@@ -106,8 +144,47 @@ export default function AIWebViewWorkspace() {
     },
   ]);
   const addressRef = useRef<HTMLInputElement>(null);
+  const lastExternalOpenRef = useRef<{ url: string; at: number } | null>(null);
 
   const activeTab = tabs.find(tab => tab.id === activeTabId) ?? tabs[0];
+  const sensitiveState = useMemo(
+    () => classifyCoeWebViewSensitivity(currentUrl || addressDraft, title),
+    [addressDraft, currentUrl, title],
+  );
+  const coeWebSnapshot = useMemo<CoeWebViewSnapshot>(() => ({
+    url: currentUrl,
+    title,
+    isLoading: loading,
+    isHttps,
+    permissionCeiling,
+    controlState,
+    browserWindowCreated,
+    inspectPermission,
+    actionPermission,
+    selectedTextApproved: Boolean(approvedSelectedText.trim()),
+    selectedText: approvedSelectedText,
+    selectedTextUpdatedAt,
+    sensitivePage: sensitiveState.sensitive,
+    sensitiveReason: sensitiveState.reason,
+    lastSummary: coePageSummary,
+    lastNotice: coeWebNotice,
+  }), [
+    actionPermission,
+    approvedSelectedText,
+    browserWindowCreated,
+    coePageSummary,
+    coeWebNotice,
+    controlState,
+    currentUrl,
+    inspectPermission,
+    isHttps,
+    loading,
+    permissionCeiling,
+    selectedTextUpdatedAt,
+    sensitiveState.reason,
+    sensitiveState.sensitive,
+    title,
+  ]);
 
   const pushFeed = useCallback((kind: FeedItem['kind'], text: string) => {
     setFeed(prev => [{ id: `${Date.now()}-${Math.random()}`, kind, text, at: new Date().toLocaleTimeString() }, ...prev].slice(0, 80));
@@ -121,15 +198,149 @@ export default function AIWebViewWorkspace() {
     setIsHttps(status.is_https);
     setPermissionCeiling(status.permission_ceiling);
     setControlState(status.control_state);
+    setBrowserWindowCreated(status.browser_window_created);
   }, []);
 
   const updateActiveTab = useCallback((patch: Partial<BrowserTab>) => {
     setTabs(prev => prev.map(tab => tab.id === activeTabId ? { ...tab, ...patch, lastActiveAt: Date.now() } : tab));
   }, [activeTabId]);
 
+  const resetPageScopedCoePermissions = useCallback((reason: string) => {
+    setInspectPermission('not_requested');
+    setActionPermission('not_requested');
+    setApprovedSelectedText('');
+    setSelectedTextUpdatedAt(null);
+    setCoePageSummary(null);
+    setCoeDraftFormText('');
+    setCoeWebNotice(reason);
+  }, []);
+
+  const approveInspect = useCallback(() => {
+    setInspectPermission('approved');
+    const message = 'COE inspect permission approved for this page. COE may read visible page text only; hidden DOM and private form fields remain excluded.';
+    setCoeWebNotice(message);
+    pushFeed('success', message);
+  }, [pushFeed]);
+
+  const revokeInspect = useCallback(() => {
+    setInspectPermission('revoked');
+    setCoePageSummary(null);
+    const message = 'COE inspect permission revoked. COE is back to URL, title, and browser chrome only.';
+    setCoeWebNotice(message);
+    pushFeed('warning', message);
+  }, [pushFeed]);
+
+  const approveAction = useCallback(() => {
+    setActionPermission('approved');
+    const message = sensitiveState.sensitive
+      ? `COE action permission approved, but sensitive-page exact-action confirmation is still required. ${sensitiveState.reason ?? ''}`.trim()
+      : 'COE action permission approved for this page. COE still previews actions before execution.';
+    setCoeWebNotice(message);
+    pushFeed(sensitiveState.sensitive ? 'warning' : 'success', message);
+  }, [pushFeed, sensitiveState.reason, sensitiveState.sensitive]);
+
+  const revokeAction = useCallback(() => {
+    setActionPermission('revoked');
+    const message = 'COE action permission revoked. COE cannot click, type, submit, or navigate for the user.';
+    setCoeWebNotice(message);
+    pushFeed('warning', message);
+  }, [pushFeed]);
+
+  const approveSelectedText = useCallback(() => {
+    const approved = sanitizeCoeWebViewSelectedText(selectedTextDraft, true) ?? '';
+    setApprovedSelectedText(approved);
+    setSelectedTextUpdatedAt(new Date().toISOString());
+    const message = approved
+      ? 'User-approved selected text is now available to COE for this page.'
+      : 'No selected text was approved for COE.';
+    setCoeWebNotice(message);
+    pushFeed(approved ? 'success' : 'warning', message);
+  }, [pushFeed, selectedTextDraft]);
+
+  const summarizeVisiblePage = useCallback(async (intent = 'Summarize the visible page.') => {
+    const inspectPolicy = canCoeInspectWebView(coeWebSnapshot);
+    if (!inspectPolicy.allowed) {
+      const message = inspectPolicy.blockedReason ?? buildCoeWebViewNoPermissionMessage('inspect');
+      setCoeWebNotice(message);
+      pushFeed('warning', message);
+      return message;
+    }
+
+    setCoeBusy(true);
+    try {
+      const page = await invoke<PageTextResult>('webview_get_page_text');
+      const prompt = buildCoeWebViewSummaryPrompt(intent, coeWebSnapshot, page.text);
+      const summary = [
+        `Prepared COE page-summary prompt from ${page.word_count} approved visible words.`,
+        `Title: ${page.title || coeWebSnapshot.title || 'Untitled page'}.`,
+        `URL: ${page.url || coeWebSnapshot.url || 'unknown'}.`,
+        'Hidden DOM, password fields, payment fields, private form fields, and form values were excluded before text was returned.',
+      ].join(' ');
+      setCoePageSummary(summary);
+      setCoeWebNotice(summary);
+      pushFeed('success', summary);
+      window.dispatchEvent(new CustomEvent('coe:web_summary_ready', {
+        detail: { prompt, url: page.url, title: page.title, wordCount: page.word_count },
+      }));
+      return prompt;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setCoeWebNotice(message);
+      pushFeed('error', message);
+      return message;
+    } finally {
+      setCoeBusy(false);
+    }
+  }, [coeWebSnapshot, pushFeed]);
+
+  const showWebViewGuideOverlay = useCallback(async () => {
+    const inspectPolicy = canCoeInspectWebView(coeWebSnapshot);
+    if (!inspectPolicy.allowed) {
+      const message = inspectPolicy.blockedReason ?? buildCoeWebViewNoPermissionMessage('inspect');
+      setCoeWebNotice(message);
+      pushFeed('warning', message);
+      return;
+    }
+    const script = `(function(){
+      var id='more-ai-coe-webview-guide-overlay';
+      var old=document.getElementById(id);
+      if(old) old.remove();
+      var box=document.createElement('div');
+      box.id=id;
+      box.textContent='COE guide: look here first. No clicks or typing were performed.';
+      box.style.cssText='position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:2147483647;background:rgba(30,27,75,.96);color:#fff;border:2px solid #f59e0b;border-radius:999px;padding:10px 16px;font:700 13px system-ui,Segoe UI,sans-serif;box-shadow:0 0 0 4px rgba(245,158,11,.18),0 16px 42px rgba(0,0,0,.45);pointer-events:none;';
+      document.documentElement.appendChild(box);
+      setTimeout(function(){ var el=document.getElementById(id); if(el) el.remove(); }, 6500);
+      return 'COE guide overlay shown';
+    })()`;
+    try {
+      await invoke<string>('webview_execute_script', { script, developerMode: true });
+      const message = 'COE guide overlay shown in the pop-out WebView. No page action was performed.';
+      setCoeWebNotice(message);
+      pushFeed('success', message);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setCoeWebNotice(message);
+      pushFeed('error', message);
+    }
+  }, [coeWebSnapshot, pushFeed]);
+
+  const prepareFormDraft = useCallback((intent = 'Draft form text for the current page.') => {
+    const actionPolicy = canCoeActOnWebView(coeWebSnapshot);
+    const prompt = buildCoeWebViewDraftFormPrompt(intent, coeWebSnapshot);
+    const message = actionPolicy.allowed
+      ? 'COE prepared draft form text in More AI. Review it before any copy/paste or page action.'
+      : `COE prepared draft text only. ${actionPolicy.blockedReason ?? 'No page action permission is available.'}`;
+    setCoeDraftFormText(prompt);
+    setCoeWebNotice(message);
+    pushFeed(actionPolicy.allowed ? 'success' : 'warning', message);
+    return prompt;
+  }, [coeWebSnapshot, pushFeed]);
+
   const navigate = useCallback(async (target: string) => {
     const trimmed = target.trim();
     if (!trimmed) return;
+    resetPageScopedCoePermissions('COE WebView page permissions reset for the new navigation.');
     setLoading(true);
     pushFeed('info', `Navigate requested: ${trimmed}`);
     try {
@@ -140,7 +351,32 @@ export default function AIWebViewWorkspace() {
       setLoading(false);
       pushFeed('error', err instanceof Error ? err.message : String(err));
     }
-  }, [applyStatus, pushFeed, updateActiveTab]);
+  }, [applyStatus, pushFeed, resetPageScopedCoePermissions, updateActiveTab]);
+
+  const openExternalRequest = useCallback((detail: AiWebViewOpenDetail) => {
+    const target = detail.url?.trim();
+    if (!target) return;
+    const now = Date.now();
+    const last = lastExternalOpenRef.current;
+    if (last?.url === target && now - last.at < 1000) return;
+    lastExternalOpenRef.current = { url: target, at: now };
+    clearQueuedAiWebViewOpen();
+    pushFeed('info', `DugBee requested ${detail.label ?? target}.`);
+    void navigate(target);
+  }, [navigate, pushFeed]);
+
+  useEffect(() => {
+    const queued = consumeQueuedAiWebViewOpen();
+    if (queued) openExternalRequest(queued);
+
+    const handleOpenUrl = (event: Event) => {
+      const detail = (event as CustomEvent<AiWebViewOpenDetail>).detail;
+      if (detail?.url) openExternalRequest(detail);
+    };
+
+    window.addEventListener(AI_WEBVIEW_OPEN_EVENT, handleOpenUrl);
+    return () => window.removeEventListener(AI_WEBVIEW_OPEN_EVENT, handleOpenUrl);
+  }, [openExternalRequest]);
 
   const goBack = useCallback(async () => {
     setLoading(true);
@@ -225,6 +461,145 @@ export default function AIWebViewWorkspace() {
   }, [navigate]);
 
   useEffect(() => {
+    const unregister = registerCoeSurfaceAdapter({
+      surfaceId: 'webview',
+      actions: COE_WEBVIEW_ACTIONS,
+      contextProvider: (base) => ({
+        ...base,
+        selectedItem: {
+          kind: 'web_page',
+          id: coeWebSnapshot.url || 'ai-webview-home',
+          label: coeWebSnapshot.title || coeWebSnapshot.url || 'AI WebView Home',
+          text: coeWebSnapshot.url,
+          metadata: {
+            bridgeContext: COE_WEBVIEW_POP_OUT_CONTRACT.context,
+            isHttps: coeWebSnapshot.isHttps,
+            isLoading: coeWebSnapshot.isLoading,
+          },
+        },
+        userSelection: sanitizeCoeWebViewSelectedText(coeWebSnapshot.selectedText, coeWebSnapshot.selectedTextApproved),
+        safeSummary: buildCoeWebViewSafeSummary(coeWebSnapshot),
+        availableActions: COE_WEBVIEW_ACTIONS,
+        lastError: null,
+        metadata: {
+          ...base.metadata,
+          popOutContract: COE_WEBVIEW_POP_OUT_CONTRACT,
+          webView: coeWebSnapshot,
+        },
+      }),
+      actionHandlers: {
+        'webview.ask_state': (_request, context) => ({
+          status: 'success',
+          actionId: 'webview.ask_state',
+          surfaceId: context.surfaceId,
+          message: context.safeSummary,
+          output: { snapshot: coeWebSnapshot },
+        }),
+        'webview.request_inspect_permission': (_request, context) => ({
+          status: 'needs_approval',
+          actionId: 'webview.request_inspect_permission',
+          surfaceId: context.surfaceId,
+          message: 'Let COE inspect this page?',
+          needsApprovalReason: 'COE can read approved visible page text only after the user grants inspect permission.',
+          nextSteps: ['Press "Let COE inspect this page?" in the AI WebView COE dock.'],
+        }),
+        'webview.request_action_permission': (_request, context) => ({
+          status: 'needs_approval',
+          actionId: 'webview.request_action_permission',
+          surfaceId: context.surfaceId,
+          message: 'Let COE act on this page?',
+          needsApprovalReason: 'COE needs separate action permission before clicking, typing, submitting, or navigating for the user.',
+          nextSteps: ['Press "Let COE act on this page?" in the AI WebView COE dock, then confirm each sensitive action.'],
+        }),
+        'webview.summarize_visible_page': async (request, context) => {
+          const policy = canCoeInspectWebView(coeWebSnapshot);
+          if (!policy.allowed) {
+            return {
+              status: 'blocked',
+              actionId: request.actionId,
+              surfaceId: context.surfaceId,
+              message: policy.blockedReason ?? buildCoeWebViewNoPermissionMessage('inspect'),
+              nextSteps: ['Approve inspection before asking COE to summarize the visible page.'],
+            };
+          }
+          const prompt = await summarizeVisiblePage(request.intent ?? 'Summarize the visible page.');
+          return {
+            status: 'success',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: 'COE prepared a visible-page summary prompt from approved page text.',
+            output: { prompt },
+          };
+        },
+        'webview.guide_visible_page': async (request, context) => {
+          const policy = canCoeInspectWebView(coeWebSnapshot);
+          if (!policy.allowed) {
+            return {
+              status: 'blocked',
+              actionId: request.actionId,
+              surfaceId: context.surfaceId,
+              message: policy.blockedReason ?? buildCoeWebViewNoPermissionMessage('inspect'),
+              nextSteps: ['Approve inspection before asking COE to guide visually on the page.'],
+            };
+          }
+          await showWebViewGuideOverlay();
+          return {
+            status: 'success',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: 'COE showed a non-clicking visual guide overlay in the pop-out WebView.',
+          };
+        },
+        'webview.draft_form_text': (request, context) => {
+          const prompt = prepareFormDraft(request.intent ?? 'Draft form text for this page.');
+          return {
+            status: 'success',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: 'COE prepared form text as a draft in More AI only. Nothing was typed into the web page.',
+            output: { prompt },
+          };
+        },
+      },
+    });
+    return unregister;
+  }, [coeWebSnapshot, prepareFormDraft, showWebViewGuideOverlay, summarizeVisiblePage]);
+
+  useEffect(() => {
+    if (localStorage.getItem('coe_active') !== 'true') return;
+    window.dispatchEvent(new CustomEvent('coe:web_context', {
+      detail: {
+        safeSummary: buildCoeWebViewSafeSummary(coeWebSnapshot),
+        snapshot: coeWebSnapshot,
+        popOutContract: COE_WEBVIEW_POP_OUT_CONTRACT,
+      },
+    }));
+  }, [coeWebSnapshot]);
+
+  useEffect(() => {
+    const handleCoeCapabilityHandoff = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        primarySurfaceId?: string;
+        capabilityName?: string;
+        originalUserIntent?: string;
+        safeUserMessage?: string;
+      }>).detail;
+      if (detail?.primarySurfaceId !== 'webview') return;
+      const message = `${detail.capabilityName ?? 'COE'} is ready to help in AI WebView. Approve inspect before page reading, and approve action separately before any clicking or typing.`;
+      setCoeWebNotice(message);
+      pushFeed('info', detail.safeUserMessage ?? message);
+      if (/summarize|read|inspect|what.*page|visible page/i.test(detail.originalUserIntent ?? '')) {
+        void summarizeVisiblePage(detail.originalUserIntent);
+      }
+      if (/form|reply|message|draft|write/i.test(detail.originalUserIntent ?? '')) {
+        prepareFormDraft(detail.originalUserIntent);
+      }
+    };
+    window.addEventListener('coe:capability-handoff', handleCoeCapabilityHandoff);
+    return () => window.removeEventListener('coe:capability-handoff', handleCoeCapabilityHandoff);
+  }, [prepareFormDraft, pushFeed, summarizeVisiblePage]);
+
+  useEffect(() => {
     let disposed = false;
     const unlisteners: UnlistenFn[] = [];
 
@@ -240,21 +615,24 @@ export default function AIWebViewWorkspace() {
         setTitle(payload.title || payload.url);
         setIsHttps(payload.is_https);
         setLoading(true);
+        setBrowserWindowCreated(true);
         updateActiveTab({ url: payload.url, title: payload.title || payload.url });
       }),
       listen<WebviewNavigationEvent>('webview:page_loaded', event => {
         const payload = event.payload;
+        resetPageScopedCoePermissions('COE WebView page permissions reset because the pop-out loaded a page.');
         setCurrentUrl(payload.url);
         setAddressDraft(payload.url);
         setTitle(payload.title || payload.url);
         setIsHttps(payload.is_https);
         setLoading(false);
+        setBrowserWindowCreated(true);
         updateActiveTab({ url: payload.url, title: payload.title || payload.url });
         pushFeed('success', `Loaded: ${payload.title || payload.url}`);
         // COE-6-3: announce page load to DugBee
         if (localStorage.getItem('coe_active') === 'true') {
           window.dispatchEvent(new CustomEvent('coe:web_navigated', {
-            detail: { url: payload.url, title: payload.title || '' }
+            detail: { url: payload.url, title: payload.title || '', bridgeContext: COE_WEBVIEW_POP_OUT_CONTRACT.context }
           }));
         }
       }),
@@ -275,7 +653,11 @@ export default function AIWebViewWorkspace() {
       disposed = true;
       unlisteners.forEach(fn => fn());
     };
-  }, [applyStatus, pushFeed, updateActiveTab]);
+  }, [applyStatus, pushFeed, resetPageScopedCoePermissions, updateActiveTab]);
+
+  const inspectPolicy = canCoeInspectWebView(coeWebSnapshot);
+  const actionPolicy = canCoeActOnWebView(coeWebSnapshot);
+  const approvedSelection = sanitizeCoeWebViewSelectedText(approvedSelectedText, Boolean(approvedSelectedText.trim()));
 
   return (
     <section className="ai-webview-workspace" aria-label={t('webview.title', 'AI WebView')}>
@@ -337,6 +719,86 @@ export default function AIWebViewWorkspace() {
           />
         </form>
         <button className="ai-webview-open-btn" onClick={() => void navigate(addressDraft || activeTab.url || 'https://www.bing.com')} title="Pop-out — open this page in a separate floating window">Open in Pop-out ↗</button>
+      </div>
+
+      <div className="ai-webview-coe-dock" data-testid="webview-coe-dock">
+        <div className="ai-webview-coe-dock-head">
+          <div>
+            <span className="ai-webview-coe-kicker">COE Web Bridge</span>
+            <strong>Pop-out runs as a separate Tauri WebView2 bridge context</strong>
+            <p>{COE_WEBVIEW_POP_OUT_CONTRACT.description}</p>
+          </div>
+          <span className={`ai-webview-coe-sensitive${sensitiveState.sensitive ? ' ai-webview-coe-sensitive--active' : ''}`}>
+            {sensitiveState.sensitive ? 'Sensitive page guard active' : 'Standard page guard'}
+          </span>
+        </div>
+
+        <div className="ai-webview-coe-permissions">
+          <div className="ai-webview-coe-permission-card">
+            <strong>Let COE inspect this page?</strong>
+            <p>Allows COE to read approved visible page text only. Password fields, payment fields, private form fields, hidden DOM, and form values stay excluded.</p>
+            <div className="ai-webview-coe-actions">
+              <button onClick={approveInspect} disabled={inspectPermission === 'approved'}>Approve Inspect</button>
+              <button onClick={revokeInspect}>Revoke Inspect</button>
+            </div>
+            <span className={`ai-webview-coe-state ai-webview-coe-state--${inspectPermission}`}>Inspect: {inspectPermission.replace('_', ' ')}</span>
+          </div>
+
+          <div className="ai-webview-coe-permission-card">
+            <strong>Let COE act on this page?</strong>
+            <p>Separate approval for clicks, typing, navigation, or submits. Sensitive pages still require exact-action confirmation before anything changes.</p>
+            <div className="ai-webview-coe-actions">
+              <button onClick={approveAction} disabled={actionPermission === 'approved'}>Approve Action</button>
+              <button onClick={revokeAction}>Revoke Action</button>
+            </div>
+            <span className={`ai-webview-coe-state ai-webview-coe-state--${actionPermission}`}>Action: {actionPermission.replace('_', ' ')}</span>
+          </div>
+
+          <div className="ai-webview-coe-permission-card">
+            <strong>User-approved selected text</strong>
+            <p>Paste text you selected in the pop-out, then approve it before COE can use it.</p>
+            <textarea
+              value={selectedTextDraft}
+              onChange={(e) => setSelectedTextDraft(e.target.value)}
+              placeholder="Paste selected page text here..."
+              aria-label="User-approved selected text for COE"
+            />
+            <div className="ai-webview-coe-actions">
+              <button onClick={approveSelectedText}>Approve Selected Text</button>
+              <button onClick={() => { setSelectedTextDraft(''); setApprovedSelectedText(''); setSelectedTextUpdatedAt(null); }}>Clear</button>
+            </div>
+          </div>
+        </div>
+
+        {sensitiveState.sensitive && (
+          <div className="ai-webview-coe-warning" role="alert">
+            {sensitiveState.reason} COE action is blocked here unless you approve the exact action after reviewing it.
+          </div>
+        )}
+
+        <div className="ai-webview-coe-toolbar">
+          <button onClick={() => void summarizeVisiblePage()} disabled={coeBusy || !inspectPolicy.allowed}>
+            {coeBusy ? 'Preparing summary...' : 'Summarize Visible Page'}
+          </button>
+          <button onClick={() => void showWebViewGuideOverlay()} disabled={!inspectPolicy.allowed}>Show COE Guide Overlay</button>
+          <button onClick={() => prepareFormDraft()}>Draft Form Text Only</button>
+          <span>{inspectPolicy.allowed ? 'Inspect approved' : inspectPolicy.blockedReason}</span>
+          <span>{actionPolicy.allowed ? 'Action path available' : actionPolicy.blockedReason}</span>
+        </div>
+
+        {(coeWebNotice || coePageSummary || approvedSelection || coeDraftFormText) && (
+          <div className="ai-webview-coe-output" data-testid="webview-coe-output">
+            {coeWebNotice && <p><strong>COE:</strong> {coeWebNotice}</p>}
+            {coePageSummary && <p><strong>Summary state:</strong> {coePageSummary}</p>}
+            {approvedSelection && <p><strong>Approved selected text:</strong> {approvedSelection}</p>}
+            {coeDraftFormText && (
+              <details open>
+                <summary>Draft-only form prompt</summary>
+                <pre>{coeDraftFormText}</pre>
+              </details>
+            )}
+          </div>
+        )}
       </div>
 
       {loading && <div className="ai-webview-progress"><span /></div>}

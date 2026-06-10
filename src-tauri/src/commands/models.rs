@@ -48,6 +48,9 @@ pub struct ModelRecord {
     pub health_status: Option<String>,
     pub last_seen_at: Option<String>,
     pub last_latency_ms: Option<i64>,
+    pub availability_status: String,
+    pub deprecated_at: Option<String>,
+    pub deprecated_reason: Option<String>,
     pub cost_tier: String,
     pub shareable: bool,
     pub max_context_tokens: Option<i64>,
@@ -55,6 +58,12 @@ pub struct ModelRecord {
     pub pricing_url: Option<String>,
     pub input_cost_per_mtok: Option<f64>,
     pub output_cost_per_mtok: Option<f64>,
+    pub pricing_source_kind: String,
+    pub pricing_source_url: Option<String>,
+    pub pricing_checked_at: Option<String>,
+    pub pricing_observed_at: Option<String>,
+    pub pricing_confidence: String,
+    pub pricing_note: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     pub selection_status: String,
@@ -107,8 +116,12 @@ pub struct ModelInput {
 pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>, String> {
     let rows = sqlx::query(
         "SELECT id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
-                 model_name, enabled, supports_streaming, cert_fingerprint, health_status, last_seen_at, last_latency_ms, cost_tier, shareable, max_context_tokens, supports_vision,
+                 model_name, enabled, supports_streaming, cert_fingerprint, health_status, last_seen_at, last_latency_ms,
+                 availability_status, deprecated_at, deprecated_reason,
+                 cost_tier, shareable, max_context_tokens, supports_vision,
                  pricing_url, input_cost_per_mtok, output_cost_per_mtok,
+                 pricing_source_kind, pricing_source_url, pricing_checked_at,
+                 pricing_observed_at, pricing_confidence, pricing_note,
                  created_at, updated_at, selection_status, last_verified_at,
                  effective_context_tokens, context_safety_margin_pct
          FROM model_selection_view
@@ -161,6 +174,11 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
             health_status: row.get("health_status"),
             last_seen_at: row.get("last_seen_at"),
             last_latency_ms: row.get("last_latency_ms"),
+            availability_status: row
+                .try_get("availability_status")
+                .unwrap_or_else(|_| "unknown".to_string()),
+            deprecated_at: row.try_get("deprecated_at").ok().flatten(),
+            deprecated_reason: row.try_get("deprecated_reason").ok().flatten(),
             cost_tier: row.get("cost_tier"),
             shareable: row.get::<i64, _>("shareable") != 0,
             max_context_tokens: row.get("max_context_tokens"),
@@ -168,6 +186,16 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
             pricing_url: row.get("pricing_url"),
             input_cost_per_mtok: row.get("input_cost_per_mtok"),
             output_cost_per_mtok: row.get("output_cost_per_mtok"),
+            pricing_source_kind: row
+                .try_get("pricing_source_kind")
+                .unwrap_or_else(|_| "unknown".to_string()),
+            pricing_source_url: row.try_get("pricing_source_url").ok().flatten(),
+            pricing_checked_at: row.try_get("pricing_checked_at").ok().flatten(),
+            pricing_observed_at: row.try_get("pricing_observed_at").ok().flatten(),
+            pricing_confidence: row
+                .try_get("pricing_confidence")
+                .unwrap_or_else(|_| "unknown".to_string()),
+            pricing_note: row.try_get("pricing_note").ok().flatten(),
             created_at: row.try_get("created_at").unwrap_or_default(),
             updated_at: row.try_get("updated_at").unwrap_or_default(),
             selection_status: row
@@ -256,6 +284,9 @@ pub async fn create_model(
                     health_status: None,
                     last_seen_at: None,
                     last_latency_ms: None,
+                    availability_status: "available".to_string(),
+                    deprecated_at: None,
+                    deprecated_reason: None,
                     cost_tier: existing.cost_tier,
                     shareable: existing.shareable != 0,
                     max_context_tokens: existing.max_context_tokens,
@@ -263,6 +294,12 @@ pub async fn create_model(
                     pricing_url: None,
                     input_cost_per_mtok: None,
                     output_cost_per_mtok: None,
+                    pricing_source_kind: "unknown".to_string(),
+                    pricing_source_url: None,
+                    pricing_checked_at: None,
+                    pricing_observed_at: None,
+                    pricing_confidence: "unknown".to_string(),
+                    pricing_note: None,
                     created_at: existing.created_at,
                     updated_at: existing.updated_at,
                     selection_status: "selectable".to_string(),
@@ -304,6 +341,9 @@ pub async fn create_model(
         health_status: None,
         last_seen_at: None,
         last_latency_ms: None,
+        availability_status: "available".to_string(),
+        deprecated_at: None,
+        deprecated_reason: None,
         cost_tier: input.cost_tier,
         shareable: input.shareable,
         max_context_tokens: input.max_context_tokens,
@@ -311,6 +351,12 @@ pub async fn create_model(
         pricing_url: None,
         input_cost_per_mtok: None,
         output_cost_per_mtok: None,
+        pricing_source_kind: "unknown".to_string(),
+        pricing_source_url: None,
+        pricing_checked_at: None,
+        pricing_observed_at: None,
+        pricing_confidence: "unknown".to_string(),
+        pricing_note: None,
         created_at: now.clone(),
         updated_at: now,
         selection_status: "selectable".to_string(),
@@ -397,6 +443,9 @@ pub async fn update_model(
         health_status: None,
         last_seen_at: None,
         last_latency_ms: None,
+        availability_status: "available".to_string(),
+        deprecated_at: None,
+        deprecated_reason: None,
         cost_tier: input.cost_tier,
         shareable: input.shareable,
         max_context_tokens: input.max_context_tokens,
@@ -404,6 +453,12 @@ pub async fn update_model(
         pricing_url: None,
         input_cost_per_mtok: None,
         output_cost_per_mtok: None,
+        pricing_source_kind: "unknown".to_string(),
+        pricing_source_url: None,
+        pricing_checked_at: None,
+        pricing_observed_at: None,
+        pricing_confidence: "unknown".to_string(),
+        pricing_note: None,
         created_at: String::new(),
         updated_at: now,
         selection_status: "selectable".to_string(),
@@ -1724,6 +1779,20 @@ pub async fn list_configured_providers(
 
 // ── Static pricing / context lookup ──────────────────────────────────────────
 
+pub fn provider_pricing_url(provider_type: &str) -> &'static str {
+    match provider_type {
+        "anthropic" => "https://docs.anthropic.com/en/docs/about-claude/pricing",
+        "openai" => "https://developers.openai.com/api/pricing/",
+        "google" => "https://ai.google.dev/gemini-api/docs/pricing",
+        "deepseek" => "https://api-docs.deepseek.com/quick_start/pricing",
+        "xai" => "https://docs.x.ai/docs/models",
+        "groq" => "https://console.groq.com/docs/models",
+        "mistral" => "https://docs.mistral.ai/platform/pricing/",
+        "openrouter" | "custom_openai" => "https://openrouter.ai/api/v1/models",
+        _ => "",
+    }
+}
+
 /// Returns (input_cost_per_mtok, output_cost_per_mtok, max_context_tokens, cost_tier, supports_vision)
 /// for well-known provider + model_name combinations. Returns None when unknown.
 /// Pricing sourced from official provider pages, May 2026.
@@ -1765,6 +1834,9 @@ pub fn known_pricing(
             None
         }
         "openai" => {
+            if m.starts_with("o1-pro") {
+                return Some((150.00, 600.00, 200_000, "premium", true));
+            }
             if m.starts_with("gpt-4o-mini") {
                 return Some((0.15, 0.60, 128_000, "cheap", true));
             }
@@ -1779,6 +1851,21 @@ pub fn known_pricing(
             }
             if m.starts_with("gpt-4o") {
                 return Some((2.50, 10.00, 128_000, "mid", true));
+            }
+            if m.starts_with("gpt-4-turbo")
+                || m.starts_with("gpt-4-0125-preview")
+                || m.starts_with("gpt-4-1106")
+            {
+                return Some((10.00, 30.00, 128_000, "premium", true));
+            }
+            if m == "gpt-4" || m.starts_with("gpt-4-0613") || m.starts_with("gpt-4-0314") {
+                return Some((30.00, 60.00, 8_192, "premium", false));
+            }
+            if m.starts_with("gpt-3.5-turbo-instruct") {
+                return Some((1.50, 2.00, 4_096, "mid", false));
+            }
+            if m.starts_with("gpt-3.5-turbo") {
+                return Some((0.50, 1.50, 16_385, "cheap", false));
             }
             if m.starts_with("o1") {
                 return Some((15.00, 60.00, 200_000, "premium", true));
@@ -1886,21 +1973,35 @@ pub async fn patch_model_pricing(
         known_pricing(provider_type, model_name)
     {
         let vision_int = if vision { 1i64 } else { 0 };
-        let _ = sqlx::query!(
+        let now = chrono::Utc::now().to_rfc3339();
+        let source_url = provider_pricing_url(provider_type);
+        let note =
+            format!("Curated from official provider pricing for {provider_type}/{model_name}");
+        let _ = sqlx::query(
             "UPDATE models SET
                input_cost_per_mtok  = ?,
                output_cost_per_mtok = ?,
                max_context_tokens   = COALESCE(NULLIF(max_context_tokens, 0), ?),
                cost_tier            = ?,
-               supports_vision      = ?
+               supports_vision      = ?,
+               pricing_source_kind  = 'curated_official_docs',
+               pricing_source_url   = ?,
+               pricing_checked_at   = ?,
+               pricing_observed_at  = ?,
+               pricing_confidence   = 'reviewed',
+               pricing_note         = ?
              WHERE id = ? AND input_cost_per_mtok IS NULL",
-            input_cost,
-            output_cost,
-            max_ctx,
-            cost_tier,
-            vision_int,
-            id
         )
+        .bind(input_cost)
+        .bind(output_cost)
+        .bind(max_ctx)
+        .bind(cost_tier)
+        .bind(vision_int)
+        .bind(source_url)
+        .bind(&now)
+        .bind(&now)
+        .bind(note)
+        .bind(id)
         .execute(pool)
         .await;
     }
@@ -1910,6 +2011,10 @@ pub async fn patch_model_pricing(
 /// the Tauri command wrapper below.
 pub async fn apply_known_pricing_bulk(pool: &sqlx::SqlitePool) -> usize {
     apply_known_pricing_inner(pool, false).await.unwrap_or(0)
+}
+
+pub async fn apply_known_pricing_bulk_force(pool: &sqlx::SqlitePool) -> usize {
+    apply_known_pricing_inner(pool, true).await.unwrap_or(0)
 }
 
 /// Re-apply static known pricing to ALL models in the registry.
@@ -1932,21 +2037,24 @@ async fn apply_known_pricing_inner(
     macro_rules! price_update {
         ($pattern:expr, $provider:expr, $input:expr, $output:expr, $ctx:expr, $tier:expr, $vision:expr) => {{
             let vision_val: i64 = if $vision { 1 } else { 0 };
+            let checked_at = chrono::Utc::now().to_rfc3339();
+            let source_url = provider_pricing_url($provider);
+            let note = format!("Curated from official provider pricing docs for {}", $provider);
             if overwrite {
                 sqlx::query(&format!(
-                    "UPDATE models SET input_cost_per_mtok=?, output_cost_per_mtok=?, max_context_tokens=COALESCE(NULLIF(max_context_tokens,0),?), cost_tier=?, supports_vision=? WHERE provider_type=? AND ({})",
+                    "UPDATE models SET input_cost_per_mtok=?, output_cost_per_mtok=?, max_context_tokens=COALESCE(NULLIF(max_context_tokens,0),?), cost_tier=?, supports_vision=?, pricing_source_kind='curated_official_docs', pricing_source_url=?, pricing_checked_at=?, pricing_observed_at=?, pricing_confidence='reviewed', pricing_note=? WHERE provider_type=? AND ({})",
                     $pattern
                 ))
                 .bind($input as f64).bind($output as f64).bind($ctx as i64)
-                .bind($tier).bind(vision_val).bind($provider)
+                .bind($tier).bind(vision_val).bind(source_url).bind(&checked_at).bind(&checked_at).bind(&note).bind($provider)
                 .execute(pool).await.map_err(|e| e.to_string())?
             } else {
                 sqlx::query(&format!(
-                    "UPDATE models SET input_cost_per_mtok=?, output_cost_per_mtok=?, max_context_tokens=COALESCE(NULLIF(max_context_tokens,0),?), cost_tier=?, supports_vision=? WHERE provider_type=? AND ({}) AND input_cost_per_mtok IS NULL",
+                    "UPDATE models SET input_cost_per_mtok=?, output_cost_per_mtok=?, max_context_tokens=COALESCE(NULLIF(max_context_tokens,0),?), cost_tier=?, supports_vision=?, pricing_source_kind='curated_official_docs', pricing_source_url=?, pricing_checked_at=?, pricing_observed_at=?, pricing_confidence='reviewed', pricing_note=? WHERE provider_type=? AND ({}) AND input_cost_per_mtok IS NULL",
                     $pattern
                 ))
                 .bind($input as f64).bind($output as f64).bind($ctx as i64)
-                .bind($tier).bind(vision_val).bind($provider)
+                .bind($tier).bind(vision_val).bind(source_url).bind(&checked_at).bind(&checked_at).bind(&note).bind($provider)
                 .execute(pool).await.map_err(|e| e.to_string())?
             }
         }};
@@ -2012,6 +2120,16 @@ async fn apply_known_pricing_inner(
 
     // ── OpenAI ─────────────────────────────────────────────────────────────────
     total += price_update!(
+        "model_name LIKE 'o1-pro%'",
+        "openai",
+        150.00,
+        600.00,
+        200_000,
+        "premium",
+        true
+    )
+    .rows_affected() as usize;
+    total += price_update!(
         "model_name LIKE 'gpt-4o-mini%'",
         "openai",
         0.15,
@@ -2062,7 +2180,47 @@ async fn apply_known_pricing_inner(
     )
     .rows_affected() as usize;
     total += price_update!(
-        "model_name LIKE 'o1%'",
+        "model_name LIKE 'gpt-4-turbo%' OR model_name LIKE 'gpt-4-0125-preview%' OR model_name LIKE 'gpt-4-1106%'",
+        "openai",
+        10.00,
+        30.00,
+        128_000,
+        "premium",
+        true
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name = 'gpt-4' OR model_name LIKE 'gpt-4-0613%' OR model_name LIKE 'gpt-4-0314%'",
+        "openai",
+        30.00,
+        60.00,
+        8_192,
+        "premium",
+        false
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'gpt-3.5-turbo-instruct%'",
+        "openai",
+        1.50,
+        2.00,
+        4_096,
+        "mid",
+        false
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'gpt-3.5-turbo%' AND model_name NOT LIKE 'gpt-3.5-turbo-instruct%'",
+        "openai",
+        0.50,
+        1.50,
+        16_385,
+        "cheap",
+        false
+    )
+    .rows_affected() as usize;
+    total += price_update!(
+        "model_name LIKE 'o1%' AND model_name NOT LIKE 'o1-pro%'",
         "openai",
         15.00,
         60.00,

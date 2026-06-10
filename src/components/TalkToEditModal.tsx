@@ -9,7 +9,18 @@
 
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import type { ModelRecord, ProviderType } from '../types/models';
+import {
+  MODEL_USE_CASE_OPTIONS,
+  compareDirectRoutePreference,
+  filterSelectableModels,
+  getModelBestForSortValue,
+  getModelRouteInfo,
+  modelMatchesUseCase,
+  type ModelUseCase,
+} from '../lib/modelUtils';
+import ModelListTable, { type ModelListBadge, type ModelListColumnKey } from './ModelListTable';
 import './TalkToEditModal.css';
 
 const PROVIDER_ICONS: Partial<Record<ProviderType, string>> = {
@@ -27,8 +38,9 @@ const PROVIDER_ICONS: Partial<Record<ProviderType, string>> = {
 };
 const providerIcon = (pt: ProviderType) => PROVIDER_ICONS[pt] ?? '🤖';
 
-type SortCol = 'name' | 'context' | 'cost' | 'latency' | 'active';
+type SortCol = 'model' | 'route' | 'context' | 'cost' | 'latency' | 'bestFor' | 'test' | 'active';
 type SortDir = 'asc' | 'desc';
+type TestStatus = 'testing' | 'ok' | 'fail';
 
 interface Props {
   selectedIds: Set<string>;
@@ -41,14 +53,21 @@ interface Props {
 export default function TalkToEditModal({ selectedIds, onToggle, onSelectAll, onClearAll, onClose }: Props) {
   const [models, setModels]   = useState<ModelRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [sortCol, setSortCol] = useState<SortCol>('name');
+  const [sortCol, setSortCol] = useState<SortCol>('model');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const [testStatus, setTestStatus] = useState<Record<string, TestStatus>>({});
+  const [purposeFilter, setPurposeFilter] = useState<ModelUseCase>('all');
 
   useEffect(() => {
-    invoke<ModelRecord[]>('list_models')
-      .then(all => setModels(all.filter(m => m.source_class === 'online_api')))
+    const load = () => invoke<ModelRecord[]>('list_models')
+      .then(all => setModels(filterSelectableModels(all).filter(m => m.source_class === 'online_api')))
       .catch(console.error)
       .finally(() => setLoading(false));
+    load();
+    const unlistenModels = listen('models:updated', load);
+    return () => {
+      unlistenModels.then(fn => fn());
+    };
   }, []);
 
   const handleSort = (col: SortCol) => {
@@ -56,17 +75,68 @@ export default function TalkToEditModal({ selectedIds, onToggle, onSelectAll, on
     else { setSortCol(col); setSortDir('asc'); }
   };
 
-  const sorted = [...models].sort((a, b) => {
+  const visibleModels = purposeFilter === 'all'
+    ? models
+    : models.filter(model => modelMatchesUseCase(model, purposeFilter));
+
+  const sorted = [...visibleModels].sort((a, b) => {
     let cmp = 0;
-    if      (sortCol === 'name')    cmp = a.display_name.localeCompare(b.display_name);
+    if      (sortCol === 'model')   cmp = a.display_name.localeCompare(b.display_name);
+    else if (sortCol === 'route')   cmp = getModelRouteInfo(a).label.localeCompare(getModelRouteInfo(b).label);
     else if (sortCol === 'context') cmp = (a.max_context_tokens ?? 0) - (b.max_context_tokens ?? 0);
     else if (sortCol === 'cost')    cmp = (a.input_cost_per_mtok ?? 99) - (b.input_cost_per_mtok ?? 99);
     else if (sortCol === 'latency') cmp = (a.last_latency_ms ?? 99999) - (b.last_latency_ms ?? 99999);
+    else if (sortCol === 'bestFor') cmp = getModelBestForSortValue(a).localeCompare(getModelBestForSortValue(b));
+    else if (sortCol === 'test')    cmp = ((testStatus[a.id] ?? '')).localeCompare(testStatus[b.id] ?? '');
     else if (sortCol === 'active')  cmp = (selectedIds.has(b.id) ? 1 : 0) - (selectedIds.has(a.id) ? 1 : 0);
+    cmp ||= compareDirectRoutePreference(a, b);
     return sortDir === 'asc' ? cmp : -cmp;
   });
 
   const activeCount = models.filter(m => selectedIds.has(m.id)).length;
+
+  const tableSortColumn: ModelListColumnKey = sortCol;
+  const handleTableSort = (column: ModelListColumnKey) => {
+    if (!['model', 'route', 'context', 'cost', 'latency', 'bestFor', 'test', 'active'].includes(column)) return;
+    handleSort(column as SortCol);
+  };
+
+  const getBestForBadges = (model: ModelRecord): ModelListBadge[] => {
+    const badges: ModelListBadge[] = [];
+    const cost = model.input_cost_per_mtok;
+    const tier = model.cost_tier;
+    const latency = model.last_latency_ms;
+    if (latency != null && latency < 900) {
+      badges.push({ key: 'fast', label: 'Fast', title: `${latency}ms measured latency` });
+    }
+    if (tier === 'free' || tier === 'cheap' || (cost != null && cost < 1)) {
+      badges.push({ key: 'cheap', label: 'Cheap', title: cost != null ? `$${cost}/1M tok` : tier });
+    }
+    if (tier === 'mid' || (cost != null && cost >= 1 && cost < 10 && tier !== 'free' && tier !== 'cheap')) {
+      badges.push({ key: 'balanced', label: 'Balanced', title: cost != null ? `$${cost}/1M tok` : 'Mid-range cost' });
+    }
+    if (tier === 'premium' || (cost != null && cost >= 10)) {
+      badges.push({ key: 'quality', label: 'Quality', title: cost != null ? `$${cost}/1M tok` : 'Premium model' });
+    }
+    return badges;
+  };
+
+  const handleTestModel = async (model: ModelRecord) => {
+    setTestStatus(prev => ({ ...prev, [model.id]: 'testing' }));
+    try {
+      await invoke('test_model_key', { modelId: model.id });
+      setTestStatus(prev => ({ ...prev, [model.id]: 'ok' }));
+    } catch {
+      setTestStatus(prev => ({ ...prev, [model.id]: 'fail' }));
+    }
+    window.setTimeout(() => {
+      setTestStatus(prev => {
+        const next = { ...prev };
+        delete next[model.id];
+        return next;
+      });
+    }, 4000);
+  };
 
   return (
     <div
@@ -92,7 +162,7 @@ export default function TalkToEditModal({ selectedIds, onToggle, onSelectAll, on
           <div className="ttse-bulk-btns">
             <button
               className="ttse-bulk-btn ttse-bulk-btn--all"
-              onClick={() => onSelectAll(models.map(m => m.id))}
+              onClick={() => onSelectAll(visibleModels.map(m => m.id))}
               title="Add all API models to Talk To"
             >
               ＋ Select All
@@ -108,73 +178,55 @@ export default function TalkToEditModal({ selectedIds, onToggle, onSelectAll, on
         </div>
 
         {/* ── Table ── */}
+        {models.length > 0 && (
+          <div className="ttse-filter-row">
+            <select
+              className="ttse-filter-select"
+              value={purposeFilter}
+              onChange={event => setPurposeFilter(event.target.value as ModelUseCase)}
+              title="Filter models by what you want to do"
+            >
+              {MODEL_USE_CASE_OPTIONS.map(option => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {loading ? (
           <div className="ttse-loading">Loading models…</div>
         ) : models.length === 0 ? (
           <div className="ttse-loading">No API models found. Add a model in Platform → Agents LLM/API.</div>
         ) : (
-          <div className="ttse-table-wrap">
-            <table className="ttse-table">
-              <thead>
-                <tr>
-                  <th className="ttse-th ttse-th--sort" onClick={() => handleSort('name')}>
-                    MODEL {sortCol === 'name' ? (sortDir === 'asc' ? '▲' : '▼') : '↕'}
-                  </th>
-                  <th className="ttse-th ttse-th--r ttse-th--sort" onClick={() => handleSort('context')}>
-                    CONTEXT {sortCol === 'context' ? (sortDir === 'asc' ? '▲' : '▼') : '↕'}
-                  </th>
-                  <th className="ttse-th ttse-th--c ttse-th--sort" onClick={() => handleSort('cost')}>
-                    COST /1M TOK {sortCol === 'cost' ? (sortDir === 'asc' ? '▲' : '▼') : '↕'}
-                  </th>
-                  <th className="ttse-th ttse-th--r ttse-th--sort" onClick={() => handleSort('latency')}>
-                    LATENCY {sortCol === 'latency' ? (sortDir === 'asc' ? '▲' : '▼') : '↕'}
-                  </th>
-                  <th className="ttse-th ttse-th--c ttse-th--sort" onClick={() => handleSort('active')}>
-                    ACTIVE {sortCol === 'active' ? (sortDir === 'asc' ? '▲' : '▼') : '↕'}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {sorted.map(m => {
-                  const isOn   = selectedIds.has(m.id);
-                  const ctx    = m.max_context_tokens;
-                  const ctxLbl = ctx == null ? '—' : ctx >= 1_000_000 ? `${(ctx / 1_000_000).toFixed(0)}M` : ctx >= 1000 ? `${Math.round(ctx / 1000)}K` : String(ctx);
-                  const cost   = m.input_cost_per_mtok;
-                  const costLbl = cost == null ? (m.cost_tier || '—') : `$${cost.toFixed(2)}`;
-                  const costCls = m.cost_tier === 'free' ? 'ttse-cost--free' : m.cost_tier === 'cheap' ? 'ttse-cost--cheap' : m.cost_tier === 'mid' ? 'ttse-cost--mid' : m.cost_tier === 'premium' ? 'ttse-cost--premium' : '';
-                  const latLbl = m.last_latency_ms == null ? '—' : `${m.last_latency_ms}ms`;
-
-                  return (
-                    <tr
-                      key={m.id}
-                      className={`ttse-row${isOn ? ' ttse-row--on' : ''}`}
-                      onClick={() => onToggle(m.id)}
-                    >
-                      <td className="ttse-td">
-                        <div className="ttse-model-cell">
-                          <span className="ttse-model-icon">{providerIcon(m.provider_type)}</span>
-                          <div>
-                            <div className="ttse-model-name">{m.display_name}</div>
-                            <div className="ttse-model-id">{m.model_name}</div>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="ttse-td ttse-td--r">{ctxLbl}</td>
-                      <td className="ttse-td ttse-td--c">
-                        <span className={`ttse-cost ${costCls}`}>{costLbl}</span>
-                      </td>
-                      <td className="ttse-td ttse-td--r">{latLbl}</td>
-                      <td className="ttse-td ttse-td--c">
-                        <span className={`ttse-toggle${isOn ? ' ttse-toggle--on' : ''}`}>
-                          {isOn ? 'On' : 'Off'}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <ModelListTable
+            models={sorted}
+            columns={['model', 'route', 'context', 'cost', 'latency', 'bestFor', 'test', 'active']}
+            columnWidths={['26%', '9%', '9%', '11%', '9%', '12%', '12%', '8%']}
+            labels={{
+              model: 'Model',
+              route: 'Route',
+              context: 'Context',
+              cost: 'Cost /1M tok',
+              latency: 'Latency',
+              bestFor: 'Best For',
+              test: 'Test',
+              active: 'Active',
+            }}
+            sortColumn={tableSortColumn}
+            sortDirection={sortDir}
+            sortableColumns={['model', 'route', 'context', 'cost', 'latency', 'bestFor', 'test', 'active']}
+            onSort={handleTableSort}
+            activeIds={selectedIds}
+            onRowClick={(model) => onToggle(model.id)}
+            renderModelBadges={(model) => (
+              <span className="ttse-model-icon" title={model.provider_type}>
+                {providerIcon(model.provider_type)}
+              </span>
+            )}
+            getBestForBadges={getBestForBadges}
+            getTestStatus={(model) => testStatus[model.id]}
+            onTestModel={handleTestModel}
+          />
         )}
       </div>
     </div>

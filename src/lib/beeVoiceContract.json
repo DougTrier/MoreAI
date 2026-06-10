@@ -9,13 +9,13 @@
     "offlineSupported": false
   },
   "wakeWord": {
-    "mode": "phrase_routing_only",
+    "mode": "browser_asr_wake_phrase",
     "persistentLocalWakeWord": false,
-    "statusLabel": "No always-on local wake word",
-    "shortHint": "Phrases like \"OK Claude - ...\" route a prompt only after you type them or push-to-talk transcribes them."
+    "statusLabel": "Wake phrase while mic is enabled",
+    "shortHint": "After you enable the mic or conversation mode, DugBee keeps browser speech recognition armed and accepts wake/address phrases like \"DugBee\" or \"COE\"."
   },
   "conversation": {
-    "mode": "browser_asr_reopen",
-    "shortHint": "Conversation mode reopens push-to-talk after DugBee finishes speaking. It still depends on browser SpeechRecognition."
+    "mode": "user_enabled_persistent_browser_asr",
+    "shortHint": "Conversation mode keeps the microphone armed until you turn it off. Browser SpeechRecognition may restart after silence, but More AI does not intentionally disable the mode."
   }
 }

@@ -1,6 +1,6 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, type CSSProperties } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import SocialPanel from './SocialPanel';
@@ -23,6 +23,15 @@ import { OLLAMA_BASE_URL } from '../lib/constants';
 import BitNetModelBrowser from './BitNetModelBrowser';
 import ValueLedgerWorkspace from './ValueLedgerWorkspace';
 import { P2PSettingsPanel } from './P2PSettingsPanel';
+import {
+  COE_LOCATION_CONTEXT_EVENT,
+  normalizeLocationProfile,
+  type SavedLocationProfile,
+} from '../lib/coeLocationContext';
+import {
+  COE_ACTIVE_STORAGE_KEY,
+  COE_STARTUP_QUIET_MODE_KEY,
+} from '../lib/coeStartupWelcomeContract';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -63,6 +72,28 @@ interface CatalogueModel {
   downloads: number;
   last_refreshed: string | null;
   pinned: number;
+  runtime_target: string;
+  capability_tags: string[];
+  input_modalities: string[];
+  output_modalities: string[];
+  download_size_bytes: number | null;
+  installed_size_bytes: number | null;
+  minimum_ram_mb: number | null;
+  recommended_ram_mb: number | null;
+  minimum_vram_mb: number | null;
+  recommended_vram_mb: number | null;
+  minimum_disk_gb: number | null;
+  requires_gpu: boolean;
+  cpu_supported: boolean;
+  best_for: string[];
+  quality_tier: string;
+  source_url: string | null;
+  license_notes: string | null;
+  last_verified_at: string | null;
+  deprecation_status: string;
+  recommended_replacement: string | null;
+  refresh_source_url: string | null;
+  manifest_source: string;
 }
 
 const CATEGORY_ORDER = [
@@ -103,6 +134,191 @@ interface CategoryState {
   hfRegistered: boolean | null;  // null = not attempted, true = success, false = failed
 }
 
+interface StarterRecommendation {
+  runtime: string;
+  model_name: string;
+  label: string;
+  source: string;
+  size_label: string;
+  reason: string;
+  installed: boolean;
+  runnable_now: boolean;
+}
+
+interface LocalRuntimeInventory {
+  huggingface_cache_model_count: number;
+  more_ai_hf_model_count: number;
+  more_ai_managed_model_count: number;
+  comfyui_checkpoint_count: number;
+  lm_studio_folder_model_count: number;
+  lm_studio_live_server_count: number;
+  lm_studio_live_model_count: number;
+  discovered_image_asset_count: number;
+  scanned_paths: string[];
+}
+
+interface FirstRunBootstrapStatus {
+  completed: boolean;
+  starter_required: boolean;
+  notice: string;
+  inventory: LocalRuntimeInventory;
+  actions: string[];
+  warnings: string[];
+  starter_pack: {
+    required: boolean;
+    message: string;
+    ollama: StarterRecommendation;
+    llama_cpp: StarterRecommendation;
+    next_action: string;
+  };
+}
+
+interface ModelHardwareFitResult {
+  fit: 'good' | 'acceptable' | 'risky' | 'unsupported' | string;
+  reason: string;
+  recommendation: string;
+  hardware_note: string;
+  can_continue: boolean;
+  prefer_hosted_api: boolean;
+  required_ram_mb: number;
+  required_vram_mb: number;
+  required_disk_gb: number;
+}
+
+interface OfflineExportItem {
+  id: string;
+  label: string;
+  kind: string;
+  version?: string | null;
+  source_path?: string | null;
+  dest_path?: string | null;
+  license?: string | null;
+  size_bytes: number;
+  included: boolean;
+  reason?: string | null;
+}
+
+interface OfflineExportModelItem {
+  id: string;
+  display_name: string;
+  provider: string;
+  runtime: string;
+  source: string;
+  model_name: string;
+  source_path?: string | null;
+  dest_path?: string | null;
+  capabilities: string[];
+  input_modalities: string[];
+  output_modalities: string[];
+  size_bytes: number;
+  license?: string | null;
+  included: boolean;
+  reason?: string | null;
+}
+
+interface OfflineExportPlan {
+  output_dir: string;
+  manifest_path: string;
+  estimated_size_bytes: number;
+  runtimes: OfflineExportItem[];
+  models: OfflineExportModelItem[];
+  dependencies: OfflineExportItem[];
+  warnings: string[];
+}
+
+interface OfflineExportResult {
+  output_dir: string;
+  manifest_path: string;
+  total_size_bytes: number;
+  copied_files: number;
+}
+
+interface RuntimeDependencyStatus {
+  id: string;
+  label: string;
+  kind: string;
+  category: string;
+  status: 'ready' | 'running' | 'missing' | 'warning' | string;
+  installed: boolean;
+  bundled: boolean;
+  managed: boolean;
+  running: boolean;
+  detected_path?: string | null;
+  installer_path?: string | null;
+  port?: number | null;
+  setup_action?: string | null;
+  repair_action?: string | null;
+  required_for: string[];
+  details: string;
+  missing_user_message: string;
+  license_notes?: string | null;
+}
+
+interface RuntimeDependencyReport {
+  generated_at: string;
+  manifest_version: string;
+  manifest_last_updated: string;
+  manifest_source: string;
+  summary: string;
+  installed_count: number;
+  missing_count: number;
+  warning_count: number;
+  dependencies: RuntimeDependencyStatus[];
+}
+
+const formatOfflineBytes = (bytes: number) => {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  if (bytes >= 1024 ** 4) return `${(bytes / 1024 ** 4).toFixed(2)} TB`;
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${Math.ceil(bytes / 1024)} KB`;
+};
+
+const runtimeStatusStyle = (status?: string): CSSProperties => {
+  const normalized = (status ?? '').toLowerCase();
+  if (normalized === 'running') return { color: 'var(--color-success)', borderColor: 'rgba(52,211,153,0.35)', background: 'rgba(52,211,153,0.10)' };
+  if (normalized === 'ready') return { color: 'var(--color-accent)', borderColor: 'rgba(124,92,255,0.35)', background: 'rgba(124,92,255,0.12)' };
+  if (normalized === 'warning') return { color: 'var(--color-warning)', borderColor: 'rgba(251,191,36,0.35)', background: 'rgba(251,191,36,0.10)' };
+  return { color: 'var(--color-error)', borderColor: 'rgba(248,113,113,0.35)', background: 'rgba(248,113,113,0.10)' };
+};
+
+const starterTrackStyle: CSSProperties = {
+  border: '1px solid var(--color-border)',
+  borderRadius: 8,
+  padding: 12,
+  background: 'rgba(255,255,255,0.03)',
+};
+
+const CATEGORY_SOURCE_CLASS: Record<string, string> = {
+  'Chat Models': 'local_llm',
+  'Document Creation': 'local_llm',
+  'Code Creation': 'local_llm',
+  'Image Generation': 'local_image',
+  'Video Generation': 'local_video',
+  'Music Generation': 'local_audio',
+};
+
+const CATEGORY_CAPABILITY: Record<string, string> = {
+  'Chat Models': 'chat',
+  'Document Creation': 'document_creation',
+  'Code Creation': 'code',
+  'Image Generation': 'image_generation',
+  'Video Generation': 'video_generation',
+  'Music Generation': 'music_generation',
+};
+
+const catalogueFitKey = (category: string, entry: CatalogueModel) =>
+  `${category}:${entry.id}:${entry.minimum_ram_mb ?? 0}:${entry.minimum_vram_mb ?? 0}:${entry.minimum_disk_gb ?? 0}`;
+
+const fitChipStyle = (fit?: string): CSSProperties => {
+  const normalized = (fit ?? '').toLowerCase();
+  if (normalized === 'good') return { background: 'rgba(52,211,153,0.10)', color: 'var(--color-success)' };
+  if (normalized === 'acceptable') return { background: 'rgba(124,92,255,0.13)', color: 'var(--color-accent)' };
+  if (normalized === 'risky') return { background: 'rgba(251,191,36,0.12)', color: 'var(--color-warning)' };
+  if (normalized === 'unsupported') return { background: 'rgba(248,113,113,0.13)', color: 'var(--color-error)' };
+  return { background: 'rgba(255,255,255,0.06)', color: 'var(--color-text-secondary)' };
+};
+
 function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab: string) => void; gpuVram?: { name: string; dedicated_mb: number; source: string }[] }) {
   const { t } = useTranslation();
   // catalogue is loaded from DB — keyed by category name
@@ -142,6 +358,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     setRefreshingCat(cat);
     setRefreshResult(prev => ({ ...prev, [cat]: '' }));
     try {
+      await invoke('refresh_curated_model_manifest').catch(() => null);
       const added = await invoke<number>('refresh_catalogue_category', { category: cat });
       setRefreshResult(prev => ({
         ...prev,
@@ -161,9 +378,25 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
   // These must be excluded from the Ollama section — they're in the BitNet section above.
   const [llamaCppNames, setLlamaCppNames] = useState<Set<string>>(new Set());
   const [states, setStates] = useState<Record<string, CategoryState>>({});
+  const [hardwareFitByKey, setHardwareFitByKey] = useState<Record<string, ModelHardwareFitResult>>({});
+  const hardwareFitPending = useRef<Set<string>>(new Set());
   const [ollamaInstalling, setOllamaInstalling] = useState(false);
   const [ollamaInstallStage, setOllamaInstallStage] = useState('');
   const [ollamaInstallPct, setOllamaInstallPct] = useState(0);
+  const [bootstrapStatus, setBootstrapStatus] = useState<FirstRunBootstrapStatus | null>(null);
+  const [starterPackBusy, setStarterPackBusy] = useState(false);
+  const [starterPackStatus, setStarterPackStatus] = useState('');
+  const [starterPackSkipped, setStarterPackSkipped] = useState(false);
+  const [starterPackCancelRequested, setStarterPackCancelRequested] = useState(false);
+  const starterPackCancelRequestedRef = useRef(false);
+  const [offlineExportPlan, setOfflineExportPlan] = useState<OfflineExportPlan | null>(null);
+  const [offlineExportResult, setOfflineExportResult] = useState<OfflineExportResult | null>(null);
+  const [offlineExportStatus, setOfflineExportStatus] = useState('');
+  const [offlineExportBusy, setOfflineExportBusy] = useState(false);
+  const [runtimeDependencyReport, setRuntimeDependencyReport] = useState<RuntimeDependencyReport | null>(null);
+  const [runtimeDependencyStatus, setRuntimeDependencyStatus] = useState('');
+  const [runtimeDependencyBusy, setRuntimeDependencyBusy] = useState(false);
+  const [runtimeDependencyActionBusy, setRuntimeDependencyActionBusy] = useState<string | null>(null);
 
   // Maps modelId → category that initiated the pull, so duplicate model IDs across
   // categories always update the correct card (not just the first match).
@@ -191,6 +424,47 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
   const [pathStatus, setPathStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [pathError, setPathError] = useState<string>('');
 
+  useEffect(() => {
+    let cancelled = false;
+    const selectedEntries = CATEGORY_ORDER
+      .map(category => {
+        const selectedId = states[category]?.selectedModel;
+        const entry = (catalogue[category] ?? []).find(m => m.id === selectedId);
+        return entry ? { category, entry, key: catalogueFitKey(category, entry) } : null;
+      })
+      .filter(Boolean) as Array<{ category: string; entry: CatalogueModel; key: string }>;
+
+    for (const { category, entry, key } of selectedEntries) {
+      if (hardwareFitByKey[key] || hardwareFitPending.current.has(key)) continue;
+      hardwareFitPending.current.add(key);
+      invoke<ModelHardwareFitResult>('score_model_hardware_fit', {
+        request: {
+          model_name: entry.ollama_name ?? entry.id,
+          provider_type: entry.source === 'ollama' ? 'ollama' : 'local_diffusion',
+          source_class: CATEGORY_SOURCE_CLASS[category] ?? 'local_llm',
+          capability: CATEGORY_CAPABILITY[category] ?? 'chat',
+          required_ram_mb: entry.minimum_ram_mb,
+          required_vram_mb: entry.minimum_vram_mb,
+          required_disk_gb: entry.minimum_disk_gb,
+        },
+      })
+        .then(fit => {
+          if (cancelled) return;
+          setHardwareFitByKey(prev => ({ ...prev, [key]: fit }));
+        })
+        .catch(() => {
+          // Hardware fit is helpful guidance, not a blocker for rendering the catalogue.
+        })
+        .finally(() => {
+          hardwareFitPending.current.delete(key);
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [catalogue, states, hardwareFitByKey]);
+
   const refreshRegistered = useCallback(async () => {
     const existing = await invoke<any[]>('list_models').catch(() => []);
     setRegisteredModelNames(new Set(
@@ -205,6 +479,156 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     setInstalledModels(models);
     await refreshRegistered();
   }, [refreshRegistered]);
+
+  const refreshBootstrapStatus = useCallback(async () => {
+    const status = await invoke<FirstRunBootstrapStatus>('run_first_run_ai_bootstrap').catch(() => null);
+    if (status) setBootstrapStatus(status);
+  }, []);
+
+  const loadRuntimeDependencyStatus = useCallback(async () => {
+    setRuntimeDependencyBusy(true);
+    setRuntimeDependencyStatus('Checking runtime and dependency status...');
+    try {
+      const report = await invoke<RuntimeDependencyReport>('list_runtime_dependency_status');
+      setRuntimeDependencyReport(report);
+      setRuntimeDependencyStatus(report.summary);
+    } catch (e) {
+      setRuntimeDependencyStatus(`Runtime dependency check failed: ${String(e)}`);
+    } finally {
+      setRuntimeDependencyBusy(false);
+    }
+  }, []);
+
+  const runtimeSetupCommand = useCallback((dep: RuntimeDependencyStatus) => {
+    switch (dep.id) {
+      case 'ollama_runtime':
+        return dep.installed ? 'launch_ollama' : 'download_and_install_ollama';
+      case 'llama_cpp_bitnet_runtime':
+        return 'ensure_bitnet_engine';
+      case 'embedded_python':
+      case 'python_wheels':
+        return 'start_image_server';
+      case 'dugbee_voice_assets':
+        return 'start_bee_tts_server';
+      case 'comfyui_image_runner':
+        return dep.installed ? 'start_image_server' : 'install_image_generation_runtime';
+      default:
+        return null;
+    }
+  }, []);
+
+  const handleRuntimeDependencyAction = useCallback(async (dep: RuntimeDependencyStatus) => {
+    const command = runtimeSetupCommand(dep);
+    if (!command) return;
+    setRuntimeDependencyActionBusy(dep.id);
+    setRuntimeDependencyStatus(`Working on ${dep.label}...`);
+    try {
+      await invoke(command);
+      await loadRuntimeDependencyStatus();
+    } catch (e) {
+      setRuntimeDependencyStatus(`${dep.label} setup needs attention: ${String(e)}`);
+    } finally {
+      setRuntimeDependencyActionBusy(null);
+    }
+  }, [loadRuntimeDependencyStatus, runtimeSetupCommand]);
+
+  const handleStarterPackDownload = useCallback(async () => {
+    if (!bootstrapStatus?.starter_pack) return;
+    starterPackCancelRequestedRef.current = false;
+    setStarterPackCancelRequested(false);
+    setStarterPackBusy(true);
+    setStarterPackSkipped(false);
+    setStarterPackStatus('Preparing Starter Pack...');
+    try {
+      setStarterPackStatus('Checking DugBee voice assets...');
+      void invoke('start_bee_tts_server')
+        .then(() => loadRuntimeDependencyStatus())
+        .catch(() => loadRuntimeDependencyStatus());
+
+      let status = await invoke<string>('check_ollama_status').catch(() => 'not_installed');
+      if (status === 'not_installed') {
+        setStarterPackStatus('Installing Ollama runtime...');
+        setOllamaInstalling(true);
+        await invoke('download_and_install_ollama');
+        status = await invoke<string>('check_ollama_status').catch(() => 'installed_not_running');
+      }
+      if (status === 'installed_not_running') {
+        setStarterPackStatus('Starting Ollama...');
+        await invoke('launch_ollama');
+        await new Promise(resolve => setTimeout(resolve, 3000));
+      }
+
+      const ollamaModel = bootstrapStatus.starter_pack.ollama.model_name;
+      if (!bootstrapStatus.starter_pack.ollama.installed && ollamaModel) {
+        setStarterPackStatus(`Downloading ${bootstrapStatus.starter_pack.ollama.label}...`);
+        activePullCategory.current[ollamaModel] = 'Chat Models';
+        await invoke('pull_ollama_model', { modelName: ollamaModel });
+        if (starterPackCancelRequestedRef.current) {
+          throw new Error('Starter Pack setup canceled by user.');
+        }
+        await invoke('create_model', {
+          input: {
+            display_name: bootstrapStatus.starter_pack.ollama.label,
+            provider_type: 'ollama',
+            endpoint_url: OLLAMA_BASE_URL,
+            source_class: 'local_llm',
+            api_key: null,
+            model_name: ollamaModel,
+            enabled: true,
+            supports_streaming: true,
+            cert_fingerprint: null,
+            cost_tier: 'free',
+            shareable: false,
+            max_context_tokens: null,
+          },
+        }).catch(() => {});
+      }
+
+      const llamaCpp = bootstrapStatus.starter_pack.llama_cpp;
+      if (starterPackCancelRequestedRef.current) {
+        throw new Error('Starter Pack setup canceled by user.');
+      }
+      if (!llamaCpp.installed && llamaCpp.source) {
+        setStarterPackStatus(`Downloading ${llamaCpp.label}...`);
+        await invoke('ensure_bitnet_engine').catch(() => {});
+        await invoke('download_bitnet_gguf', {
+          hfRepo: llamaCpp.source,
+          localName: llamaCpp.model_name,
+        });
+      }
+
+      setStarterPackStatus('Starter Pack installed. Refreshing local model list...');
+      await refreshInstalled();
+      await refreshBootstrapStatus();
+      await invoke('dugbee_discover_brains').catch(() => {});
+      await loadRuntimeDependencyStatus();
+      setStarterPackStatus('Starter Pack ready.');
+    } catch (e) {
+      const message = String(e);
+      setStarterPackStatus(message.toLowerCase().includes('canceled')
+        ? 'Starter Pack setup canceled. You can resume later from this panel. You will need a local model or API key later for the best experience.'
+        : `Starter Pack setup needs attention: ${message}`
+      );
+    } finally {
+      setOllamaInstalling(false);
+      setStarterPackBusy(false);
+    }
+  }, [bootstrapStatus, loadRuntimeDependencyStatus, refreshBootstrapStatus, refreshInstalled]);
+
+  const handleCancelStarterPackDownload = useCallback(async () => {
+    if (!bootstrapStatus?.starter_pack) return;
+    starterPackCancelRequestedRef.current = true;
+    setStarterPackCancelRequested(true);
+    setStarterPackStatus('Canceling Starter Pack setup. You can resume later, but More AI still needs a local model or API key for the best experience.');
+    await Promise.allSettled([
+      bootstrapStatus.starter_pack.ollama.model_name
+        ? invoke('cancel_ollama_pull', { modelName: bootstrapStatus.starter_pack.ollama.model_name })
+        : Promise.resolve(),
+      bootstrapStatus.starter_pack.llama_cpp.model_name
+        ? invoke('cancel_bitnet_gguf_download', { localName: bootstrapStatus.starter_pack.llama_cpp.model_name })
+        : Promise.resolve(),
+    ]);
+  }, [bootstrapStatus]);
 
   const handleAddSingle = useCallback(async (m: OllamaLocalModel) => {
     setAddingModel(m.name);
@@ -341,6 +765,8 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
 
   useEffect(() => {
     loadCatalogue();
+    refreshBootstrapStatus();
+    loadRuntimeDependencyStatus();
     invoke<string>('check_ollama_status')
       .then(s => {
         const status = s as 'running' | 'installed_not_running' | 'not_installed';
@@ -401,6 +827,50 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     }
   };
 
+  const handleEstimateOfflineExport = useCallback(async () => {
+    setOfflineExportBusy(true);
+    setOfflineExportStatus('Estimating offline export...');
+    setOfflineExportResult(null);
+    try {
+      const plan = await invoke<OfflineExportPlan>('estimate_offline_export', {
+        request: {
+          include_all_local_models: true,
+          include_core_dependencies: true,
+          include_hf_assets: true,
+          copy_payloads: false,
+        },
+      });
+      setOfflineExportPlan(plan);
+      setOfflineExportStatus(`Estimated export size: ${formatOfflineBytes(plan.estimated_size_bytes)}`);
+    } catch (e) {
+      setOfflineExportStatus(`Offline export estimate failed: ${String(e)}`);
+    } finally {
+      setOfflineExportBusy(false);
+    }
+  }, []);
+
+  const handleCreateOfflineExport = useCallback(async () => {
+    setOfflineExportBusy(true);
+    setOfflineExportStatus('Creating offline export. Large model files may take a while...');
+    setOfflineExportResult(null);
+    try {
+      const result = await invoke<OfflineExportResult>('export_offline_installer', {
+        request: {
+          include_all_local_models: true,
+          include_core_dependencies: true,
+          include_hf_assets: true,
+          copy_payloads: true,
+        },
+      });
+      setOfflineExportResult(result);
+      setOfflineExportStatus(`Offline export created: ${formatOfflineBytes(result.total_size_bytes)} copied across ${result.copied_files} file(s).`);
+    } catch (e) {
+      setOfflineExportStatus(`Offline export failed: ${String(e)}`);
+    } finally {
+      setOfflineExportBusy(false);
+    }
+  }, []);
+
   useEffect(() => {
     const unlisten = listen<PullProgress>('ollama:pull_progress', event => {
       const p = event.payload;
@@ -449,7 +919,8 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     if (!entry) return;
     const sourceClass =
       category === 'Image Generation' ? 'local_image' :
-      category === 'Video Generation' ? 'local_video' : null;
+      category === 'Video Generation' ? 'local_video' :
+      category === 'Music Generation' ? 'local_audio' : null;
     if (!sourceClass) return;
     try {
       const existing = await invoke<any[]>('list_models');
@@ -479,11 +950,41 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     }
   };
 
+  const confirmHardwareFit = async (category: string, entry: CatalogueModel): Promise<boolean> => {
+    try {
+      const fit = await invoke<ModelHardwareFitResult>('score_model_hardware_fit', {
+        request: {
+          model_name: entry.ollama_name ?? entry.id,
+          provider_type: entry.source === 'ollama' ? 'ollama' : 'local_diffusion',
+          source_class: CATEGORY_SOURCE_CLASS[category] ?? 'local_llm',
+          capability: CATEGORY_CAPABILITY[category] ?? 'chat',
+          required_ram_mb: entry.minimum_ram_mb,
+          required_vram_mb: entry.minimum_vram_mb,
+          required_disk_gb: entry.minimum_disk_gb,
+        },
+      });
+      if (fit.fit !== 'risky' && fit.fit !== 'unsupported') return true;
+
+      const required = [
+        fit.required_ram_mb > 0 ? `${Math.ceil(fit.required_ram_mb / 1024)} GB RAM` : null,
+        fit.required_vram_mb > 0 ? `${Math.ceil(fit.required_vram_mb / 1024)} GB VRAM` : null,
+        fit.required_disk_gb > 0 ? `${fit.required_disk_gb} GB disk` : null,
+      ].filter(Boolean).join(', ');
+
+      return window.confirm(
+        `Hardware Fit Warning\n\n${entry.label} is rated ${fit.fit.toUpperCase()} for this computer.\n\nDetected: ${fit.hardware_note}\nEstimated need: ${required || 'unknown'}\n\n${fit.reason}\n\n${fit.recommendation}\n\nDownload anyway?`,
+      );
+    } catch {
+      return true;
+    }
+  };
+
   const handleDownload = async (category: string) => {
     const models = catalogue[category] ?? [];
     const modelId = states[category]?.selectedModel;
     const entry = models.find(m => m.id === modelId);
     if (!entry) return;
+    if (!(await confirmHardwareFit(category, entry))) return;
 
     // VRAM check for music models — warn before a multi-GB download that won't run
     if (category === 'Music Generation' && modelId && gpuVram.length > 0) {
@@ -511,7 +1012,8 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
         // Register the model in the AI registry so it appears in the Chat dropdowns
         const sourceClass =
           category === 'Image Generation' ? 'local_image' :
-          category === 'Video Generation' ? 'local_video' : null;
+          category === 'Video Generation' ? 'local_video' :
+          category === 'Music Generation' ? 'local_audio' : null;
         if (sourceClass) {
           let registered = false;
           try {
@@ -607,6 +1109,8 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     BITNET_PATTERN.test(name) || llamaCppNames.has(name.split(':')[0]);
   const ollamaOnlyModels = installedModels.filter(m => !isLlamaCpp(m.name));
   const bitnetInOllama   = installedModels.filter(m =>  isLlamaCpp(m.name));
+  const dugbeeVoiceDependency = runtimeDependencyReport?.dependencies.find(d => d.id === 'dugbee_voice_assets');
+  const starterPackNeedsRetry = /needs attention|canceled/i.test(starterPackStatus);
 
   return (
     <>
@@ -618,6 +1122,177 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
       </div>
 
       {/* ── Get models 3 ways ── */}
+      {bootstrapStatus?.starter_required && !starterPackSkipped && (
+        <div
+          className="gov-card"
+          data-testid="starter-pack-card"
+          style={{ maxWidth: 680, marginBottom: 20, borderColor: 'rgba(34, 197, 94, 0.35)' }}
+        >
+          <div className="gov-card-header" style={{ background: 'rgba(34, 197, 94, 0.08)' }}>
+            <h3 style={{ color: 'var(--color-success, #22c55e)' }}>Starter Pack Setup</h3>
+          </div>
+          <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.6, margin: 0 }}>
+              {bootstrapStatus.notice || bootstrapStatus.starter_pack.message}
+            </p>
+            <div style={{ fontSize: 12, color: 'var(--color-text-dim)', lineHeight: 1.5 }}>
+              Scan found {bootstrapStatus.inventory.huggingface_cache_model_count} Hugging Face cache model(s),
+              {' '}{bootstrapStatus.inventory.more_ai_hf_model_count} More AI HF model folder(s),
+              {' '}{bootstrapStatus.inventory.more_ai_managed_model_count} managed local model file(s),
+              {' '}{bootstrapStatus.inventory.comfyui_checkpoint_count} ComfyUI checkpoint(s), and
+              {' '}{bootstrapStatus.inventory.lm_studio_folder_model_count} LM Studio folder model(s).
+              Live LM Studio: {bootstrapStatus.inventory.lm_studio_live_server_count} server(s),
+              {' '}{bootstrapStatus.inventory.lm_studio_live_model_count} runnable model(s).
+            </div>
+            {bootstrapStatus.warnings[0] && (
+              <div style={{ fontSize: 12, color: 'var(--color-warning)', lineHeight: 1.5 }}>
+                {bootstrapStatus.warnings[0]}
+              </div>
+            )}
+            <div data-testid="starter-pack-tracks" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 12 }}>
+              <div style={starterTrackStyle}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', marginBottom: 6 }}>
+                  <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                    Voice assets
+                  </div>
+                  <span
+                    data-testid="starter-pack-voice-status"
+                    style={{
+                      ...runtimeStatusStyle(dugbeeVoiceDependency?.status ?? 'warning'),
+                      border: '1px solid',
+                      borderRadius: 999,
+                      padding: '2px 7px',
+                      fontSize: 10,
+                      fontWeight: 700,
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    {dugbeeVoiceDependency?.status ?? 'checking'}
+                  </span>
+                </div>
+                <div style={{ fontSize: 13, color: 'var(--color-text-primary)', fontWeight: 700 }}>
+                  DugBee polished voice
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45, marginTop: 8 }}>
+                  Voice setup is independent from chat model downloads. More AI warms it separately so DugBee can speak with the polished voice.
+                </div>
+              </div>
+              <div style={starterTrackStyle}>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 6 }}>
+                  Local AI models
+                </div>
+                <div style={{ fontSize: 13, color: 'var(--color-text-primary)', fontWeight: 700 }}>
+                  Ollama plus CPU fallback
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45, marginTop: 8 }}>
+                  More AI registers these into Chat, DugBee, IDE, and compatible selectors after download, then refreshes the model inventory.
+                </div>
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 12 }}>
+              <div style={starterTrackStyle}>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 6 }}>
+                  Ollama starter
+                </div>
+                <div style={{ fontSize: 13, color: 'var(--color-text-primary)', fontWeight: 700 }}>
+                  {bootstrapStatus.starter_pack.ollama.label}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', marginTop: 2 }}>
+                  {bootstrapStatus.starter_pack.ollama.size_label} {bootstrapStatus.starter_pack.ollama.installed ? '- already installed' : ''}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45, marginTop: 8 }}>
+                  {bootstrapStatus.starter_pack.ollama.reason}
+                </div>
+              </div>
+              <div style={starterTrackStyle}>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 6 }}>
+                  CPU fallback
+                </div>
+                <div style={{ fontSize: 13, color: 'var(--color-text-primary)', fontWeight: 700 }}>
+                  {bootstrapStatus.starter_pack.llama_cpp.label}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', marginTop: 2 }}>
+                  {bootstrapStatus.starter_pack.llama_cpp.size_label} {bootstrapStatus.starter_pack.llama_cpp.installed ? '- already installed' : ''}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45, marginTop: 8 }}>
+                  {bootstrapStatus.starter_pack.llama_cpp.reason}
+                </div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                className="btn-download"
+                onClick={handleStarterPackDownload}
+                disabled={starterPackBusy}
+                style={{ padding: '9px 18px', fontSize: 13 }}
+              >
+                {starterPackBusy ? 'Setting Up...' : 'Download Starter Pack'}
+              </button>
+              {starterPackBusy && (
+                <button
+                  className="btn-secondary"
+                  onClick={handleCancelStarterPackDownload}
+                  disabled={starterPackCancelRequested}
+                  style={{ padding: '8px 14px', fontSize: 12 }}
+                >
+                  {starterPackCancelRequested ? 'Canceling...' : 'Cancel Setup'}
+                </button>
+              )}
+              {dugbeeVoiceDependency && (
+                <button
+                  className="btn-secondary"
+                  data-testid="starter-pack-voice-repair"
+                  onClick={() => handleRuntimeDependencyAction(dugbeeVoiceDependency)}
+                  disabled={starterPackBusy || !!runtimeDependencyActionBusy}
+                  style={{ padding: '8px 14px', fontSize: 12 }}
+                >
+                  Repair Voice
+                </button>
+              )}
+              {starterPackNeedsRetry && (
+                <button
+                  className="btn-secondary"
+                  data-testid="starter-pack-retry"
+                  onClick={handleStarterPackDownload}
+                  disabled={starterPackBusy}
+                  style={{ padding: '8px 14px', fontSize: 12 }}
+                >
+                  Retry Starter Pack
+                </button>
+              )}
+              <button
+                className="btn-secondary"
+                onClick={refreshBootstrapStatus}
+                disabled={starterPackBusy}
+                style={{ padding: '8px 14px', fontSize: 12 }}
+              >
+                Refresh Scan
+              </button>
+              <button
+                className="btn-secondary"
+                onClick={() => {
+                  setStarterPackSkipped(true);
+                  setStarterPackStatus('Starter Pack skipped. You will need a local model or API key later for the best experience.');
+                }}
+                disabled={starterPackBusy}
+                style={{ padding: '8px 14px', fontSize: 12 }}
+              >
+                Skip For Now
+              </button>
+            </div>
+            <div style={{ fontSize: 12, color: starterPackStatus.includes('needs attention') ? 'var(--color-danger)' : 'var(--color-text-secondary)' }}>
+              {starterPackStatus || bootstrapStatus.starter_pack.next_action}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {starterPackSkipped && starterPackStatus && (
+        <div className="ollama-status-note" data-testid="starter-pack-skipped-note" style={{ marginBottom: 16, maxWidth: 680 }}>
+          {starterPackStatus}
+        </div>
+      )}
+
       <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20 }}>
         <div className="gov-card-header">
           <h3>{t('settings.getModels3Ways', 'Get Models — 3 Ways')}</h3>
@@ -679,6 +1354,190 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
               </button>
             )}
           </div>
+        </div>
+      </div>
+
+      <div className="gov-card" data-testid="offline-export-card" style={{ maxWidth: 680, marginBottom: 20, borderColor: 'rgba(124, 92, 255, 0.35)' }}>
+        <div className="gov-card-header" style={{ background: 'rgba(124, 92, 255, 0.08)' }}>
+          <h3>{t('settings.offlineExportTitle', 'Offline Installer Export')}</h3>
+        </div>
+        <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.55, margin: 0 }}>
+            {t('settings.offlineExportDesc', 'Create a large offline export payload with selected local runtimes, model weights, migrations, voice assets, media tools, and an offline_manifest.json. The regular installer stays small; this export is for machines that need to run without internet.')}
+          </p>
+
+          {offlineExportPlan && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: 8 }}>
+              <div style={{ border: '1px solid var(--color-border)', borderRadius: 6, padding: 10, background: 'rgba(255,255,255,0.03)' }}>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Size</div>
+                <div style={{ fontSize: 14, color: 'var(--color-text-primary)', fontWeight: 700 }}>{formatOfflineBytes(offlineExportPlan.estimated_size_bytes)}</div>
+              </div>
+              <div style={{ border: '1px solid var(--color-border)', borderRadius: 6, padding: 10, background: 'rgba(255,255,255,0.03)' }}>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Models</div>
+                <div style={{ fontSize: 14, color: 'var(--color-text-primary)', fontWeight: 700 }}>{offlineExportPlan.models.filter(m => m.included).length}</div>
+              </div>
+              <div style={{ border: '1px solid var(--color-border)', borderRadius: 6, padding: 10, background: 'rgba(255,255,255,0.03)' }}>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Runtimes</div>
+                <div style={{ fontSize: 14, color: 'var(--color-text-primary)', fontWeight: 700 }}>{offlineExportPlan.runtimes.filter(r => r.included).length}</div>
+              </div>
+              <div style={{ border: '1px solid var(--color-border)', borderRadius: 6, padding: 10, background: 'rgba(255,255,255,0.03)' }}>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Dependencies</div>
+                <div style={{ fontSize: 14, color: 'var(--color-text-primary)', fontWeight: 700 }}>{offlineExportPlan.dependencies.filter(d => d.included).length}</div>
+              </div>
+            </div>
+          )}
+
+          {offlineExportPlan?.warnings?.[0] && (
+            <div style={{ fontSize: 12, color: 'var(--color-warning)', lineHeight: 1.5 }}>
+              {offlineExportPlan.warnings[0]}
+            </div>
+          )}
+
+          {offlineExportResult && (
+            <div style={{ fontSize: 12, color: 'var(--color-success)', lineHeight: 1.5, wordBreak: 'break-word' }}>
+              Manifest: <span style={{ fontFamily: 'var(--font-mono)' }}>{offlineExportResult.manifest_path}</span>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button
+              className="btn-secondary"
+              data-testid="offline-export-estimate"
+              onClick={handleEstimateOfflineExport}
+              disabled={offlineExportBusy}
+              style={{ padding: '8px 14px', fontSize: 12 }}
+            >
+              Estimate Export
+            </button>
+            <button
+              className="btn-download"
+              data-testid="offline-export-create"
+              onClick={handleCreateOfflineExport}
+              disabled={offlineExportBusy}
+              style={{ padding: '8px 16px', fontSize: 12 }}
+            >
+              {offlineExportBusy ? 'Working...' : 'Create Offline Export'}
+            </button>
+          </div>
+
+          {offlineExportStatus && (
+            <div style={{ fontSize: 12, color: offlineExportStatus.toLowerCase().includes('failed') ? 'var(--color-danger)' : 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+              {offlineExportStatus}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="gov-card" data-testid="runtime-dependency-contract-card" style={{ maxWidth: 760, marginBottom: 20, borderColor: 'rgba(14, 165, 233, 0.35)' }}>
+        <div className="gov-card-header" style={{ background: 'rgba(14, 165, 233, 0.08)', gap: 12 }}>
+          <div>
+            <h3>{t('settings.runtimeDependencyTitle', 'Runtime & Dependency Contract')}</h3>
+            <div style={{ marginTop: 4, fontSize: 11, color: 'var(--color-text-dim)' }}>
+              {runtimeDependencyReport
+                ? `Manifest ${runtimeDependencyReport.manifest_version} - ${runtimeDependencyReport.manifest_last_updated}`
+                : 'Checks bundled and managed runtimes'}
+            </div>
+          </div>
+          <button
+            className="btn-secondary"
+            data-testid="runtime-dependency-refresh"
+            onClick={loadRuntimeDependencyStatus}
+            disabled={runtimeDependencyBusy}
+            style={{ padding: '7px 12px', fontSize: 12 }}
+          >
+            {runtimeDependencyBusy ? 'Checking...' : 'Refresh Status'}
+          </button>
+        </div>
+        <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.55, margin: 0 }}>
+            More AI checks the pieces needed for local AI, image generation, voice, media, browser bridge, and GPU guidance. Missing items show the exact setup action when More AI can repair them directly.
+          </p>
+
+          {runtimeDependencyReport && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8 }}>
+              <div style={{ border: '1px solid var(--color-border)', borderRadius: 6, padding: 10, background: 'rgba(255,255,255,0.03)' }}>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Ready</div>
+                <div data-testid="runtime-dependency-ready-count" style={{ fontSize: 14, color: 'var(--color-success)', fontWeight: 700 }}>{runtimeDependencyReport.installed_count}</div>
+              </div>
+              <div style={{ border: '1px solid var(--color-border)', borderRadius: 6, padding: 10, background: 'rgba(255,255,255,0.03)' }}>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Missing</div>
+                <div data-testid="runtime-dependency-missing-count" style={{ fontSize: 14, color: 'var(--color-error)', fontWeight: 700 }}>{runtimeDependencyReport.missing_count}</div>
+              </div>
+              <div style={{ border: '1px solid var(--color-border)', borderRadius: 6, padding: 10, background: 'rgba(255,255,255,0.03)' }}>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Attention</div>
+                <div data-testid="runtime-dependency-warning-count" style={{ fontSize: 14, color: 'var(--color-warning)', fontWeight: 700 }}>{runtimeDependencyReport.warning_count}</div>
+              </div>
+            </div>
+          )}
+
+          <div data-testid="runtime-dependency-list" style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 360, overflowY: 'auto' }}>
+            {(runtimeDependencyReport?.dependencies ?? []).map(dep => {
+              const setupCommand = runtimeSetupCommand(dep);
+              const busy = runtimeDependencyActionBusy === dep.id;
+              return (
+                <div
+                  key={dep.id}
+                  data-testid="runtime-dependency-row"
+                  style={{
+                    border: '1px solid var(--color-border)',
+                    borderRadius: 8,
+                    padding: 10,
+                    background: 'rgba(0,0,0,0.18)',
+                    display: 'grid',
+                    gridTemplateColumns: 'minmax(180px, 1fr) auto',
+                    gap: 10,
+                    alignItems: 'start',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
+                      <strong style={{ color: 'var(--color-text-primary)', fontSize: 13 }}>{dep.label}</strong>
+                      <span
+                        data-testid="runtime-dependency-status"
+                        style={{
+                          ...runtimeStatusStyle(dep.status),
+                          border: '1px solid',
+                          borderRadius: 999,
+                          padding: '2px 7px',
+                          fontSize: 10,
+                          textTransform: 'uppercase',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {dep.status}
+                      </span>
+                      <span style={{ fontSize: 10, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>{(dep.kind ?? 'runtime').replace(/_/g, ' ')}</span>
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>{dep.details}</div>
+                    {(dep.detected_path || dep.installer_path || dep.port) && (
+                      <div style={{ marginTop: 5, fontSize: 11, color: 'var(--color-text-dim)', fontFamily: 'var(--font-mono)', wordBreak: 'break-all' }}>
+                        {dep.detected_path && <span>Path: {dep.detected_path}</span>}
+                        {dep.installer_path && <span>{dep.detected_path ? ' | ' : ''}Installer: {dep.installer_path}</span>}
+                        {dep.port && <span>{dep.detected_path || dep.installer_path ? ' | ' : ''}Port: {dep.port}</span>}
+                      </div>
+                    )}
+                  </div>
+                  {setupCommand && (
+                    <button
+                      className="btn-secondary"
+                      data-testid="runtime-dependency-action"
+                      onClick={() => handleRuntimeDependencyAction(dep)}
+                      disabled={!!runtimeDependencyActionBusy}
+                      style={{ padding: '7px 10px', fontSize: 11, whiteSpace: 'nowrap' }}
+                    >
+                      {busy ? 'Working...' : dep.installed ? 'Repair' : 'Set Up'}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {runtimeDependencyStatus && (
+            <div style={{ fontSize: 12, color: runtimeDependencyStatus.toLowerCase().includes('failed') ? 'var(--color-danger)' : 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+              {runtimeDependencyStatus}
+            </div>
+          )}
         </div>
       </div>
 
@@ -977,6 +1836,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
             const isRefreshing = refreshingCat === cat;
             const catRefreshResult = refreshResult[cat];
             const lastRefreshed = models.find(m => m.last_refreshed)?.last_refreshed;
+            const hardwareFit = entry ? hardwareFitByKey[catalogueFitKey(cat, entry)] : undefined;
 
             return (
               <div key={cat} className="model-category-card">
@@ -1038,6 +1898,105 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
 
                   {entry?.description && (
                     <div className="model-description">{entry.description}</div>
+                  )}
+
+                  {entry && (
+                    <div
+                      data-testid="catalogue-model-metadata"
+                      style={{
+                        marginTop: 8,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 7,
+                        fontSize: 11,
+                        color: 'var(--color-text-secondary)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(var(--color-accent-rgb),0.12)', color: 'var(--color-accent)' }}>
+                          Runtime: {(entry.runtime_target ?? 'local runtime').replace(/_/g, ' ')}
+                        </span>
+                        <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(255,255,255,0.06)', color: 'var(--color-text-secondary)' }}>
+                          Tier: {entry.quality_tier || 'balanced'}
+                        </span>
+                        <span
+                          data-testid="catalogue-hardware-fit"
+                          title={hardwareFit ? `${hardwareFit.reason} ${hardwareFit.recommendation}` : 'Checking this computer against the model requirements'}
+                          style={{ padding: '2px 7px', borderRadius: 5, ...fitChipStyle(hardwareFit?.fit) }}
+                        >
+                          Fit: {hardwareFit?.fit ?? 'checking'}
+                        </span>
+                        {((entry.input_modalities ?? []).length > 0 || (entry.output_modalities ?? []).length > 0) && (
+                          <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(255,255,255,0.06)' }}>
+                            {((entry.input_modalities ?? [])[0] || 'text')} to {((entry.output_modalities ?? [])[0] || 'text')}
+                          </span>
+                        )}
+                        {entry.download_size_bytes != null && entry.download_size_bytes > 0 && (
+                          <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(255,255,255,0.06)' }}>
+                            Download: {formatOfflineBytes(entry.download_size_bytes)}
+                          </span>
+                        )}
+                        {entry.installed_size_bytes != null && entry.installed_size_bytes > 0 && (
+                          <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(255,255,255,0.06)' }}>
+                            Installed: {formatOfflineBytes(entry.installed_size_bytes)}
+                          </span>
+                        )}
+                        {entry.recommended_ram_mb != null && entry.recommended_ram_mb > 0 && (
+                          <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(255,255,255,0.06)' }}>
+                            RAM: {(entry.recommended_ram_mb / 1024).toFixed(0)} GB recommended
+                          </span>
+                        )}
+                        {entry.recommended_vram_mb != null && entry.recommended_vram_mb > 0 ? (
+                          <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(255,255,255,0.06)' }}>
+                            VRAM: {(entry.recommended_vram_mb / 1024).toFixed(0)} GB recommended
+                          </span>
+                        ) : entry.cpu_supported ? (
+                          <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(52,211,153,0.10)', color: 'var(--color-success)' }}>
+                            CPU supported
+                          </span>
+                        ) : null}
+                        {entry.minimum_disk_gb != null && entry.minimum_disk_gb > 0 && (
+                          <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(255,255,255,0.06)' }}>
+                            Disk: {entry.minimum_disk_gb} GB+
+                          </span>
+                        )}
+                      </div>
+
+                      {((entry.best_for ?? []).length > 0 || (entry.capability_tags ?? []).length > 0) && (
+                        <div>
+                          Best for: {[...(entry.best_for ?? []), ...(entry.capability_tags ?? []).slice(0, 3)]
+                            .filter(Boolean)
+                            .slice(0, 6)
+                            .join(', ')}
+                        </div>
+                      )}
+
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                        {entry.source_url && (
+                          <a
+                            href={entry.source_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ color: 'var(--color-accent)', textDecoration: 'underline' }}
+                          >
+                            Source
+                          </a>
+                        )}
+                        {entry.license_notes && <span>{entry.license_notes}</span>}
+                        {entry.last_verified_at && (
+                          <span style={{ color: 'var(--color-text-dim)' }}>
+                            Verified {new Date(entry.last_verified_at).toLocaleDateString()}
+                          </span>
+                        )}
+                      </div>
+
+                      {(entry.deprecation_status ?? 'current') !== 'current' && (
+                        <div style={{ color: 'var(--color-warning)' }}>
+                          Status: {entry.deprecation_status ?? 'current'}
+                          {entry.recommended_replacement ? ` - use ${entry.recommended_replacement} instead.` : ''}
+                        </div>
+                      )}
+                    </div>
                   )}
 
                   {CATEGORY_NOTES[cat] && (
@@ -1109,7 +2068,29 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                       )}
                     </div>
                   )}
-                  {st.error && <div className="pull-error-badge">{st.error}</div>}
+                  {st.error && (
+                    <div className="pull-error-badge" data-testid="catalogue-download-repair">
+                      <div>{st.error}</div>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                        <button
+                          className="btn-secondary"
+                          style={{ fontSize: 11, padding: '4px 10px' }}
+                          disabled={st.isPulling}
+                          onClick={() => handleDownload(cat)}
+                        >
+                          Retry Download
+                        </button>
+                        <button
+                          className="btn-secondary"
+                          style={{ fontSize: 11, padding: '4px 10px' }}
+                          disabled={isRefreshing || st.isPulling}
+                          onClick={() => handleRefreshCatalogue(cat)}
+                        >
+                          Repair List
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -2630,7 +3611,7 @@ function AgentTokensPanel() {
 
 // ── Root component ────────────────────────────────────────────────────────────
 
-type Section = 'governance' | 'models' | 'diagnostics' | 'performance' | 'terminal' | 'services' | 'integrations' | 'autonomy' | 'tokens' | 'progress' | 'intelligence' | 'execution' | 'digitaltwin' | 'negotiation' | 'auditchain' | 'hardwarevision' | 'schemaextractor' | 'legacyprotocol' | 'hardwarebridge' | 'firmwarerevival' | 'language' | 'swarmgate' | 'myprofile' | 'database' | 'valueledger' | 'p2p';
+type Section = 'governance' | 'models' | 'diagnostics' | 'performance' | 'terminal' | 'services' | 'integrations' | 'autonomy' | 'tokens' | 'progress' | 'intelligence' | 'execution' | 'digitaltwin' | 'negotiation' | 'auditchain' | 'hardwarevision' | 'schemaextractor' | 'legacyprotocol' | 'hardwarebridge' | 'firmwarerevival' | 'language' | 'swarmgate' | 'myprofile' | 'dugbee' | 'database' | 'valueledger' | 'p2p';
 
 function DatabasePanel() {
   const { t: _t } = useTranslation();
@@ -2783,6 +3764,301 @@ function LanguagePanel() {
 }
 
 // Task 20.7 — My Profile (Behavioral User Profiles)
+function LocationProfilePanel() {
+  const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  const [profile, setProfile] = useState<SavedLocationProfile>(() => normalizeLocationProfile({
+    homeZip: '',
+    city: '',
+    state: '',
+    country: 'US',
+    timezone: defaultTimezone,
+    latitude: null,
+    longitude: null,
+    allowPreciseStorage: false,
+    savedAt: '',
+  }));
+  const [storagePath, setStoragePath] = useState('');
+  const [status, setStatus] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const loadLocationProfile = useCallback(async () => {
+    try {
+      const [stored, path] = await Promise.all([
+        invoke<SavedLocationProfile | null>('get_location_profile'),
+        invoke<string>('get_location_profile_storage_path'),
+      ]);
+      setStoragePath(path);
+      if (stored) setProfile(normalizeLocationProfile(stored));
+    } catch (e) {
+      setStatus(`Location profile unavailable: ${String(e)}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadLocationProfile();
+  }, [loadLocationProfile]);
+
+  const updateField = <K extends keyof SavedLocationProfile,>(key: K, value: SavedLocationProfile[K]) => {
+    setProfile(prev => {
+      const next = { ...prev, [key]: value };
+      if (['homeZip', 'city', 'state', 'country'].includes(String(key))) {
+        next.latitude = null;
+        next.longitude = null;
+      }
+      return next;
+    });
+    setStatus('');
+  };
+
+  const saveProfile = async () => {
+    setSaving(true);
+    setStatus('');
+    try {
+      const normalized = normalizeLocationProfile(profile);
+      const saved = await invoke<SavedLocationProfile>('save_location_profile', {
+        profile: {
+          homeZip: normalized.homeZip,
+          city: normalized.city,
+          state: normalized.state,
+          country: normalized.country,
+          timezone: normalized.timezone || defaultTimezone,
+          latitude: normalized.latitude,
+          longitude: normalized.longitude,
+          allowPreciseStorage: normalized.allowPreciseStorage,
+        },
+      });
+      const savedProfile = normalizeLocationProfile(saved);
+      setProfile(savedProfile);
+      const hasCoordinates = typeof savedProfile.latitude === 'number' && typeof savedProfile.longitude === 'number';
+      setStatus(hasCoordinates
+        ? `Saved to your user AppData profile with validated coordinates ${savedProfile.latitude?.toFixed(4)}, ${savedProfile.longitude?.toFixed(4)}.`
+        : 'Saved to your user AppData profile. This is not stored in the project repo.'
+      );
+      window.dispatchEvent(new CustomEvent(COE_LOCATION_CONTEXT_EVENT, { detail: saved }));
+    } catch (e) {
+      setStatus(`Save failed: ${String(e)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const clearProfile = async () => {
+    setSaving(true);
+    setStatus('');
+    try {
+      await invoke('clear_location_profile');
+      setProfile(normalizeLocationProfile({
+        homeZip: '',
+        city: '',
+        state: '',
+        country: 'US',
+        timezone: defaultTimezone,
+        latitude: null,
+        longitude: null,
+        allowPreciseStorage: false,
+        savedAt: '',
+      }));
+      setStatus('Location profile cleared from user AppData.');
+      window.dispatchEvent(new CustomEvent(COE_LOCATION_CONTEXT_EVENT, { detail: null }));
+    } catch (e) {
+      setStatus(`Clear failed: ${String(e)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="gov-card"
+      data-testid="location-profile-panel"
+      style={{ marginBottom: 18 }}
+    >
+      <div className="gov-card-header">
+        <h3>Location And Live Context</h3>
+      </div>
+      <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <p style={{ margin: 0, fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+          Save only the location context you want DugBee and COE to use. More AI validates coordinates once for reliable weather, then stores the profile in your Windows user AppData folder, not in the project directory.
+        </p>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 10 }}>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
+            Home ZIP
+            <input
+              data-testid="location-profile-home-zip"
+              value={profile.homeZip}
+              onChange={(e) => updateField('homeZip', e.target.value)}
+              placeholder="14454"
+              style={{ padding: '8px 10px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)' }}
+            />
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
+            City
+            <input
+              value={profile.city}
+              onChange={(e) => updateField('city', e.target.value)}
+              placeholder="Geneseo"
+              style={{ padding: '8px 10px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)' }}
+            />
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
+            State
+            <input
+              value={profile.state}
+              onChange={(e) => updateField('state', e.target.value)}
+              placeholder="NY"
+              style={{ padding: '8px 10px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)' }}
+            />
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
+            Country
+            <input
+              value={profile.country}
+              onChange={(e) => updateField('country', e.target.value)}
+              placeholder="US"
+              style={{ padding: '8px 10px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)' }}
+            />
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
+            Timezone
+            <input
+              value={profile.timezone}
+              onChange={(e) => updateField('timezone', e.target.value)}
+              placeholder={defaultTimezone}
+              style={{ padding: '8px 10px', borderRadius: 6, border: '1px solid var(--color-border)', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)' }}
+            />
+          </label>
+        </div>
+        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>
+          <input
+            type="checkbox"
+            checked={profile.allowPreciseStorage}
+            onChange={(e) => updateField('allowPreciseStorage', e.target.checked)}
+            style={{ marginTop: 2 }}
+          />
+          Allow this saved profile to be used as high-trust location context. Session-only geolocation is still not saved unless you explicitly save it here.
+        </label>
+        {typeof profile.latitude === 'number' && typeof profile.longitude === 'number' && (
+          <div
+            data-testid="location-profile-coordinates"
+            style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}
+          >
+            Validated coordinates: {profile.latitude.toFixed(4)}, {profile.longitude.toFixed(4)}
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            className="btn-secondary"
+            data-testid="location-profile-save"
+            onClick={saveProfile}
+            disabled={saving}
+            style={{ fontSize: 13, padding: '8px 16px' }}
+          >
+            {saving ? 'Saving...' : 'Validate & Save Location'}
+          </button>
+          <button
+            className="btn-secondary"
+            data-testid="location-profile-clear"
+            onClick={clearProfile}
+            disabled={saving}
+            style={{ fontSize: 13, padding: '8px 16px' }}
+          >
+            Clear
+          </button>
+          {profile.savedAt && (
+            <span style={{ fontSize: 11, color: 'var(--color-text-dim)' }}>
+              Last saved: {profile.savedAt}
+            </span>
+          )}
+        </div>
+        {storagePath && (
+          <div
+            data-testid="location-profile-storage-path"
+            style={{ fontSize: 11, color: 'var(--color-text-dim)', wordBreak: 'break-all' }}
+          >
+            Storage: {storagePath}
+          </div>
+        )}
+        {status && (
+          <div style={{ fontSize: 12, color: status.includes('failed') || status.includes('unavailable') ? 'var(--color-danger)' : 'var(--color-accent)' }}>
+            {status}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DugBeeStartupPanel() {
+  const [quietMode, setQuietMode] = useState<boolean>(() => {
+    try { return localStorage.getItem(COE_STARTUP_QUIET_MODE_KEY) === 'true'; } catch { return false; }
+  });
+  const [coeActive, setCoeActive] = useState<boolean>(() => {
+    try { return localStorage.getItem(COE_ACTIVE_STORAGE_KEY) !== 'false'; } catch { return true; }
+  });
+
+  const updateQuietMode = (enabled: boolean) => {
+    setQuietMode(enabled);
+    try { localStorage.setItem(COE_STARTUP_QUIET_MODE_KEY, String(enabled)); } catch {}
+  };
+
+  const updateCoeActive = (enabled: boolean) => {
+    setCoeActive(enabled);
+    try { localStorage.setItem(COE_ACTIVE_STORAGE_KEY, String(enabled)); } catch {}
+    window.dispatchEvent(new StorageEvent('storage', { key: COE_ACTIVE_STORAGE_KEY, newValue: String(enabled) }));
+  };
+
+  return (
+    <div data-testid="dugbee-startup-settings">
+      <div className="settings-header">
+        <h2>DugBee</h2>
+        <p>
+          Control how DugBee and COE behave when More AI opens. Quiet startup hides the welcome,
+          but COE can still stay active in the command bar for screen-aware help.
+        </p>
+      </div>
+
+      <div className="gov-card" style={{ marginBottom: 18 }}>
+        <div className="gov-card-header">
+          <h3>Startup Behavior</h3>
+        </div>
+        <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+            <input
+              type="checkbox"
+              checked={quietMode}
+              onChange={event => updateQuietMode(event.target.checked)}
+              data-testid="dugbee-quiet-mode-toggle"
+              style={{ marginTop: 3 }}
+            />
+            <span>
+              Quiet startup: do not show or speak the DugBee welcome when the app opens.
+              COE remains available unless you turn it off below.
+            </span>
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+            <input
+              type="checkbox"
+              checked={coeActive}
+              onChange={event => updateCoeActive(event.target.checked)}
+              data-testid="dugbee-coe-active-toggle"
+              style={{ marginTop: 3 }}
+            />
+            <span>
+              Keep COE active at startup for context, routing, and screen-aware guidance.
+              This does not let COE write files, call providers, or run actions without a clear request.
+            </span>
+          </label>
+
+          <div style={{ fontSize: 12, color: 'var(--color-text-dim)' }}>
+            Startup welcomes never include API keys or provider credentials. Provider keys still belong only in the approved Settings fields.
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function MyProfilePanel() {
   const { t } = useTranslation();
   const [profile, setProfile] = useState<Record<string, any> | null>(null);
@@ -2817,6 +4093,7 @@ function MyProfilePanel() {
       <p style={{ fontSize: 13, color: 'var(--color-text-dim)', marginBottom: 28 }}>
         {t('settings.myProfile.desc', 'More AI learns your preferences automatically. These are used to weight model routing, prewarming, and suggestions. Reset any dimension to clear its learned data.')}
       </p>
+      <LocationProfilePanel />
       {!profile ? (
         <p style={{ color: 'var(--color-text-secondary)', fontSize: 13 }}>{t('settings.myProfile.loading', 'Loading profile…')}</p>
       ) : (
@@ -3042,6 +4319,12 @@ export default function SettingsWorkspace({ initialSection, onNavigate, gpuVram 
             {t('settings.nav.myProfile', 'My Profile')}
           </li>
           <li
+            className={`settings-nav-item ${activeSection === 'dugbee' ? 'active' : ''}`}
+            onClick={() => setActiveSection('dugbee')}
+          >
+            DugBee
+          </li>
+          <li
             className={`settings-nav-item ${activeSection === 'p2p' ? 'active' : ''}`}
             onClick={() => setActiveSection('p2p')}
           >
@@ -3076,6 +4359,7 @@ export default function SettingsWorkspace({ initialSection, onNavigate, gpuVram 
         {activeSection === 'language'         && <LanguagePanel />}
         {activeSection === 'swarmgate'        && <SwarmGatePanel />}
         {activeSection === 'myprofile'        && <MyProfilePanel />}
+        {activeSection === 'dugbee'           && <DugBeeStartupPanel />}
         {activeSection === 'database'         && <DatabasePanel />}
         {activeSection === 'valueledger'      && <ValueLedgerWorkspace />}
         {activeSection === 'p2p'              && <P2PSettingsPanel />}

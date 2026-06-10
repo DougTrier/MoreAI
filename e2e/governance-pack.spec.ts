@@ -1,17 +1,12 @@
 // e2e/governance-pack.spec.ts — Universal Trier OS Governance Pack
 
 import { test, expect } from '@playwright/test';
-import { mockTauriIPC } from './mock-tauri';
+import { setupApp } from './helpers';
 
 async function setup(page: any) {
   page.on('console', (msg: any) => console.log('BROWSER CONSOLE:', msg.text()));
   page.on('pageerror', (err: any) => console.log('BROWSER ERROR:', err.message));
-  await page.addInitScript(mockTauriIPC);
-  await page.addInitScript(() => {
-    localStorage.setItem('more_ai_role', 'everything');
-    localStorage.setItem('more_ai_goal_screen_dismissed', 'true');
-  });
-  await page.goto('/');
+  await setupApp(page);
 }
 
 async function openGovernancePanel(page: any) {

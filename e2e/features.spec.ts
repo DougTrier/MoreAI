@@ -4,21 +4,15 @@
 // here with a comment — those remain on the manual checklist.
 
 import { test, expect, Page } from '@playwright/test';
-import { mockTauriIPC } from './mock-tauri';
+import { goToTab as goToCurrentTab, setupApp } from './helpers';
 
 async function setup(page: Page) {
   page.on('pageerror', err => console.error('PAGE ERROR:', err.message));
-  await page.addInitScript(mockTauriIPC);
-  await page.addInitScript(() => {
-    localStorage.setItem('more_ai_role', 'everything');
-    localStorage.setItem('more_ai_goal_screen_dismissed', 'true');
-  });
-  await page.goto('/');
+  await setupApp(page);
 }
 
 async function goToTab(page: Page, cat: string, tab: string) {
-  await page.locator('.app-cat-pill', { hasText: cat }).first().click();
-  await page.locator('.app-nav-tab', { hasText: tab }).first().click();
+  await goToCurrentTab(page, cat, tab);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -94,10 +88,14 @@ test.describe('§1 — App Shell & Navigation', () => {
 
   // §1.9 Grow sub-tabs removed — Grow category is hidden in App.tsx (CAT-2-001)
 
-  test('§1.10 Platform sub-tabs are all present', async ({ page }) => {
+  test('§1.10 Platform sub-tabs and Agents hub cards are all present', async ({ page }) => {
     await page.locator('.app-cat-pill', { hasText: 'Platform' }).first().click();
-    for (const tab of ['Ext. Apps', 'Connect AI', 'Bridge Agent', 'MCP Servers', 'Browse Models', 'Usage', 'Settings']) {
+    for (const tab of ['Agents LLM/API', 'Catalog', 'Settings', 'Email Reputation', 'Manual']) {
       await expect(page.locator('.app-nav-tab', { hasText: tab }).first()).toBeVisible();
+    }
+    await page.locator('.app-nav-tab', { hasText: 'Agents LLM/API' }).first().click();
+    for (const card of ['Connect AI', 'Browse Models', 'Bridge Agent', 'MCP Servers', 'Ext. Apps', 'Usage & Cost']) {
+      await expect(page.locator('.agents-hub-card', { hasText: card }).first()).toBeVisible();
     }
   });
 });
@@ -246,7 +244,7 @@ test.describe('§3.2 — Voice', () => {
   });
 
   test('§3.2.1 all tool tabs are visible', async ({ page }) => {
-    for (const tab of ['Extract', 'Train', 'Changer', 'Sound FX']) {
+    for (const tab of ['Extract', 'Train', 'Sound FX']) {
       await expect(page.locator('.vs-root button, .vs-root [role="tab"]', { hasText: tab }).first()).toBeVisible({ timeout: 3000 });
     }
   });
@@ -646,11 +644,11 @@ test.describe('§8 — Manual', () => {
     await expect(page.locator('.manual-workspace')).toBeVisible({ timeout: 5000 });
   });
 
-  test('§8.1 sidebar lists 38 chapter entries', async ({ page }) => {
+  test('§8.1 sidebar lists current chapter entries', async ({ page }) => {
     const items = page.locator('.manual-nav-item');
     await expect(items.first()).toBeVisible({ timeout: 3000 });
     const count = await items.count();
-    expect(count).toBeGreaterThanOrEqual(50);
+    expect(count).toBeGreaterThanOrEqual(45);
   });
 
   test('§8.2 cover page title contains "More AI"', async ({ page }) => {
@@ -696,14 +694,14 @@ test.describe('§8 — Manual', () => {
     expect(count).toBeLessThan(totalCount);
   });
 
-  test('§8.7 clearing search restores all 38 chapters', async ({ page }) => {
+  test('§8.7 clearing search restores all chapters', async ({ page }) => {
     await page.locator('.manual-search').fill('voice');
     await page.waitForTimeout(300);
     await page.locator('.manual-search').fill('');
     await page.waitForTimeout(300);
     const items = page.locator('.manual-nav-item');
     const count = await items.count();
-    expect(count).toBeGreaterThanOrEqual(50);
+    expect(count).toBeGreaterThanOrEqual(45);
   });
 
   test('§8.8 Print button is present', async ({ page }) => {

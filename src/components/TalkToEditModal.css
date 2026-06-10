@@ -59,6 +59,37 @@
   border-bottom: 1px solid rgba(255,255,255,0.07);
   flex-shrink: 0;
 }
+
+.ttse-filter-row {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 18px;
+  border-bottom: 1px solid rgba(255,255,255,0.07);
+  background: #000;
+  flex-shrink: 0;
+}
+
+.ttse-filter-select {
+  min-width: 190px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(255,255,255,0.14);
+  background: #0d1117;
+  color: #f8fafc;
+  font-size: 12px;
+  outline: none;
+  color-scheme: dark;
+}
+
+.ttse-filter-select:focus {
+  border-color: #f97316;
+}
+
+.ttse-filter-select option {
+  background: #0d1117;
+  color: #f8fafc;
+}
+
 .ttse-tab {
   font-size: 0.82rem;
   font-weight: 600;

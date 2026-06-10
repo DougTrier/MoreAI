@@ -13,8 +13,8 @@
 //
 // Voice modes:
 //   PushToTalk   — safest default; browser SpeechRecognition when available
-//   Conversation — push-to-talk reopens after DugBee finishes speaking
-//   Wake         — reserved; persistent local wake-word runtime is not wired
+//   Conversation — browser ASR stays armed until the user turns it off
+//   Wake         — wake/address phrases while browser ASR is armed
 //   Agent        — user routed to a specific agent (active_agent is set)
 //   Briefing     — DugBee reading queued agent updates one at a time
 //
@@ -415,12 +415,6 @@ pub fn vc_get_state() -> ConductorState {
 /// Change the active voice mode.
 #[tauri::command]
 pub fn vc_set_mode(mode: VoiceMode) -> Result<(), String> {
-    if mode == VoiceMode::Wake {
-        return Err(
-            "Wake mode is unavailable: persistent local wake-word detection is not wired in this build. Use push-to-talk or conversation mode."
-                .to_string(),
-        );
-    }
     conductor().write().unwrap().mode = mode;
     Ok(())
 }
@@ -645,9 +639,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wake_mode_is_rejected_until_runtime_exists() {
-        let err = vc_set_mode(VoiceMode::Wake).expect_err("wake mode should be unavailable");
-        assert!(err.contains("Wake mode is unavailable"));
+    fn wake_mode_can_be_selected_for_browser_asr_wake_phrases() {
+        vc_set_mode(VoiceMode::Wake).expect("wake phrase mode is supported");
+        assert_eq!(vc_get_state().mode, VoiceMode::Wake);
     }
 
     #[test]
