@@ -1,3 +1,9 @@
+<#
+Development utility for manual OpenAI Responses API experiments.
+Not part of the More AI build, runtime, or CI pipeline.
+Reads credentials only from $env:OPENAI_API_KEY.
+#>
+
 param(
   [string]$Model = "gpt-5.5",
   [string]$Once = "",
