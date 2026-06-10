@@ -4,6 +4,10 @@
 Git history confirms these were **never created** (no deletion evidence) — they represent
 version numbers reserved by cancelled features or skipped during branch merges.
 
+**Status as of 2026-06-10:** 285 migration files are present. The highest applied
+migration file is `0308_external_app_api_contract.sql`, so new migrations must
+start at `0309`.
+
 ## Gap Summary
 
 | Range | Count | Reason |
@@ -13,6 +17,9 @@ version numbers reserved by cancelled features or skipped during branch merges.
 | 0226–0232 | 7 | Skipped — reserved during `p2p_cli` integration phase (0225 → 0233) |
 | 0234–0237 | 4 | Skipped — reserved during `conductor`/`browser_governance` feature sprint (0233 → 0238) |
 | **Total** | **23** | |
+
+No additional gaps were found from `0238_context_packets.sql` through
+`0308_external_app_api_contract.sql`.
 
 ## Detail
 
@@ -48,4 +55,4 @@ number and checksum; any inserted migration with a lower version than already-ap
 ones would need manual DB intervention to apply in order. Instead, document gaps here
 and continue using the next available sequence number for new migrations.
 
-**Next available migration number: 0283**
+**Next available migration number: 0309**
