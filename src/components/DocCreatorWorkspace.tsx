@@ -8,11 +8,24 @@
  * block support, version history, and export (HTML / Markdown / Plain Text / Print).
  */
 
-import React, { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
 import { SchematicCanvas, SchematicData } from './SchematicCanvas';
+import type { CoeCapabilityDecisionSummary } from '../lib/coeCapabilityRegistry';
+import { registerCoeSurfaceAdapter } from '../lib/coeSurfaceContract';
+import {
+  COE_DOCUMENT_ACTIONS,
+  buildCoeDocumentPrompt,
+  buildCoeDocumentSafeSummary,
+  buildCoeDocumentSaveRequest,
+  classifyCoeVoiceDocumentRequest,
+  type CoeDocumentFormat,
+  type CoeDocumentSaveRequest,
+  type CoeDocumentSnapshot,
+  type CoeVoiceDocumentIntent,
+} from '../lib/coeVoiceDocumentContract';
 
 const SCHEMATIC_TYPES = new Set([
   'Server Rack Diagram','Network Topology','Floor Plan / Site Map',
@@ -474,6 +487,8 @@ const WorkspaceScreen: React.FC<{
   const [versions, setVersions]     = useState<any[]>([]);
   const [showStylePanel, setShowStylePanel] = useState(false);
   const [showExportPanel, setShowExportPanel] = useState(false);
+  const [coeDocNotice, setCoeDocNotice] = useState('');
+  const [pendingCoeSave, setPendingCoeSave] = useState<CoeDocumentSaveRequest | null>(null);
   const [leftWidth, setLeftWidth]   = useState(310);
   const [dragging, setDragging]     = useState(false);
   const [polishing, setPolishing]   = useState(false);
@@ -493,6 +508,46 @@ const WorkspaceScreen: React.FC<{
   const [_keywordScore, setKeywordScore] = useState<{ score: number; matched: string[]; missing: string[] } | null>(null);
   const chatEndRef                  = useRef<HTMLDivElement>(null);
   const docPreviewRef               = useRef<HTMLDivElement>(null);
+
+  const coeDocSnapshot = useMemo<CoeDocumentSnapshot>(() => ({
+    docTitle,
+    docType,
+    activeDocId,
+    blockCount: content.blocks.length,
+    chatInput: input,
+    highlightedText,
+    messageCount: messages.length,
+    mode,
+    hasUnsavedContent: content.blocks.length > 0 || Boolean(input.trim()),
+    exportFormats: ['docx', 'markdown', 'txt', 'html', 'print'],
+  }), [
+    activeDocId,
+    content.blocks.length,
+    docTitle,
+    docType,
+    highlightedText,
+    input,
+    messages.length,
+    mode,
+  ]);
+
+  const prepareCoeDocumentFlow = useCallback((
+    kind: CoeVoiceDocumentIntent,
+    userIntent: string,
+    sourceLabel = 'COE',
+  ) => {
+    const prompt = buildCoeDocumentPrompt(kind, userIntent, coeDocSnapshot);
+    setMode(kind === 'cleanup_text' || kind === 'transcribe_text' || kind === 'dictate_text' ? 'refinement' : mode);
+    setInput(prompt);
+    setShowExportPanel(kind === 'save_document');
+    setPendingCoeSave(kind === 'save_document' ? buildCoeDocumentSaveRequest(userIntent, coeDocSnapshot) : null);
+    setCoeDocNotice(
+      kind === 'save_document'
+        ? `${sourceLabel} prepared a save/export request. Review the filename and format, then confirm before any file is written.`
+        : `${sourceLabel} prepared a document draft prompt from the dictated text. Review it, then press the Doc Creator send button.`,
+    );
+    setTimeout(() => (document.querySelector('.doc-chat-input') as HTMLElement | null)?.focus(), 50);
+  }, [coeDocSnapshot, mode]);
 
   useEffect(() => {
     loadDocs();
@@ -876,6 +931,98 @@ const WorkspaceScreen: React.FC<{
 
   // ── AI Polish ─────────────────────────────────────────────────────────────
 
+  useEffect(() => {
+    return registerCoeSurfaceAdapter({
+      surfaceId: 'doccreator',
+      actions: COE_DOCUMENT_ACTIONS,
+      contextProvider: (base) => ({
+        ...base,
+        surfaceLabel: 'Doc Creator',
+        selectedItem: {
+          kind: 'document',
+          id: activeDocId ?? undefined,
+          label: docTitle || 'Untitled',
+          metadata: { docType },
+        },
+        activeFile: activeDocId,
+        userSelection: highlightedText.trim() || input.trim() || null,
+        safeSummary: buildCoeDocumentSafeSummary(coeDocSnapshot),
+        availableActions: COE_DOCUMENT_ACTIONS,
+        metadata: {
+          ...base.metadata,
+          docCreator: coeDocSnapshot,
+          pendingCoeSave: pendingCoeSave
+            ? { filename: pendingCoeSave.filename, format: pendingCoeSave.format }
+            : null,
+        },
+      }),
+      actionHandlers: {
+        'doccreator.ask_state': (request, context) => ({
+          status: 'success',
+          actionId: request.actionId,
+          surfaceId: context.surfaceId,
+          message: buildCoeDocumentSafeSummary(coeDocSnapshot),
+        }),
+        'doccreator.cleanup_dictation': (request, context) => {
+          prepareCoeDocumentFlow('cleanup_text', request.intent ?? 'Clean up dictated text.', 'COE');
+          return {
+            status: 'success',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: 'COE prepared a cleanup prompt in Doc Creator.',
+          };
+        },
+        'doccreator.prepare_transcript': (request, context) => {
+          prepareCoeDocumentFlow('transcribe_text', request.intent ?? 'Prepare a transcript document.', 'COE');
+          return {
+            status: 'success',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: 'COE prepared a transcript/document prompt in Doc Creator.',
+          };
+        },
+        'doccreator.prepare_save_document': (request, context) => {
+          prepareCoeDocumentFlow('save_document', request.intent ?? 'Save as document.', 'COE');
+          return {
+            status: request.confirmed === true ? 'success' : 'needs_approval',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: request.confirmed === true
+              ? 'COE staged the save/export request. The Doc Creator confirmation button still controls the actual file write.'
+              : 'COE needs confirmation before saving or exporting a document.',
+            needsApprovalReason: 'Saving or exporting writes a file to disk.',
+          };
+        },
+      },
+    });
+  }, [
+    activeDocId,
+    coeDocSnapshot,
+    docTitle,
+    docType,
+    highlightedText,
+    input,
+    pendingCoeSave,
+    prepareCoeDocumentFlow,
+  ]);
+
+  useEffect(() => {
+    const handleCoeCapabilityHandoff = (event: Event) => {
+      const detail = (event as CustomEvent<CoeCapabilityDecisionSummary>).detail;
+      if (!detail || detail.path !== 'delegate' || detail.primarySurfaceId !== 'doccreator') return;
+
+      const match = classifyCoeVoiceDocumentRequest(detail.originalUserIntent);
+      let kind = match.intent;
+      if (detail.taskType === 'transcription' && kind === 'unknown') kind = 'transcribe_text';
+      if (detail.taskType === 'document_creation' && kind === 'unknown') kind = 'cleanup_text';
+      if (kind === 'read_slowly' || kind === 'spell_text' || kind === 'set_speech_mode') kind = 'cleanup_text';
+      prepareCoeDocumentFlow(kind, detail.originalUserIntent, detail.capabilityName ?? 'COE');
+    };
+
+    window.addEventListener('coe:capability-handoff', handleCoeCapabilityHandoff);
+    return () => window.removeEventListener('coe:capability-handoff', handleCoeCapabilityHandoff);
+  }, [prepareCoeDocumentFlow]);
+
   const handlePolish = async () => {
     if (!content.blocks.length || polishing) return;
     setPolishing(true);
@@ -1067,6 +1214,56 @@ Then briefly explain the key changes made (2-3 sentences).`;
             → Doc Extractor
           </button>
           <button onClick={() => setShowExportPanel(false)} style={{ marginLeft:'auto', background:'transparent', border:'none', color:'var(--color-text-secondary)', cursor:'pointer', fontSize:14 }}>×</button>
+        </div>
+      )}
+
+      {coeDocNotice && (
+        <div
+          data-testid="doccreator-coe-banner"
+          style={{
+            borderBottom:'1px solid rgba(245,158,11,0.35)',
+            background:'rgba(245,158,11,0.09)',
+            padding:'8px 14px',
+            display:'flex',
+            alignItems:'center',
+            gap:10,
+            flexShrink:0,
+            color:'#f8d38a',
+            fontSize:11,
+          }}
+        >
+          <strong style={{ color:'#fbbf24' }}>COE</strong>
+          <span style={{ flex:1 }}>{coeDocNotice}</span>
+          {pendingCoeSave && (
+            <>
+              <span title={pendingCoeSave.reason} style={{ color:'#d6bc73' }}>
+                Filename: {pendingCoeSave.filename ?? 'ask first'} | Format: {pendingCoeSave.format}
+              </span>
+              <button
+                onClick={async () => {
+                  const ok = window.confirm(`Confirm save/export?\n\nFilename: ${pendingCoeSave.filename ?? docTitle}\nFormat: ${pendingCoeSave.format}\n\nThis may write a file to disk.`);
+                  if (!ok) return;
+                  const fmt = pendingCoeSave.format as CoeDocumentFormat;
+                  setPendingCoeSave(null);
+                  setCoeDocNotice('COE save/export confirmed. Use the system save dialog to choose the final location.');
+                  if (fmt === 'docx' || fmt === 'markdown' || fmt === 'txt' || fmt === 'html' || fmt === 'print') {
+                    await exportDoc(fmt);
+                  } else {
+                    await handleSave();
+                  }
+                }}
+                style={{ background:'#f59e0b', border:'none', color:'#111827', borderRadius:4, padding:'4px 8px', cursor:'pointer', fontSize:11, fontWeight:700 }}
+              >
+                Confirm save/export
+              </button>
+            </>
+          )}
+          <button
+            onClick={() => { setCoeDocNotice(''); setPendingCoeSave(null); }}
+            style={{ background:'transparent', border:'1px solid rgba(255,255,255,0.16)', color:'#f8d38a', borderRadius:4, padding:'3px 7px', cursor:'pointer', fontSize:11 }}
+          >
+            Dismiss
+          </button>
         </div>
       )}
 

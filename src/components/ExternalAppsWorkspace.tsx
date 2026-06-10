@@ -40,7 +40,36 @@ interface AppExecution {
   created_at: string;
 }
 
-type Tab = 'registry' | 'add' | 'scan' | 'executions';
+interface ExternalAppDetail {
+  id: string;
+  display_name: string;
+  exe_path: string | null;
+  execution_mode: string;
+  script_api: string | null;
+  endpoint_url: string | null;
+  auth_type: string;
+  api_key_ref: string | null;
+  scopes: string[];
+  rate_limit_per_min: number;
+  test_path: string;
+  last_test_status: string | null;
+  last_test_at: string | null;
+  notes: string | null;
+  capabilities: Array<{ capability_id: string; description: string }>;
+  allowed_actions: string[];
+  blocked_actions: string[];
+}
+
+interface ExternalAppTestResult {
+  app_id: string;
+  status: string;
+  http_status: number | null;
+  latency_ms: number;
+  message: string;
+  tested_at: string;
+}
+
+type Tab = 'registry' | 'bridges' | 'add' | 'scan' | 'executions';
 
 interface ScannedApp {
   name: string;
@@ -48,6 +77,44 @@ interface ScannedApp {
   publisher: string | null;
   install_location: string | null;
   exe_path: string | null;
+}
+
+interface DetectedDesktopAiApp {
+  app_id: string;
+  display_name: string;
+  provider: string;
+  detected: boolean;
+  launch_target: string | null;
+  install_path: string | null;
+  source: string;
+  bridge_status: string;
+  suggested_capabilities: string[];
+  human_name_aliases: string[];
+}
+
+interface AgentTokenRow {
+  id: string;
+  label: string;
+  hint: string;
+  scopes: string;
+  created_at: string;
+  last_used: string | null;
+}
+
+interface GeneratedToken {
+  meta: AgentTokenRow;
+  token: string;
+}
+
+interface ExternalAppDataAnswer {
+  app_id: string;
+  app_name: string;
+  status: string;
+  answer: string;
+  source_url: string | null;
+  http_status: number | null;
+  latency_ms: number;
+  execution_id: string | null;
 }
 
 // ── Styles ───────────────────────────────────────────────────────────────────
@@ -98,6 +165,7 @@ function modeBadge(mode: string) {
     cli:           ['#0ea5e9', 'CLI'],
     scripted:      ['#a78bfa', 'Scripted'],
     ui_automation: ['#f59e0b', 'UI Auto'],
+    desktop_ai_bridge: ['#22c55e', 'AI Bridge'],
   };
   const [color, label] = map[mode] ?? ['#64748b', mode];
   return (
@@ -267,6 +335,13 @@ function AddAppPanel({ editId, prefill, onDone }: { editId: string | null; prefi
   const [exePath,       setExePath]       = useState('');
   const [execMode,      setExecMode]      = useState('cli');
   const [scriptApi,     setScriptApi]     = useState('');
+  const [endpointUrl,   setEndpointUrl]   = useState('');
+  const [authType,      setAuthType]      = useState('none');
+  const [apiKeyRef,     setApiKeyRef]     = useState('');
+  const [scopesText,    setScopesText]    = useState('');
+  const [rateLimit,     setRateLimit]     = useState(60);
+  const [testPath,      setTestPath]      = useState('/health');
+  const [testResult,    setTestResult]    = useState<ExternalAppTestResult | null>(null);
   const [notes,         setNotes]         = useState('');
   const [capabilities,  setCapabilities]  = useState<CapabilityDef[]>([]);
   const [allowedActions, setAllowed]      = useState<string[]>([]);
@@ -279,9 +354,7 @@ function AddAppPanel({ editId, prefill, onDone }: { editId: string | null; prefi
   useEffect(() => {
     invoke<KnownAppTemplate[]>('get_known_app_templates').then(setTemplates).catch(() => {});
     if (editId) {
-      invoke<{ id: string; display_name: string; exe_path: string | null; execution_mode: string;
-               script_api: string | null; notes: string | null; capabilities: Array<{ capability_id: string; description: string }>;
-               allowed_actions: string[]; blocked_actions: string[] }>(
+      invoke<ExternalAppDetail>(
         'get_external_app', { appId: editId }
       ).then(app => {
         setAppId(app.id);
@@ -289,6 +362,12 @@ function AddAppPanel({ editId, prefill, onDone }: { editId: string | null; prefi
         setExePath(app.exe_path ?? '');
         setExecMode(app.execution_mode);
         setScriptApi(app.script_api ?? '');
+        setEndpointUrl(app.endpoint_url ?? '');
+        setAuthType(app.auth_type || 'none');
+        setApiKeyRef(app.api_key_ref ?? '');
+        setScopesText((app.scopes || []).join(', '));
+        setRateLimit(app.rate_limit_per_min || 60);
+        setTestPath(app.test_path || '/health');
         setNotes(app.notes ?? '');
         setCapabilities(app.capabilities.map(c => ({ capability_id: c.capability_id, description: c.description })));
         setAllowed(app.allowed_actions);
@@ -308,6 +387,13 @@ function AddAppPanel({ editId, prefill, onDone }: { editId: string | null; prefi
     setDisplayName(t.display_name);
     setExecMode(t.execution_mode);
     setScriptApi(t.script_api ?? '');
+    setEndpointUrl('');
+    setAuthType('none');
+    setApiKeyRef('');
+    setScopesText('');
+    setRateLimit(60);
+    setTestPath('/health');
+    setTestResult(null);
     setCapabilities(t.capabilities);
     setAllowed(t.allowed_actions);
     setBlocked(t.blocked_actions);
@@ -317,7 +403,9 @@ function AddAppPanel({ editId, prefill, onDone }: { editId: string | null; prefi
   const pickCustom = () => {
     setSelectedTemplate(null);
     setAppId(''); setDisplayName(''); setExecMode('cli');
-    setScriptApi(''); setCapabilities([]); setAllowed([]); setBlocked([]);
+    setScriptApi(''); setEndpointUrl(''); setAuthType('none'); setApiKeyRef('');
+    setScopesText(''); setRateLimit(60); setTestPath('/health'); setTestResult(null);
+    setCapabilities([]); setAllowed([]); setBlocked([]);
     setStep('form');
   };
 
@@ -344,23 +432,52 @@ function AddAppPanel({ editId, prefill, onDone }: { editId: string | null; prefi
     setBlocked(b => b.filter(x => x !== id));
   };
 
-  const handleSave = async () => {
+  const scopeList = () => scopesText
+    .split(/[\n,]+/)
+    .map(scope => scope.trim())
+    .filter(Boolean);
+
+  const saveExternalApp = async () => {
     if (!appId.trim() || !displayName.trim()) { setErr('App ID and Name are required.'); return; }
-    setSaving(true); setErr('');
+    const savedId = await invoke<string>('register_external_app', {
+      appId: appId.trim(),
+      displayName: displayName.trim(),
+      exePath: exePath.trim() || null,
+      executionMode: execMode,
+      versionPattern: null,
+      scriptApi: scriptApi.trim() || null,
+      endpointUrl: endpointUrl.trim() || null,
+      authType,
+      apiKeyRef: apiKeyRef.trim() || null,
+      scopes: scopeList(),
+      rateLimitPerMin: rateLimit,
+      testPath: testPath.trim() || '/health',
+      allowedActions: allowedActions,
+      blockedActions: blockedActions,
+      capabilities,
+      notes: notes.trim() || null,
+    });
+    return savedId;
+  };
+
+  const handleSave = async () => {
+    setSaving(true); setErr(''); setTestResult(null);
     try {
-      await invoke('register_external_app', {
-        appId: appId.trim(),
-        displayName: displayName.trim(),
-        exePath: exePath.trim() || null,
-        executionMode: execMode,
-        versionPattern: null,
-        scriptApi: scriptApi.trim() || null,
-        allowedActions: allowedActions,
-        blockedActions: blockedActions,
-        capabilities,
-        notes: notes.trim() || null,
-      });
+      await saveExternalApp();
       onDone();
+    } catch (e) { setErr(String(e)); }
+    finally { setSaving(false); }
+  };
+
+  const handleSaveAndTest = async () => {
+    setSaving(true); setErr(''); setTestResult(null);
+    try {
+      const savedId = await saveExternalApp();
+      if (!savedId) return;
+      setAppId(savedId);
+      const result = await invoke<ExternalAppTestResult>('test_external_app_connection', { appId: savedId });
+      setTestResult(result);
+      setErr(result.status === 'success' ? '' : result.message);
     } catch (e) { setErr(String(e)); }
     finally { setSaving(false); }
   };
@@ -457,6 +574,49 @@ function AddAppPanel({ editId, prefill, onDone }: { editId: string | null; prefi
             <input style={input} value={scriptApi} onChange={e => setScriptApi(e.target.value)} placeholder="Python bpy API" />
           </label>
         )}
+        <div style={{ gridColumn: '1 / -1', border: '1px solid #1e293b', borderRadius: 6, padding: 12, background: '#0f1117' }}>
+          <div style={{ fontSize: '0.78rem', color: '#c4b5fd', fontWeight: 700, marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+            Inbound API Contract
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 12, marginBottom: 10 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Endpoint URL</span>
+              <input style={input} value={endpointUrl} onChange={e => setEndpointUrl(e.target.value)} placeholder="http://127.0.0.1:3000" />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Auth Type</span>
+              <select style={{ ...input, appearance: 'none' }} value={authType} onChange={e => setAuthType(e.target.value)}>
+                <option value="none">None</option>
+                <option value="bearer">Bearer token</option>
+                <option value="x_api_key">X-API-Key</option>
+                <option value="basic">Basic auth</option>
+              </select>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Rate Limit / Min</span>
+              <input style={input} type="number" min={1} max={60000} value={rateLimit} onChange={e => setRateLimit(Math.max(1, Math.min(60000, Number(e.target.value) || 60)))} />
+            </label>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>API Key Reference</span>
+              <input style={input} value={apiKeyRef} onChange={e => setApiKeyRef(e.target.value)} placeholder="trier_os_api_key" />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Test Path</span>
+              <input style={input} value={testPath} onChange={e => setTestPath(e.target.value)} placeholder="/health" />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, gridColumn: '1 / -1' }}>
+              <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Scopes</span>
+              <input style={input} value={scopesText} onChange={e => setScopesText(e.target.value)} placeholder="read, write, ask, summarize" />
+            </label>
+          </div>
+          {testResult && (
+            <div style={{ marginTop: 10, fontSize: '0.76rem', color: testResult.status === 'success' ? '#34d399' : '#f87171' }}>
+              {testResult.message} ({testResult.latency_ms} ms)
+            </div>
+          )}
+        </div>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, gridColumn: '1 / -1' }}>
           <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>{t('extapp.notes', 'Notes (optional)')}</span>
           <input style={input} value={notes} onChange={e => setNotes(e.target.value)} placeholder={t('extapp.notesPlaceholder', 'Version notes, setup requirements...')} />
@@ -522,9 +682,217 @@ function AddAppPanel({ editId, prefill, onDone }: { editId: string | null; prefi
         <button style={btnPrimary} onClick={handleSave} disabled={saving}>
           {saving ? t('extapp.saving', 'Saving…') : editId ? t('extapp.updateApp', 'Update App') : t('extapp.registerApp', 'Register App')}
         </button>
+        <button style={btnSecondary} onClick={handleSaveAndTest} disabled={saving}>
+          Save + Test
+        </button>
         <button style={btnSecondary} onClick={onDone}>{t('extapp.cancel', 'Cancel')}</button>
       </div>
     </div>
+  );
+}
+
+// ── AI Desktop Bridge Panel ─────────────────────────────────────────────────
+
+function AiBridgePanel() {
+  const { t } = useTranslation();
+  const [detected, setDetected] = useState<DetectedDesktopAiApp[]>([]);
+  const [apps, setApps] = useState<ExternalAppSummary[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [bridgeMsg, setBridgeMsg] = useState('');
+  const [tokenLabel, setTokenLabel] = useState('Trier OS Integration');
+  const [tokenScopes, setTokenScopes] = useState('ask, read, summarize');
+  const [generated, setGenerated] = useState<GeneratedToken | null>(null);
+  const [queryApp, setQueryApp] = useState('');
+  const [queryText, setQueryText] = useState('What can you share with More AI right now?');
+  const [queryResult, setQueryResult] = useState<ExternalAppDataAnswer | null>(null);
+  const [queryErr, setQueryErr] = useState('');
+
+  const loadRegistered = useCallback(async () => {
+    try {
+      const rows = await invoke<ExternalAppSummary[]>('list_external_apps');
+      setApps(rows);
+      setQueryApp(current => current || rows.find(row => row.authorized)?.id || '');
+    } catch {}
+  }, []);
+
+  const scan = useCallback(async () => {
+    setScanning(true);
+    setBridgeMsg('');
+    try {
+      setDetected(await invoke<DetectedDesktopAiApp[]>('detect_compatible_ai_desktop_apps'));
+      await loadRegistered();
+    } catch (e) {
+      setBridgeMsg(String(e));
+    } finally {
+      setScanning(false);
+    }
+  }, [loadRegistered]);
+
+  useEffect(() => {
+    scan();
+  }, [scan]);
+
+  const bridgeApp = async (appId: string) => {
+    setBridgeMsg('');
+    try {
+      const id = await invoke<string>('approve_desktop_ai_app_bridge', { appId });
+      setBridgeMsg(`Approved bridge for ${id}.`);
+      await scan();
+    } catch (e) {
+      setBridgeMsg(String(e));
+    }
+  };
+
+  const generateToken = async () => {
+    setGenerated(null);
+    setBridgeMsg('');
+    try {
+      const token = await invoke<GeneratedToken>('generate_agent_token', {
+        label: tokenLabel.trim() || 'External App Integration',
+        scopes: tokenScopes.trim() || 'ask, read',
+      });
+      setGenerated(token);
+      await loadRegistered();
+    } catch (e) {
+      setBridgeMsg(String(e));
+    }
+  };
+
+  const askApprovedApp = async () => {
+    setQueryErr('');
+    setQueryResult(null);
+    if (!queryApp) {
+      setQueryErr('Choose an approved app first.');
+      return;
+    }
+    try {
+      setQueryResult(await invoke<ExternalAppDataAnswer>('query_external_app_data', {
+        appId: queryApp,
+        question: queryText,
+      }));
+    } catch (e) {
+      setQueryErr(String(e));
+    }
+  };
+
+  const authorizedApps = apps.filter(app => app.authorized);
+
+  return (
+    <>
+      <div style={panel} data-testid="desktop-ai-bridge-panel">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
+          <div style={{ flex: 1 }}>
+            <h3 style={{ fontSize: '0.85rem', fontWeight: 600, color: '#c4b5fd', margin: 0, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+              {t('extapp.aiBridgeTitle', 'AI Desktop Bridges')}
+            </h3>
+            <p style={{ fontSize: '0.78rem', color: '#64748b', margin: '6px 0 0' }}>
+              {t('extapp.aiBridgeDesc', 'Find AI apps by the names people use, approve them, and give DugBee or COE a governed handoff path. Live data access still requires an app API endpoint.')}
+            </p>
+          </div>
+          <button style={btnSecondary} onClick={scan} disabled={scanning}>
+            {scanning ? t('extapp.scanning', 'Scanning…') : t('extapp.rescanAiApps', 'Scan AI Apps')}
+          </button>
+        </div>
+
+        {bridgeMsg && <p style={{ color: bridgeMsg.includes('Approved') ? '#34d399' : '#fbbf24', fontSize: '0.78rem' }}>{bridgeMsg}</p>}
+
+        <table style={table}>
+          <thead>
+            <tr>
+              {['App', 'Provider', 'Detected', 'Bridge', 'Human names', ''].map(h => <th key={h} style={th}>{h}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {detected.map(app => (
+              <tr key={app.app_id}>
+                <td style={{ ...td, fontWeight: 700, color: '#f1f5f9' }}>{app.display_name}</td>
+                <td style={td}>{app.provider}</td>
+                <td style={td}>
+                  {app.detected
+                    ? <span style={{ color: '#34d399' }}>Found</span>
+                    : <span style={{ color: '#64748b' }}>Not installed</span>}
+                  <div style={{ color: '#475569', fontSize: '0.7rem', marginTop: 3 }}>
+                    {app.launch_target ?? app.source}
+                  </div>
+                </td>
+                <td style={td}>{statusBadge(app.bridge_status)}</td>
+                <td style={{ ...td, color: '#94a3b8', fontSize: '0.72rem' }}>{app.human_name_aliases.join(', ')}</td>
+                <td style={td}>
+                  <button
+                    style={btnSecondary}
+                    disabled={!app.detected || app.bridge_status === 'bridged'}
+                    onClick={() => bridgeApp(app.app_id)}
+                  >
+                    {app.bridge_status === 'bridged' ? 'Bridged' : 'Approve Bridge'}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div style={panel} data-testid="external-app-token-panel">
+        <h3 style={{ fontSize: '0.85rem', fontWeight: 600, color: '#c4b5fd', margin: '0 0 8px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+          {t('extapp.moreAiApiToken', 'More AI API Key for Your Apps')}
+        </h3>
+        <p style={{ fontSize: '0.78rem', color: '#64748b', marginBottom: 12 }}>
+          {t('extapp.moreAiApiTokenDesc', 'Create a token for Trier OS or another approved app to call More AI. The key is shown once and can be revoked from Agent API Tokens.')}
+        </p>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 10, alignItems: 'end' }}>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Label</span>
+            <input style={input} value={tokenLabel} onChange={e => setTokenLabel(e.target.value)} />
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Scopes</span>
+            <input style={input} value={tokenScopes} onChange={e => setTokenScopes(e.target.value)} />
+          </label>
+          <button style={btnPrimary} onClick={generateToken}>Generate Key</button>
+        </div>
+        {generated && (
+          <div style={{ marginTop: 12, padding: 10, border: '1px solid #166534', borderRadius: 6, background: '#052e1622' }}>
+            <div style={{ fontSize: '0.76rem', color: '#86efac', marginBottom: 6 }}>New key. Copy it now; More AI will not show it again.</div>
+            <code style={{ color: '#e2e8f0', wordBreak: 'break-all' }}>{generated.token}</code>
+            <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: 6 }}>
+              Send it as <code>Authorization: Bearer {generated.token}</code>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div style={panel} data-testid="approved-app-data-query-panel">
+        <h3 style={{ fontSize: '0.85rem', fontWeight: 600, color: '#c4b5fd', margin: '0 0 8px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+          {t('extapp.askApprovedApp', 'Ask an Approved App')}
+        </h3>
+        <p style={{ fontSize: '0.78rem', color: '#64748b', marginBottom: 12 }}>
+          {t('extapp.askApprovedAppDesc', 'DugBee and COE can use this same approved endpoint path when an app has ask/read scope and an Endpoint URL.')}
+        </p>
+        <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr auto', gap: 10, alignItems: 'end' }}>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Approved App</span>
+            <select style={{ ...input, appearance: 'none' }} value={queryApp} onChange={e => setQueryApp(e.target.value)}>
+              <option value="">Choose app</option>
+              {authorizedApps.map(app => <option key={app.id} value={app.id}>{app.display_name}</option>)}
+            </select>
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Question</span>
+            <input style={input} value={queryText} onChange={e => setQueryText(e.target.value)} />
+          </label>
+          <button style={btnSecondary} onClick={askApprovedApp}>Ask</button>
+        </div>
+        {queryErr && <p style={{ color: '#f87171', fontSize: '0.78rem', marginTop: 10 }}>{queryErr}</p>}
+        {queryResult && (
+          <div style={{ marginTop: 12, padding: 10, border: '1px solid #334155', borderRadius: 6, background: '#0f1117', fontSize: '0.78rem', color: '#cbd5e1' }}>
+            <div style={{ color: queryResult.status === 'success' ? '#34d399' : '#fbbf24', marginBottom: 6 }}>
+              {queryResult.app_name}: {queryResult.status} {queryResult.http_status ? `(HTTP ${queryResult.http_status})` : ''}
+            </div>
+            {queryResult.answer}
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -706,6 +1074,7 @@ export default function ExternalAppsWorkspace() {
 
   const TABS: { id: Tab; label: string }[] = [
     { id: 'registry',   label: t('extapp.tabRegistry', 'Registry') },
+    { id: 'bridges',    label: t('extapp.tabAiBridges', 'AI Bridges') },
     { id: 'add',        label: editId ? t('extapp.tabEditApp', 'Edit App') : t('extapp.addApp', '+ Add App') },
     { id: 'scan',       label: t('extapp.tabScan', '🔍 Scan') },
     { id: 'executions', label: t('extapp.executionLog', 'Execution Log') },
@@ -760,6 +1129,7 @@ export default function ExternalAppsWorkspace() {
       </div>
       <div style={body}>
         {tab === 'registry'   && <RegistryPanel onEdit={handleEdit} onAdd={handleAdd} />}
+        {tab === 'bridges'    && <AiBridgePanel />}
         {tab === 'add'        && <AddAppPanel editId={editId} prefill={importedApp} onDone={handleDone} />}
         {tab === 'scan'       && <ScanPanel onImport={handleImportFromScan} />}
         {tab === 'executions' && <ExecutionLogPanel />}
@@ -767,4 +1137,3 @@ export default function ExternalAppsWorkspace() {
     </div>
   );
 }
-

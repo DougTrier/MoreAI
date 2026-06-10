@@ -18,6 +18,38 @@ use url::Url;
 use uuid::Uuid;
 
 const WEBVIEW_LABEL: &str = "ai-webview-browser";
+const COE_DOCK_ELEMENT_ID: &str = "more-ai-coe-webview-dock";
+const COE_DOCK_SCRIPT: &str = r#"(function() {
+    try {
+        if (document.getElementById('more-ai-coe-webview-dock')) return;
+        var dock = document.createElement('button');
+        dock.id = 'more-ai-coe-webview-dock';
+        dock.type = 'button';
+        dock.textContent = 'COE';
+        dock.title = 'COE bridge active. Approve inspect/action permissions in the More AI WebView dock.';
+        dock.setAttribute('aria-label', 'More AI COE WebView bridge status');
+        dock.style.cssText = [
+            'position:fixed',
+            'right:18px',
+            'bottom:18px',
+            'z-index:2147483647',
+            'border:2px solid #f59e0b',
+            'border-radius:999px',
+            'background:rgba(30,27,75,.96)',
+            'color:#fff',
+            'font:800 13px system-ui,Segoe UI,sans-serif',
+            'letter-spacing:.04em',
+            'padding:9px 12px',
+            'box-shadow:0 12px 36px rgba(0,0,0,.35)',
+            'cursor:help'
+        ].join(';');
+        dock.addEventListener('click', function() {
+            dock.textContent = 'COE: approve in More AI';
+            setTimeout(function(){ dock.textContent = 'COE'; }, 2400);
+        });
+        document.documentElement.appendChild(dock);
+    } catch (_) {}
+})()"#;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
@@ -150,6 +182,11 @@ fn validate_url_policy(url: &Url) -> Result<(), String> {
     Ok(())
 }
 
+fn inject_coe_dock(window: &tauri::WebviewWindow) {
+    let _dock_id = COE_DOCK_ELEMENT_ID;
+    let _ = window.eval(COE_DOCK_SCRIPT);
+}
+
 fn emit_navigation(app: &AppHandle, url: &Url, title: impl Into<String>) {
     let title = title.into();
     let _ = app.emit(
@@ -236,6 +273,7 @@ pub fn ensure_browser_window(
             let title = window
                 .title()
                 .unwrap_or_else(|_| "Untitled page".to_string());
+            inject_coe_dock(&window);
             let event = WebviewPageLoadedEvent {
                 url: url.to_string(),
                 title: title.clone(),
@@ -623,9 +661,22 @@ pub async fn webview_find_elements(
     let selector_json = serde_json::to_string(&selector).unwrap_or_default();
     let js = format!(
         "(function(){{ \
+            function isSensitive(el){{ \
+                var type=(el.getAttribute('type')||'').toLowerCase(); \
+                var name=(el.getAttribute('name')||'').toLowerCase(); \
+                var id=(el.id||'').toLowerCase(); \
+                var autocomplete=(el.getAttribute('autocomplete')||'').toLowerCase(); \
+                var joined=[type,name,id,autocomplete].join(' '); \
+                return el.hidden || el.getAttribute('aria-hidden')==='true' || type==='hidden' || /password|passcode|card|cc-|credit|payment|billing|token|secret|ssn|social-security|cvv|cvc|pin|otp|mfa/.test(joined); \
+            }} \
+            function isHidden(el){{ \
+                var style=window.getComputedStyle(el); \
+                return el.hidden || el.getAttribute('aria-hidden')==='true' || style.display==='none' || style.visibility==='hidden' || style.opacity==='0'; \
+            }} \
             var els=document.querySelectorAll({s}); \
-            return JSON.stringify(Array.from(els).slice(0,50).map(function(el){{ \
+            return JSON.stringify(Array.from(els).filter(function(el){{return !isSensitive(el) && !isHidden(el);}}).slice(0,50).map(function(el){{ \
                 var r=el.getBoundingClientRect(); \
+                if(!r.width || !r.height) return null; \
                 return {{tag:el.tagName.toLowerCase(), \
                     text:(el.textContent||'').trim().slice(0,200), \
                     selector:el.id?'#'+el.id:el.className?'.'+el.className.split(' ')[0]:el.tagName.toLowerCase(), \
@@ -634,7 +685,7 @@ pub async fn webview_find_elements(
                     rect:{{x:r.x,y:r.y,width:r.width,height:r.height}}, \
                     attributes:{{id:el.id||null,class:el.className||null,href:el.href||null,type:el.type||null,name:el.name||null}} \
                 }}; \
-            }})); \
+            }}).filter(Boolean)); \
         }})()",
         s = selector_json
     );
@@ -657,9 +708,37 @@ pub async fn webview_get_page_text(app: AppHandle) -> Result<PageTextResult, Str
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
 
     let js = r#"(function() {
-        const scripts = document.querySelectorAll('script, style, noscript');
-        scripts.forEach(s => s.remove());
-        const text = (document.body && document.body.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 50000);
+        function isSensitive(el) {
+            if (!el || !el.matches) return false;
+            if (el.matches('script,style,noscript,template,input,textarea,select,option,[contenteditable="true"]')) return true;
+            const type = (el.getAttribute('type') || '').toLowerCase();
+            const name = (el.getAttribute('name') || '').toLowerCase();
+            const id = (el.id || '').toLowerCase();
+            const autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase();
+            const joined = [type, name, id, autocomplete].join(' ');
+            return /password|passcode|card|cc-|credit|payment|billing|token|secret|ssn|social-security|cvv|cvc|pin|otp|mfa/.test(joined);
+        }
+        function isHidden(el) {
+            if (!el) return false;
+            if (el.hidden || el.getAttribute('aria-hidden') === 'true') return true;
+            const style = window.getComputedStyle(el);
+            return style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0';
+        }
+        function blocked(node) {
+            for (let el = node.parentElement; el; el = el.parentElement) {
+                if (isSensitive(el) || isHidden(el)) return true;
+            }
+            return false;
+        }
+        const parts = [];
+        const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode() && parts.join(' ').length < 50000) {
+            const node = walker.currentNode;
+            const value = (node.nodeValue || '').replace(/\s+/g, ' ').trim();
+            if (!value || blocked(node)) continue;
+            parts.push(value);
+        }
+        const text = parts.join(' ').replace(/\s+/g, ' ').trim().slice(0, 50000);
         const wordCount = text.split(/\s+/).filter(w => w.length > 0).length;
         return JSON.stringify({ url: window.location.href, title: document.title, text, wordCount });
     })()"#;
@@ -724,10 +803,37 @@ pub async fn agent_webview_get_content(app: &AppHandle) -> Result<String, String
     })?;
 
     let js = r#"(function() {
-        const clone = document.cloneNode(true);
-        const scripts = clone.querySelectorAll('script, style, noscript, nav, footer, header');
-        scripts.forEach(function(s) { s.remove(); });
-        const text = (document.body && document.body.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 50000);
+        function isSensitive(el) {
+            if (!el || !el.matches) return false;
+            if (el.matches('script,style,noscript,template,input,textarea,select,option,[contenteditable="true"]')) return true;
+            const type = (el.getAttribute('type') || '').toLowerCase();
+            const name = (el.getAttribute('name') || '').toLowerCase();
+            const id = (el.id || '').toLowerCase();
+            const autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase();
+            const joined = [type, name, id, autocomplete].join(' ');
+            return /password|passcode|card|cc-|credit|payment|billing|token|secret|ssn|social-security|cvv|cvc|pin|otp|mfa/.test(joined);
+        }
+        function isHidden(el) {
+            if (!el) return false;
+            if (el.hidden || el.getAttribute('aria-hidden') === 'true') return true;
+            const style = window.getComputedStyle(el);
+            return style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0';
+        }
+        function blocked(node) {
+            for (let el = node.parentElement; el; el = el.parentElement) {
+                if (isSensitive(el) || isHidden(el)) return true;
+            }
+            return false;
+        }
+        const parts = [];
+        const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode() && parts.join(' ').length < 50000) {
+            const node = walker.currentNode;
+            const value = (node.nodeValue || '').replace(/\s+/g, ' ').trim();
+            if (!value || blocked(node)) continue;
+            parts.push(value);
+        }
+        const text = parts.join(' ').replace(/\s+/g, ' ').trim().slice(0, 50000);
         const wordCount = text.split(/\s+/).filter(function(w) { return w.length > 0; }).length;
         return JSON.stringify({ url: window.location.href, title: document.title, text: text, wordCount: wordCount });
     })()"#;
@@ -795,13 +901,24 @@ pub async fn webview_get_interactive_elements(app: AppHandle) -> Result<String, 
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
 
     let js = r#"(function() {
+        function isSensitive(el) {
+            const type = (el.getAttribute('type') || '').toLowerCase();
+            const name = (el.getAttribute('name') || '').toLowerCase();
+            const id = (el.id || '').toLowerCase();
+            const autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase();
+            const ariaHidden = el.getAttribute('aria-hidden') === 'true';
+            const hidden = el.hidden || type === 'hidden';
+            const joined = [type, name, id, autocomplete].join(' ');
+            return hidden || ariaHidden || /password|passcode|card|cc-|credit|payment|billing|token|secret|ssn|social-security|cvv|cvc|pin|otp|mfa/.test(joined);
+        }
         function mapEl(el) {
+            if (isSensitive(el)) return null;
             const r = el.getBoundingClientRect();
             const inViewport = r.top >= 0 && r.left >= 0 && r.bottom <= window.innerHeight && r.right <= window.innerWidth;
             if (!inViewport || r.width === 0 || r.height === 0) return null;
             return {
                 tag: el.tagName.toLowerCase(),
-                text: (el.textContent || el.value || '').trim().slice(0, 100),
+                text: (el.matches('input, textarea, select') ? '' : (el.textContent || '')).trim().slice(0, 100),
                 role: el.getAttribute('role') || '',
                 label: el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || '',
                 type: el.type || null,

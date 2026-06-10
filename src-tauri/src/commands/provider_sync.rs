@@ -17,7 +17,8 @@
 use crate::key_store;
 use crate::AppState;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use std::collections::HashSet;
+use tauri::{Emitter, State};
 
 // ── Provider endpoint registry ────────────────────────────────────────────────
 
@@ -128,6 +129,16 @@ async fn sync_one(
     let now = chrono::Utc::now().to_rfc3339();
     let stable_key_ref = format!("direct_key_{}", meta.provider_type);
     let mut added = 0usize;
+    let mut returned_model_ids: HashSet<String> = HashSet::new();
+    for m in &oai_models {
+        if is_internal_model(&m.id, meta.provider_type) {
+            continue;
+        }
+        returned_model_ids.insert(m.id.clone());
+        if let Some(stripped) = m.id.strip_prefix("models/") {
+            returned_model_ids.insert(stripped.to_string());
+        }
+    }
 
     // Enrich display name and cost_tier from api_catalog where available
     for m in &oai_models {
@@ -154,6 +165,7 @@ async fn sync_one(
         .ok()
         .flatten();
 
+        let has_catalog_row = catalog_row.is_some();
         let (disp, cost_tier, input_cost, output_cost, ctx_tokens, has_vision) =
             if let Some(row) = catalog_row {
                 use sqlx::Row;
@@ -183,6 +195,33 @@ async fn sync_one(
                     0i64,
                 )
             };
+        let has_price = input_cost.is_some() || output_cost.is_some();
+        let pricing_source_kind = if has_catalog_row && has_price {
+            "curated_official_docs"
+        } else {
+            "unknown"
+        };
+        let provider_pricing_url = crate::commands::models::provider_pricing_url(provider_str);
+        let pricing_source_url = if has_catalog_row && has_price {
+            Some(provider_pricing_url)
+        } else {
+            None
+        };
+        let pricing_observed_at = if has_catalog_row && has_price {
+            Some(now.as_str())
+        } else {
+            None
+        };
+        let pricing_confidence = if has_catalog_row && has_price {
+            "reviewed"
+        } else {
+            "unknown"
+        };
+        let pricing_note = if has_catalog_row && has_price {
+            "Curated from official provider pricing docs."
+        } else {
+            "Provider model-list API did not include pricing; no verified catalog price for this exact model id."
+        };
 
         // Check if already exists
         let exists: i64 = sqlx::query_scalar(
@@ -195,6 +234,54 @@ async fn sync_one(
         .unwrap_or(0);
 
         if exists > 0 {
+            // Refresh metadata/pricing on existing rows. Provider model-list APIs
+            // generally do not include pricing, so rows not present in api_catalog
+            // must show unknown prices instead of retaining stale guesses.
+            let _ = sqlx::query(
+                "UPDATE models SET
+                    display_name = ?,
+                    endpoint_url = ?,
+                    api_key_ref = ?,
+                    cost_tier = ?,
+                    input_cost_per_mtok = ?,
+                    output_cost_per_mtok = ?,
+                    max_context_tokens = COALESCE(?, max_context_tokens),
+                    supports_vision = CASE WHEN ? = 1 THEN ? ELSE supports_vision END,
+                    availability_status = 'available',
+                    deprecated_at = NULL,
+                    deprecated_reason = NULL,
+                    last_seen_at = ?,
+                    pricing_source_kind = ?,
+                    pricing_source_url = ?,
+                    pricing_checked_at = ?,
+                    pricing_observed_at = ?,
+                    pricing_confidence = ?,
+                    pricing_note = ?,
+                    updated_at = ?
+                 WHERE provider_type = ? AND model_name = ?
+                   AND COALESCE(user_deleted, 0) = 0",
+            )
+            .bind(&disp)
+            .bind(meta.base_url)
+            .bind(&stable_key_ref)
+            .bind(&cost_tier)
+            .bind(input_cost)
+            .bind(output_cost)
+            .bind(ctx_tokens)
+            .bind(if has_catalog_row { 1i64 } else { 0i64 })
+            .bind(has_vision)
+            .bind(&now)
+            .bind(pricing_source_kind)
+            .bind(pricing_source_url)
+            .bind(&now)
+            .bind(pricing_observed_at)
+            .bind(pricing_confidence)
+            .bind(pricing_note)
+            .bind(&now)
+            .bind(provider_str)
+            .bind(model_id_str)
+            .execute(pool)
+            .await;
             // Don't touch health_status here — smoke-test results must survive provider sync.
             continue;
         }
@@ -206,8 +293,12 @@ async fn sync_one(
                 model_name, enabled, supports_streaming, cert_fingerprint,
                 cost_tier, shareable, max_context_tokens, supports_vision,
                 input_cost_per_mtok, output_cost_per_mtok,
+                availability_status, last_seen_at,
+                pricing_source_kind, pricing_source_url, pricing_checked_at,
+                pricing_observed_at, pricing_confidence, pricing_note,
                 created_at, updated_at)
-             VALUES (?, ?, ?, ?, 'online_api', ?, ?, 1, 1, '', ?, 0, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, 'online_api', ?, ?, 1, 1, '', ?, 0, ?, ?, ?, ?,
+                     'available', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&new_id)
         .bind(&disp)
@@ -220,6 +311,13 @@ async fn sync_one(
         .bind(has_vision)
         .bind(input_cost)
         .bind(output_cost)
+        .bind(&now)
+        .bind(pricing_source_kind)
+        .bind(pricing_source_url)
+        .bind(&now)
+        .bind(pricing_observed_at)
+        .bind(pricing_confidence)
+        .bind(pricing_note)
         .bind(&now)
         .bind(&now)
         .execute(pool)
@@ -240,6 +338,37 @@ async fn sync_one(
                 ctx_tokens,
                 &now,
             )
+            .await;
+        }
+    }
+
+    let existing_models: Vec<(String,)> = sqlx::query_as(
+        "SELECT model_name FROM models
+         WHERE provider_type = ? AND api_key_ref = ?
+           AND source_class = 'online_api'
+           AND COALESCE(user_deleted, 0) = 0",
+    )
+    .bind(meta.provider_type)
+    .bind(&stable_key_ref)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    for (model_name,) in existing_models {
+        if !returned_model_ids.contains(&model_name) {
+            let _ = sqlx::query(
+                "UPDATE models SET
+                    availability_status = 'deprecated',
+                    deprecated_at = COALESCE(deprecated_at, ?),
+                    deprecated_reason = COALESCE(deprecated_reason, 'not_returned_by_provider_model_list'),
+                    updated_at = ?
+                 WHERE provider_type = ? AND model_name = ?
+                   AND COALESCE(user_deleted, 0) = 0",
+            )
+            .bind(&now)
+            .bind(&now)
+            .bind(meta.provider_type)
+            .bind(&model_name)
+            .execute(pool)
             .await;
         }
     }
@@ -451,14 +580,17 @@ pub async fn sync_provider_models(
     }
 
     match sync_one(meta, &key, &*state.pool).await {
-        Ok((found, added)) => Ok(ProviderSyncResult {
-            provider_type,
-            display_name,
-            status: "ok".to_string(),
-            error: None,
-            models_found: found,
-            models_added: added,
-        }),
+        Ok((found, added)) => {
+            crate::commands::models::apply_known_pricing_bulk_force(&*state.pool).await;
+            Ok(ProviderSyncResult {
+                provider_type,
+                display_name,
+                status: "ok".to_string(),
+                error: None,
+                models_found: found,
+                models_added: added,
+            })
+        }
         Err(e) => Ok(ProviderSyncResult {
             provider_type,
             display_name,
@@ -527,6 +659,7 @@ pub async fn sync_all_provider_models(
         let res = sync_anthropic_curated(&*state.pool).await;
         results.push(res);
     }
+    crate::commands::models::apply_known_pricing_bulk_force(&*state.pool).await;
 
     Ok(results)
 }
@@ -537,9 +670,12 @@ async fn sync_anthropic_curated(pool: &sqlx::SqlitePool) -> ProviderSyncResult {
     let now = chrono::Utc::now().to_rfc3339();
     let stable_key_ref = "direct_key_anthropic";
     let base_url = "https://api.anthropic.com/v1";
+    let pricing_source_url = crate::commands::models::provider_pricing_url("anthropic");
     let mut added = 0usize;
 
-    for (model_name, display_name, cost_tier, ctx) in &entries {
+    for (model_name, display_name, cost_tier, ctx, input_cost, output_cost, supports_vision) in
+        &entries
+    {
         let exists: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM models WHERE provider_type = 'anthropic' AND model_name = ?",
         )
@@ -549,16 +685,65 @@ async fn sync_anthropic_curated(pool: &sqlx::SqlitePool) -> ProviderSyncResult {
         .unwrap_or(0);
 
         if exists > 0 {
+            let vision_int = if *supports_vision { 1i64 } else { 0i64 };
+            let _ = sqlx::query(
+                "UPDATE models SET
+                    display_name = ?,
+                    endpoint_url = ?,
+                    api_key_ref = ?,
+                    cost_tier = ?,
+                    max_context_tokens = COALESCE(?, max_context_tokens),
+                    supports_vision = ?,
+                    input_cost_per_mtok = ?,
+                    output_cost_per_mtok = ?,
+                    availability_status = 'available',
+                    deprecated_at = NULL,
+                    deprecated_reason = NULL,
+                    last_seen_at = ?,
+                    pricing_source_kind = 'curated_official_docs',
+                    pricing_source_url = ?,
+                    pricing_checked_at = ?,
+                    pricing_observed_at = ?,
+                    pricing_confidence = 'reviewed',
+                    pricing_note = 'Curated from official Anthropic pricing docs.',
+                    updated_at = ?
+                 WHERE provider_type = 'anthropic' AND model_name = ?
+                   AND COALESCE(user_deleted, 0) = 0",
+            )
+            .bind(display_name)
+            .bind(base_url)
+            .bind(stable_key_ref)
+            .bind(cost_tier)
+            .bind(ctx)
+            .bind(vision_int)
+            .bind(input_cost)
+            .bind(output_cost)
+            .bind(&now)
+            .bind(pricing_source_url)
+            .bind(&now)
+            .bind(&now)
+            .bind(&now)
+            .bind(model_name)
+            .execute(pool)
+            .await;
             continue;
         }
 
         let new_id = uuid::Uuid::new_v4().to_string();
+        let vision_int = if *supports_vision { 1i64 } else { 0i64 };
         let res = sqlx::query(
             "INSERT OR IGNORE INTO models
                (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
                 model_name, enabled, supports_streaming, cert_fingerprint,
-                cost_tier, shareable, max_context_tokens, created_at, updated_at)
-             VALUES (?, ?, 'anthropic', ?, 'online_api', ?, ?, 1, 1, '', ?, 0, ?, ?, ?)",
+                cost_tier, shareable, max_context_tokens, supports_vision,
+                input_cost_per_mtok, output_cost_per_mtok,
+                availability_status, last_seen_at,
+                pricing_source_kind, pricing_source_url, pricing_checked_at,
+                pricing_observed_at, pricing_confidence, pricing_note,
+                created_at, updated_at)
+             VALUES (?, ?, 'anthropic', ?, 'online_api', ?, ?, 1, 1, '', ?, 0, ?, ?, ?, ?,
+                     'available', ?, 'curated_official_docs', ?, ?, ?, 'reviewed',
+                     'Curated from official Anthropic pricing docs.', ?, ?)",
         )
         .bind(&new_id)
         .bind(display_name)
@@ -567,6 +752,13 @@ async fn sync_anthropic_curated(pool: &sqlx::SqlitePool) -> ProviderSyncResult {
         .bind(model_name)
         .bind(cost_tier)
         .bind(ctx)
+        .bind(vision_int)
+        .bind(input_cost)
+        .bind(output_cost)
+        .bind(&now)
+        .bind(pricing_source_url)
+        .bind(&now)
+        .bind(&now)
         .bind(&now)
         .bind(&now)
         .execute(pool)
@@ -599,11 +791,13 @@ fn provider_display_name(pt: &str) -> &'static str {
         "xai" => "xAI (Grok)",
         "groq" => "Groq",
         "mistral" => "Mistral",
+        "openrouter" => "OpenRouter",
         _ => "Unknown",
     }
 }
 
 const CATALOG_PROVIDERS: &[&str] = &[
+    "openrouter",
     "anthropic",
     "openai",
     "google",
@@ -619,11 +813,36 @@ const CATALOG_PROVIDERS: &[&str] = &[
 #[tauri::command]
 pub async fn save_direct_provider_key(
     state: State<'_, AppState>,
+    app: tauri::AppHandle,
     provider_type: String,
     key: String,
 ) -> Result<(), String> {
     if !CATALOG_PROVIDERS.contains(&provider_type.as_str()) {
         return Err(format!("Unknown provider: {provider_type}"));
+    }
+    if provider_type == "openrouter" {
+        key_store::store_key("openrouter_api_key", &key)
+            .await
+            .map_err(|e| format!("Failed to store OpenRouter key: {e}"))?;
+        key_store::store_key("direct_key_openrouter", &key)
+            .await
+            .map_err(|e| format!("Failed to store OpenRouter alias: {e}"))?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let _ = sqlx::query(
+            "UPDATE models SET enabled = 1,
+                api_key_ref = 'openrouter_api_key',
+                health_status = CASE WHEN health_status = 'offline' THEN NULL ELSE health_status END,
+                updated_at = ?
+             WHERE endpoint_url LIKE '%openrouter.ai%'
+               AND source_class = 'online_api'
+               AND COALESCE(user_deleted, 0) = 0",
+        )
+        .bind(&now)
+        .execute(&*state.pool)
+        .await;
+        let _ = app.emit("models:updated", ());
+        let _ = app.emit("swarms:updated", ());
+        return Ok(());
     }
     let stable_ref = format!("direct_key_{}", provider_type);
     key_store::store_key(&stable_ref, &key)
@@ -632,6 +851,9 @@ pub async fn save_direct_provider_key(
 
     // Immediately populate catalog models so swarm builder finds them
     crate::api_catalog::ensure_catalog_models_for_provider(&provider_type, &*state.pool).await;
+    crate::commands::models::apply_known_pricing_bulk_force(&*state.pool).await;
+    let _ = app.emit("models:updated", ());
+    let _ = app.emit("swarms:updated", ());
 
     Ok(())
 }
@@ -640,9 +862,24 @@ pub async fn save_direct_provider_key(
 #[tauri::command]
 pub async fn clear_direct_provider_key(
     state: State<'_, AppState>,
+    app: tauri::AppHandle,
     provider_type: String,
 ) -> Result<(), String> {
     let stable_ref = format!("direct_key_{}", provider_type);
+    if provider_type == "openrouter" {
+        let _ = key_store::delete_key("openrouter_api_key").await;
+        let _ = key_store::delete_key("direct_key_openrouter").await;
+        let _ = sqlx::query(
+            "UPDATE models SET enabled = 0, health_status = 'offline'
+             WHERE endpoint_url LIKE '%openrouter.ai%'
+               AND source_class = 'online_api'",
+        )
+        .execute(&*state.pool)
+        .await;
+        let _ = app.emit("models:updated", ());
+        let _ = app.emit("swarms:updated", ());
+        return Ok(());
+    }
     key_store::delete_key(&stable_ref)
         .await
         .map_err(|e| format!("Failed to delete key: {e}"))?;
@@ -656,6 +893,8 @@ pub async fn clear_direct_provider_key(
     .bind(&stable_ref)
     .execute(&*state.pool)
     .await;
+    let _ = app.emit("models:updated", ());
+    let _ = app.emit("swarms:updated", ());
 
     Ok(())
 }
@@ -668,9 +907,22 @@ pub async fn get_provider_key_hints(
     let mut hints = Vec::new();
     for &pt in CATALOG_PROVIDERS {
         let stable_ref = format!("direct_key_{}", pt);
-        let key = key_store::retrieve_key(&stable_ref)
-            .await
-            .unwrap_or_default();
+        let key = if pt == "openrouter" {
+            let canonical = key_store::retrieve_key("openrouter_api_key")
+                .await
+                .unwrap_or_default();
+            if canonical.is_empty() {
+                key_store::retrieve_key("direct_key_openrouter")
+                    .await
+                    .unwrap_or_default()
+            } else {
+                canonical
+            }
+        } else {
+            key_store::retrieve_key(&stable_ref)
+                .await
+                .unwrap_or_default()
+        };
         let hint = if key.is_empty() {
             None
         } else {

@@ -503,11 +503,20 @@ pub async fn seed(pool: &sqlx::SqlitePool) {
 }
 
 /// Return curated catalog entries for a specific provider as
-/// (model_name, display_name, cost_tier, max_context_tokens) tuples.
+/// (model_name, display_name, cost_tier, max_context_tokens,
+///  input_cost_per_mtok, output_cost_per_mtok, supports_vision) tuples.
 /// Used by provider_sync.rs for providers with no live models API (e.g. Anthropic).
 pub fn catalog_entries_for(
     provider_type: &str,
-) -> Vec<(&'static str, &'static str, &'static str, Option<i64>)> {
+) -> Vec<(
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<i64>,
+    Option<f64>,
+    Option<f64>,
+    bool,
+)> {
     catalog_entries()
         .into_iter()
         .filter(|e| e.provider_type == provider_type)
@@ -517,6 +526,9 @@ pub fn catalog_entries_for(
                 e.display_name,
                 e.cost_tier,
                 e.max_context_tokens,
+                e.input_cost_per_mtok,
+                e.output_cost_per_mtok,
+                e.supports_vision,
             )
         })
         .collect()
@@ -580,17 +592,71 @@ pub async fn ensure_catalog_models_for_provider(provider_type: &str, pool: &sqlx
         if exists > 0 {
             // Row exists — re-enable it, correct api_key_ref to the stable catalog ref
             // (in case the row was previously inserted by OR sync or a different key flow),
-            // and clear any stale 'offline' health status. Never touch user_deleted rows.
+            // refresh catalog pricing, and clear any stale 'offline' health status.
+            // Never touch user_deleted rows.
             let now = chrono::Utc::now().to_rfc3339();
+            let vision_int: i64 = if entry.supports_vision { 1 } else { 0 };
+            let has_price =
+                entry.input_cost_per_mtok.is_some() || entry.output_cost_per_mtok.is_some();
+            let pricing_source_kind = if has_price {
+                "curated_official_docs"
+            } else {
+                "unknown"
+            };
+            let pricing_source_url = if has_price {
+                Some(crate::commands::models::provider_pricing_url(
+                    entry.provider_type,
+                ))
+            } else {
+                None
+            };
+            let pricing_observed_at = if has_price { Some(now.as_str()) } else { None };
+            let pricing_confidence = if has_price { "reviewed" } else { "unknown" };
+            let pricing_note = if has_price {
+                "Curated from official provider pricing docs."
+            } else {
+                "No verified catalog price is available for this exact model id."
+            };
             let _ = sqlx::query(
                 "UPDATE models SET enabled = 1,
+                    display_name = ?,
                     api_key_ref = ?,
+                    endpoint_url = ?,
+                    cost_tier = ?,
+                    input_cost_per_mtok = ?,
+                    output_cost_per_mtok = ?,
+                    max_context_tokens = COALESCE(?, max_context_tokens),
+                    supports_vision = ?,
+                    availability_status = 'available',
+                    deprecated_at = NULL,
+                    deprecated_reason = NULL,
+                    last_seen_at = ?,
+                    pricing_source_kind = ?,
+                    pricing_source_url = ?,
+                    pricing_checked_at = ?,
+                    pricing_observed_at = ?,
+                    pricing_confidence = ?,
+                    pricing_note = ?,
                     health_status = CASE WHEN health_status = 'offline' THEN NULL ELSE health_status END,
                     updated_at = ?
                  WHERE provider_type = ? AND (model_name = ? OR model_name = ?)
                    AND COALESCE(user_deleted, 0) = 0",
             )
+            .bind(entry.display_name)
             .bind(&stable_key_ref)
+            .bind(entry.endpoint_url)
+            .bind(entry.cost_tier)
+            .bind(entry.input_cost_per_mtok)
+            .bind(entry.output_cost_per_mtok)
+            .bind(entry.max_context_tokens)
+            .bind(vision_int)
+            .bind(&now)
+            .bind(pricing_source_kind)
+            .bind(pricing_source_url)
+            .bind(&now)
+            .bind(pricing_observed_at)
+            .bind(pricing_confidence)
+            .bind(pricing_note)
             .bind(&now)
             .bind(entry.provider_type)
             .bind(entry.model_name)
@@ -604,6 +670,26 @@ pub async fn ensure_catalog_models_for_provider(provider_type: &str, pool: &sqlx
         let model_id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().to_rfc3339();
         let vision_int: i64 = if entry.supports_vision { 1 } else { 0 };
+        let has_price = entry.input_cost_per_mtok.is_some() || entry.output_cost_per_mtok.is_some();
+        let pricing_source_kind = if has_price {
+            "curated_official_docs"
+        } else {
+            "unknown"
+        };
+        let pricing_source_url = if has_price {
+            Some(crate::commands::models::provider_pricing_url(
+                entry.provider_type,
+            ))
+        } else {
+            None
+        };
+        let pricing_observed_at = if has_price { Some(now.as_str()) } else { None };
+        let pricing_confidence = if has_price { "reviewed" } else { "unknown" };
+        let pricing_note = if has_price {
+            "Curated from official provider pricing docs."
+        } else {
+            "No verified catalog price is available for this exact model id."
+        };
 
         let result = sqlx::query(
             "INSERT OR IGNORE INTO models
@@ -611,8 +697,12 @@ pub async fn ensure_catalog_models_for_provider(provider_type: &str, pool: &sqlx
                 model_name, enabled, supports_streaming, cert_fingerprint,
                 cost_tier, shareable, max_context_tokens, supports_vision,
                 input_cost_per_mtok, output_cost_per_mtok,
+                availability_status, last_seen_at,
+                pricing_source_kind, pricing_source_url, pricing_checked_at,
+                pricing_observed_at, pricing_confidence, pricing_note,
                 created_at, updated_at)
-             VALUES (?, ?, ?, ?, 'online_api', ?, ?, 1, 1, '', ?, 0, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, 'online_api', ?, ?, 1, 1, '', ?, 0, ?, ?, ?, ?,
+                     'available', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&model_id)
         .bind(entry.display_name)
@@ -625,6 +715,13 @@ pub async fn ensure_catalog_models_for_provider(provider_type: &str, pool: &sqlx
         .bind(vision_int)
         .bind(entry.input_cost_per_mtok)
         .bind(entry.output_cost_per_mtok)
+        .bind(&now)
+        .bind(pricing_source_kind)
+        .bind(pricing_source_url)
+        .bind(&now)
+        .bind(pricing_observed_at)
+        .bind(pricing_confidence)
+        .bind(pricing_note)
         .bind(&now)
         .bind(&now)
         .execute(pool)
@@ -915,6 +1012,10 @@ pub async fn refresh_api_catalog_models(
 ) -> Result<usize, String> {
     let pool = &*state.pool;
     seed(pool).await;
+    for provider_type in catalog_provider_types() {
+        ensure_catalog_models_for_provider(provider_type, pool).await;
+    }
+    crate::commands::models::apply_known_pricing_bulk_force(pool).await;
     let count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM models WHERE source_class = 'online_api' AND enabled = 1",
     )

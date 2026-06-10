@@ -17,14 +17,22 @@ export function mockTauriIPC() {
   window.__TAURI_INTERNALS__.plugins = window.__TAURI_INTERNALS__.plugins || {};
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = window.__TAURI_EVENT_PLUGIN_INTERNALS__ || {};
   window.__TAURI_EVENT_PLUGIN_INTERNALS__.unregisterListener = function() {};
+  const emitMockEvent = (event: string, payload: any) => {
+    const listeners = window.__TAURI_MOCK_LISTENERS__[event];
+    if (!listeners) return;
+    const list = Array.isArray(listeners) ? listeners : [listeners];
+    for (const handler of list) {
+      if (typeof handler === 'function') handler({ event, payload });
+    }
+  };
 
   window.__TAURI_INTERNALS__.invoke = async function(cmd: string, args?: any) {
     switch (cmd) {
       // ── Models / Registry ──────────────────────────────────────────────────
       case 'list_models':
         return [
-          { id: 'test-1', display_name: 'Test Bridge', provider_type: 'bridge', source_class: 'bridge_node', enabled: true, model_name: 'bridge-1', endpoint_url: '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: 'online', last_seen_at: null, last_latency_ms: null, cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
-          { id: 'test-2', display_name: 'Local Llama', provider_type: 'local', source_class: 'local_llm', enabled: true, model_name: 'llama-3', endpoint_url: '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: 'online', last_seen_at: null, last_latency_ms: null, cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+          { id: 'test-1', display_name: 'Test Bridge', provider_type: 'bridge', source_class: 'bridge_node', enabled: true, selection_status: 'selectable', model_name: 'bridge-1', endpoint_url: '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: 'online', last_seen_at: null, last_latency_ms: null, cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+          { id: 'test-2', display_name: 'Local Llama', provider_type: 'local', source_class: 'local_llm', enabled: true, selection_status: 'selectable', model_name: 'llama-3', endpoint_url: '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: 'online', last_seen_at: null, last_latency_ms: null, cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
         ];
       case 'get_model_intelligence':
         return [
@@ -43,9 +51,9 @@ export function mockTauriIPC() {
       case 'list_catalogue_models':
         return [];
       case 'create_model':
-        return { id: `new-${Date.now()}`, display_name: args?.display_name ?? 'New Model', provider_type: args?.provider_type ?? 'openai', source_class: 'cloud', enabled: true, model_name: args?.model_name ?? 'gpt-4o', endpoint_url: args?.endpoint_url ?? '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: null, last_seen_at: null, last_latency_ms: null, cost_tier: 'mid', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+        return { id: `new-${Date.now()}`, display_name: args?.display_name ?? 'New Model', provider_type: args?.provider_type ?? 'openai', source_class: args?.source_class ?? 'online_api', enabled: true, selection_status: 'selectable', model_name: args?.model_name ?? 'gpt-4o', endpoint_url: args?.endpoint_url ?? '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: null, last_seen_at: null, last_latency_ms: null, cost_tier: 'mid', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
       case 'update_model':
-        return { id: args?.id ?? 'upd-1', display_name: args?.display_name ?? 'Updated Model', provider_type: args?.provider_type ?? 'openai', source_class: 'cloud', enabled: true, model_name: args?.model_name ?? 'gpt-4o', endpoint_url: args?.endpoint_url ?? '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: null, last_seen_at: null, last_latency_ms: null, cost_tier: 'mid', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+        return { id: args?.id ?? 'upd-1', display_name: args?.display_name ?? 'Updated Model', provider_type: args?.provider_type ?? 'openai', source_class: args?.source_class ?? 'online_api', enabled: true, selection_status: 'selectable', model_name: args?.model_name ?? 'gpt-4o', endpoint_url: args?.endpoint_url ?? '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: null, last_seen_at: null, last_latency_ms: null, cost_tier: 'mid', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
       case 'delete_model':
       case 'remove_model':
         return null;
@@ -64,15 +72,52 @@ export function mockTauriIPC() {
         return { session_id: 'mock-session', stream_id: 'mock-stream' };
       case 'cancel_prompt':
         return null;
+      case 'bee_get_response':
+        return {
+          response: 'Mock DugBee response. I can help with the current screen, navigation, weather, spelling, or setup.',
+          intent: 'mock',
+          confidence: 0.92,
+          source: 'mock',
+          navigate_to: null,
+        };
       case 'get_negotiation_proposals':
       case 'list_pending_proposals':
         return [];
       case 'get_negotiation_preferences':
         return { max_rounds: 3, auto_accept_threshold: 0.9 };
+      case 'bee_log_turn':
+      case 'coe_log_turn':
+        return null;
+      case 'bee_get_history':
+      case 'coe_get_session_history':
+        return [];
+      case 'bee_tts_port':
+        return 7874;
+      case 'bee_tts_auth_headers':
+        return {};
 
       // ── Governance / Settings ──────────────────────────────────────────────
       case 'get_governance_state':
         return { path: '/mock/gov', exists: true, is_valid: true, files: [{ name: 'MoreAI Governance.md', path: '/mock/gov/MoreAI Governance.md', size: 1024, content: 'mock' }], total_size: 1024, hash: 'mock-hash', error_message: null };
+      case 'assess_pre_execution_risk':
+        return {
+          id: 'mock-risk-assessment',
+          overall_risk_score: 0.05,
+          risk_level: 'low',
+          factors: [],
+          recommended_action: 'Proceed in mock environment.',
+          estimated_cost_usd: 0,
+          estimated_duration_secs: 0,
+          assessed_at: new Date().toISOString(),
+        };
+      case 'is_onboarding_completed':
+        return true;
+      case 'set_onboarding_completed':
+      case 'coe_set_enabled':
+      case 'coe_set_active_tab':
+      case 'coe_start_session':
+      case 'coe_clear_session':
+        return null;
       case 'get_autonomy_profile':
         return { profile: 'standard', time_box_minutes: 15, require_approval: false };
       case 'list_autonomy_profiles':
@@ -83,6 +128,11 @@ export function mockTauriIPC() {
         return { ollama: false, music: false, voice: false };
       case 'get_key_hints':
         return {};
+      case 'get_provider_key_hints':
+        return [];
+      case 'save_direct_provider_key':
+      case 'clear_direct_provider_key':
+        return null;
       case 'get_zombie_ports':
         return [];
       case 'check_ollama_running':
@@ -94,6 +144,10 @@ export function mockTauriIPC() {
       // ── Metrics ────────────────────────────────────────────────────────────
       case 'get_metrics_dashboard':
         return { total_executions: 0, success_rate: 100.0, avg_latency_ms: 0, total_tokens_est: 0, executions_over_time: [], source_class_breakdown: [], latency_stats: { p50_ms: 0, p90_ms: 0, p99_ms: 0 }, top_models: [], status_breakdown: [], recent_executions: [], p2p_usage: [], recent_timeline: [] };
+      case 'get_total_calibration_cost':
+        return 0;
+      case 'get_calibration_scores':
+        return [];
       case 'get_resource_suggestions':
       case 'dismiss_suggestion':
         return null;
@@ -325,7 +379,21 @@ export function mockTauriIPC() {
         ];
         return [];
       case 'get_setup_wizard':
-        throw new Error(`No wizard for provider '${args?.provider ?? ''}'`);
+        return {
+          id: args?.provider ?? 'openai',
+          display_name: args?.provider ?? 'OpenAI',
+          homepage: 'https://example.com',
+          pricing_page: 'https://example.com/pricing',
+          pricing_verified_at: '2026-06-07',
+          free_tier: 'Mock free tier',
+          quality_strengths: 'Mock provider setup for deterministic E2E tests.',
+          setup_steps: [
+            { kind: 'external_link', title: 'Create or open account', url: 'https://example.com', note: 'Mock setup step.' },
+            { kind: 'paste_token', title: 'Paste API key', field_label: 'API Key', field_placeholder: 'Paste test key', model_id: `${args?.provider ?? 'openai'}_global` },
+            { kind: 'verify', title: 'Verify key', deep: false },
+            { kind: 'done', title: 'Done' },
+          ],
+        };
       case 'verify_provider_key':
         return { provider: args?.provider ?? '', key_valid: true, models_total: 3, models_verified: 3, models_denied: 0, models_tier_required: 0, models_deprecated: 0, models_errored: 0, error_message: null };
       case 'store_key':
@@ -424,9 +492,20 @@ export function mockTauriIPC() {
 
       // â”€â”€ DugBee / Talk-To Header â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       case 'dugbee_get_talk_to_list':
-        return [];
+        return [
+          { id: 'dugbee_local', label: 'DugBee Local TTS', group: 'builtin', icon: '🐝', requires_key: false, status: 'ready' },
+          { id: 'openai_api', label: 'OpenAI - gpt-5.5', group: 'api', icon: '🤖', requires_key: true, status: 'ready' },
+          { id: 'bitnet', label: 'BitNet Reception Desk', group: 'local', icon: '⚡', requires_key: false, status: 'ready' },
+        ];
       case 'dugbee_brain_get_state':
-        return { active_brain_id: null, active_brain_label: null, session_active: false, auto_escalate: false, threshold: 0.65 };
+        return { active_brain_id: 'bitnet', active_brain_label: 'BitNet Reception Desk', session_active: true, auto_escalate: true, threshold: 0.65 };
+      case 'dugbee_brain_release_session':
+      case 'dugbee_brain_set_default':
+      case 'dugbee_brain_set_auto_escalate':
+      case 'dugbee_start_local_brain':
+        return null;
+      case 'dugbee_ping_brain':
+        return true;
 
       // ── Projects ───────────────────────────────────────────────────────────
       case 'list_projects':
@@ -437,6 +516,81 @@ export function mockTauriIPC() {
         return [];
 
       // ── File system ───────────────────────────────────────────────────────
+      case 'read_dir':
+        return [
+          { name: 'src', path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\src`, is_dir: true, size: null },
+          { name: 'package.json', path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\package.json`, is_dir: false, size: 2048 },
+        ];
+      case 'read_file_content':
+        return 'export const phase15Mock = true;\n';
+      case 'write_file_content':
+      case 'delete_file':
+      case 'rename_file':
+        return null;
+      case 'list_workspace_tree':
+        return 'src/\npackage.json\n';
+      case 'auto_start_lsp':
+      case 'index_workspace':
+      case 'set_approved_orchestrate_workspace':
+      case 'create_philosophy_template':
+      case 'add_to_workspace':
+        return null;
+      case 'execute_agent_loop': {
+        const sessionId = args?.input?.session_id ?? 'agent_mock';
+        setTimeout(() => emitMockEvent('agent:text_chunk', {
+          session_id: sessionId,
+          text: 'Mock agent started and is waiting for a safe checkpoint. ',
+        }), 50);
+        if (!String(args?.input?.prompt ?? '').includes('[phase15 hold]')) {
+          setTimeout(() => emitMockEvent('agent:done', {
+            session_id: sessionId,
+            tool_calls_made: 0,
+            turns_made: 1,
+            total_input_tokens: 20,
+            total_output_tokens: 12,
+          }), 150);
+        }
+        return null;
+      }
+      case 'cancel_agent_loop':
+      case 'inject_agent_message':
+        return null;
+      case 'get_model_domain_profile':
+      case 'get_project_personality':
+      case 'get_latest_retrospective':
+      case 'get_active_project_context':
+        return null;
+      case 'get_sync_history':
+      case 'get_working_memory':
+      case 'list_long_term_lessons':
+      case 'list_peer_messages':
+        return [];
+      case 'check_pending_outcomes':
+        return null;
+      case 'webview_get_status':
+        return { current_url: '', title: 'AI WebView Home', is_loading: false, is_https: false, permission_ceiling: 'read_only', control_state: 'user_control', browser_window_created: false };
+      case 'webview_get_page_text':
+        return { url: 'https://example.com', title: 'Example', text: 'Example visible page text for COE inspection.', word_count: 8 };
+      case 'webview_execute_script':
+        return 'ok';
+      case 'webview_navigate':
+      case 'webview_go_back':
+      case 'webview_go_forward':
+      case 'webview_reload':
+        return { current_url: args?.url ?? 'https://example.com', title: 'Example', is_loading: false, is_https: true, permission_ceiling: 'read_only', control_state: 'user_control', browser_window_created: true };
+      case 'chat_music_server':
+        return '[Verse 1]\nMock lyric line one\nMock lyric line two';
+      case 'generate_lyrics_music_server':
+        return '[Verse 1]\nMock generated lyrics';
+      case 'generate_music':
+        return { mp3: 'mock.mp3', wav: null, score: 0.9 };
+      case 'get_generation_log':
+        return '';
+      case 'list_model_offerings':
+      case 'list_provider_accounts':
+      case 'list_routes':
+      case 'list_vendors':
+        return [];
       case 'plugin:dialog|open':
         return '/mock/folder';
       case 'plugin:fs|read_file':

@@ -55,6 +55,7 @@ export default function ManualWorkspace({ onNavigate, activeTabContext, isActive
   const CHAPTERS: ChapterDef[] = useMemo(() => [
     { id: 'welcome',          title: t('manual.welcome', 'Welcome to More AI'),             keywords: ['overview', 'introduction', 'getting started', 'what is', 'features', 'quick start'] },
     { id: 'dugbee',           title: 'DugBee — Your AI Assistant',                          keywords: ['dugbee', 'bee', 'assistant', 'voice', 'navigate', 'tts', 'jenny', 'strip', 'mute', 'history', 'ask'] },
+    { id: 'coe',              title: 'COE — Cognitive Operating Environment',               keywords: ['coe', 'cognitive operating environment', 'dugbee', 'voice', 'typing', 'brain', 'screen aware', 'permission mode', 'barge-in', 'interrupt', 'weather', 'location', 'news', 'ide', 'webview'] },
     { id: 'chat',             title: t('manual.chat', 'Multi-Model Chat'),                  nav: { tab: 'chat',     label: t('manual.openSection', 'Open') },                              keywords: ['prompt', 'multi-model', 'compare', 'conversation', 'stream', 'send', 'message'] },
     { id: 'local-models',     title: t('manual.localModels', 'Local Models (Ollama)'),      nav: { tab: 'settings', section: 'models', label: t('manual.openSection', 'Open') },           keywords: ['ollama', 'local', 'offline', 'llama', 'install', 'free', 'private', 'download'] },
     { id: 'online-models',    title: t('manual.onlineModels', 'Online Models & AI Registry'), nav: { tab: 'ai',     label: t('manual.openSection', 'Open') },                              keywords: ['openrouter', 'groq', 'openai', 'anthropic', 'google', 'api key', 'cloud'] },
@@ -108,8 +109,8 @@ export default function ManualWorkspace({ onNavigate, activeTabContext, isActive
   // Seed FTS whenever the manual body or chapter list changes
   useEffect(() => {
     const sections = CHAPTERS
-      .filter(c => manualBody[c.id])
-      .map(c => ({ section_id: c.id, title: c.title, body: stripHtml(manualBody[c.id] ?? '') }));
+      .map(c => ({ section_id: c.id, title: c.title, body: stripHtml(manualBody[c.id] ?? manualEn[c.id as keyof typeof manualEn] ?? '') }))
+      .filter(c => c.body);
     if (sections.length > 0) {
       invoke('seed_manual_fts', { sections }).catch(() => { /* non-fatal: FTS unavailable */ });
     }
@@ -212,7 +213,7 @@ export default function ManualWorkspace({ onNavigate, activeTabContext, isActive
                 <h2 className="manual-section-title">{c.title}</h2>
                 {c.nav && <button className="manual-go-btn" onClick={() => go(c.nav!.tab, c.nav!.section)}>→ {c.nav.label}</button>}
               </div>
-              <div className="manual-section-body" dangerouslySetInnerHTML={{ __html: manualBody[c.id] ?? '' }} />
+              <div className="manual-section-body" dangerouslySetInnerHTML={{ __html: manualBody[c.id] ?? manualEn[c.id as keyof typeof manualEn] ?? '' }} />
             </section>
           );
         })}
@@ -226,5 +227,3 @@ export default function ManualWorkspace({ onNavigate, activeTabContext, isActive
     </div>
   );
 }
-
-

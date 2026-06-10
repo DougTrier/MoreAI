@@ -1,14 +1,9 @@
 import { test, expect } from '@playwright/test';
-import { mockTauriIPC } from './mock-tauri';
+import { setupApp } from './helpers';
 
 async function setup(page: any) {
   page.on('console', (msg: any) => console.log('BROWSER:', msg.text()));
-  await page.addInitScript(mockTauriIPC);
-  await page.addInitScript(() => {
-    localStorage.setItem('more_ai_role', 'everything');
-    localStorage.setItem('more_ai_goal_screen_dismissed', 'true');
-  });
-  await page.goto('/');
+  await setupApp(page);
 }
 
 async function goToPictureEditor(page: any) {

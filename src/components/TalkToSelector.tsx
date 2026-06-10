@@ -9,17 +9,29 @@
 //
 // Visual enhancements:
 //   • cost badge: free / metered / sub
-//   • offline badge: ⚡ for local brains
+//   • local voice badge: built-in DugBee TTS path
+//   • offline badge: local model server is not reachable
 //   • recommended star badge for best-fit Ollama
 //   • session state: shows active brain in button + "● active" indicator
 //
 // Brain routing uses serde internally-tagged format: { type: 'anthropic', model: '...' }
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import type { ModelRecord, ProviderType } from '../types/models';
+import { isModelSelectable } from '../lib/modelUtils';
+import ModelRouteBadge from './ModelRouteBadge';
 import TalkToEditModal from './TalkToEditModal';
+import {
+  COE_ACTIVE_STORAGE_KEY,
+  COE_STARTUP_RECEPTION_BRAIN_ID,
+  COE_STARTUP_RECEPTION_BRAIN_LABEL,
+  readCoeStartupActiveState,
+  readCoeStartupBrainId,
+  readCoeStartupBrainMode as readDefaultCoeBrainMode,
+} from '../lib/coeStartupWelcomeContract';
 import './TalkToSelector.css';
 
 interface TalkToEntry {
@@ -32,6 +44,7 @@ interface TalkToEntry {
   hint: string;
   cost_class: string;  // "free" | "metered" | "subscription"
   offline: boolean;
+  model?: ModelRecord;
 }
 
 interface BrainSession {
@@ -46,6 +59,19 @@ interface BrainSession {
 interface BrainState {
   session: BrainSession | null;
   session_active: boolean;
+}
+
+type CoeBrainMode = 'inherit' | 'dedicated';
+type DugBeeTtsStatus = 'warming' | 'ready' | 'fallback';
+
+interface CoeBrainStateDetail {
+  active: boolean;
+  mode: CoeBrainMode;
+  brainId: string;
+  brainLabel: string;
+  voiceLabel: string;
+  unavailable: boolean;
+  notice: string;
 }
 
 const PROVIDER_ICONS: Partial<Record<ProviderType, string>> = {
@@ -64,6 +90,46 @@ const PROVIDER_ICONS: Partial<Record<ProviderType, string>> = {
 const providerIcon = (pt: ProviderType) => PROVIDER_ICONS[pt] ?? '🤖';
 
 // ── Brain argument builders — serde(tag="type", rename_all="snake_case") ──
+const COE_BRAIN_MODE_KEY = 'coe_brain_mode';
+const COE_BRAIN_ID_KEY = 'coe_brain_id';
+const COE_PREVIOUS_TALK_TO_ID_KEY = 'coe_previous_talk_to_active';
+const COE_PREVIOUS_TALK_TO_LABEL_KEY = 'coe_previous_talk_to_label';
+const COE_OVERRIDE_ACTIVE_KEY = 'coe_override_active';
+const COE_BRAIN_EFFECTIVE_LABEL_KEY = 'coe_brain_effective_label';
+const COE_BRAIN_NOTICE_KEY = 'coe_brain_notice';
+const COE_TALK_TO_LIST_KEY = 'coe_talk_to_entries';
+const DEFAULT_DUGBEE_TTS_ENGINE_LABEL = 'DugBee Local TTS';
+
+function readDugBeeTtsStatus(): { status: DugBeeTtsStatus; engineLabel: string } {
+  const globalStatus = (window as Window & {
+    __moreAiDugBeeTtsStatus?: { status?: DugBeeTtsStatus; engineLabel?: string; updatedAt?: number };
+  }).__moreAiDugBeeTtsStatus;
+  return {
+    status: globalStatus?.status ?? 'warming',
+    engineLabel: globalStatus?.engineLabel || DEFAULT_DUGBEE_TTS_ENGINE_LABEL,
+  };
+}
+
+function readStorage(key: string, fallback = ''): string {
+  try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
+}
+
+function writeStorage(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* storage unavailable */ }
+}
+
+function removeStorage(key: string) {
+  try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
+}
+
+function readCoeBrainMode(): CoeBrainMode {
+  return readDefaultCoeBrainMode(readStorage, writeStorage);
+}
+
+function isEntryUsable(entry: TalkToEntry | undefined): entry is TalkToEntry {
+  return !!entry && entry.available !== false;
+}
+
 function brainForEntry(id: string, catalogModels: ModelRecord[]): Record<string, unknown> {
   const catalogModel = catalogModels.find(m => m.id === id);
   if (catalogModel) {
@@ -129,9 +195,16 @@ export default function TalkToSelector() {
 
   const [selectedApiModelIds, setSelectedApiModelIds] = useState<Set<string>>(loadApiModelIds);
   const [catalogModels, setCatalogModels] = useState<ModelRecord[]>([]);
+  const [coeActive, setCoeActive] = useState<boolean>(() => readCoeStartupActiveState(readStorage, writeStorage));
+  const [coeBrainMode, setCoeBrainMode] = useState<CoeBrainMode>(readCoeBrainMode);
+  const [coeBrainId, setCoeBrainId] = useState<string>(() => readCoeStartupBrainId(readStorage, writeStorage));
+  const [coeBrainNotice, setCoeBrainNotice] = useState<string>(() => readStorage(COE_BRAIN_NOTICE_KEY));
+  const [dugBeeTtsStatus, setDugBeeTtsStatus] = useState<DugBeeTtsStatus>(() => readDugBeeTtsStatus().status);
+  const [dugBeeTtsEngineLabel, setDugBeeTtsEngineLabel] = useState(() => readDugBeeTtsStatus().engineLabel);
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const btnRef  = useRef<HTMLButtonElement>(null);
+  const coeOverrideActiveRef = useRef(readStorage(COE_OVERRIDE_ACTIVE_KEY) === 'true');
 
   // Poll session state every 5 s so the button reflects active brain
   useEffect(() => {
@@ -147,12 +220,35 @@ export default function TalkToSelector() {
     return () => { alive = false; clearInterval(id); };
   }, []);
 
+  useEffect(() => {
+    const syncDugBeeTtsStatus = (event?: Event) => {
+      const detail = (event as CustomEvent<{ status?: DugBeeTtsStatus; engineLabel?: string }> | undefined)?.detail;
+      const current = readDugBeeTtsStatus();
+      setDugBeeTtsStatus(detail?.status ?? current.status);
+      setDugBeeTtsEngineLabel(detail?.engineLabel || current.engineLabel);
+    };
+    syncDugBeeTtsStatus();
+    window.addEventListener('dugbee:tts-warming', syncDugBeeTtsStatus);
+    window.addEventListener('dugbee:tts-ready', syncDugBeeTtsStatus);
+    window.addEventListener('dugbee:tts-fallback', syncDugBeeTtsStatus);
+    return () => {
+      window.removeEventListener('dugbee:tts-warming', syncDugBeeTtsStatus);
+      window.removeEventListener('dugbee:tts-ready', syncDugBeeTtsStatus);
+      window.removeEventListener('dugbee:tts-fallback', syncDugBeeTtsStatus);
+    };
+  }, []);
+
   // Load catalog models whenever selectedApiModelIds changes
   useEffect(() => {
     if (selectedApiModelIds.size === 0) { setCatalogModels([]); return; }
-    invoke<ModelRecord[]>('list_models')
-      .then(all => setCatalogModels(all.filter(m => selectedApiModelIds.has(m.id))))
+    const loadCatalogModels = () => invoke<ModelRecord[]>('list_models')
+      .then(all => setCatalogModels(all.filter(m => selectedApiModelIds.has(m.id) && isModelSelectable(m))))
       .catch(console.error);
+    loadCatalogModels();
+    const unlistenModels = listen('models:updated', loadCatalogModels);
+    return () => {
+      unlistenModels.then(fn => fn());
+    };
   }, [selectedApiModelIds]);
 
   const load = useCallback(async () => {
@@ -170,7 +266,13 @@ export default function TalkToSelector() {
     }
   }, []);
 
-  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    load();
+    const unlistenModels = listen('models:updated', load);
+    return () => {
+      unlistenModels.then(fn => fn());
+    };
+  }, [load]);
 
   // Close on outside click
   useEffect(() => {
@@ -281,17 +383,18 @@ export default function TalkToSelector() {
   }, [catalogModels]);
 
   // Build catalog entries from Edit List selection
-  const catalogEntries: TalkToEntry[] = catalogModels.map(m => ({
+  const catalogEntries: TalkToEntry[] = useMemo(() => catalogModels.map(m => ({
     id: m.id,
     label: m.display_name,
     icon: providerIcon(m.provider_type),
     group: 'catalog',
-    available: m.enabled,
+    available: isModelSelectable(m),
     recommended: false,
     hint: m.model_name,
     cost_class: 'metered',
     offline: false,
-  }));
+    model: m,
+  })), [catalogModels]);
 
   const dugbeeEntry   = list.find(e => e.group === 'dugbee');  // always option 1
   const localEntries  = list.filter(e => e.group === 'local');
@@ -299,14 +402,135 @@ export default function TalkToSelector() {
   const apiEntries    = list.filter(e => e.group === 'api');
   const allApiEntries = [...apiEntries, ...catalogEntries];
 
-  const allEntries  = [...list, ...catalogEntries];
+  const allEntries  = useMemo(() => [...list, ...catalogEntries], [list, catalogEntries]);
   const activeEntry = allEntries.find(e => e.id === active);
 
   const sessionActive = sessionState?.session_active ?? false;
   const sessionLabel  = sessionState?.session?.label ?? '';
+  const coeDedicatedEntry = allEntries.find(e => e.id === coeBrainId);
+  const coeAvailableEntries = allEntries.filter(isEntryUsable);
+  const coeFallbackEntry = dugbeeEntry ?? coeAvailableEntries[0];
+  const coeAlternateEntry = coeAvailableEntries.find(e => e.id !== (coeFallbackEntry?.id ?? 'dugbee_local'));
+  const coeBrainUnavailable = coeBrainMode === 'dedicated' && !!coeBrainId && allEntries.length > 0 && !isEntryUsable(coeDedicatedEntry);
+  const coeBrainLabel = coeBrainMode === 'dedicated'
+    ? (isEntryUsable(coeDedicatedEntry)
+      ? coeDedicatedEntry.label
+      : (coeBrainId === COE_STARTUP_RECEPTION_BRAIN_ID ? COE_STARTUP_RECEPTION_BRAIN_LABEL : (coeBrainId ? `Unavailable (${coeBrainId})` : 'Choose a dedicated brain')))
+    : (activeEntry?.label ?? 'current Talk To model');
+
+  useEffect(() => {
+    writeStorage(COE_BRAIN_MODE_KEY, coeBrainMode);
+  }, [coeBrainMode]);
+
+  useEffect(() => {
+    if (coeBrainId) writeStorage(COE_BRAIN_ID_KEY, coeBrainId);
+    else removeStorage(COE_BRAIN_ID_KEY);
+  }, [coeBrainId]);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === COE_ACTIVE_STORAGE_KEY) setCoeActive(event.newValue === 'true');
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  useEffect(() => {
+    const entries = allEntries.map(entry => ({
+      id: entry.id,
+      label: entry.label,
+      group: entry.group,
+      available: entry.available,
+      offline: entry.offline,
+      cost_class: entry.cost_class,
+    }));
+    writeStorage(COE_TALK_TO_LIST_KEY, JSON.stringify(entries));
+    window.dispatchEvent(new CustomEvent('coe:talk-to-list-changed', { detail: { entries } }));
+  }, [allEntries]);
+
+  useEffect(() => {
+    const detail: CoeBrainStateDetail = {
+      active: coeActive,
+      mode: coeBrainMode,
+      brainId: coeBrainMode === 'dedicated' ? (coeBrainId || 'dugbee_local') : (active || 'dugbee_local'),
+      brainLabel: coeBrainLabel,
+      voiceLabel: `DugBee Voice: ${dugBeeTtsStatus} (${dugBeeTtsEngineLabel})`,
+      unavailable: coeBrainUnavailable,
+      notice: coeBrainNotice,
+    };
+    writeStorage(COE_BRAIN_EFFECTIVE_LABEL_KEY, detail.brainLabel);
+    if (coeBrainNotice) writeStorage(COE_BRAIN_NOTICE_KEY, coeBrainNotice);
+    else removeStorage(COE_BRAIN_NOTICE_KEY);
+    window.dispatchEvent(new CustomEvent<CoeBrainStateDetail>('coe:brain-state-changed', { detail }));
+  }, [active, coeActive, coeBrainId, coeBrainLabel, coeBrainMode, coeBrainNotice, coeBrainUnavailable, dugBeeTtsEngineLabel, dugBeeTtsStatus]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const restorePreviousTalkTo = async () => {
+      const overrideWasActive = coeOverrideActiveRef.current || readStorage(COE_OVERRIDE_ACTIVE_KEY) === 'true';
+      if (!overrideWasActive || allEntries.length === 0) return;
+
+      const previousId = readStorage(COE_PREVIOUS_TALK_TO_ID_KEY, 'dugbee_local');
+      const previous = allEntries.find(entry => entry.id === previousId);
+      const target = isEntryUsable(previous) ? previous : coeFallbackEntry;
+      if (target && active !== target.id) await select(target);
+
+      coeOverrideActiveRef.current = false;
+      writeStorage(COE_OVERRIDE_ACTIVE_KEY, 'false');
+      removeStorage(COE_PREVIOUS_TALK_TO_ID_KEY);
+      removeStorage(COE_PREVIOUS_TALK_TO_LABEL_KEY);
+      if (!cancelled) setCoeBrainNotice('');
+    };
+
+    const applyDedicatedBrain = async () => {
+      if (allEntries.length === 0) return;
+
+      if (!coeActive || coeBrainMode !== 'dedicated') {
+        await restorePreviousTalkTo();
+        return;
+      }
+
+      const requestedId = coeBrainId || COE_STARTUP_RECEPTION_BRAIN_ID;
+      const requested = allEntries.find(entry => entry.id === requestedId);
+      const target = isEntryUsable(requested) ? requested : coeFallbackEntry;
+      if (!target) return;
+
+      if (!coeOverrideActiveRef.current && readStorage(COE_OVERRIDE_ACTIVE_KEY) !== 'true') {
+        writeStorage(COE_PREVIOUS_TALK_TO_ID_KEY, readStorage('bee_talk_to_active', active || 'dugbee_local'));
+        writeStorage(COE_PREVIOUS_TALK_TO_LABEL_KEY, readStorage('bee_talk_to_label', activeEntry?.label ?? 'DugBee Local'));
+        coeOverrideActiveRef.current = true;
+        writeStorage(COE_OVERRIDE_ACTIVE_KEY, 'true');
+      }
+
+      if (!isEntryUsable(requested)) {
+        const fallbackLabel = target.label;
+        const message = `Selected COE Brain is unavailable. Using ${fallbackLabel} for COE until you choose another available brain.`;
+        if (!cancelled) setCoeBrainNotice(message);
+      } else if (coeBrainNotice) {
+        if (!cancelled) setCoeBrainNotice('');
+      }
+
+      if (active !== target.id) await select(target);
+    };
+
+    void applyDedicatedBrain();
+    return () => { cancelled = true; };
+  }, [
+    active,
+    activeEntry?.label,
+    allEntries,
+    coeActive,
+    coeBrainId,
+    coeBrainMode,
+    coeBrainNotice,
+    coeFallbackEntry,
+    select,
+  ]);
 
   return (
     <div className="tts-wrap" ref={wrapRef}>
+      <div className="tts-main-row">
       <span className="tts-label">Talk TO:</span>
       <button
         ref={btnRef}
@@ -334,6 +558,90 @@ export default function TalkToSelector() {
         )}
         <span className="tts-chevron">{open ? '▲' : '▼'}</span>
       </button>
+      </div>
+
+      <div
+        className={`tts-coe-panel${coeActive ? ' tts-coe-panel--active' : ''}`}
+        data-testid="coe-brain-settings"
+      >
+        <div className="tts-coe-state" data-testid="coe-brain-status">
+          <span>COE Brain: {coeBrainLabel}</span>
+          <span>DugBee Voice: active</span>
+        </div>
+        <div className="tts-coe-controls">
+          <select
+            className="tts-coe-mode"
+            value={coeBrainMode}
+            onChange={event => {
+              const next = event.target.value as CoeBrainMode;
+              setCoeBrainMode(next);
+              if (next === 'dedicated' && !coeBrainId) setCoeBrainId(COE_STARTUP_RECEPTION_BRAIN_ID);
+            }}
+            aria-label="COE Brain mode"
+            data-testid="coe-brain-mode-select"
+            title="Choose whether COE follows Talk To or uses a dedicated brain"
+          >
+            <option value="inherit">Use current Talk To</option>
+            <option value="dedicated">Use dedicated COE Brain</option>
+          </select>
+          {coeBrainMode === 'dedicated' && (
+            <select
+              className="tts-coe-brain"
+              value={coeBrainId || COE_STARTUP_RECEPTION_BRAIN_ID}
+              onChange={event => { setCoeBrainId(event.target.value); setCoeBrainNotice(''); }}
+              aria-label="Dedicated COE Brain"
+              data-testid="coe-brain-select"
+              title="Dedicated COE Brain uses the same source list as Talk To"
+            >
+              {dugbeeEntry && <option value={dugbeeEntry.id}>{dugbeeEntry.label}</option>}
+              {localEntries.length > 0 && (
+                <optgroup label="Local">
+                  {localEntries.map(entry => (
+                    <option key={entry.id} value={entry.id} disabled={!isEntryUsable(entry)}>
+                      {entry.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {cliEntries.length > 0 && (
+                <optgroup label="CLI / Desktop">
+                  {cliEntries.map(entry => (
+                    <option key={entry.id} value={entry.id} disabled={!isEntryUsable(entry)}>
+                      {entry.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {allApiEntries.length > 0 && (
+                <optgroup label="API / Catalog">
+                  {allApiEntries.map(entry => (
+                    <option key={entry.id} value={entry.id} disabled={!isEntryUsable(entry)}>
+                      {entry.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          )}
+        </div>
+        {coeBrainNotice && (
+          <div className="tts-coe-notice" role="status" data-testid="coe-brain-notice">
+            <span>{coeBrainNotice}</span>
+            <div className="tts-coe-notice-actions">
+              {dugbeeEntry && (
+                <button type="button" onClick={() => { setCoeBrainId(dugbeeEntry.id); setCoeBrainNotice(''); }}>
+                  Use DugBee skills
+                </button>
+              )}
+              {coeAlternateEntry && (
+                <button type="button" onClick={() => { setCoeBrainId(coeAlternateEntry.id); setCoeBrainNotice(''); }}>
+                  Use {coeAlternateEntry.label}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
 
       {open && createPortal(
         <div
@@ -354,7 +662,7 @@ export default function TalkToSelector() {
             <button
               className={['tts-item tts-item--dugbee', dugbeeEntry.id === active ? 'tts-item--active' : ''].join(' ')}
               onClick={() => select(dugbeeEntry)}
-              title={dugbeeEntry.hint}
+              title={`${dugbeeEntry.hint} Voice: ${dugBeeTtsStatus}. Engine: ${dugBeeTtsEngineLabel}.`}
               role="option"
               aria-selected={dugbeeEntry.id === active}
             >
@@ -362,7 +670,10 @@ export default function TalkToSelector() {
               <span className="tts-item-label">{dugbeeEntry.label}</span>
               <span className="tts-item-badges">
                 <CostBadge costClass="free" inline />
-                <span className="tts-offline-badge">⚡ offline</span>
+                <span className={dugBeeTtsStatus === 'ready' ? 'tts-live-badge' : dugBeeTtsStatus === 'fallback' ? 'tts-offline-badge' : 'tts-starting-badge'}>
+                  {dugBeeTtsStatus === 'ready' ? 'live' : dugBeeTtsStatus === 'fallback' ? 'fallback' : 'warming'}
+                </span>
+                <span className="tts-local-voice-badge">{dugBeeTtsEngineLabel}</span>
               </span>
               {dugbeeEntry.id === active && <span className="tts-check">✓</span>}
             </button>
@@ -441,6 +752,11 @@ export default function TalkToSelector() {
               <span className="tts-item-label">{e.label}</span>
               <span className="tts-item-badges">
                 <CostBadge costClass={e.cost_class} inline />
+                {e.model ? (
+                  <ModelRouteBadge model={e.model} />
+                ) : e.group === 'api' ? (
+                  <span className="route-badge route-badge--direct" title="Direct provider API key route">Direct</span>
+                ) : null}
               </span>
               {e.id === active && <span className="tts-check">✓</span>}
             </button>

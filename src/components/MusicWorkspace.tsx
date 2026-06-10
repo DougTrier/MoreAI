@@ -8,12 +8,24 @@
  * Right panel: Songs library with full lyrics viewer.
  */
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { MUSIC_SERVER_URL } from '../lib/constants';
 import { listen } from '@tauri-apps/api/event';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
+import { registerCoeSurfaceAdapter } from '../lib/coeSurfaceContract';
+import type { CoeCapabilityDecisionSummary } from '../lib/coeCapabilityRegistry';
+import {
+  buildCoeMusicBackendFailureExplanation,
+  buildCoeMusicDraftPrompt,
+  buildCoeMusicSafeSummary,
+  canApplyMusicDraft,
+  classifyCoeMusicRequest,
+  COE_MUSIC_ACTIONS,
+  type CoeMusicDraftTarget,
+  type CoeMusicSnapshot,
+} from '../lib/coeMusicContract';
 import SoundStyleWizard from './SoundStyleWizard';
 // ProviderMatrix removed from Music Studio — engine status panel used instead
 import { useTranslation } from '../i18n';
@@ -47,6 +59,14 @@ const KNOWN_LORAS: { name: string; repo: string }[] = [
 // ── Types ────────────────────────────────────────────────────────────────────
 
 interface AiMsg { role: 'user' | 'assistant'; content: string; streaming?: boolean; }
+
+interface PendingMusicDraft {
+  target: CoeMusicDraftTarget;
+  value: string;
+  source: string;
+  reason: string;
+  bpm?: string;
+}
 
 interface Song {
   id: string;
@@ -530,6 +550,8 @@ export default function MusicWorkspace({ isActive = true, initialGpus }: { isAct
   const [bpm, setBpm] = useState('');
   const [songKey, setSongKey] = useState('');
   const [vocalStyle, setVocalStyle] = useState<'auto' | 'vocals' | 'instrumental'>('auto');
+  const [coeMusicNotice, setCoeMusicNotice] = useState('');
+  const [pendingMusicDraft, setPendingMusicDraft] = useState<PendingMusicDraft | null>(null);
 
   // Library
   const [songs, setSongs] = useState<Song[]>(loadSongs);
@@ -806,6 +828,81 @@ export default function MusicWorkspace({ isActive = true, initialGpus }: { isAct
     });
   };
 
+  const currentMusicDraftValue = useCallback((target: CoeMusicDraftTarget): string => {
+    if (target === 'lyrics') return lyrics;
+    if (target === 'styles') return styles;
+    return songTitle;
+  }, [lyrics, songTitle, styles]);
+
+  const setMusicDraftValue = useCallback((target: CoeMusicDraftTarget, value: string) => {
+    if (target === 'lyrics') setLyrics(value);
+    else if (target === 'styles') setStyles(value);
+    else setSongTitle(value);
+  }, []);
+
+  const musicDraftLabel = (target: CoeMusicDraftTarget): string => {
+    if (target === 'lyrics') return 'Lyrics';
+    if (target === 'styles') return 'Styles';
+    return 'Song Title';
+  };
+
+  const applyMusicDraft = useCallback((
+    target: CoeMusicDraftTarget,
+    value: string,
+    source = 'COE',
+    confirmed = false,
+    extra?: { bpm?: string },
+  ): 'applied' | 'needs_confirmation' | 'empty' => {
+    const draft = value.trim();
+    if (!draft) {
+      setCoeMusicNotice(`${source} did not provide draft text for ${musicDraftLabel(target)}.`);
+      return 'empty';
+    }
+    const policy = canApplyMusicDraft(target, currentMusicDraftValue(target), confirmed);
+    if (!policy.allowed) {
+      setPendingMusicDraft({ target, value: draft, source, reason: policy.reason, bpm: extra?.bpm });
+      setCoeMusicNotice(`${source} prepared a ${musicDraftLabel(target)} draft. Confirm before replacing the existing text.`);
+      return 'needs_confirmation';
+    }
+    setMusicDraftValue(target, draft);
+    if (target === 'styles' && extra?.bpm) setBpm(extra.bpm);
+    setPendingMusicDraft(null);
+    setCoeMusicNotice(`${source} placed a draft in ${musicDraftLabel(target)}. Review it before creating audio.`);
+    return 'applied';
+  }, [currentMusicDraftValue, setMusicDraftValue]);
+
+  const applyPendingMusicDraft = useCallback(() => {
+    if (!pendingMusicDraft) return;
+    applyMusicDraft(
+      pendingMusicDraft.target,
+      pendingMusicDraft.value,
+      pendingMusicDraft.source,
+      true,
+      { bpm: pendingMusicDraft.bpm },
+    );
+  }, [applyMusicDraft, pendingMusicDraft]);
+
+  const handleCopyAiDraft = useCallback((target: CoeMusicDraftTarget, value: string) => {
+    applyMusicDraft(target, value, 'Lyrics AI');
+  }, [applyMusicDraft]);
+
+  const handleGenrePreset = useCallback((preset: { name: string; styles: string; bpm: string }) => {
+    if (styles.trim()) {
+      setPendingMusicDraft({
+        target: 'styles',
+        value: preset.styles,
+        source: `${preset.name} genre preset`,
+        reason: 'The Styles field already contains user text. Confirm before replacing it with a genre preset.',
+        bpm: preset.bpm,
+      });
+      setCoeMusicNotice(`${preset.name} preset is ready. Confirm before replacing the current Styles text.`);
+      return;
+    }
+    setStyles(preset.styles);
+    setBpm(preset.bpm);
+    setCoeMusicNotice(`${preset.name} preset filled Styles and BPM. Review before creating audio.`);
+  }, [styles]);
+
   const handleAiKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleAiSend(); }
   };
@@ -1012,6 +1109,258 @@ export default function MusicWorkspace({ isActive = true, initialGpus }: { isAct
 
   const selectedSong = songs.find(s => s.id === selectedSongId) ?? null;
 
+  const coeMusicSnapshot = useMemo<CoeMusicSnapshot>(() => {
+    const selectedSoundStyle = soundStyles.find(s => s.id === selectedStyleId);
+    const selectedVoice = voiceProfiles.find(v => v.id === selectedVoiceId);
+    return {
+      lyrics,
+      prompt: aiInput,
+      styles,
+      genreChips: GENRE_PRESETS.map(g => g.name),
+      vocalStyle,
+      quality: serviceConfig.quality,
+      title: songTitle,
+      bpm,
+      songKey,
+      durationSeconds: serviceConfig.duration,
+      guidance: serviceConfig.guidance,
+      modelId: serviceConfig.modelId,
+      selectedSoundStyleName: selectedSoundStyle?.name ?? null,
+      selectedVoiceName: selectedVoice?.name ?? null,
+      engineStatus,
+      engineMessage: engineMsg || null,
+      modelCached,
+      isCreating,
+      createPhase,
+      createError,
+      audioStatus: audioStatus || null,
+      libraryCount: songs.length,
+      selectedSongTitle: selectedSong?.title ?? null,
+    };
+  }, [
+    aiInput,
+    audioStatus,
+    bpm,
+    createError,
+    createPhase,
+    engineMsg,
+    engineStatus,
+    isCreating,
+    lyrics,
+    modelCached,
+    selectedSong?.title,
+    selectedStyleId,
+    selectedVoiceId,
+    serviceConfig.duration,
+    serviceConfig.guidance,
+    serviceConfig.modelId,
+    serviceConfig.quality,
+    songKey,
+    songTitle,
+    songs.length,
+    soundStyles,
+    styles,
+    vocalStyle,
+    voiceProfiles,
+  ]);
+
+  useEffect(() => {
+    return registerCoeSurfaceAdapter({
+      surfaceId: 'music',
+      actions: COE_MUSIC_ACTIONS,
+      contextProvider: (base) => ({
+        ...base,
+        surfaceLabel: 'Music Studio',
+        selectedItem: selectedSong
+          ? { kind: 'song', id: selectedSong.id, label: selectedSong.title }
+          : null,
+        userSelection: lyrics.trim() ? lyrics.trim().slice(0, 1200) : null,
+        safeSummary: buildCoeMusicSafeSummary(coeMusicSnapshot),
+        availableActions: COE_MUSIC_ACTIONS,
+        lastError: createError || (engineStatus === 'error' ? engineMsg : null),
+        metadata: {
+          ...base.metadata,
+          music: coeMusicSnapshot,
+          lyricsLength: lyrics.trim().length,
+          stylesLength: styles.trim().length,
+        },
+      }),
+      actionHandlers: {
+        'music.draft_lyrics': (request, context) => {
+          const draft = String(request.input?.lyrics ?? request.input?.draft ?? '').trim();
+          if (!draft) {
+            return {
+              status: 'unavailable',
+              actionId: request.actionId,
+              surfaceId: context.surfaceId,
+              message: 'COE needs generated lyric text before Music Studio can place it in the Lyrics field.',
+              nextSteps: ['Ask the selected COE Brain to draft lyrics, then apply the returned draft.'],
+            };
+          }
+          const status = applyMusicDraft('lyrics', draft, 'COE', request.confirmed === true);
+          if (status === 'needs_confirmation') {
+            return {
+              status: 'needs_approval',
+              actionId: request.actionId,
+              surfaceId: context.surfaceId,
+              message: 'COE prepared lyrics but needs confirmation before replacing existing lyrics.',
+              needsApprovalReason: 'The Lyrics field already contains user text.',
+            };
+          }
+          return {
+            status: status === 'applied' ? 'success' : 'failed',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: status === 'applied' ? 'Lyrics draft placed in Music Studio.' : 'No lyrics draft was applied.',
+          };
+        },
+        'music.revise_lyrics': (request, context) => {
+          const draft = String(request.input?.lyrics ?? request.input?.draft ?? '').trim();
+          if (!draft) {
+            return {
+              status: 'unavailable',
+              actionId: request.actionId,
+              surfaceId: context.surfaceId,
+              message: 'COE needs revised lyric text before replacing the current Lyrics field.',
+            };
+          }
+          const status = applyMusicDraft('lyrics', draft, 'COE revision', request.confirmed === true);
+          return {
+            status: status === 'applied' ? 'success' : 'needs_approval',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: status === 'applied'
+              ? 'Revised lyrics placed in Music Studio.'
+              : 'COE needs confirmation before replacing the current lyrics.',
+            needsApprovalReason: status === 'needs_confirmation' ? 'The Lyrics field already contains user text.' : undefined,
+          };
+        },
+        'music.suggest_styles': (request, context) => {
+          const styleDraft = String(request.input?.styles ?? request.input?.stylePrompt ?? '').trim();
+          if (styleDraft) {
+            const status = applyMusicDraft('styles', styleDraft, 'COE style suggestion', request.confirmed === true);
+            return {
+              status: status === 'applied' ? 'success' : 'needs_approval',
+              actionId: request.actionId,
+              surfaceId: context.surfaceId,
+              message: status === 'applied'
+                ? 'Style suggestion placed in Music Studio.'
+                : 'COE needs confirmation before replacing the current Styles field.',
+              needsApprovalReason: status === 'needs_confirmation' ? 'The Styles field already contains user text.' : undefined,
+            };
+          }
+          setAiInput(buildCoeMusicDraftPrompt('suggest_styles', request.intent ?? 'Suggest styles for this song.', coeMusicSnapshot));
+          setCoeMusicNotice('COE prepared a style suggestion prompt. Press the Lyrics AI send button to draft styles.');
+          return {
+            status: 'success',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: 'Style suggestion prompt prepared in Music Studio.',
+          };
+        },
+        'music.suggest_title': (request, context) => {
+          const titleDraft = String(request.input?.title ?? '').trim();
+          if (titleDraft) {
+            const status = applyMusicDraft('title', titleDraft, 'COE title suggestion', request.confirmed === true);
+            return {
+              status: status === 'applied' ? 'success' : 'needs_approval',
+              actionId: request.actionId,
+              surfaceId: context.surfaceId,
+              message: status === 'applied'
+                ? 'Title suggestion placed in Music Studio.'
+                : 'COE needs confirmation before replacing the current title.',
+              needsApprovalReason: status === 'needs_confirmation' ? 'The Song Title field already contains user text.' : undefined,
+            };
+          }
+          setAiInput(buildCoeMusicDraftPrompt('suggest_title', request.intent ?? 'Suggest song titles.', coeMusicSnapshot));
+          setCoeMusicNotice('COE prepared a title suggestion prompt. Press the Lyrics AI send button to draft title ideas.');
+          return {
+            status: 'success',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: 'Title suggestion prompt prepared in Music Studio.',
+          };
+        },
+        'music.explain_backend_failure': (request, context) => ({
+          status: 'success',
+          actionId: request.actionId,
+          surfaceId: context.surfaceId,
+          message: buildCoeMusicBackendFailureExplanation(coeMusicSnapshot),
+          output: { engineStatus, engineMsg, createError },
+        }),
+        'music.start_generation': async (request, context) => {
+          if (isCreating) {
+            return {
+              status: 'blocked',
+              actionId: request.actionId,
+              surfaceId: context.surfaceId,
+              message: 'Music generation is already running.',
+            };
+          }
+          if (request.confirmed !== true) {
+            setCoeMusicNotice('COE can start Create Track only after you confirm. Press Create Track yourself when ready.');
+            return {
+              status: 'needs_approval',
+              actionId: request.actionId,
+              surfaceId: context.surfaceId,
+              message: 'COE needs confirmation before starting music generation.',
+              needsApprovalReason: 'Create Track may start the local audio engine, use significant compute, and create audio files.',
+            };
+          }
+          await handleCreate();
+          return {
+            status: 'success',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: 'Music generation started through the confirmed Create Track flow.',
+          };
+        },
+      },
+    });
+  }, [
+    applyMusicDraft,
+    coeMusicSnapshot,
+    createError,
+    engineMsg,
+    engineStatus,
+    handleCreate,
+    isCreating,
+    lyrics,
+    selectedSong,
+    styles,
+  ]);
+
+  useEffect(() => {
+    const handleCoeCapabilityHandoff = (event: Event) => {
+      const detail = (event as CustomEvent<CoeCapabilityDecisionSummary>).detail;
+      if (!detail || detail.path !== 'delegate' || detail.primarySurfaceId !== 'music') return;
+
+      let kind = classifyCoeMusicRequest(detail.originalUserIntent);
+      if (detail.taskType === 'music_creation' && kind === 'unknown') kind = 'draft_lyrics';
+      if (kind === 'unknown') kind = 'ask_music_state';
+
+      const prompt = buildCoeMusicDraftPrompt(kind, detail.originalUserIntent, coeMusicSnapshot);
+      if (kind === 'explain_backend_failure') {
+        setAiMessages(prev => [
+          ...prev,
+          { role: 'assistant', content: prompt },
+        ]);
+        setCoeMusicNotice(`${detail.capabilityName ?? 'COE'} explained the current Music backend state without starting generation.`);
+        return;
+      }
+
+      setAiInput(prompt);
+      setCoeMusicNotice(
+        kind === 'start_generation'
+          ? `${detail.capabilityName ?? 'COE'} prepared a Create Track checklist. Review the settings, then press Create Track yourself when ready.`
+          : `${detail.capabilityName ?? 'COE'} prepared a Music draft prompt. Press the Lyrics AI send button, then use Copy to Lyrics/Styles after reviewing the draft.`,
+      );
+    };
+
+    window.addEventListener('coe:capability-handoff', handleCoeCapabilityHandoff);
+    return () => window.removeEventListener('coe:capability-handoff', handleCoeCapabilityHandoff);
+  }, [coeMusicSnapshot]);
+
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
@@ -1020,6 +1369,32 @@ export default function MusicWorkspace({ isActive = true, initialGpus }: { isAct
       {/* ── Left Panel ── */}
       <aside className="ms-left">
         <div className="ms-left-scroll">
+          {(coeMusicNotice || pendingMusicDraft) && (
+            <div className="ms-coe-banner" data-testid="music-coe-banner">
+              <div className="ms-coe-banner-head">
+                <span className="ms-coe-pill">COE</span>
+                <span>{pendingMusicDraft ? `${pendingMusicDraft.source} needs confirmation` : 'Music draft ready'}</span>
+              </div>
+              <div className="ms-coe-banner-body">
+                {pendingMusicDraft
+                  ? `${pendingMusicDraft.reason} Target: ${musicDraftLabel(pendingMusicDraft.target)}.`
+                  : coeMusicNotice}
+              </div>
+              <div className="ms-coe-banner-actions">
+                {pendingMusicDraft && (
+                  <button className="ms-coe-apply-btn" onClick={applyPendingMusicDraft}>
+                    Replace {musicDraftLabel(pendingMusicDraft.target)}
+                  </button>
+                )}
+                <button
+                  className="ms-coe-dismiss-btn"
+                  onClick={() => { setCoeMusicNotice(''); setPendingMusicDraft(null); }}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* AI Generator */}
           <div className="ms-section">
@@ -1072,8 +1447,8 @@ export default function MusicWorkspace({ isActive = true, initialGpus }: { isAct
                         </pre>
                         {!msg.streaming && msg.content && (
                           <div className="ms-chat-copy-row">
-                            <button className="ms-copy-btn" onClick={() => setLyrics(msg.content)}>{t('music.copyToLyrics', 'Copy to Lyrics')}</button>
-                            <button className="ms-copy-btn" onClick={() => setStyles(msg.content.split('\n')[0].slice(0, 150))}>{t('music.copyToStyles', 'Copy to Styles')}</button>
+                            <button className="ms-copy-btn" onClick={() => handleCopyAiDraft('lyrics', msg.content)}>{t('music.copyToLyrics', 'Copy to Lyrics')}</button>
+                            <button className="ms-copy-btn" onClick={() => handleCopyAiDraft('styles', msg.content.split('\n')[0].slice(0, 150))}>{t('music.copyToStyles', 'Copy to Styles')}</button>
                           </div>
                         )}
                       </div>
@@ -1219,7 +1594,7 @@ export default function MusicWorkspace({ isActive = true, initialGpus }: { isAct
                 <button
                   key={g.name}
                   className="ms-genre-chip"
-                  onClick={() => { setStyles(g.styles); setBpm(g.bpm); }}
+                  onClick={() => handleGenrePreset(g)}
                   title={g.styles}
                 >
                   {g.name}

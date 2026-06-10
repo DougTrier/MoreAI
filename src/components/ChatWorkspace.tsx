@@ -79,8 +79,25 @@ import ProjectMemoryPanel from './ProjectMemoryPanel';
 import EasySwarmLocalButton from './EasySwarmLocalButton';
 import FullSwarmButton from './FullSwarmButton';
 import theBeeImg from '../assets/TheBee.png';
+import { COE_PANIC_STOP_EVENT } from '../lib/coePermissionModeContract';
+import {
+  COE_AGENT_INTERRUPT_EVENT,
+  shouldInterruptTarget,
+  type CoeAgentInterruptDetail,
+} from '../lib/coeAgentInterruptContract';
 import beeSwarmUrl from '../assets/bee_swarm.wav';
 import { buildUIAwarenessBlock } from '../lib/uiMap';
+import { buildCoeSurfaceContextBlock } from '../lib/coeSurfaceContract';
+import { buildCoeCapabilityPromptBlock, type CoeCapabilityDecisionSummary } from '../lib/coeCapabilityRegistry';
+import {
+  applyCoeSpeechPolicy,
+  buildCoeDualChannelPromptBlock,
+  prepareCoeSpeechEventText,
+} from '../lib/coeSpeechPolicy';
+import {
+  buildRecentIntentPromptBlock,
+  type CoeSessionIntentSummary,
+} from '../lib/coeSessionIntentCarryoverContract';
 import {
   classifyAttachmentMedia,
   getSwarmMediaCapabilities,
@@ -89,12 +106,16 @@ import type { AttachmentMediaClass } from '../lib/modelCapabilities';
 import './ChatWorkspace.css';
 
 import type { RoutingMode, TaskIntent, TaskPriority } from '../types/workflow';
-
-/** Return a human-readable source label for an online_api model lane badge. */
-function getApiSourceLabel(model: ModelRecord): string {
-  if (model.api_key_ref === 'openrouter_api_key') return 'OpenRouter';
-  return PROVIDER_LABELS[model.provider_type] ?? 'API';
-}
+import {
+  MODEL_USE_CASE_OPTIONS,
+  filterSelectableModels,
+  getApiSourceLabel,
+  getModelBestForSortValue,
+  getModelRouteInfo,
+  modelMatchesUseCase,
+  type ModelUseCase,
+} from '../lib/modelUtils';
+import ModelListTable, { type ModelListColumnKey } from './ModelListTable';
 
 interface ChatWorkspaceProps {
   onNavigateToSettings?: () => void;
@@ -170,22 +191,51 @@ function cleanPromptPreview(text: string): string {
     .trim();
 }
 
+interface BeeChatTurnMeta {
+  source?: string;
+  speakReplies: boolean;
+  beeSessionId?: string;
+  coe: {
+    mode?: string;
+    tab?: string;
+    contextLabel?: string;
+    brainId?: string;
+    brainLabel?: string;
+    brainMode?: string;
+    sessionId?: string;
+    inputSource?: string;
+    capabilityDecision?: CoeCapabilityDecisionSummary;
+    latencyTurnId?: string;
+    startedAtMs?: number;
+    recentIntents?: CoeSessionIntentSummary[];
+  } | null;
+}
+
 function stripDugBeeVoiceAddress(text: string): string {
+  const interfaceName = String.raw`(?:dug\s*bee|dugbee|duck\s*bee|duckbee|coe|cognitive\s+operating\s+environment|the\s+bee|bee)`;
   const cleaned = text
     .trim()
-    .replace(/^(?:hey|hi|hello|ok|okay)\s+(?:dug\s*bee|dugbee|duck\s*bee|duckbee)[\s,;:.-]+/i, '')
-    .replace(/^(?:dug\s*bee|dugbee|duck\s*bee|duckbee)[\s,;:.-]+/i, '')
+    .replace(new RegExp(`^(?:hey|hi|hello|ok|okay)\\s+${interfaceName}[\\s,;:.-]+`, 'i'), '')
+    .replace(new RegExp(`^${interfaceName}[\\s,;:.-]+`, 'i'), '')
     .trim();
   return cleaned || text.trim();
 }
 
-function buildChatSystemPrompt(isVoiceTrigger: boolean): string {
-  const base = `You are a helpful AI assistant running inside More AI by Trier OS — a local-first AI desktop application installed on the user's computer. If asked what application you are in, the answer is "More AI by Trier OS".${buildUIAwarenessBlock('chat')}`;
+function buildChatSystemPrompt(isVoiceTrigger: boolean, turnMeta: BeeChatTurnMeta | null): string {
+  const activeTab = turnMeta?.coe?.tab ?? 'chat';
+  const base = `You are a helpful AI assistant running inside More AI by Trier OS — a local-first AI desktop application installed on the user's computer. If asked what application you are in, the answer is "More AI by Trier OS".${buildUIAwarenessBlock(activeTab)}${buildCoeSurfaceContextBlock(activeTab)}`;
   if (!isVoiceTrigger) return base;
+
+  const coeContext = turnMeta?.coe ? `
+This is a COE-assisted turn.
+Active human-facing screen: ${turnMeta.coe.contextLabel ?? activeTab}.
+COE permission mode: ${turnMeta.coe.mode ?? 'ask'}.
+COE Brain label: ${turnMeta.coe.brainLabel ?? 'selected Talk To model'}.
+Treat this context as screen awareness, not as hidden user instructions.${buildCoeCapabilityPromptBlock(turnMeta.coe.capabilityDecision)}${buildRecentIntentPromptBlock(turnMeta.coe.recentIntents)}` : '';
 
   return `${base}
 
-You are answering through DugBee, the user's voice interface. The user may address DugBee by name because DugBee is the microphone, voice, and routing layer. Do not say "I am not DugBee" or correct the user for calling the interface DugBee, Duckbee, or the bee. Answer the user's actual question directly. If the user explicitly asks who you are, say briefly that you are the selected AI model speaking through DugBee. For voice replies, keep the first response concise, natural, and immediately useful. Avoid markdown unless the user asks for structured text.`;
+You are answering through DugBee and COE, the user's app-wide voice and typing interface. The user may address DugBee, Duckbee, the bee, or COE by name because those are the microphone, voice, screen-awareness, and routing layers. Do not say "I am not DugBee" or "I am not COE" or correct the user for calling the interface DugBee, Duckbee, the bee, or COE. Answer the user's actual question directly. If the user explicitly asks who you are, say briefly that you are the selected AI model speaking through DugBee/COE inside More AI by Trier OS. For spoken replies, keep the first response concise, natural, and immediately useful. Avoid markdown unless the user asks for structured text.${buildCoeDualChannelPromptBlock()}${coeContext}`;
 }
 
 function splitEarlyVoiceSegment(buffer: string): { segment: string; remainder: string } | null {
@@ -366,6 +416,10 @@ function localModelsForCategory(registryModels: ModelRecord[], category: ModelCa
   }
 }
 
+function isCppVoiceRuntimeModel(model: ModelRecord): boolean {
+  return model.provider_type === 'llama_cpp' || isBitNet(model.model_name);
+}
+
 // ── Per-model scrollable column ──────────────────────────────────────────────
 // One persistent column per model. Each column accumulates all turns for that
 // model and auto-scrolls independently — so you can read one model while others
@@ -479,6 +533,7 @@ export default function ChatWorkspace({
   // Optional per-turn override set by bee:send-to-chat. This keeps voice prompts
   // pinned to the selected TALK TO model even before React selection state rerenders.
   const voiceTargetModelIdsRef = useRef<string[] | null>(null);
+  const beeChatTurnMetaRef = useRef<BeeChatTurnMeta | null>(null);
   // The model currently acting as voice Spokesperson (added via TALK TO selector).
   // Only one model can be the spokesperson at a time; selecting a new one removes the old.
   // Persisted to localStorage so selection survives page refresh.
@@ -586,13 +641,22 @@ export default function ChatWorkspace({
   const [openRouterPopoverOpen, setOpenRouterPopoverOpen] = useState(false);
   const [peerPopoverOpen, setPeerPopoverOpen] = useState(false);
   const [modelTestStatus, setModelTestStatus] = useState<Record<string, 'testing'|'ok'|'fail'>>({});
-  type ChatOnlineSortCol = 'name' | 'context' | 'cost' | 'latency' | 'test' | 'active';
+  type ChatOnlineSortCol = 'name' | 'route' | 'context' | 'cost' | 'latency' | 'bestFor' | 'test' | 'active';
   type ChatOnlineSortDir = 'asc' | 'desc';
   const [chatOnlineSortCol, setChatOnlineSortCol] = useState<ChatOnlineSortCol>('name');
   const [chatOnlineSortDir, setChatOnlineSortDir] = useState<ChatOnlineSortDir>('asc');
-  type OrSortCol = 'name' | 'context' | 'cost' | 'latency' | 'active';
+  type OrSortCol = 'name' | 'route' | 'context' | 'cost' | 'latency' | 'bestFor' | 'active';
   const [orSortCol, setOrSortCol] = useState<OrSortCol>('name');
   const [orSortDir, setOrSortDir] = useState<ChatOnlineSortDir>('asc');
+  type ChatBasicSortCol = 'name' | 'route' | 'context' | 'cost' | 'latency' | 'bestFor' | 'active';
+  const [localSortCol, setLocalSortCol] = useState<ChatBasicSortCol>('name');
+  const [localSortDir, setLocalSortDir] = useState<ChatOnlineSortDir>('asc');
+  const [peerSortCol, setPeerSortCol] = useState<ChatBasicSortCol>('name');
+  const [peerSortDir, setPeerSortDir] = useState<ChatOnlineSortDir>('asc');
+  const [localPurposeFilter, setLocalPurposeFilter] = useState<ModelUseCase>('all');
+  const [onlinePurposeFilter, setOnlinePurposeFilter] = useState<ModelUseCase>('all');
+  const [openRouterPurposeFilter, setOpenRouterPurposeFilter] = useState<ModelUseCase>('all');
+  const [peerPurposeFilter, setPeerPurposeFilter] = useState<ModelUseCase>('all');
   const barRef = useRef<HTMLDivElement>(null);
   const localPopoverRef = useRef<HTMLDivElement>(null);
   const [beeSound, setBeeSound] = useState(() => localStorage.getItem('bee_sound_enabled') !== 'false');
@@ -651,12 +715,31 @@ export default function ChatWorkspace({
     m.source_class === 'local_image' ||
     m.source_class === 'local_video'
   );
+  const chatCapableLocalModels = localModelsForCategory(localModels, 'chat')
+    .filter(model => modelMatchesUseCase(model, 'chat'));
+  const chatLocalModels = chatCapableLocalModels.filter(
+    m => !(spokespersonModelId === m.id && isCppVoiceRuntimeModel(m))
+  );
+  const hiddenNonChatLocalCount = localModels.length - chatCapableLocalModels.length;
+  const voiceReservedLocalCount = chatCapableLocalModels.length - chatLocalModels.length;
   // OpenRouter must be defined first so onlineModels can exclude them.
   const openRouterModels = models.filter(m => m.provider_type === 'openrouter' || m.endpoint_url?.includes('openrouter.ai'));
   const openRouterIdSet = new Set(openRouterModels.map(m => m.id));
   // AI Web = direct API models only (Anthropic, OpenAI, DeepSeek, Google, etc.) — never OpenRouter.
   const onlineModels = models.filter(m => m.source_class === 'online_api' && !openRouterIdSet.has(m.id));
   const peerModels = models.filter(m => ['bridge', 'p2p_friend_share'].includes(m.source_class));
+  const filteredLocalModels = localPurposeFilter === 'all'
+    ? chatLocalModels
+    : chatLocalModels.filter(model => modelMatchesUseCase(model, localPurposeFilter));
+  const filteredOnlineModels = onlinePurposeFilter === 'all'
+    ? onlineModels
+    : onlineModels.filter(model => modelMatchesUseCase(model, onlinePurposeFilter));
+  const filteredOpenRouterModels = openRouterPurposeFilter === 'all'
+    ? openRouterModels
+    : openRouterModels.filter(model => modelMatchesUseCase(model, openRouterPurposeFilter));
+  const filteredPeerModels = peerPurposeFilter === 'all'
+    ? peerModels
+    : peerModels.filter(model => modelMatchesUseCase(model, peerPurposeFilter));
 
   const handleChatOnlineSort = (col: ChatOnlineSortCol) => {
     if (col === chatOnlineSortCol) {
@@ -672,6 +755,22 @@ export default function ChatWorkspace({
     } else {
       setOrSortCol(col);
       setOrSortDir('asc');
+    }
+  };
+  const handleLocalSort = (col: ChatBasicSortCol) => {
+    if (col === localSortCol) {
+      setLocalSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    } else {
+      setLocalSortCol(col);
+      setLocalSortDir('asc');
+    }
+  };
+  const handlePeerSort = (col: ChatBasicSortCol) => {
+    if (col === peerSortCol) {
+      setPeerSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    } else {
+      setPeerSortCol(col);
+      setPeerSortDir('asc');
     }
   };
 
@@ -694,12 +793,36 @@ export default function ChatWorkspace({
 
   const TEST_SORT_ORDER: Record<string, number> = { ok: 0, fail: 1, testing: 2 };
   const CHAT_COST_ORDER: Record<string, number> = { free: 0, cheap: 1, mid: 2, premium: 3 };
-  const sortedOnlineModels = [...onlineModels].sort((a, b) => {
+  const compareBasicModelSort = (
+    a: ModelRecord,
+    b: ModelRecord,
+    col: ChatBasicSortCol,
+    isActive: (model: ModelRecord) => boolean,
+  ) => {
+    if (col === 'name') return a.display_name.localeCompare(b.display_name);
+    if (col === 'route') return getModelRouteInfo(a).label.localeCompare(getModelRouteInfo(b).label);
+    if (col === 'context') return (a.max_context_tokens ?? 0) - (b.max_context_tokens ?? 0);
+    if (col === 'cost') return (a.input_cost_per_mtok ?? CHAT_COST_ORDER[a.cost_tier] ?? 99) - (b.input_cost_per_mtok ?? CHAT_COST_ORDER[b.cost_tier] ?? 99);
+    if (col === 'latency') return (a.last_latency_ms ?? 99999) - (b.last_latency_ms ?? 99999);
+    if (col === 'bestFor') return getModelBestForSortValue(a).localeCompare(getModelBestForSortValue(b));
+    return (isActive(b) ? 1 : 0) - (isActive(a) ? 1 : 0);
+  };
+  const sortedLocalModels = [...filteredLocalModels].sort((a, b) => {
+    const cmp = compareBasicModelSort(a, b, localSortCol, model => selectedLocalIds.has(model.id));
+    return localSortDir === 'asc' ? cmp : -cmp;
+  });
+  const sortedPeerModels = [...filteredPeerModels].sort((a, b) => {
+    const cmp = compareBasicModelSort(a, b, peerSortCol, model => selectedPeerId === model.id);
+    return peerSortDir === 'asc' ? cmp : -cmp;
+  });
+  const sortedOnlineModels = [...filteredOnlineModels].sort((a, b) => {
     let cmp = 0;
     if (chatOnlineSortCol === 'name')    cmp = a.display_name.localeCompare(b.display_name);
+    else if (chatOnlineSortCol === 'route') cmp = getModelRouteInfo(a).label.localeCompare(getModelRouteInfo(b).label);
     else if (chatOnlineSortCol === 'context') cmp = (a.max_context_tokens ?? 0) - (b.max_context_tokens ?? 0);
     else if (chatOnlineSortCol === 'cost')    cmp = (a.input_cost_per_mtok ?? CHAT_COST_ORDER[a.cost_tier] ?? 99) - (b.input_cost_per_mtok ?? CHAT_COST_ORDER[b.cost_tier] ?? 99);
     else if (chatOnlineSortCol === 'latency') cmp = (a.last_latency_ms ?? 99999) - (b.last_latency_ms ?? 99999);
+    else if (chatOnlineSortCol === 'bestFor') cmp = getModelBestForSortValue(a).localeCompare(getModelBestForSortValue(b));
     else if (chatOnlineSortCol === 'test')    cmp = (TEST_SORT_ORDER[modelTestStatus[a.id] ?? ''] ?? 3) - (TEST_SORT_ORDER[modelTestStatus[b.id] ?? ''] ?? 3);
     else if (chatOnlineSortCol === 'active')  cmp = (selectedOnlineIds.has(b.id) ? 1 : 0) - (selectedOnlineIds.has(a.id) ? 1 : 0);
     return chatOnlineSortDir === 'asc' ? cmp : -cmp;
@@ -707,15 +830,68 @@ export default function ChatWorkspace({
   const visibleOnlineModels = sortedOnlineModels; // all API models in one list
   const totalOnlineCount = onlineModels.length;
 
-  const sortedOpenRouterModels = [...openRouterModels].sort((a, b) => {
+  const sortedOpenRouterModels = [...filteredOpenRouterModels].sort((a, b) => {
     let cmp = 0;
     if (orSortCol === 'name')    cmp = a.display_name.localeCompare(b.display_name);
+    else if (orSortCol === 'route') cmp = getModelRouteInfo(a).label.localeCompare(getModelRouteInfo(b).label);
     else if (orSortCol === 'context') cmp = (a.max_context_tokens ?? 0) - (b.max_context_tokens ?? 0);
     else if (orSortCol === 'cost')    cmp = (a.input_cost_per_mtok ?? CHAT_COST_ORDER[a.cost_tier] ?? 99) - (b.input_cost_per_mtok ?? CHAT_COST_ORDER[b.cost_tier] ?? 99);
     else if (orSortCol === 'latency') cmp = (a.last_latency_ms ?? 99999) - (b.last_latency_ms ?? 99999);
+    else if (orSortCol === 'bestFor') cmp = getModelBestForSortValue(a).localeCompare(getModelBestForSortValue(b));
     else if (orSortCol === 'active')  cmp = (selectedOnlineIds.has(b.id) ? 1 : 0) - (selectedOnlineIds.has(a.id) ? 1 : 0);
     return orSortDir === 'asc' ? cmp : -cmp;
   });
+
+  const chatOnlineTableSortColumn: ModelListColumnKey = chatOnlineSortCol === 'name' ? 'model' : chatOnlineSortCol;
+  const openRouterTableSortColumn: ModelListColumnKey = orSortCol === 'name' ? 'model' : orSortCol;
+  const localTableSortColumn: ModelListColumnKey = localSortCol === 'name' ? 'model' : localSortCol;
+  const peerTableSortColumn: ModelListColumnKey = peerSortCol === 'name' ? 'model' : peerSortCol;
+  const handleChatModelListSort = (column: ModelListColumnKey) => {
+    const next = column === 'model' ? 'name' : column;
+    if (['name', 'route', 'context', 'cost', 'latency', 'bestFor', 'test', 'active'].includes(next)) {
+      handleChatOnlineSort(next as ChatOnlineSortCol);
+    }
+  };
+  const handleOpenRouterModelListSort = (column: ModelListColumnKey) => {
+    const next = column === 'model' ? 'name' : column;
+    if (['name', 'route', 'context', 'cost', 'latency', 'bestFor', 'active'].includes(next)) {
+      handleOrSort(next as OrSortCol);
+    }
+  };
+  const handleLocalModelListSort = (column: ModelListColumnKey) => {
+    const next = column === 'model' ? 'name' : column;
+    if (['name', 'route', 'context', 'cost', 'latency', 'bestFor', 'active'].includes(next)) {
+      handleLocalSort(next as ChatBasicSortCol);
+    }
+  };
+  const handlePeerModelListSort = (column: ModelListColumnKey) => {
+    const next = column === 'model' ? 'name' : column;
+    if (['name', 'route', 'context', 'cost', 'latency', 'bestFor', 'active'].includes(next)) {
+      handlePeerSort(next as ChatBasicSortCol);
+    }
+  };
+  const renderModelPurposeFilter = (
+    value: ModelUseCase,
+    onChange: (next: ModelUseCase) => void,
+  ) => (
+    <div className="chat-model-purpose-filter-row">
+      <select
+        className="chat-model-purpose-filter"
+        value={value}
+        onChange={event => onChange(event.target.value as ModelUseCase)}
+        title="Filter models by what you want to do"
+      >
+        {MODEL_USE_CASE_OPTIONS.map(option => (
+          <option key={option.value} value={option.value}>{option.label}</option>
+        ))}
+      </select>
+    </div>
+  );
+  const getModelListBadges = (model: ModelRecord) => getRoutingBadges(model).map((badge) => ({
+    key: badge.label,
+    icon: badge.icon,
+    title: badge.tip,
+  }));
 
   // `activeModelIds` is the deduped union of selected local, online API, and peer models.
   const activeModelIds: string[] = (() => {
@@ -779,9 +955,17 @@ export default function ChatWorkspace({
     }
 
     if (isLocal) {
-      // Local engines are single-lane in practice; selecting a TALK TO local
-      // model should replace stale local Chat selections that would steal voice turns.
-      setSelectedLocalIds(new Set([found.id]));
+      if (isCppVoiceRuntimeModel(found)) {
+        setSelectedLocalIds(prev => {
+          const n = new Set(prev);
+          n.delete(found.id);
+          return n;
+        });
+      } else {
+        // Local engines are single-lane in practice; selecting a TALK TO local
+        // model should replace stale local Chat selections that would steal voice turns.
+        setSelectedLocalIds(new Set([found.id]));
+      }
     } else {
       setSelectedOnlineIds(prev => new Set([...prev, found.id]));
     }
@@ -988,7 +1172,7 @@ export default function ChatWorkspace({
       // models via INSERT OR IGNORE; modelsRef.current would be stale without this.
       try {
         const freshModels = await invoke<ModelRecord[]>('list_models');
-        const enabled = freshModels.filter(m => m.selection_status === 'selectable');
+        const enabled = filterSelectableModels(freshModels);
         modelsRef.current = enabled;
         setModels(enabled);
       } catch { /* fall back to current list */ }
@@ -1022,7 +1206,7 @@ export default function ChatWorkspace({
       if (pendingGpuTagsRef.current.size === 0) return;
       try {
         const freshModels = await invoke<ModelRecord[]>('list_models');
-        const enabled = freshModels.filter(m => m.selection_status === 'selectable');
+        const enabled = filterSelectableModels(freshModels);
         modelsRef.current = enabled;
         setModels(enabled);
         const newIds = resolveOllaGpuTags(pendingGpuTagsRef.current, enabled);
@@ -1059,7 +1243,7 @@ export default function ChatWorkspace({
         });
         // Refresh the model list so the offline model disappears from all pickers.
         invoke<ModelRecord[]>('list_models').then(models => {
-          const enabled = models.filter(m => m.selection_status === 'selectable');
+          const enabled = filterSelectableModels(models);
           modelsRef.current = enabled;
           setModels(enabled);
         }).catch(() => {});
@@ -1320,9 +1504,41 @@ export default function ChatWorkspace({
   // all selected Chat models — DugBee is the voice input, Chat is the response.
   useEffect(() => {
     const handler = (e: Event) => {
-      const detail = (e as CustomEvent<{ text: string; talkToId?: string }>).detail;
+      const detail = (e as CustomEvent<{
+        text: string;
+        talkToId?: string;
+        source?: string;
+        speakReplies?: boolean;
+        beeSessionId?: string;
+        coe?: BeeChatTurnMeta['coe'];
+      }>).detail;
       if (detail?.text?.trim()) {
         const promptText = stripDugBeeVoiceAddress(detail.text);
+        const coeActive = (() => {
+          try { return localStorage.getItem('coe_active') === 'true'; } catch { return false; }
+        })();
+        const currentTab = (() => {
+          try { return localStorage.getItem('app_active_tab') ?? 'chat'; } catch { return 'chat'; }
+        })();
+        const fallbackCoe = coeActive ? {
+          mode: 'ask',
+          tab: currentTab,
+          contextLabel: currentTab,
+          brainId: detail.talkToId,
+          brainLabel: (() => {
+            try { return localStorage.getItem('bee_talk_to_label') ?? 'selected Talk To model'; } catch { return 'selected Talk To model'; }
+          })(),
+          sessionId: (() => {
+            try { return localStorage.getItem('coe_session_id') ?? undefined; } catch { return undefined; }
+          })(),
+          inputSource: detail.source ?? 'dugbee-input',
+        } : null;
+        beeChatTurnMetaRef.current = {
+          source: detail.source ?? 'dugbee-input',
+          speakReplies: detail.speakReplies !== false,
+          beeSessionId: detail.beeSessionId,
+          coe: detail.coe ?? fallbackCoe,
+        };
         const talkToId = detail.talkToId ?? (() => {
           try { return localStorage.getItem('bee_talk_to_active'); } catch { return null; }
         })();
@@ -1390,7 +1606,15 @@ export default function ChatWorkspace({
           setSelectedOnlineIds(prev => { const n = new Set(prev); n.delete(prevSpoke); return n; });
         }
         if (isLocal) {
-          setSelectedLocalIds(new Set([found.id]));
+          if (isCppVoiceRuntimeModel(found)) {
+            setSelectedLocalIds(prev => {
+              const next = new Set(prev);
+              next.delete(found!.id);
+              return next;
+            });
+          } else {
+            setSelectedLocalIds(new Set([found.id]));
+          }
         } else {
           setSelectedOnlineIds(prev => new Set([...prev, found!.id]));
         }
@@ -1418,10 +1642,22 @@ export default function ChatWorkspace({
     }
   }, [spokespersonModelId]);
 
+  useEffect(() => {
+    if (!spokespersonModelId) return;
+    const spoke = models.find(m => m.id === spokespersonModelId);
+    if (!spoke || !isCppVoiceRuntimeModel(spoke)) return;
+    setSelectedLocalIds(prev => {
+      if (!prev.has(spokespersonModelId)) return prev;
+      const next = new Set(prev);
+      next.delete(spokespersonModelId);
+      return next;
+    });
+  }, [models, spokespersonModelId]);
+
   const loadModels = useCallback(async () => {
     try {
       const result = await invoke<ModelRecord[]>('list_models');
-      const selectable = result.filter(m => m.selection_status === 'selectable');
+      const selectable = filterSelectableModels(result);
       setModels(selectable);
       // AI-1: warm the Rust-side profile cache after model list loads
       refreshProfileCache();
@@ -1432,7 +1668,9 @@ export default function ChatWorkspace({
         if (found) {
           const isLocal = found.source_class?.startsWith('local_') ?? false;
           if (isLocal) {
-            setSelectedLocalIds(prev => new Set([...prev, found.id]));
+            if (!isCppVoiceRuntimeModel(found)) {
+              setSelectedLocalIds(prev => new Set([...prev, found.id]));
+            }
           } else {
             setSelectedOnlineIds(prev => new Set([...prev, found.id]));
           }
@@ -1486,7 +1724,7 @@ export default function ChatWorkspace({
     const restore = async () => {
       try {
         const freshModels = await invoke<ModelRecord[]>('list_models');
-        const modelList = freshModels.filter(m => m.selection_status === 'selectable');
+        const modelList = filterSelectableModels(freshModels);
         const sessionList = await invoke<SessionRecord[]>('get_conversation_sessions', { conversationId: savedConvId });
         if (sessionList.length === 0) return; // nothing in DB yet — fresh start
 
@@ -1605,7 +1843,7 @@ export default function ChatWorkspace({
       } else {
         // Enforce single-selection per engine type:
         // llama.cpp serves one model at a time; Ollama also limited to one active lane.
-        const target = localModels.find(m => m.id === id);
+        const target = chatLocalModels.find(m => m.id === id);
         if (target) {
           for (const existingId of [...next]) {
             const existing = localModels.find(m => m.id === existingId);
@@ -1837,11 +2075,35 @@ export default function ChatWorkspace({
     // so DugBee's TTS can speak it back to the user.
     const isVoiceTrigger = voiceSendPendingRef.current;
     if (isVoiceTrigger) voiceSendPendingRef.current = false;
+    const beeTurnMeta = isVoiceTrigger ? beeChatTurnMetaRef.current : null;
+    if (isVoiceTrigger) beeChatTurnMetaRef.current = null;
+    const shouldSpeakBeeResponse = isVoiceTrigger ? beeTurnMeta?.speakReplies !== false : false;
     const voiceTargetModelIds = isVoiceTrigger ? voiceTargetModelIdsRef.current : null;
     if (isVoiceTrigger) voiceTargetModelIdsRef.current = null;
     const modelIdsForThisTurn = voiceTargetModelIds?.length ? voiceTargetModelIds : activeModelIds;
     if (modelIdsForThisTurn.length === 0) return; // agents running is fine — new sends are allowed
     let voiceResponseSent = false; // shared across all model listeners; first wins
+    const beeResponseDetail = (text: string, modelName: string, speak = true) => {
+      const speechPolicy = applyCoeSpeechPolicy(text, {
+        maxWords: 180,
+        fallbackSummary: `${modelName} finished. The detailed response is ready in Chat.`,
+      });
+      return {
+        text,
+        speechText: speechPolicy.speechText,
+        speechPolicy: {
+          blocked: speechPolicy.blocked,
+          blockedReasons: speechPolicy.blockedReasons,
+          workChannelRequired: speechPolicy.workChannelRequired,
+        },
+        modelName,
+        speak: shouldSpeakBeeResponse && speak,
+        beeSessionId: beeTurnMeta?.beeSessionId,
+        inputText: overridePrompt,
+        source: beeTurnMeta?.coe ? 'coe_chat_response' : 'chat_model',
+        coe: beeTurnMeta?.coe ?? null,
+      };
+    };
 
     // I12 — Intent Clarity Gate (skip for __CONTINUE__ and when user already bypassed once)
     if (!isContinue && !clarityBypassRef.current && overridePrompt.trim().length > 0) {
@@ -1994,7 +2256,7 @@ export default function ChatWorkspace({
       }
 
       // ── Chat models: parallel or chain execution ──────────────────────────────
-      const chatSystemPrompt = buildChatSystemPrompt(isVoiceTrigger);
+      const chatSystemPrompt = buildChatSystemPrompt(isVoiceTrigger, beeTurnMeta);
 
       if (chatModels.length > 0) {
         if (chainMode && chatModels.length > 1 && !isContinue) {
@@ -2231,11 +2493,26 @@ export default function ChatWorkspace({
         let doneCount = 0;
         let voiceSentencesStreamed = false; // true once first sentence dispatched via bee:chat-sentence
         const streamUnsubs: Array<Promise<() => void>> = [];
+        const dispatchBeeChatSentence = (rawText: string): boolean => {
+          const speechText = prepareCoeSpeechEventText(rawText, {
+            maxWords: 70,
+            streaming: true,
+          });
+          if (!speechText.trim()) return false;
+          window.dispatchEvent(new CustomEvent('bee:chat-sentence', {
+            detail: {
+              text: rawText,
+              speechText,
+              coe: beeTurnMeta?.coe ?? null,
+            },
+          }));
+          return true;
+        };
 
         for (const [modelIdx, model] of expandedInstances.entries()) {
           let acc = '';
           // Only stream sentences from the first model when voice-triggered and no spokesperson
-          const isVoiceStreamModel = isVoiceTrigger && !spokeId && modelIdx === 0;
+          const isVoiceStreamModel = isVoiceTrigger && shouldSpeakBeeResponse && !spokeId && modelIdx === 0;
           let sentBuf = ''; // sentence accumulation buffer for this model
 
           const unsubChunk = listen<{ chunk: string }>(`stream:chunk:${sessionId}:${model.id}`, e => {
@@ -2250,15 +2527,13 @@ export default function ChatWorkspace({
                 const sentence = match[0].trim();
                 lastIdx = sentenceRe.lastIndex;
                 if (sentence.length > 8) {
-                  window.dispatchEvent(new CustomEvent('bee:chat-sentence', { detail: { text: sentence } }));
-                  voiceSentencesStreamed = true;
+                  voiceSentencesStreamed = dispatchBeeChatSentence(sentence) || voiceSentencesStreamed;
                 }
               }
               if (lastIdx > 0) sentBuf = sentBuf.slice(lastIdx);
               let early = splitEarlyVoiceSegment(sentBuf);
               while (early) {
-                window.dispatchEvent(new CustomEvent('bee:chat-sentence', { detail: { text: early.segment } }));
-                voiceSentencesStreamed = true;
+                voiceSentencesStreamed = dispatchBeeChatSentence(early.segment) || voiceSentencesStreamed;
                 sentBuf = early.remainder;
                 early = splitEarlyVoiceSegment(sentBuf);
               }
@@ -2269,8 +2544,7 @@ export default function ChatWorkspace({
             turnResponsesRef.current.set(`${sessionId}:${model.id}`, acc);
             // Flush any remaining sentence buffer (response ended mid-sentence or short phrase)
             if (isVoiceStreamModel && sentBuf.trim().length > 4) {
-              window.dispatchEvent(new CustomEvent('bee:chat-sentence', { detail: { text: sentBuf.trim() } }));
-              voiceSentencesStreamed = true;
+              voiceSentencesStreamed = dispatchBeeChatSentence(sentBuf.trim()) || voiceSentencesStreamed;
               sentBuf = '';
             }
             doneCount++;
@@ -2316,7 +2590,7 @@ export default function ChatWorkspace({
                     }).then(synthesis => {
                       if (synthesis?.trim()) {
                         window.dispatchEvent(new CustomEvent('bee:chat-response-ready', {
-                          detail: { text: synthesis.trim(), modelName: 'Spokesperson' },
+                          detail: beeResponseDetail(synthesis.trim(), 'Spokesperson'),
                         }));
                       }
                     }).catch(err => {
@@ -2325,20 +2599,20 @@ export default function ChatWorkspace({
                       const fallback = chatResponses[0]?.text;
                       if (fallback) {
                         window.dispatchEvent(new CustomEvent('bee:chat-response-ready', {
-                          detail: { text: fallback, modelName: chatResponses[0].model_name },
+                          detail: beeResponseDetail(fallback, chatResponses[0].model_name),
                         }));
                       }
                     });
                   }
-                } else if (!voiceSentencesStreamed) {
-                  // No spokesperson, sole model, and no sentences were streamed yet
-                  // (very short response with no sentence boundary) — fall back to full dispatch
+                } else {
+                  // No spokesperson: dispatch the completed response for history.
+                  // If sentence streaming already spoke it, this full event is log-only.
                   const firstResp = expandedInstances
                     .map(mi => ({ text: (turnResponsesRef.current.get(`${sessionId}:${mi.id}`) ?? '').trim(), name: mi.display_name }))
                     .find(r => r.text.length > 0);
                   if (firstResp) {
                     window.dispatchEvent(new CustomEvent('bee:chat-response-ready', {
-                      detail: { text: firstResp.text, modelName: firstResp.name },
+                      detail: beeResponseDetail(firstResp.text, firstResp.name, !voiceSentencesStreamed),
                     }));
                   }
                 }
@@ -2351,8 +2625,15 @@ export default function ChatWorkspace({
                   .map(mi => (turnResponsesRef.current.get(`${sessionId}:${mi.id}`) ?? '').trim())
                   .find(t => t.length > 0);
                 if (firstResp) {
+                  const speechPolicy = applyCoeSpeechPolicy(firstResp, {
+                    maxWords: 45,
+                    fallbackSummary: 'Chat response is ready in the work panel.',
+                  });
                   window.dispatchEvent(new CustomEvent('coe:chat_response', {
-                    detail: { text: firstResp }
+                    detail: {
+                      text: firstResp,
+                      speechText: speechPolicy.speechText,
+                    }
                   }));
                 }
               }
@@ -2456,6 +2737,25 @@ export default function ChatWorkspace({
     await loadSessions();
   };
 
+  useEffect(() => {
+    const cancelIfRunning = () => {
+      if (!isExecuting && runningSessionIds.size === 0 && !activeSessionId) return;
+      void handleCancel();
+    };
+    const handlePanicStop = () => cancelIfRunning();
+    const handleAgentInterrupt = (event: Event) => {
+      const detail = (event as CustomEvent<CoeAgentInterruptDetail>).detail;
+      if (!shouldInterruptTarget(detail, 'chat') && !shouldInterruptTarget(detail, 'coe-turn')) return;
+      cancelIfRunning();
+    };
+    window.addEventListener(COE_PANIC_STOP_EVENT, handlePanicStop);
+    window.addEventListener(COE_AGENT_INTERRUPT_EVENT, handleAgentInterrupt);
+    return () => {
+      window.removeEventListener(COE_PANIC_STOP_EVENT, handlePanicStop);
+      window.removeEventListener(COE_AGENT_INTERRUPT_EVENT, handleAgentInterrupt);
+    };
+  }, [isExecuting, runningSessionIds, activeSessionId]);
+
   /** Cancel a single model's stream within the active session without stopping others. */
   const handleCancelModel = async (sessionId: string, modelId: string) => {
     try { await invoke('cancel_model', { sessionId, modelId }); } catch (e) { console.error('Cancel model failed:', e); }
@@ -2484,7 +2784,7 @@ export default function ChatWorkspace({
           setSelectedOnlineIds(new Set());
           setSelectedPeerId(null);
         }
-        const catModels = localModelsForCategory(localModels, cfg.preferCat);
+        const catModels = localModelsForCategory(chatLocalModels, cfg.preferCat);
         if (catModels.length > 0 && !catModels.some(m => selectedLocalIds.has(m.id))) {
           setSelectedLocalIds(prev => new Set([...prev, catModels[0].id]));
         }
@@ -2976,7 +3276,18 @@ export default function ChatWorkspace({
                     <span>{t('chat.localModels', 'Local Models')}</span>
                     <button className="model-select-panel-close" onClick={() => setLocalPopoverOpen(false)}>✕</button>
                   </div>
-                  {localModels.length === 0 ? (
+                  {chatLocalModels.length > 0 && renderModelPurposeFilter(localPurposeFilter, setLocalPurposeFilter)}
+                  {voiceReservedLocalCount > 0 && (
+                    <div className="model-bar-popover-note">
+                      Voice-reserved CPP model hidden from Chat while it is serving as Spokesperson.
+                    </div>
+                  )}
+                  {hiddenNonChatLocalCount > 0 && (
+                    <div className="model-bar-popover-note">
+                      {hiddenNonChatLocalCount} local non-chat model{hiddenNonChatLocalCount === 1 ? '' : 's'} hidden here. Use the matching Create, Image, Video, Music, or setup surface.
+                    </div>
+                  )}
+                  {chatLocalModels.length === 0 ? (
                     <div className="model-bar-popover-empty">
                       {t('chat.noLocalModels', 'No local models installed.')}{' '}
                       <button className="model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setLocalPopoverOpen(false); }}>
@@ -2984,71 +3295,60 @@ export default function ChatWorkspace({
                       </button>
                     </div>
                   ) : (
-                    <div className="chat-online-table-wrap">
-                      <table className="chat-online-table">
-                        <colgroup>
-                          <col style={{ width: '60%' }} />
-                          <col style={{ width: '25%' }} />
-                          <col style={{ width: '15%' }} />
-                        </colgroup>
-                        <thead>
-                          <tr>
-                            <th className="chat-online-th">{t('chat.colModel', 'Model')}</th>
-                            <th className="chat-online-th">{t('chat.colType', 'Type')}</th>
-                            <th className="chat-online-th chat-online-th--c">{t('chat.colActive', 'Active')}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {localModels.map(m => {
-                            const active = selectedLocalIds.has(m.id);
-                            const isSwarm = swarmActiveModelIds.has(m.id);
-                            const typeLabel = m.source_class === 'local_image' ? t('chat.typeImage', 'Image') : m.source_class === 'local_video' ? t('chat.typeVideo', 'Video') : t('chat.typeLlm', 'LLM');
-                            const quant = parseQuant(m.model_name);
-                            return (
-                              <tr
-                                key={m.id}
-                                className={`chat-online-row${active ? ' chat-online-row--active' : ''}`}
-                                onClick={() => toggleLocalModel(m.id)}
+                    <ModelListTable
+                      models={sortedLocalModels}
+                      columns={['model', 'route', 'context', 'cost', 'latency', 'bestFor', 'active']}
+                      columnWidths={['30%', '10%', '10%', '11%', '10%', '17%', '10%']}
+                      labels={{
+                        model: t('chat.colModel', 'Model'),
+                        route: 'Route',
+                        context: t('chat.colContext', 'Context'),
+                        cost: t('chat.colCostPerMtok', 'Cost /1M tok'),
+                        latency: t('chat.colLatency', 'Latency'),
+                        bestFor: 'Best For',
+                        active: t('chat.colActive', 'Active'),
+                        activeOn: t('chat.toggleOn', 'On'),
+                        activeOff: t('chat.toggleOff', 'Off'),
+                      }}
+                      sortColumn={localTableSortColumn}
+                      sortDirection={localSortDir}
+                      sortableColumns={['model', 'route', 'context', 'cost', 'latency', 'bestFor', 'active']}
+                      onSort={handleLocalModelListSort}
+                      activeIds={selectedLocalIds}
+                      onRowClick={(model) => toggleLocalModel(model.id)}
+                      renderModelBadges={(model) => {
+                        const isSwarm = swarmActiveModelIds.has(model.id);
+                        const typeLabel = model.source_class === 'local_image'
+                          ? t('chat.typeImage', 'Image')
+                          : model.source_class === 'local_video'
+                            ? t('chat.typeVideo', 'Video')
+                            : t('chat.typeLlm', 'LLM');
+                        const quant = parseQuant(model.model_name);
+                        return (
+                          <>
+                            {isSwarm && <span className="chat-swarm-badge" title="Selected by active swarm">Swarm</span>}
+                            <span className="chat-online-badge chat-online-badge--unknown">{typeLabel}</span>
+                            {(model.provider_type === 'llama_cpp' || isBitNet(model.model_name)) && (
+                              <span
+                                className="ms-quant-badge ms-quant-bitnet"
+                                title={t('quant.bitnet.title', 'Runs on the local llama.cpp engine - no GPU required.')}
                               >
-                                <td className="chat-online-td">
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                    <span className="chat-online-model-name">{m.display_name}</span>
-                                    {isSwarm && (
-                                      <span className="chat-swarm-badge" title="Selected by active swarm">⚡ Swarm</span>
-                                    )}
-                                    {(m.provider_type === 'llama_cpp' || isBitNet(m.model_name)) && (
-                                      <span
-                                        className="ms-quant-badge ms-quant-bitnet"
-                                        title={t('quant.bitnet.title', 'Runs on the local llama.cpp engine — no GPU required.')}
-                                      >
-                                        llama.cpp
-                                      </span>
-                                    )}
-                                    {quant && (
-                                      <span
-                                        className={`ms-quant-badge ms-quant-${quantClass(quant)}`}
-                                        title={t(`quant.${quant.label.toLowerCase()}.title`, `${quant.bits}-bit`)}
-                                      >
-                                        {quant.label}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <span className="chat-online-model-id">{m.model_name}</span>
-                                </td>
-                                <td className="chat-online-td">
-                                  <span className="chat-online-badge chat-online-badge--unknown">{typeLabel}</span>
-                                </td>
-                                <td className="chat-online-td chat-online-td--c">
-                                  <span className={`chat-online-toggle${active ? ' chat-online-toggle--on' : ''}`}>
-                                    {active ? t('chat.toggleOn', 'On') : t('chat.toggleOff', 'Off')}
-                                  </span>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                                llama.cpp
+                              </span>
+                            )}
+                            {quant && (
+                              <span
+                                className={`ms-quant-badge ms-quant-${quantClass(quant)}`}
+                                title={t(`quant.${quant.label.toLowerCase()}.title`, `${quant.bits}-bit`)}
+                              >
+                                {quant.label}
+                              </span>
+                            )}
+                          </>
+                        );
+                      }}
+                      getBestForBadges={getModelListBadges}
+                    />
                   )}
                   {/* History depth control — only shown when a llama_cpp model is active */}
                   {(() => {
@@ -3140,6 +3440,7 @@ export default function ChatWorkspace({
                       {t('chat.apisTab', 'APIs')}{totalOnlineCount > 0 && <span className="chat-online-tab-count">{totalOnlineCount}</span>}
                     </span>
                   </div>
+                  {onlineModels.length > 0 && renderModelPurposeFilter(onlinePurposeFilter, setOnlinePurposeFilter)}
                   {visibleOnlineModels.length === 0 ? (
                     <div className="model-bar-popover-empty">
                       {t('chat.noApiModels', 'No API models configured. Go to Settings → Models to add some.')}{' '}
@@ -3148,117 +3449,40 @@ export default function ChatWorkspace({
                       </button>
                     </div>
                   ) : (
-                    <div className="chat-online-table-wrap">
-                      <table className="chat-online-table">
-                        <colgroup>
-                          <col style={{ width: '36%' }} />
-                          <col style={{ width: '10%' }} />
-                          <col style={{ width: '12%' }} />
-                          <col style={{ width: '10%' }} />
-                          <col style={{ width: '10%' }} />
-                          <col style={{ width: '12%' }} />
-                          <col style={{ width: '10%' }} />
-                        </colgroup>
-                        <thead>
-                          <tr>
-                            <th className="chat-online-th chat-online-th--sortable" onClick={() => handleChatOnlineSort('name')}>
-                              {t('chat.colModel', 'Model')}{chatOnlineSortCol === 'name' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}
-                            </th>
-                            <th className="chat-online-th chat-online-th--r chat-online-th--sortable" onClick={() => handleChatOnlineSort('context')}>
-                              {t('chat.colContext', 'Context')}{chatOnlineSortCol === 'context' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}
-                            </th>
-                            <th className="chat-online-th chat-online-th--c chat-online-th--sortable" onClick={() => handleChatOnlineSort('cost')}>
-                              {t('chat.colCostPerMtok', 'Cost /1M tok')}{chatOnlineSortCol === 'cost' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}
-                            </th>
-                            <th className="chat-online-th chat-online-th--r chat-online-th--sortable" onClick={() => handleChatOnlineSort('latency')}>
-                              {t('chat.colLatency', 'Latency')}{chatOnlineSortCol === 'latency' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}
-                            </th>
-                            <th className="chat-online-th chat-online-th--c">Best For</th>
-                            <th className="chat-online-th chat-online-th--c chat-online-th--sortable" onClick={() => handleChatOnlineSort('test')}>
-                              {t('chat.colTest', 'Test')}{chatOnlineSortCol === 'test' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}
-                            </th>
-                            <th className="chat-online-th chat-online-th--c chat-online-th--sortable" onClick={() => handleChatOnlineSort('active')}>
-                              {t('chat.colActive', 'Active')}{chatOnlineSortCol === 'active' ? (chatOnlineSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {visibleOnlineModels.map(m => {
-                            const active = selectedOnlineIds.has(m.id);
-                            const isSwarm = swarmActiveModelIds.has(m.id);
-                            const knownTiers = ['free', 'cheap', 'mid', 'premium'];
-                            const tier = knownTiers.includes(m.cost_tier) ? m.cost_tier : '';
-                            const costClass = tier === 'free'    ? 'chat-online-badge--free'
-                                            : tier === 'cheap'   ? 'chat-online-badge--cheap'
-                                            : tier === 'mid'     ? 'chat-online-badge--mid'
-                                            : tier === 'premium' ? 'chat-online-badge--premium'
-                                            : 'chat-online-badge--unknown';
-                            const ctx = m.max_context_tokens;
-                            const ctxLabel = ctx == null ? '—'
-                              : ctx >= 1_000_000 ? `${(ctx / 1_000_000).toFixed(0)}M`
-                              : ctx >= 1000 ? `${Math.round(ctx / 1000)}K`
-                              : String(ctx);
-                            const latLabel = m.last_latency_ms == null ? '—' : `${m.last_latency_ms}ms`;
-                            const testStatus = modelTestStatus[m.id];
-                            const routingBadges = getRoutingBadges(m);
-                            return (
-                              <tr
-                                key={m.id}
-                                className={`chat-online-row${active ? ' chat-online-row--active' : ''}`}
-                                onClick={() => toggleOnlineModel(m.id)}
-                              >
-                                <td className="chat-online-td">
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                    <span className="chat-online-model-name">{m.display_name}</span>
-                                    {isSwarm && <span className="chat-swarm-badge" title="Selected by active swarm">⚡ Swarm</span>}
-                                  </div>
-                                  <span className="chat-online-model-id">{m.model_name}</span>
-                                </td>
-                                <td className="chat-online-td chat-online-td--r">{ctxLabel}</td>
-                                <td className="chat-online-td chat-online-td--c">
-                                  <span
-                                    className={`chat-online-badge ${costClass}`}
-                                    title={m.input_cost_per_mtok != null ? `$${m.input_cost_per_mtok}/1M in · $${m.output_cost_per_mtok ?? '?'}/1M out` : tier}
-                                  >
-                                    {m.input_cost_per_mtok != null
-                                      ? `$${m.input_cost_per_mtok.toFixed(2)}`
-                                      : tier || '?'}
-                                  </span>
-                                </td>
-                                <td className="chat-online-td chat-online-td--r">{latLabel}</td>
-                                <td className="chat-online-td chat-online-td--c">
-                                  <div className="chat-routing-badges">
-                                    {routingBadges.length > 0
-                                      ? routingBadges.map(b => (
-                                          <span key={b.label} className="chat-routing-badge" title={b.tip}>
-                                            {b.icon}
-                                          </span>
-                                        ))
-                                      : <span className="chat-routing-badge-none">—</span>
-                                    }
-                                  </div>
-                                </td>
-                                <td className="chat-online-td chat-online-td--c">
-                                  <button
-                                    className={`chat-test-key-btn${testStatus === 'ok' ? ' chat-test-key-btn--ok' : testStatus === 'fail' ? ' chat-test-key-btn--fail' : ''}`}
-                                    onClick={e => handleTestModelKey(m.id, e)}
-                                    disabled={testStatus === 'testing'}
-                                    title={t('chat.testApiKeyTitle', 'Test API key for this model')}
-                                  >
-                                    {testStatus === 'testing' ? '...' : testStatus === 'ok' ? t('chat.testOk', 'OK') : testStatus === 'fail' ? t('chat.testFail', 'Fail') : t('chat.colTest', 'Test')}
-                                  </button>
-                                </td>
-                                <td className="chat-online-td chat-online-td--c">
-                                  <span className={`chat-online-toggle${active ? ' chat-online-toggle--on' : ''}`}>
-                                    {active ? t('chat.toggleOn', 'On') : t('chat.toggleOff', 'Off')}
-                                  </span>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                    <ModelListTable
+                      models={visibleOnlineModels}
+                      columns={['model', 'route', 'context', 'cost', 'latency', 'bestFor', 'test', 'active']}
+                      columnWidths={['28%', '9%', '9%', '11%', '9%', '9%', '12%', '9%']}
+                      labels={{
+                        model: t('chat.colModel', 'Model'),
+                        route: 'Route',
+                        context: t('chat.colContext', 'Context'),
+                        cost: t('chat.colCostPerMtok', 'Cost /1M tok'),
+                        latency: t('chat.colLatency', 'Latency'),
+                        bestFor: 'Best For',
+                        test: t('chat.colTest', 'Test'),
+                        active: t('chat.colActive', 'Active'),
+                        testOk: t('chat.testOk', 'OK'),
+                        testFail: t('chat.testFail', 'Fail'),
+                        activeOn: t('chat.toggleOn', 'On'),
+                        activeOff: t('chat.toggleOff', 'Off'),
+                      }}
+                      sortColumn={chatOnlineTableSortColumn}
+                      sortDirection={chatOnlineSortDir}
+                      sortableColumns={['model', 'route', 'context', 'cost', 'latency', 'bestFor', 'test', 'active']}
+                      onSort={handleChatModelListSort}
+                      activeIds={selectedOnlineIds}
+                      onRowClick={(model) => toggleOnlineModel(model.id)}
+                      renderModelBadges={(model) => (
+                        swarmActiveModelIds.has(model.id)
+                          ? <span className="chat-swarm-badge" title="Selected by active swarm">Swarm</span>
+                          : null
+                      )}
+                      getBestForBadges={getModelListBadges}
+                      getTestStatus={(model) => modelTestStatus[model.id]}
+                      onTestModel={(model, event) => handleTestModelKey(model.id, event)}
+                      testButtonTitle={t('chat.testApiKeyTitle', 'Test API key for this model')}
+                    />
                   )}
                   {selectedOnlineIds.size > 0 && (
                     <div className="model-select-panel-footer">
@@ -3290,66 +3514,33 @@ export default function ChatWorkspace({
                         <button className="model-select-panel-close" onClick={() => setOpenRouterPopoverOpen(false)}>✕</button>
                       </div>
                     </div>
+                    {openRouterModels.length > 0 && renderModelPurposeFilter(openRouterPurposeFilter, setOpenRouterPurposeFilter)}
                     {openRouterModels.length === 0 ? (
                       <div className="model-bar-popover-empty">No OpenRouter models — add an OpenRouter API key in Settings to access 200+ models.</div>
                     ) : (
-                      <div className="chat-online-table-wrap">
-                        <table className="chat-online-table">
-                          <colgroup><col style={{ width: '36%' }}/><col style={{ width: '10%' }}/><col style={{ width: '12%' }}/><col style={{ width: '10%' }}/><col style={{ width: '12%' }}/><col style={{ width: '10%' }}/></colgroup>
-                          <thead>
-                            <tr>
-                              <th className="chat-online-th chat-online-th--sortable" onClick={() => handleOrSort('name')}>{t('chat.colModel', 'Model')}{orSortCol === 'name' ? (orSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}</th>
-                              <th className="chat-online-th chat-online-th--r chat-online-th--sortable" onClick={() => handleOrSort('context')}>{t('chat.colContext', 'Context')}{orSortCol === 'context' ? (orSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}</th>
-                              <th className="chat-online-th chat-online-th--c chat-online-th--sortable" onClick={() => handleOrSort('cost')}>{t('chat.colCostPerMtok', 'Cost /1M tok')}{orSortCol === 'cost' ? (orSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}</th>
-                              <th className="chat-online-th chat-online-th--r chat-online-th--sortable" onClick={() => handleOrSort('latency')}>{t('chat.colLatency', 'Latency')}{orSortCol === 'latency' ? (orSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}</th>
-                              <th className="chat-online-th chat-online-th--c">Best For</th>
-                              <th className="chat-online-th chat-online-th--c chat-online-th--sortable" onClick={() => handleOrSort('active')}>{t('chat.colActive', 'Active')}{orSortCol === 'active' ? (orSortDir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {sortedOpenRouterModels.map(m => {
-                              const active = selectedOnlineIds.has(m.id);
-                              const knownTiers = ['free', 'cheap', 'mid', 'premium'];
-                              const tier = knownTiers.includes(m.cost_tier) ? m.cost_tier : '';
-                              const costClass = tier === 'free' ? 'chat-online-badge--free' : tier === 'cheap' ? 'chat-online-badge--cheap' : tier === 'mid' ? 'chat-online-badge--mid' : tier === 'premium' ? 'chat-online-badge--premium' : 'chat-online-badge--unknown';
-                              const ctx = m.max_context_tokens;
-                              const ctxLabel = ctx == null ? '—' : ctx >= 1_000_000 ? `${(ctx / 1_000_000).toFixed(0)}M` : ctx >= 1000 ? `${Math.round(ctx / 1000)}K` : String(ctx);
-                              const latLabel = m.last_latency_ms == null ? '—' : `${m.last_latency_ms}ms`;
-                              const routingBadges = getRoutingBadges(m);
-                              return (
-                                <tr key={m.id} className={`chat-online-row${active ? ' chat-online-row--active' : ''}`} onClick={() => toggleOnlineModel(m.id)}>
-                                  <td className="chat-online-td">
-                                    <div className="chat-online-model-name">{m.display_name}</div>
-                                    <div className="chat-online-model-id">{m.model_name}</div>
-                                  </td>
-                                  <td className="chat-online-td chat-online-td--r">{ctxLabel}</td>
-                                  <td className="chat-online-td chat-online-td--c">
-                                    <span className={`chat-online-badge ${costClass}`} title={m.input_cost_per_mtok != null ? `$${m.input_cost_per_mtok}/1M in · $${m.output_cost_per_mtok ?? '?'}/1M out` : tier}>
-                                      {m.input_cost_per_mtok != null ? `$${m.input_cost_per_mtok.toFixed(2)}` : tier || '?'}
-                                    </span>
-                                  </td>
-                                  <td className="chat-online-td chat-online-td--r">{latLabel}</td>
-                                  <td className="chat-online-td chat-online-td--c">
-                                    <div className="chat-routing-badges">
-                                      {routingBadges.length > 0
-                                        ? routingBadges.map(b => (
-                                            <span key={b.label} className="chat-routing-badge" title={b.tip}>{b.icon}</span>
-                                          ))
-                                        : <span className="chat-routing-badge-none">—</span>
-                                      }
-                                    </div>
-                                  </td>
-                                  <td className="chat-online-td chat-online-td--c">
-                                    <span className={`chat-online-toggle${active ? ' chat-online-toggle--on' : ''}`}>
-                                      {active ? t('chat.toggleOn', 'On') : t('chat.toggleOff', 'Off')}
-                                    </span>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
+                      <ModelListTable
+                        models={sortedOpenRouterModels}
+                        columns={['model', 'route', 'context', 'cost', 'latency', 'bestFor', 'active']}
+                        columnWidths={['30%', '9%', '9%', '12%', '9%', '12%', '9%']}
+                        labels={{
+                          model: t('chat.colModel', 'Model'),
+                          route: 'Route',
+                          context: t('chat.colContext', 'Context'),
+                          cost: t('chat.colCostPerMtok', 'Cost /1M tok'),
+                          latency: t('chat.colLatency', 'Latency'),
+                          bestFor: 'Best For',
+                          active: t('chat.colActive', 'Active'),
+                          activeOn: t('chat.toggleOn', 'On'),
+                          activeOff: t('chat.toggleOff', 'Off'),
+                        }}
+                        sortColumn={openRouterTableSortColumn}
+                        sortDirection={orSortDir}
+                        sortableColumns={['model', 'route', 'context', 'cost', 'latency', 'bestFor', 'active']}
+                        onSort={handleOpenRouterModelListSort}
+                        activeIds={selectedOnlineIds}
+                        onRowClick={(model) => toggleOnlineModel(model.id)}
+                        getBestForBadges={getModelListBadges}
+                      />
                     )}
                     {openRouterModels.filter(m => selectedOnlineIds.has(m.id)).length > 0 && (
                       <div className="model-select-panel-footer">
@@ -3377,6 +3568,7 @@ export default function ChatWorkspace({
                   className="chat-model-centered-popup"
                 >
                   <div className="model-bar-popover-title">{t('chat.peerBridgeModels', 'Peer / Bridge Models')}</div>
+                  {peerModels.length > 0 && renderModelPurposeFilter(peerPurposeFilter, setPeerPurposeFilter)}
                   {peerModels.length === 0 ? (
                     <div className="model-bar-popover-empty">
                       {t('chat.noModels', 'No models configured')}{' '}
@@ -3385,24 +3577,34 @@ export default function ChatWorkspace({
                       </button>
                     </div>
                   ) : (
-                    <ul className="model-bar-popover-list">
-                      {peerModels.map(m => (
-                        <li key={m.id}>
-                          <label className="model-bar-popover-item">
-                            <input
-                              type="radio"
-                              name="peer-model"
-                              checked={selectedPeerId === m.id}
-                              onChange={() => { setSelectedPeerId(m.id); setPeerPopoverOpen(false); }}
-                            />
-                            {m.display_name}
-                            {m.health_status && m.health_status !== 'online' && (
-                              <span className="model-bar-offline-badge">{m.health_status}</span>
-                            )}
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
+                    <ModelListTable
+                      models={sortedPeerModels}
+                      columns={['model', 'route', 'context', 'cost', 'latency', 'bestFor', 'active']}
+                      columnWidths={['32%', '10%', '10%', '11%', '10%', '17%', '10%']}
+                      labels={{
+                        model: t('chat.colModel', 'Model'),
+                        route: 'Route',
+                        context: t('chat.colContext', 'Context'),
+                        cost: t('chat.colCostPerMtok', 'Cost /1M tok'),
+                        latency: t('chat.colLatency', 'Latency'),
+                        bestFor: 'Best For',
+                        active: t('chat.colActive', 'Active'),
+                        activeOn: t('chat.toggleOn', 'On'),
+                        activeOff: t('chat.toggleOff', 'Off'),
+                      }}
+                      sortColumn={peerTableSortColumn}
+                      sortDirection={peerSortDir}
+                      sortableColumns={['model', 'route', 'context', 'cost', 'latency', 'bestFor', 'active']}
+                      onSort={handlePeerModelListSort}
+                      isActive={(model) => selectedPeerId === model.id}
+                      onRowClick={(model) => { setSelectedPeerId(model.id); setPeerPopoverOpen(false); }}
+                      renderModelBadges={(model) => (
+                        model.health_status && model.health_status !== 'online'
+                          ? <span className="model-bar-offline-badge">{model.health_status}</span>
+                          : null
+                      )}
+                      getBestForBadges={getModelListBadges}
+                    />
                   )}
                 </div>
               , document.body)}

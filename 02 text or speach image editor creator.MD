@@ -3,6 +3,23 @@
 *Owner: Doug Trier / Trier OS*
 *Created: 2026-06-06*
 
+*Implementation status: 2026-06-08 — MVP text/speech prompt → image generation → cached metadata → canvas/layer insertion is implemented. Smart catalog, COE enhancement, queue/cancel, SQLite history, and inpainting remain follow-up work.*
+
+### Implemented MVP Notes
+
+- `image_server.py` now exposes `/generate`, writes PNG output plus JSON metadata to `~/.more_ai/image_generations/`, and records `generation_type`, seed, model, engine, and fingerprint.
+- `generate_image` is registered as a Tauri command and emits `image:generation_progress` lifecycle events.
+- Picture Editor now has a compact generation bar, speech-to-prompt capture, model/size/insert controls, editable generated image layers, export support, and recent generation history.
+- Export now reads local/generated source files through the Tauri backend before canvas composition so PNG/JPEG/WEBP saves do not fail on tainted WebView canvases.
+- If a compatible local diffusion model is not present, no image is produced. The editor preserves the prompt and offers a configured hosted image API model when one is available.
+- Local setup is now an explicit opt-in path: when hardware is suitable, More AI can install the local diffusion runtime and download a real starter Stable Diffusion GGUF model, with size/license shown before download.
+- Local image model discovery now scans More AI's image model folder plus common Hugging Face, LM Studio, ComfyUI, Automatic1111, Fooocus, and InvokeAI checkpoint locations. ComfyUI discovery is port-agnostic: More AI inspects local listening sockets, verifies the ComfyUI `/system_stats` response, maps the matched port back to its PID/process, and only then routes checkpoints through that running API. Other local checkpoint files are never mislabeled as the wrong backend.
+- Paint filters obvious video, music, audio, and 3D model families out of the image-generation dropdown so the user only sees plausible image models.
+- The Generate model dropdown shows runnable image-generation choices only. Downloaded local models that still need Diffusers, ComfyUI, or Automatic1111 are detected and summarized outside the picker instead of shown as disabled gray options; the top bar includes a visible "local found" status chip so the app does not imply local inventory is missing.
+- The legacy `texttoimage` compatibility alias is hidden behind the concrete checkpoint entry, so the same ComfyUI model is not shown twice in Paint.
+- More AI's own Hugging Face download cache is also scanned; repo-style Diffusers models such as DreamShaper XL appear in Paint as downloaded but marked as needing a Diffusers, ComfyUI, or Automatic1111 backend before local generation can run them.
+- Hosted image generation now supports real image bytes from OpenAI-compatible image endpoints, Google/Gemini image models, and OpenRouter image-output routes. If none are configured, the editor offers OpenRouter/API-key setup or a manual web/Copilot handoff back into the editor.
+
 ---
 
 ## Governing Rules
@@ -54,8 +71,9 @@ COE / Conductor
         ↓
 image_server.py (port 7871)
   Image Generation Backend
-    MVP:    GGUF / stable-diffusion.cpp
-    Future: safetensors (diffusers), ckpt
+    Local starter: GGUF / stable-diffusion.cpp
+    Local installed: ComfyUI checkpoint workflow API
+    Future: native Diffusers / Automatic1111 route
   - GPU auto-detect → CUDA / MPS / CPU
   - streaming progress events
         ↓
@@ -78,9 +96,9 @@ Canvas layer insert
 
 **Goal:** The bar at the top of the canvas is fully interactive.
 
-- [ ] **1-1** Add generation bar container to `PictureEditorWorkspace.tsx` in the exact position of the red rectangle placeholder (full-width, top of canvas, above the drop zone)
+- [x] **1-1** Add generation bar container to `PictureEditorWorkspace.tsx` in the exact position of the red rectangle placeholder (full-width, top of canvas, above the drop zone)
 
-- [ ] **1-2** **Generation Source + Model Selector** (left side of bar)
+- [~] **1-2** **Generation Source + Model Selector** (left side of bar)
 
   Full bar layout:
   ```
@@ -116,7 +134,7 @@ Canvas layer insert
 
   **Sovereign rule: Manual selection always overrides Auto. COE may recommend but never override the user's chosen model.**
 
-- [ ] **1-3** Center: **Prompt text input**
+- [~] **1-3** Center: **Prompt text input**
   - Placeholder: "Describe what to generate…"
   - Stores last 20 prompts in localStorage for quick re-use (↑↓ arrow history)
   - Seed display (small, beside prompt) — click to lock seed or randomize
@@ -124,42 +142,47 @@ Canvas layer insert
     - "Canvas Size" matches the current canvas dimensions — most common choice
     - Incompatible resolutions for the selected model are dimmed
 
-- [ ] **1-4** Right side: **Mic button** (speech-to-prompt)
+- [~] **1-4** Right side: **Mic button** (speech-to-prompt)
   - Uses browser SpeechRecognition (same as DugBee) → fills prompt input
   - Visual pulse animation + live transcript preview while listening
   - On recognition end → shows confirmation bar (see Phase 6-1), not immediate fire
 
-- [ ] **1-5** **Generate button** — primary action, disabled while generating or queued
-- [ ] **1-6** Progress bar under the generation bar: `Generating… Step 14/25` or `Queued (position 2)`
-- [ ] **1-7** CSS: `picture-gen-bar.css` — matches app dark theme, not a separate modal
+- [x] **1-5** **Generate button** — primary action, disabled while generating or queued
+- [~] **1-6** Progress bar under the generation bar: `Generating… Step 14/25` or `Queued (position 2)`
+- [~] **1-7** CSS: `picture-gen-bar.css` — matches app dark theme, not a separate modal
 
 ---
 
-## Phase 2 — Image Generation Backend (GGUF-first)
+## Phase 2 — Image Generation Backend (GGUF + ComfyUI)
 
-**Goal:** `image_server.py` generates images from prompts using GGUF/stable-diffusion.cpp only.
-Prove the end-to-end loop with one backend before adding more.
+**Goal:** `image_server.py` generates images from prompts using the best available honest backend:
+ComfyUI when the selected checkpoint is served by ComfyUI, otherwise the starter GGUF/stable-diffusion.cpp path.
 
 *GGUF chosen first because: works CPU and GPU, no transformers conflict, single dependency
 (`stable-diffusion-cpp-python`), fastest path to a working generation on any hardware.*
 
 *Note: `start_image_server`, `list_image_models`, `download_image_model` already exist as Tauri commands — extend these, do not duplicate.*
 
-- [ ] **2-1** Add `/generate` endpoint to `image_server.py` (GGUF backend only)
+- [x] **2-1** Add `/generate` endpoint to `image_server.py` (GGUF backend plus ComfyUI route)
   - Input: `{ prompt, negative_prompt, model_id, width, height, steps, cfg_scale, seed }`
   - Output: SSE stream of `{ step, total_steps }` then `{ done: true, image_path }`
   - Uses `stable-diffusion-cpp-python` — handles CUDA, Metal, and CPU automatically
-- [ ] **2-2** GPU/CPU auto-detect at server startup
+- [~] **2-2** GPU/CPU auto-detect at server startup
   - Attempt CUDA load → fall back to CPU if unavailable
   - Report detected backend and max safe resolution in `/health` response
-- [ ] **2-3** Add `generate_image` Tauri command in `src-tauri/src/commands/image_editor.rs`
+- [~] **2-3** Add `generate_image` Tauri command in `src-tauri/src/commands/image_editor.rs`
   - Streams progress events `image:generation_progress { step, total }`
   - Returns final image path
   - Cancellable via `cancel_image_generation` command
-- [ ] **2-4** Add `get_image_generation_capabilities` Tauri command
+- [x] **2-4** Add `get_image_generation_capabilities` Tauri command
   - Returns `{ backend, vram_total_gb, vram_free_gb, recommended_max_resolution, supports_gguf }`
   - Called on tab mount to populate model selector
-- [ ] **2-5** *(Post-MVP)* Add `diffusers` safetensors path after canvas loop is proven working
+- [x] **2-5** Add ComfyUI checkpoint route before native Diffusers
+  - Detects a running ComfyUI API.
+  - Lists ComfyUI `CheckpointLoaderSimple` checkpoints as runnable image models.
+  - Sends selected checkpoints through a minimal ComfyUI text-to-image workflow.
+  - Marks ComfyUI checkpoint files as needing ComfyUI when the backend is not reachable.
+- [ ] **2-6** *(Post-MVP)* Add native `diffusers` safetensors path after canvas loop is proven working
 
 ---
 
@@ -325,18 +348,18 @@ This metadata becomes gold: regeneration, remixing, version comparison, model be
 AI gallery, and export history all depend on it. Build it before the canvas insert so it's
 never missing.
 
-- [ ] **5-0-A** Write image + metadata JSON to `~/.more_ai/generated_images/` on every generation
+- [x] **5-0-A** Write image + metadata JSON to `~/.more_ai/image_generations/` on every generation
 - [ ] **5-0-B** Add SQLite table `image_generations` (mirrors metadata.json — queryable)
   - Migration file in `src-tauri/migrations/`
 - [ ] **5-0-C** Add `list_image_generations` and `delete_image_generation` Tauri commands
-- [ ] **5-0-D** `generation_type` field reserved in metadata now (zero cost, prevents future DB redesign)
+- [x] **5-0-D** `generation_type` field reserved in metadata now (zero cost, prevents future DB redesign)
   ```json
   { "generation_type": "txt2img" }
   ```
   Future values: `img2img`, `inpaint` — when Phase 7 arrives the database is already ready.
   *My note: add this now. Adding a nullable column post-launch while users have thousands of rows is annoying.*
 
-- [ ] **5-0-E** Generation fingerprint in metadata + SQLite
+- [~] **5-0-E** Generation fingerprint in metadata + SQLite
   - Answers "why doesn't this regenerate the same image after a model update?"
   ```json
   {
@@ -359,23 +382,23 @@ never missing.
 
 ### 5-1 through 5-5 — Canvas Insert & Controls
 
-- [ ] **5-1** Generated image auto-inserts as a new canvas layer
+- [x] **5-1** Generated image auto-inserts as a new canvas layer
   - Centers on canvas at full canvas size by default
   - User can move/resize/crop/delete immediately
   - If canvas is empty, generated image becomes the base layer
-- [ ] **5-2** "Replace canvas" vs "Insert as layer" toggle in the generation bar
-- [ ] **5-3** Export formats already supported (PNG, JPEG, WEBP) work with generated images
-- [ ] **5-4** Seed pinning: lock icon beside seed number → same seed reproducible
+- [x] **5-2** "Replace canvas" vs "Insert as layer" toggle in the generation bar
+- [x] **5-3** Export formats already supported (PNG, JPEG, WEBP) work with generated images
+- [~] **5-4** Seed pinning: lock icon beside seed number → same seed reproducible
 - [ ] **5-5** "Variations" button: re-run same prompt with 4 different seeds, show grid picker
 
 ### 5-6 — Generation History Panel
 
 *Moved from Phase 4 — history is a Paint experience, not COE intelligence.*
 
-- [ ] **5-6-A** Collapsible history panel below canvas
+- [~] **5-6-A** Collapsible history panel below canvas
   - Shows last 20 generations: thumbnail, prompt excerpt, model name, seed, duration
   - Loaded from `list_image_generations` command (reads 5-0-B table)
-- [ ] **5-6-B** Click to re-insert image onto current canvas
+- [x] **5-6-B** Click to re-insert image onto current canvas
 - [ ] **5-6-C** "Remix" button: locks seed, lets user edit prompt → re-generates
 - [ ] **5-6-D** "Compare" button: place two generations side-by-side on canvas
 
@@ -385,7 +408,7 @@ never missing.
 
 **Goal:** Speak → generate → canvas. Hands-free creation.
 
-- [ ] **6-1** Mic button in generation bar triggers browser SpeechRecognition
+- [~] **6-1** Mic button in generation bar triggers browser SpeechRecognition
   - On final transcript → fills prompt field
   - Shows confirmation bar: **`Heard: "A castle on a hill"  [Generate ▶]  [Edit]`**
   - 2-second countdown then auto-fires — user can cancel or edit before it triggers
@@ -397,7 +420,7 @@ never missing.
   - "Make it [style]" → appends style modifier + confirmation bar
   - "Darker", "More colorful", "Add text [X]" → modifier prompts
 - [ ] **6-3** COE processes speech prompt (same as text path — cleaning, model selection)
-- [ ] **6-4** Visual feedback during recognition: animated mic pulse + live transcript preview
+- [~] **6-4** Visual feedback during recognition: animated mic pulse + live transcript preview
   in the prompt field so the user can see what's being heard in real time
 
 ---
@@ -463,7 +486,7 @@ The MVP magic is "I speak → image appears in Paint as a layer" — prove that 
 | Step | Phase | Why this order |
 |------|-------|---------------|
 | 1 | Phase 1 — Generation bar UI | Get the layout right; can use placeholder while backend builds |
-| 2 | Phase 2 — /generate backend (GGUF only) | One real end-to-end generation with the simplest backend |
+| 2 | Phase 2 — /generate backend (GGUF + ComfyUI) | One real end-to-end generation with the best available honest local backend |
 | 3 | Phase 5 — Canvas insert as layer | This IS the killer feature — prove the full loop before polish |
 | 4 | Phase 6 — Speech-to-image | Reuses existing ASR; layer 3 already works so this is just wiring |
 | 5 | Phase 3 — Smart model catalog | Polish/intelligence — add after MVP loop is flawless |

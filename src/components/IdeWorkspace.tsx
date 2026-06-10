@@ -10,20 +10,44 @@
  *                          used by "Add model..." in the IDE model bar (10B/10E)
  */
 
-import React, { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { parseQuant, quantClass, isBitNet } from '../utils/quantUtils';
 import { listen } from '@tauri-apps/api/event';
 import { open, save as dialogSave } from '@tauri-apps/plugin-dialog';
 import type { ModelRecord } from '../types/models';
-import { PROVIDER_LABELS } from '../types/models';
+import ModelRouteBadge from './ModelRouteBadge';
+import { filterSelectableModels, getModelRouteInfo } from '../lib/modelUtils';
 import { useBrain } from '../lib/brainContext';
 import ErrorBanner, { parseTrierError } from './ErrorBanner';
 import ProjectContextPanel from './ProjectContextPanel';
 import type { ProjectContextRecord } from './ProjectContextPanel';
 import DebugContextButton from './DebugContextButton';
 import { buildUIAwarenessBlock } from '../lib/uiMap';
+import { registerCoeSurfaceAdapter } from '../lib/coeSurfaceContract';
+import type { CoeCapabilityDecisionSummary } from '../lib/coeCapabilityRegistry';
+import {
+  buildCoeIdeAgentPrompt,
+  buildCoeIdeSafeSummary,
+  classifyCoeIdeRequest,
+  COE_IDE_ACTIONS,
+  type CoeIdeActionKind,
+  type CoeIdeDiagnostic,
+  type CoeIdeSnapshot,
+} from '../lib/coeIdeContract';
+import { COE_PANIC_STOP_EVENT } from '../lib/coePermissionModeContract';
+import {
+  COE_AGENT_INTERRUPT_EVENT,
+  COE_AGENT_INTERRUPT_CHECKPOINT_EVENT,
+  buildAgentInterruptCheckpointMessage,
+  buildAgentInterruptCorrectionPrompt,
+  isAgentInterruptStopError,
+  requestCoeAgentInterrupt,
+  shouldInterruptTarget,
+  type CoeAgentInterruptCheckpoint,
+  type CoeAgentInterruptDetail,
+} from '../lib/coeAgentInterruptContract';
 import IdeEditor, { detectLanguage } from './IdeEditor';
 import IdeModuleLoader, { type LoadedModule, type ModuleRuntimeProps } from './IdeModuleLoader';
 import './IdeWorkspace.css';
@@ -679,7 +703,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [ideOpenRouterPopoverOpen, setIdeOpenRouterPopoverOpen] = useState(false);
   const [idePeerPopoverOpen, setIdePeerPopoverOpen] = useState(false);
   const [idePeerPopoverPos, setIdePeerPopoverPos] = useState<{ top: number; left: number } | null>(null);
-  type OnlineSortCol = 'name' | 'context' | 'cost' | 'latency';
+  type OnlineSortCol = 'name' | 'route' | 'context' | 'cost' | 'latency' | 'instances';
   type OnlineSortDir = 'asc' | 'desc';
   const [onlineSortCol, setOnlineSortCol] = useState<OnlineSortCol>('name');
   const [onlineSortDir, setOnlineSortDir] = useState<OnlineSortDir>('asc');
@@ -687,6 +711,38 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     setOnlineSortDir(prev => (onlineSortCol === col ? (prev === 'asc' ? 'desc' : 'asc') : 'asc'));
     setOnlineSortCol(col);
   };
+
+  const ideModelCostValue = (model: ModelRecord) => (
+    model.output_cost_per_mtok ?? model.input_cost_per_mtok ?? null
+  );
+
+  const ideModelCostLabel = (model: ModelRecord) => {
+    const value = ideModelCostValue(model);
+    if (value != null && Number.isFinite(value)) {
+      return `$${value >= 10 ? value.toFixed(2) : value.toFixed(3)}`;
+    }
+    return model.cost_tier && model.cost_tier !== '0' ? model.cost_tier : '?';
+  };
+
+  const ideModelCostClass = (model: ModelRecord) => {
+    const value = ideModelCostValue(model);
+    if (value != null && Number.isFinite(value)) {
+      if (value === 0) return 'ide-online-badge--free';
+      if (value < 2) return 'ide-online-badge--cheap';
+      if (value < 30) return 'ide-online-badge--mid';
+      return 'ide-online-badge--premium';
+    }
+    const tier = ['free', 'cheap', 'mid', 'premium'].includes(model.cost_tier) ? model.cost_tier : '';
+    return tier === 'free' ? 'ide-online-badge--free'
+      : tier === 'cheap' ? 'ide-online-badge--cheap'
+      : tier === 'mid' ? 'ide-online-badge--mid'
+      : tier === 'premium' ? 'ide-online-badge--premium'
+      : 'ide-online-badge--unknown';
+  };
+
+  const ideInstanceSortValue = (model: ModelRecord) => (
+    (selectedIdeOnlineIds.has(model.id) ? 100 : 0) + (ideInstanceCounts[model.id] ?? 0)
+  );
   const ideBarRef = useRef<HTMLDivElement>(null);
   const [beeSound, setBeeSound] = useState(() => localStorage.getItem('bee_sound_enabled') !== 'false');
   const beeAudioCtx = useRef<AudioContext | null>(null);
@@ -1097,12 +1153,17 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [agentMessages, setAgentMessages] = useState<AgentMessage[]>(() => {
     try { return JSON.parse(localStorage.getItem('ide_agent_messages') ?? '[]'); } catch { return []; }
   });
+  const agentMessagesRef = useRef<AgentMessage[]>(agentMessages);
   const [agentRunning, setAgentRunning] = useState(false);
+  const [agentInterruptCheckpoint, setAgentInterruptCheckpoint] = useState<CoeAgentInterruptCheckpoint | null>(null);
+  const agentInterruptCheckpointRef = useRef<CoeAgentInterruptCheckpoint | null>(agentInterruptCheckpoint);
   const agentCleanupRef    = useRef<(() => void) | null>(null);
   /** Full messages JSON from the last completed/stopped run — used to continue. */
   const agentContinuationRef = useRef<string | null>(null);
   /** Session ID of the currently running loop — needed for mid-run injection. */
   const agentSessionIdRef  = useRef<string>('');
+  const agentInterruptPendingRef = useRef(false);
+  const agentInterruptedSessionsRef = useRef<Set<string>>(new Set());
   // Per-turn stats & live timer
   const agentLoopStartRef  = useRef<number>(0);   // wall time when loop started
   const agentTurnStartRef  = useRef<number>(0);   // wall time when current turn started
@@ -1112,6 +1173,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [agentTotalIn,       setAgentTotalIn]        = useState(0);
   const [agentTotalOut,      setAgentTotalOut]       = useState(0);
   const [agentToolCallCount, setAgentToolCallCount]  = useState(0);  // live tool call counter
+  const agentToolCallCountRef = useRef(agentToolCallCount);
   const [agentNoteCount,     setAgentNoteCount]      = useState(0);  // notes saved via agent_note
   // B1-1: Model pricing lookup — keyed by model_name, values in $ per M tokens
   const [catalogPricing, setCatalogPricing] = useState<Record<string, { in: number; out: number }>>({});
@@ -1134,9 +1196,11 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
   // ── B3-2: Current agent action phase (derived from last tool name received) ──
   const [agentCurrentPhase, setAgentCurrentPhase] = useState<string>('');
+  const agentCurrentPhaseRef = useRef(agentCurrentPhase);
 
   // ── B5-1: Plain-English description of the current in-progress tool call ─────
   const [agentLastAction, setAgentLastAction] = useState<string>('');
+  const agentLastActionRef = useRef(agentLastAction);
 
   // ── B1-2: Cumulative cost across all runs in this IDE session ────────────────
   const [sessionTotalCost, setSessionTotalCost] = useState(0);
@@ -1381,11 +1445,51 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
   const IMAGE_EXTENSIONS = new Set(['png','jpg','jpeg','gif','webp','bmp','svg','ico','tiff','tif','avif']);
   const isImageFile = (name: string) => IMAGE_EXTENSIONS.has(name.split('.').pop()?.toLowerCase() ?? '');
+  const isMissingImagePreviewCommand = (error: unknown) => {
+    const message = String(error).toLowerCase();
+    return message.includes('read_workspace_image_data_url')
+      && message.includes('command')
+      && message.includes('not found');
+  };
+  const loadWorkspaceImagePreview = useCallback(async (targetPath: string) => {
+    if (!workspacePath) throw new Error('Open a workspace folder before previewing image files.');
+    try {
+      return await invoke<string>('read_workspace_image_data_url', { workspacePath, targetPath });
+    } catch (error) {
+      if (isMissingImagePreviewCommand(error)) {
+        console.warn(
+          '[IDE] read_workspace_image_data_url is not registered in this running Tauri backend yet; falling back to asset preview until restart.',
+          error,
+        );
+        return convertFileSrc(targetPath);
+      }
+      throw error;
+    }
+  }, [workspacePath]);
 
   // Reload active file content after refresh — path is restored from localStorage but content is lost
   useEffect(() => {
     if (!activeFile || !workspacePath || fileContent || isLoadingFile) return;
-    if (isImageFile(activeFile.name)) { setImagePreviewUrl(convertFileSrc(activeFile.path)); return; }
+    if (isImageFile(activeFile.name)) {
+      let cancelled = false;
+      setFileError(null);
+      setFileContent('');
+      setImagePreviewUrl(null);
+      setIsLoadingFile(true);
+      loadWorkspaceImagePreview(activeFile.path)
+        .then(url => {
+          if (cancelled) return;
+          setImagePreviewUrl(url);
+        })
+        .catch(e => {
+          if (cancelled) return;
+          setFileError(`Could not preview image: ${String(e)}`);
+        })
+        .finally(() => {
+          if (!cancelled) setIsLoadingFile(false);
+        });
+      return () => { cancelled = true; };
+    }
     setIsLoadingFile(true);
     const isConductorFile = conductorFiles.some(f => f.path === activeFile.path);
     const readCmd = isConductorFile
@@ -1409,6 +1513,8 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         setWorkspacePath(selected);
         setActiveFile(null);
         setFileContent('');
+        setSelectedText('');
+        setMonacoDiagnostics([]);
         setIsLoadingFolder(true);
         setP2pSandboxPath(null); // Clear sandbox mode on manual open
         // Phase 9.2: register as the approved Orchestrate workspace and store the opaque capability ID.
@@ -1447,11 +1553,19 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     setFileContent('');
     setImagePreviewUrl(null);
     setIsDirty(false);
+    setSelectedText('');
+    setMonacoDiagnostics([]);
     editedContentRef.current = '';
 
     if (isImageFile(entry.name)) {
-      setImagePreviewUrl(convertFileSrc(entry.path));
-      setIsLoadingFile(false);
+      try {
+        const url = await loadWorkspaceImagePreview(entry.path);
+        setImagePreviewUrl(url);
+      } catch (e: any) {
+        setFileError(`Could not preview image: ${String(e)}`);
+      } finally {
+        setIsLoadingFile(false);
+      }
       return;
     }
 
@@ -1584,6 +1698,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   };
 
   const [promptText, setPromptText] = useState('');
+  const promptTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [contextFiles, setContextFiles] = useState<ContextFile[]>(() => {
     try { return JSON.parse(localStorage.getItem('ide_context_files') ?? '[]'); } catch { return []; }
   });
@@ -1632,6 +1747,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     setMessageRatings({});    // F3-1: clear ratings for new conversation
     setAgentMessages([]);     // clear agent history too
     agentContinuationRef.current = null;
+    agentInterruptPendingRef.current = false;
+    agentInterruptedSessionsRef.current.clear();
+    setAgentInterruptCheckpoint(null);
   };
 
   // Conversation history for multi-turn context (kept as fallback for first turn)
@@ -1758,7 +1876,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => {
     const load = () => invoke<ModelRecord[]>('list_models')
       .then(models => {
-        const enabled = models.filter(m => m.enabled && m.health_status !== 'offline');
+        const enabled = filterSelectableModels(models);
         modelsRef.current = enabled;
         setAllModels(enabled);
       })
@@ -1840,7 +1958,14 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('agent_allow_terminal', String(agentAllowTerminal)); }, [agentAllowTerminal]);
   useEffect(() => { localStorage.setItem('agent_max_tool_calls', String(agentMaxToolCalls)); }, [agentMaxToolCalls]);
   // Persist conversation history and UI state across refreshes
-  useEffect(() => { try { localStorage.setItem('ide_agent_messages', JSON.stringify(agentMessages.slice(-100))); } catch {} }, [agentMessages]);
+  useEffect(() => {
+    agentMessagesRef.current = agentMessages;
+    try { localStorage.setItem('ide_agent_messages', JSON.stringify(agentMessages.slice(-100))); } catch {}
+  }, [agentMessages]);
+  useEffect(() => { agentToolCallCountRef.current = agentToolCallCount; }, [agentToolCallCount]);
+  useEffect(() => { agentCurrentPhaseRef.current = agentCurrentPhase; }, [agentCurrentPhase]);
+  useEffect(() => { agentLastActionRef.current = agentLastAction; }, [agentLastAction]);
+  useEffect(() => { agentInterruptCheckpointRef.current = agentInterruptCheckpoint; }, [agentInterruptCheckpoint]);
   useEffect(() => { try { localStorage.setItem('ide_messages', JSON.stringify(ideMessages.slice(-100))); } catch {} }, [ideMessages]);
   useEffect(() => { try { localStorage.setItem('ide_context_files', JSON.stringify(contextFiles)); } catch {} }, [contextFiles]);
   useEffect(() => { localStorage.setItem('ide_context_scope', contextScope); }, [contextScope]);
@@ -2069,7 +2194,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       const conf = e.payload;
       try {
         const fresh = await invoke<ModelRecord[]>('list_models');
-        const enabled = fresh.filter(m => m.enabled && m.health_status !== 'offline');
+        const enabled = filterSelectableModels(fresh);
         modelsRef.current = enabled;
         setAllModels(enabled);
       } catch { /* fall back to current list */ }
@@ -2090,7 +2215,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       if (pendingGpuTagsRef.current.size === 0) return;
       try {
         const fresh = await invoke<ModelRecord[]>('list_models');
-        const enabled = fresh.filter(m => m.enabled && m.health_status !== 'offline');
+        const enabled = filterSelectableModels(fresh);
         modelsRef.current = enabled;
         setAllModels(enabled);
         const newIds = resolveOllaGpuTags(pendingGpuTagsRef.current, enabled);
@@ -2124,7 +2249,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
           return n;
         });
         invoke<ModelRecord[]>('list_models').then(models => {
-          const enabled = models.filter(m => m.enabled && m.health_status !== 'offline');
+          const enabled = filterSelectableModels(models);
           modelsRef.current = enabled;
           setAllModels(enabled);
         }).catch(() => {});
@@ -2163,15 +2288,19 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const localModels = allModels.filter(m => m.source_class === 'local_llm');
   const onlineModels = allModels.filter(m => m.source_class === 'online_api');
   const COST_ORDER: Record<string, number> = { free: 0, cheap: 1, mid: 2, premium: 3 };
-  const sortedOnlineModels = [...onlineModels].sort((a, b) => {
+  const compareIdeOnlineModels = (a: ModelRecord, b: ModelRecord) => {
     let cmp = 0;
     if (onlineSortCol === 'name') cmp = a.display_name.localeCompare(b.display_name);
+    else if (onlineSortCol === 'route') cmp = getModelRouteInfo(a).label.localeCompare(getModelRouteInfo(b).label);
     else if (onlineSortCol === 'context') cmp = (a.max_context_tokens ?? 0) - (b.max_context_tokens ?? 0);
-    else if (onlineSortCol === 'cost') cmp = (COST_ORDER[a.cost_tier] ?? 99) - (COST_ORDER[b.cost_tier] ?? 99);
+    else if (onlineSortCol === 'cost') cmp = (ideModelCostValue(a) ?? COST_ORDER[a.cost_tier] ?? 999) - (ideModelCostValue(b) ?? COST_ORDER[b.cost_tier] ?? 999);
     else if (onlineSortCol === 'latency') cmp = (a.last_latency_ms ?? 99999) - (b.last_latency_ms ?? 99999);
+    else if (onlineSortCol === 'instances') cmp = ideInstanceSortValue(a) - ideInstanceSortValue(b);
     return onlineSortDir === 'asc' ? cmp : -cmp;
-  });
+  };
+  const sortedOnlineModels = [...onlineModels].sort(compareIdeOnlineModels);
   const openRouterModels = allModels.filter(m => m.provider_type === 'openrouter' || m.endpoint_url?.includes('openrouter.ai'));
+  const sortedOpenRouterModels = [...openRouterModels].sort(compareIdeOnlineModels);
   const peerModels = allModels.filter(m => ['bridge', 'p2p_friend_share'].includes(m.source_class));
 
 
@@ -2434,7 +2563,136 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [isDirty, setIsDirty] = useState(false);
   const [cursorLine, setCursorLine] = useState(1);
   const [cursorCol, setCursorCol] = useState(1);
+  const [selectedText, setSelectedText] = useState('');
+  const [monacoDiagnostics, setMonacoDiagnostics] = useState<CoeIdeDiagnostic[]>([]);
+  const [coeIdeNotice, setCoeIdeNotice] = useState('');
   const editedContentRef = useRef<string>('');
+
+  const lastAgentSummary = useMemo(() => {
+    const lastAssistant = [...agentMessages].reverse().find((msg) => msg.role === 'assistant' && msg.text.trim());
+    return lastAssistant ? lastAssistant.text.trim().slice(0, 1200) : null;
+  }, [agentMessages]);
+
+  const coeIdeSnapshot = useMemo<CoeIdeSnapshot>(() => ({
+    workspacePath,
+    activeFilePath: activeFile?.path ?? null,
+    activeFileName: activeFile?.name ?? null,
+    cursorLine,
+    cursorCol,
+    selectedText: selectedText.trim() || null,
+    diagnostics: monacoDiagnostics.slice(0, 40),
+    agentRunning,
+    agentCurrentPhase: agentCurrentPhase || null,
+    agentLastAction: agentLastAction || null,
+    agentTurnCount,
+    agentToolCallCount,
+    lastAgentSummary,
+    lastAuditQuality,
+    pendingWriteConfirmation: Boolean(writeConfirmRequest),
+    pendingCommandApproval: Boolean(cmdApprovalRequest),
+    isDirty,
+    fileError,
+  }), [
+    workspacePath,
+    activeFile?.path,
+    activeFile?.name,
+    cursorLine,
+    cursorCol,
+    selectedText,
+    monacoDiagnostics,
+    agentRunning,
+    agentCurrentPhase,
+    agentLastAction,
+    agentTurnCount,
+    agentToolCallCount,
+    lastAgentSummary,
+    lastAuditQuality,
+    writeConfirmRequest,
+    cmdApprovalRequest,
+    isDirty,
+    fileError,
+  ]);
+
+  useEffect(() => {
+    return registerCoeSurfaceAdapter({
+      surfaceId: 'ide',
+      actions: COE_IDE_ACTIONS,
+      contextProvider: (base) => ({
+        ...base,
+        surfaceLabel: 'Write Code',
+        selectedItem: activeFile
+          ? { kind: 'file', label: activeFile.name, path: activeFile.path }
+          : null,
+        activeFile: activeFile?.path ?? null,
+        cursorLine,
+        userSelection: selectedText.trim() || null,
+        safeSummary: buildCoeIdeSafeSummary(coeIdeSnapshot),
+        availableActions: COE_IDE_ACTIONS,
+        lastError: fileError,
+        metadata: {
+          ...base.metadata,
+          ide: coeIdeSnapshot,
+          diagnosticsCount: monacoDiagnostics.length,
+          selectedTextLength: selectedText.trim().length,
+        },
+      }),
+    });
+  }, [
+    activeFile,
+    coeIdeSnapshot,
+    cursorLine,
+    fileError,
+    monacoDiagnostics.length,
+    selectedText,
+  ]);
+
+  const prepareCoeIdeFlow = useCallback((kind: CoeIdeActionKind, userIntent: string, sourceLabel = 'COE') => {
+    const prompt = buildCoeIdeAgentPrompt(kind, userIntent, coeIdeSnapshot);
+    const useAgentFlow = kind === 'run_audit' || kind === 'fix_error';
+
+    setRightTab('ai');
+    setIdeMode('manual');
+    setAgentSubMode(useAgentFlow ? 'agent' : 'chat');
+    setAgentAllowWrite(false);
+    setAgentAllowTerminal(false);
+    setAgentPerFileConfirm(true);
+    setAutoApproveCommands(false);
+    localStorage.setItem('agent_per_file_confirm', 'true');
+    localStorage.setItem('agent_auto_approve_cmds', 'false');
+    if (kind === 'run_audit') {
+      setAgentPersona('auditor');
+      setPlanFirst(true);
+    }
+    setPromptText(prompt);
+    setSendError(null);
+    setCoeIdeNotice(
+      kind === 'run_audit'
+        ? `${sourceLabel} prepared a resumable IDE audit. Review the prompt, then press Run Agent. Write files and Run commands are off until you enable and approve them.`
+        : kind === 'fix_error'
+          ? `${sourceLabel} prepared an IDE error-fix flow using the current file, cursor, selection, and diagnostics. Review it, then press Run Agent.`
+          : `${sourceLabel} prepared a no-write IDE draft. Review it, then press Send; any file blocks stay pending until you apply them.`,
+    );
+  }, [coeIdeSnapshot]);
+
+  useEffect(() => {
+    const handleCoeCapabilityHandoff = (event: Event) => {
+      const detail = (event as CustomEvent<CoeCapabilityDecisionSummary>).detail;
+      if (!detail || detail.path !== 'delegate' || detail.primarySurfaceId !== 'ide') return;
+
+      let kind = classifyCoeIdeRequest(detail.originalUserIntent);
+      if (detail.taskType === 'project_audit') kind = 'run_audit';
+      if (detail.taskType === 'code_editing' && kind === 'unknown') {
+        kind = coeIdeSnapshot.diagnostics.length > 0 || coeIdeSnapshot.fileError
+          ? 'fix_error'
+          : 'draft_code_change';
+      }
+      if (kind === 'unknown') kind = 'ask_current_file';
+      prepareCoeIdeFlow(kind, detail.originalUserIntent, detail.capabilityName ?? 'COE');
+    };
+
+    window.addEventListener('coe:capability-handoff', handleCoeCapabilityHandoff);
+    return () => window.removeEventListener('coe:capability-handoff', handleCoeCapabilityHandoff);
+  }, [coeIdeSnapshot, prepareCoeIdeFlow]);
 
   // ── IDE Modules ──
   const [loadedModules, setLoadedModules] = useState<LoadedModule[]>([]);
@@ -2967,7 +3225,7 @@ Rules:
     let existing = '';
     try {
       existing = await invoke<string>('read_file_content', { workspacePath, targetPath: dirPath });
-    } catch {
+    } catch (_e: any) {
       existing = `# Agent Directives\n\nMessages queued while agents are building. Check between each commit and mark \`[x]\` when done.\n`;
     }
     try {
@@ -3001,6 +3259,16 @@ Rules:
     }
 
     const userText = promptText.trim();
+    const interruptCheckpointForRun = agentInterruptCheckpoint?.status === 'checkpointed'
+      ? agentInterruptCheckpoint
+      : null;
+    const executionUserText = interruptCheckpointForRun
+      ? buildAgentInterruptCorrectionPrompt(userText, interruptCheckpointForRun)
+      : userText;
+    if (interruptCheckpointForRun) {
+      setAgentInterruptCheckpoint(null);
+      agentInterruptPendingRef.current = false;
+    }
     setPromptText('');
     setSendError(null);
 
@@ -3149,6 +3417,11 @@ Rules:
       }),
       listen<{ session_id: string; tool_calls_made: number; turns_made: number; total_input_tokens: number; total_output_tokens: number }>('agent:done', ev => {
         if (ev.payload.session_id !== sessionId) return;
+        if (agentInterruptPendingRef.current) {
+          markAgentInterruptCheckpoint(sessionId);
+          cleanup();
+          return;
+        }
         setAgentRunning(false);
         setAgentLastAction(''); // B5-1: clear action description on completion
         lastTextBeforeToolRef.current = '';
@@ -3206,6 +3479,11 @@ Rules:
       }),
       listen<{ session_id: string; message: string }>('agent:error', ev => {
         if (ev.payload.session_id !== sessionId) return;
+        if (agentInterruptPendingRef.current || isAgentInterruptStopError(ev.payload.message)) {
+          markAgentInterruptCheckpoint(sessionId);
+          cleanup();
+          return;
+        }
         setSendError(ev.payload.message);
         setAgentRunning(false);
         cleanup();
@@ -3340,7 +3618,7 @@ Rules:
       await invoke('execute_agent_loop', {
         input: {
           workspace_path:        workspacePath,
-          prompt:                userText,
+          prompt:                executionUserText,
           model_id:              modelId,
           session_id:            sessionId,
           system_prompt:         effectiveSystemPrompt,
@@ -3357,6 +3635,11 @@ Rules:
         },
       });
     } catch (e: any) {
+      if (agentInterruptPendingRef.current || isAgentInterruptStopError(String(e))) {
+        markAgentInterruptCheckpoint(sessionId);
+        cleanup();
+        return;
+      }
       setSendError(String(e));
       setAgentRunning(false);
       cleanup();
@@ -3403,18 +3686,139 @@ Rules:
   };
 
   /** Stop the running agent loop — saves a snapshot so the next send continues. */
-  const handleStopAgent = async () => {
+  const setCurrentAgentInterruptCheckpoint = useCallback((checkpoint: CoeAgentInterruptCheckpoint | null) => {
+    agentInterruptCheckpointRef.current = checkpoint;
+    setAgentInterruptCheckpoint(checkpoint);
+  }, []);
+
+  const buildCurrentAgentInterruptCheckpoint = useCallback((
+    sessionId: string,
+    detail?: Partial<CoeAgentInterruptDetail>,
+    status: CoeAgentInterruptCheckpoint['status'] = 'cancellation_requested',
+  ): CoeAgentInterruptCheckpoint => ({
+    sessionId,
+    target: detail?.target ?? 'ide-agent',
+    requestedAt: detail?.requestedAt ?? new Date().toISOString(),
+    source: detail?.source ?? 'ide-agent-toolbar',
+    reason: detail?.reason ?? 'User requested Stop / Change Direction for the IDE coding agent.',
+    status,
+    correctionPrompt: detail?.correctionPrompt ?? 'Stopped. What would you like to change?',
+    partialMessageCount: agentMessagesRef.current.length,
+    partialToolCallCount: agentToolCallCountRef.current,
+    currentPhase: detail?.currentPhase ?? agentCurrentPhaseRef.current ?? null,
+    lastAction: detail?.lastAction ?? agentLastActionRef.current ?? null,
+  }), []);
+
+  const markAgentInterruptCheckpoint = useCallback((sessionId: string) => {
+    if (!sessionId) return;
+    if (agentInterruptedSessionsRef.current.has(sessionId)) return;
+    agentInterruptedSessionsRef.current.add(sessionId);
+
+    const previous = agentInterruptCheckpointRef.current?.sessionId === sessionId
+      ? agentInterruptCheckpointRef.current
+      : buildCurrentAgentInterruptCheckpoint(sessionId);
+    const checkpoint: CoeAgentInterruptCheckpoint = {
+      ...previous,
+      status: 'checkpointed',
+      checkpointedAt: new Date().toISOString(),
+      partialMessageCount: Math.max(previous.partialMessageCount, agentMessagesRef.current.length),
+      partialToolCallCount: Math.max(previous.partialToolCallCount, agentToolCallCountRef.current),
+      currentPhase: previous.currentPhase || agentCurrentPhaseRef.current || null,
+      lastAction: previous.lastAction || agentLastActionRef.current || null,
+    };
+
+    agentInterruptPendingRef.current = false;
+    setAgentRunning(false);
+    setAgentLastAction('');
+    setAgentCurrentPhase('');
+    setSendError(null);
+    setCurrentAgentInterruptCheckpoint(checkpoint);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(COE_AGENT_INTERRUPT_CHECKPOINT_EVENT, { detail: checkpoint }));
+    }
+    setAgentMessages(prev => {
+      const messageId = `interrupt-checkpoint-${sessionId}`;
+      if (prev.some(msg => msg.id === messageId)) return prev;
+      return [
+        ...prev,
+        {
+          id: messageId,
+          role: 'assistant' as const,
+          text: buildAgentInterruptCheckpointMessage(checkpoint),
+          toolCalls: [],
+        },
+      ];
+    });
+    setTimeout(() => promptTextareaRef.current?.focus(), 0);
+  }, [buildCurrentAgentInterruptCheckpoint, setCurrentAgentInterruptCheckpoint]);
+
+  const handleStopAgent = useCallback(async (
+    source = 'ide-agent-toolbar',
+    reason = 'User requested Stop / Change Direction for the IDE coding agent.',
+  ) => {
     const sessionId = agentSessionIdRef.current;
     if (!sessionId) return;
+    if (agentInterruptPendingRef.current) return;
+
+    agentInterruptPendingRef.current = true;
+    const detail = requestCoeAgentInterrupt({
+      source,
+      target: 'ide-agent',
+      reason,
+      sessionId,
+      currentPhase: agentCurrentPhaseRef.current || null,
+      lastAction: agentLastActionRef.current || null,
+      nextCheckpointOnly: true,
+    });
+    const checkpoint = buildCurrentAgentInterruptCheckpoint(sessionId, detail, 'cancellation_requested');
+    setCurrentAgentInterruptCheckpoint(checkpoint);
+    setSendError(null);
+    setAgentLastAction('Cancellation requested; stopping at the next safe checkpoint...');
     try {
       await invoke('cancel_agent_loop', { sessionId });
-    } catch (e: any) {
-      // Best-effort — even if the invoke fails, the UI resets
-      setSendError(String(e));
-      setAgentRunning(false);
-      agentCleanupRef.current?.();
+    } catch (_e: any) {
+      // Some tool chains can only stop at explicit checkpoints.
+      agentInterruptPendingRef.current = false;
+      const unsupportedCheckpoint: CoeAgentInterruptCheckpoint = {
+        ...checkpoint,
+        status: 'unsupported_next_checkpoint',
+      };
+      setCurrentAgentInterruptCheckpoint(unsupportedCheckpoint);
+      setAgentLastAction('This action will stop at the next safe checkpoint.');
     }
-  };
+  }, [buildCurrentAgentInterruptCheckpoint, setCurrentAgentInterruptCheckpoint]);
+
+  useEffect(() => {
+    if (!agentRunning) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const wantsInterrupt = event.key === 'Escape' || (event.ctrlKey && (event.key === '.' || event.code === 'Period'));
+      if (!wantsInterrupt) return;
+      event.preventDefault();
+      void handleStopAgent('ide-agent-shortcut', 'User pressed the IDE agent interrupt shortcut.');
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [agentRunning, handleStopAgent]);
+
+  useEffect(() => {
+    if (!agentRunning) return;
+    const handleInterruptEvent = (event: Event) => {
+      const detail = (event as CustomEvent<CoeAgentInterruptDetail>).detail;
+      if (!shouldInterruptTarget(detail, 'ide-agent')) return;
+      if (detail?.sessionId === agentSessionIdRef.current && agentInterruptPendingRef.current) return;
+      void handleStopAgent(detail?.source ?? 'coe-agent-interrupt', detail?.reason ?? 'COE requested an IDE agent interrupt.');
+    };
+    const handlePanicStop = (event: Event) => {
+      const detail = (event as CustomEvent<{ source?: string; reason?: string }>).detail;
+      void handleStopAgent(detail?.source ?? 'coe-panic-stop', detail?.reason ?? 'COE panic stop requested.');
+    };
+    window.addEventListener(COE_AGENT_INTERRUPT_EVENT, handleInterruptEvent);
+    window.addEventListener(COE_PANIC_STOP_EVENT, handlePanicStop);
+    return () => {
+      window.removeEventListener(COE_AGENT_INTERRUPT_EVENT, handleInterruptEvent);
+      window.removeEventListener(COE_PANIC_STOP_EVENT, handlePanicStop);
+    };
+  }, [agentRunning, handleStopAgent]);
 
   // ── Sprint 10: J1 Session Tool Approval ──────────────────────────────────────
   const approveSessionTool = async (approved: boolean) => {
@@ -3896,7 +4300,7 @@ Rules:
                       <thead>
                         <tr>
                           <th className="ide-online-th">{t('chat.colModel', 'Model')}</th>
-                          <th className="ide-online-th">{t('chat.colType', 'Type')}</th>
+                          <th className="ide-online-th">Route</th>
                           <th className="ide-online-th ide-online-th--c">{t('chat.colActive', 'Active')}</th>
                         </tr>
                       </thead>
@@ -3904,7 +4308,6 @@ Rules:
                         {localModels.map(m => {
                           const active = selectedLocalIdeIds.has(m.id);
                           const quant = parseQuant(m.model_name);
-                          const typeLabel = m.provider_type === 'llama_cpp' ? 'llama.cpp' : 'LLM';
                           const capBadge = modelCapabilityBadge(m.model_name);
                           return (
                             <tr
@@ -3942,7 +4345,7 @@ Rules:
                                 })()}
                               </td>
                               <td className="ide-online-td">
-                                <span className="chat-online-badge chat-online-badge--unknown">{typeLabel}</span>
+                                <ModelRouteBadge model={m} />
                               </td>
                               <td className="ide-online-td ide-online-td--c">
                                 <span className={`chat-online-toggle${active ? ' chat-online-toggle--on' : ''}`}>
@@ -4005,33 +4408,36 @@ Rules:
                 <div className="ide-online-table-wrap">
                   <table className="ide-online-table">
                     <colgroup>
-                      <col /><col /><col /><col /><col />
+                      <col /><col /><col /><col /><col /><col />
                     </colgroup>
                     <thead>
                       <tr>
                         <th className={`ide-online-th ide-online-th--sortable${onlineSortCol === 'name' ? ' ide-online-th--sorted' : ''}`} onClick={() => handleOnlineSort('name')}>
                           Model {onlineSortCol === 'name' ? (onlineSortDir === 'asc' ? '↑' : '↓') : '↕'}
                         </th>
+                        <th className={`ide-online-th ide-online-th--sortable${onlineSortCol === 'route' ? ' ide-online-th--sorted' : ''}`} onClick={() => handleOnlineSort('route')}>
+                          Route {onlineSortCol === 'route' ? (onlineSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                        </th>
                         <th className={`ide-online-th ide-online-th--sortable${onlineSortCol === 'context' ? ' ide-online-th--sorted' : ''}`} onClick={() => handleOnlineSort('context')}>
                           Context {onlineSortCol === 'context' ? (onlineSortDir === 'asc' ? '↑' : '↓') : '↕'}
                         </th>
                         <th className={`ide-online-th ide-online-th--sortable${onlineSortCol === 'cost' ? ' ide-online-th--sorted' : ''}`} onClick={() => handleOnlineSort('cost')}>
-                          Cost /1M {onlineSortCol === 'cost' ? (onlineSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                          Output $/M {onlineSortCol === 'cost' ? (onlineSortDir === 'asc' ? '↑' : '↓') : '↕'}
                         </th>
                         <th className={`ide-online-th ide-online-th--sortable${onlineSortCol === 'latency' ? ' ide-online-th--sorted' : ''}`} onClick={() => handleOnlineSort('latency')}>
                           Latency {onlineSortCol === 'latency' ? (onlineSortDir === 'asc' ? '↑' : '↓') : '↕'}
                         </th>
-                        <th className="ide-online-th">Inst</th>
+                        <th className={`ide-online-th ide-online-th--sortable${onlineSortCol === 'instances' ? ' ide-online-th--sorted' : ''}`} onClick={() => handleOnlineSort('instances')}>
+                          Inst {onlineSortCol === 'instances' ? (onlineSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
                       {sortedOnlineModels.map(m => {
                         const sel = selectedIdeOnlineIds.has(m.id);
                         const ctxK = m.max_context_tokens ? (m.max_context_tokens >= 1000 ? `${Math.round(m.max_context_tokens / 1000)}K` : `${m.max_context_tokens}`) : '—';
-                        const knownTiers = ['free', 'cheap', 'mid', 'premium'];
-                        const tier = knownTiers.includes(m.cost_tier) ? m.cost_tier : '';
-                        const costClass = tier === 'free' ? 'ide-online-badge--free' : tier === 'cheap' ? 'ide-online-badge--cheap' : tier === 'mid' ? 'ide-online-badge--mid' : tier === 'premium' ? 'ide-online-badge--premium' : 'ide-online-badge--unknown';
-                        const costLabel = tier || '?';
+                        const costClass = ideModelCostClass(m);
+                        const costLabel = ideModelCostLabel(m);
                         const latencyLabel = m.last_latency_ms != null ? `${m.last_latency_ms}ms` : '—';
                         const capBadge = modelCapabilityBadge(m.model_name);
                         return (
@@ -4061,6 +4467,7 @@ Rules:
                                 </div>
                               </div>
                             </td>
+                            <td className="ide-online-td"><ModelRouteBadge model={m} /></td>
                             <td className="ide-online-td ide-online-td--num">{ctxK}</td>
                             <td className="ide-online-td">
                               <span className={`ide-online-badge ${costClass}`}>{costLabel}</span>
@@ -4113,23 +4520,35 @@ Rules:
                 ) : (
                   <div className="ide-online-table-wrap">
                     <table className="ide-online-table">
-                      <colgroup><col /><col /><col /><col /><col /></colgroup>
+                      <colgroup><col /><col /><col /><col /><col /><col /></colgroup>
                       <thead>
                         <tr>
-                          <th className="ide-online-th">Model</th>
-                          <th className="ide-online-th">Context</th>
-                          <th className="ide-online-th">Cost</th>
-                          <th className="ide-online-th">Latency</th>
-                          <th className="ide-online-th">Inst</th>
+                          <th className={`ide-online-th ide-online-th--sortable${onlineSortCol === 'name' ? ' ide-online-th--sorted' : ''}`} onClick={() => handleOnlineSort('name')}>
+                            Model {onlineSortCol === 'name' ? (onlineSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                          </th>
+                          <th className={`ide-online-th ide-online-th--sortable${onlineSortCol === 'route' ? ' ide-online-th--sorted' : ''}`} onClick={() => handleOnlineSort('route')}>
+                            Route {onlineSortCol === 'route' ? (onlineSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                          </th>
+                          <th className={`ide-online-th ide-online-th--sortable${onlineSortCol === 'context' ? ' ide-online-th--sorted' : ''}`} onClick={() => handleOnlineSort('context')}>
+                            Context {onlineSortCol === 'context' ? (onlineSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                          </th>
+                          <th className={`ide-online-th ide-online-th--sortable${onlineSortCol === 'cost' ? ' ide-online-th--sorted' : ''}`} onClick={() => handleOnlineSort('cost')}>
+                            Output $/M {onlineSortCol === 'cost' ? (onlineSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                          </th>
+                          <th className={`ide-online-th ide-online-th--sortable${onlineSortCol === 'latency' ? ' ide-online-th--sorted' : ''}`} onClick={() => handleOnlineSort('latency')}>
+                            Latency {onlineSortCol === 'latency' ? (onlineSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                          </th>
+                          <th className={`ide-online-th ide-online-th--sortable${onlineSortCol === 'instances' ? ' ide-online-th--sorted' : ''}`} onClick={() => handleOnlineSort('instances')}>
+                            Inst {onlineSortCol === 'instances' ? (onlineSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                          </th>
                         </tr>
                       </thead>
                       <tbody>
-                        {openRouterModels.map(m => {
+                        {sortedOpenRouterModels.map(m => {
                           const sel = selectedIdeOnlineIds.has(m.id);
                           const ctxK = m.max_context_tokens ? (m.max_context_tokens >= 1000 ? `${Math.round(m.max_context_tokens / 1000)}K` : `${m.max_context_tokens}`) : '—';
-                          const knownTiers = ['free', 'cheap', 'mid', 'premium'];
-                          const tier = knownTiers.includes(m.cost_tier) ? m.cost_tier : '';
-                          const costClass = tier === 'free' ? 'ide-online-badge--free' : tier === 'cheap' ? 'ide-online-badge--cheap' : tier === 'mid' ? 'ide-online-badge--mid' : tier === 'premium' ? 'ide-online-badge--premium' : 'ide-online-badge--unknown';
+                          const costClass = ideModelCostClass(m);
+                          const costLabel = ideModelCostLabel(m);
                           const latencyLabel = m.last_latency_ms != null ? `${m.last_latency_ms}ms` : '—';
                           return (
                             <tr key={m.id} className={`ide-online-row${sel ? ' ide-online-row--sel' : ''}`} onClick={() => toggleIdeOnline(m.id)}>
@@ -4142,8 +4561,9 @@ Rules:
                                   </div>
                                 </div>
                               </td>
+                              <td className="ide-online-td"><ModelRouteBadge model={m} /></td>
                               <td className="ide-online-td ide-online-td--num">{ctxK}</td>
-                              <td className="ide-online-td"><span className={`ide-online-badge ${costClass}`}>{tier || '?'}</span></td>
+                              <td className="ide-online-td"><span className={`ide-online-badge ${costClass}`}>{costLabel}</span></td>
                               <td className="ide-online-td ide-online-td--num">{latencyLabel}</td>
                               <td className="ide-online-td ide-online-td--inst" onClick={e => e.stopPropagation()}>
                                 {sel && (
@@ -4205,7 +4625,8 @@ Rules:
                             checked={selectedIdePeerId === m.id}
                             onChange={() => { setSelectedIdePeerId(m.id); setIdePeerPopoverOpen(false); }}
                           />
-                          {m.display_name}
+                          <span>{m.display_name}</span>
+                          <ModelRouteBadge model={m} />
                         </label>
                       </li>
                     ))}
@@ -4279,15 +4700,11 @@ Rules:
       {activeIdeModels.length > 0 && (
         <div className="model-active-pills" style={{ padding: '6px 14px', background: 'rgba(14,16,24,0.6)', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
           {activeIdeModels.map(m => {
-            const isLocal = m.source_class === 'local_llm';
+            const isLocal = m.source_class?.startsWith('local_') || false;
             const srcKey = isLocal ? 'local' : m.source_class === 'online_api' ? 'api' : 'peer';
-            const srcLabel = isLocal ? (PROVIDER_LABELS[m.provider_type] ?? 'LOCAL')
-              : m.source_class === 'online_api'
-                ? (m.api_key_ref === 'openrouter_api_key' ? 'OpenRouter' : (PROVIDER_LABELS[m.provider_type] ?? 'API'))
-                : 'PEER';
             return (
               <span key={m.id} className={`model-pill model-pill--${srcKey}`}>
-                <span className="model-pill-source">{srcLabel}</span>
+                <ModelRouteBadge model={m} />
                 {m.display_name}
                 {srcKey !== 'peer' && (
                   <span className="model-pill-instances" title="Parallel instances — run this model N times per prompt">
@@ -4584,7 +5001,7 @@ Rules:
                 <span className="ide-file-icon">📄</span>
                 {isDirty && <span className="ide-tab-dirty" title={t('idews.unsavedChanges', 'Unsaved changes')}>●</span>}
                 {activeFile.name}
-                <button className="ide-tab-close" onClick={(e) => { e.stopPropagation(); setActiveFile(null); setFileContent(''); setImagePreviewUrl(null); setIsDirty(false); }} title={t('idews.closeFile', 'Close File')}>✕</button>
+                <button className="ide-tab-close" onClick={(e) => { e.stopPropagation(); setActiveFile(null); setFileContent(''); setImagePreviewUrl(null); setIsDirty(false); setSelectedText(''); setMonacoDiagnostics([]); }} title={t('idews.closeFile', 'Close File')}>✕</button>
               </div>
               {isDirty && (
                 <button className="ide-save-btn" onClick={handleSaveFile} title={t('idews.saveFileTitle', 'Save file (Ctrl+S)')}>
@@ -4592,6 +5009,14 @@ Rules:
                 </button>
               )}
             </div>
+
+            {coeIdeNotice && (
+              <div className="ide-coe-banner" data-testid="ide-coe-banner">
+                <span className="ide-coe-banner-label">COE</span>
+                <span>{coeIdeNotice}</span>
+                <button className="ide-coe-banner-close" onClick={() => setCoeIdeNotice('')} title="Dismiss COE IDE notice">×</button>
+              </div>
+            )}
 
             <div className="ide-editor-content">
               {isLoadingFile ? (
@@ -4602,6 +5027,12 @@ Rules:
                     <img
                       src={imagePreviewUrl}
                       alt={activeFile.name}
+                      onError={() => {
+                        setImagePreviewUrl(null);
+                        setFileError(
+                          'Could not render image preview. Restart More AI so the IDE can use the new workspace-bounded image preview command.',
+                        );
+                      }}
                       style={{ maxWidth: '100%', maxHeight: 'calc(100% - 3rem)', objectFit: 'contain', borderRadius: 'var(--radius-md)', boxShadow: '0 4px 24px rgba(0,0,0,0.4)' }}
                     />
                   ) : (
@@ -4626,6 +5057,8 @@ Rules:
                   onChangeRaw={p2pConnected && p2pSandboxPath ? handleEditorChangeRaw : undefined}
                   onSave={handleSaveFile}
                   onCursorChange={(l, c) => { setCursorLine(l); setCursorCol(c); }}
+                  onSelectionChange={setSelectedText}
+                  onDiagnosticsChange={setMonacoDiagnostics}
                 />
               )}
             </div>
@@ -4635,6 +5068,15 @@ Rules:
               <span className="ide-status-item">{imagePreviewUrl ? 'Image' : detectLanguage(activeFile.name)}</span>
               <span className="ide-status-sep">|</span>
               <span className="ide-status-item">Ln {cursorLine}, Col {cursorCol}</span>
+              {selectedText.trim() && <><span className="ide-status-sep">|</span><span className="ide-status-item">{selectedText.trim().length} selected</span></>}
+              {monacoDiagnostics.length > 0 && (
+                <>
+                  <span className="ide-status-sep">|</span>
+                  <span className="ide-status-item ide-status-diagnostics">
+                    {monacoDiagnostics.filter((diag) => diag.severity === 'error').length} err / {monacoDiagnostics.filter((diag) => diag.severity === 'warning').length} warn
+                  </span>
+                </>
+              )}
               {isDirty && <><span className="ide-status-sep">|</span><span className="ide-status-item ide-status-dirty">● {t('idews.unsaved', 'Unsaved')}</span></>}
               <span style={{ marginLeft: 'auto' }} />
               <span className="ide-status-item" style={{ opacity: 0.5 }}>UTF-8</span>
@@ -5038,7 +5480,7 @@ Rules:
                     <span className="ide-agent-stats-sep">·</span>
                     <button
                       className="ide-agent-stop-save-btn"
-                      onClick={handleStopAgent}
+                      onClick={() => handleStopAgent()}
                       title="Turn is taking over 90 seconds — stop now and save context"
                     >
                       💾 Stop & Save
@@ -5082,10 +5524,11 @@ Rules:
                 <span className="ide-agent-stats-sep">·</span>
                 <button
                   className="ide-agent-stop-btn"
-                  onClick={handleStopAgent}
-                  title="Stop the agent — saves context so you can continue in the next message"
+                  data-testid="ide-agent-interrupt"
+                  onClick={() => handleStopAgent()}
+                  title="Stop / Change Direction - saves context so you can correct the next step"
                 >
-                  ⬛ Stop
+                  Stop / Change Direction
                 </button>
               </>
             ) : (
@@ -5149,6 +5592,27 @@ Rules:
         )}
 
         {/* Sprint 8: M1-2 Backtrack banner — file re-read >3× */}
+        {agentInterruptCheckpoint && ideMode === 'manual' && agentSubMode === 'agent' && (
+          <div
+            className={`ide-agent-interrupt-banner ide-agent-interrupt-banner--${agentInterruptCheckpoint.status}`}
+            data-testid="ide-agent-interrupt-banner"
+          >
+            <strong>
+              {agentInterruptCheckpoint.status === 'cancellation_requested'
+                ? 'Stop requested.'
+                : 'Stopped. What would you like to change?'}
+            </strong>
+            <span>{buildAgentInterruptCheckpointMessage(agentInterruptCheckpoint)}</span>
+            <button
+              type="button"
+              onClick={() => promptTextareaRef.current?.focus()}
+              disabled={agentInterruptCheckpoint.status === 'cancellation_requested'}
+            >
+              Type correction
+            </button>
+          </div>
+        )}
+
         {backtrackBanner && ideMode === 'manual' && agentSubMode === 'agent' && (
           <div className="ide-collab-banner ide-collab-banner--backtrack" title="Agent re-read this file many times — possible looping">
             {backtrackBanner}
@@ -6523,9 +6987,12 @@ Rules:
           )}
 
           <textarea
+            ref={promptTextareaRef}
             className="ide-prompt-textarea"
             placeholder={
-              ideMode === 'manual' && agentSubMode === 'agent' && agentRunning
+              ideMode === 'manual' && agentSubMode === 'agent' && agentInterruptCheckpoint?.status === 'checkpointed'
+                ? 'Stopped. What would you like to change?'
+                : ideMode === 'manual' && agentSubMode === 'agent' && agentRunning
                 ? '💬 Type to inject a message into the running agent...'
                 : t('idews.askAboutCode', 'Ask about the code...')
             }
@@ -6630,8 +7097,8 @@ Rules:
                   >
                     💬 Inject
                   </button>
-                  <button className="ide-btn-cancel" onClick={handleStopAgent} title="Stop the agent — saves context so you can continue">
-                    ⬛ Stop
+                  <button className="ide-btn-cancel" onClick={() => handleStopAgent()} title="Stop / Change Direction - saves context so you can correct the next step">
+                    Stop / Change Direction
                   </button>
                 </div>
               ) : (
@@ -7012,7 +7479,7 @@ Rules:
       {/* ── Orchestrate info modal ────────────────────────────────────────────── */}
       {orchInfoOpen && createPortal(
         <div
-          style={{ position: 'fixed', inset: 0, zIndex: 10100, background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          style={{ position: 'fixed', inset: 0, zIndex: 2147483647, background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
           onClick={() => setOrchInfoOpen(false)}
         >
           <div

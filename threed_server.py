@@ -28,6 +28,7 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 import sys
 from pathlib import Path
 
@@ -88,6 +89,7 @@ PORT = 7867
 
 ap = argparse.ArgumentParser(add_help=False)
 ap.add_argument("--model-dir", default="", help="Local path to model weights directory")
+ap.add_argument("--token", default="", help=argparse.SUPPRESS)
 args, _ = ap.parse_known_args()
 
 MODEL_DIR = Path(args.model_dir) if args.model_dir else Path.home() / ".cache" / "more_ai" / "models" / "threed"
@@ -169,6 +171,29 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+_SESSION_TOKEN = args.token.strip()
+
+try:
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import Response as _SR
+
+    class _TokenAuth(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            if request.method == "OPTIONS":
+                return await call_next(request)
+            provided = request.headers.get("x-more-ai-token", "")
+            if not _SESSION_TOKEN:
+                return _SR("3D sidecar auth token is not configured", status_code=503)
+            if not provided:
+                return _SR("Missing 3D sidecar auth token", status_code=401)
+            if not secrets.compare_digest(provided, _SESSION_TOKEN):
+                return _SR("Invalid or stale 3D sidecar auth token", status_code=401)
+            return await call_next(request)
+
+    app.add_middleware(_TokenAuth)
+except Exception:
+    raise RuntimeError("3D sidecar auth middleware is required")
 
 @app.get("/")
 def health():

@@ -6,6 +6,20 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
+import { registerCoeSurfaceAdapter } from '../lib/coeSurfaceContract';
+import type { CoeCapabilityDecisionSummary } from '../lib/coeCapabilityRegistry';
+import {
+  buildCoePlayModeSafeSummary,
+  buildCoePlayModeSnapshot,
+  buildCoePlayPrompt,
+  canCoeSubmitPlayAction,
+  classifyCoePlayIntent,
+  COE_PLAY_ACTIONS,
+  COE_PLAY_ROLES,
+  detectCoePlayGame,
+  detectCoePlayRole,
+  type CoePlayRole,
+} from '../lib/coePlayModeContract';
 import './ColosseumWorkspace.css';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -6636,6 +6650,9 @@ export default function ColosseumWorkspace() {
   const [advisorSuggestion, setAdvisorSuggestion] = useState<string | null>(null);
   const [advisorLoading, setAdvisorLoading] = useState(false);
   const [advisorError, setAdvisorError] = useState<string | null>(null);
+  const [coePlayActive, setCoePlayActive] = useState(false);
+  const [coePlayRole, setCoePlayRole] = useState<CoePlayRole>('coach');
+  const [coePlayNotice, setCoePlayNotice] = useState<string | null>(null);
 
   // ── Behavior Learning: record session + adaptive memory + compatibility ────
   // Fires when a match reaches is_session_complete.  Runs all three writes
@@ -6705,6 +6722,16 @@ export default function ColosseumWorkspace() {
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeMatch?.is_session_complete, activeMatch?.match_id]);
+
+  const coePlaySnapshot = useMemo(() => buildCoePlayModeSnapshot({
+    activeTab: tab,
+    role: coePlayRole,
+    playModeActive: coePlayActive,
+    activeMatch,
+    games,
+    matchRunning,
+    lastNotice: coePlayNotice,
+  }), [activeMatch, coePlayActive, coePlayNotice, coePlayRole, games, matchRunning, tab]);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -6904,7 +6931,7 @@ export default function ColosseumWorkspace() {
     void runMatchToCompletion(activeMatch);
   }, [activeMatch, matchRunning, runMatchToCompletion]);
 
-  const handleHumanMove = async (action: string) => {
+  const handleHumanMove = useCallback(async (action: string) => {
     if (!activeMatch || matchRunning) return;
     setMatchRunning(true);
     setMatchError(null);
@@ -6923,7 +6950,7 @@ export default function ColosseumWorkspace() {
     } finally {
       setMatchRunning(false);
     }
-  };
+  }, [activeMatch, loadAll, matchRunning]);
 
   // Phase I: Ask the advisor model for a move suggestion.
   const handleAskAdvisor = useCallback(async (requestingPlayer: 'player_a' | 'player_b') => {
@@ -7028,6 +7055,172 @@ export default function ColosseumWorkspace() {
     setActiveMatch(null);
   }, []);
 
+  useEffect(() => {
+    return registerCoeSurfaceAdapter({
+      surfaceId: 'colosseum',
+      actions: COE_PLAY_ACTIONS,
+      contextProvider: (base) => ({
+        ...base,
+        surfaceLabel: 'AI Colosseum',
+        selectedItem: activeMatch
+          ? {
+              kind: 'match',
+              id: activeMatch.match_id,
+              label: `${coePlaySnapshot.gameLabel ?? activeMatch.game_type} - ${activeMatch.player_a_name} vs ${activeMatch.player_b_name ?? 'House'}`,
+            }
+          : null,
+        userSelection: coePlaySnapshot.legalActions.length ? coePlaySnapshot.legalActions.join(', ') : null,
+        safeSummary: buildCoePlayModeSafeSummary(coePlaySnapshot),
+        availableActions: COE_PLAY_ACTIONS,
+        lastError: matchError,
+        metadata: {
+          ...base.metadata,
+          playMode: coePlaySnapshot,
+          guardrails: coePlaySnapshot.guardrails,
+        },
+      }),
+      actionHandlers: {
+        'colosseum.start_play_mode': (request, context) => {
+          const requestedRole = String(request.input?.role ?? request.input?.playRole ?? '').trim();
+          const nextRole = COE_PLAY_ROLES.some(role => role.id === requestedRole)
+            ? requestedRole as CoePlayRole
+            : detectCoePlayRole(request.intent ?? '', coePlayRole);
+          setCoePlayRole(nextRole);
+          setCoePlayActive(true);
+          setCoePlayNotice(`COE Play mode is on as ${COE_PLAY_ROLES.find(role => role.id === nextRole)?.label ?? nextRole}.`);
+          return {
+            status: 'success',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: 'COE Play mode started.',
+            output: { role: nextRole },
+          };
+        },
+        'colosseum.stop_play_mode': (request, context) => {
+          setCoePlayActive(false);
+          setCoePlayNotice('COE Play mode stopped. Colosseum is back to Ask/Guide behavior.');
+          return {
+            status: 'success',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: 'COE Play mode stopped.',
+          };
+        },
+        'colosseum.switch_role': (request, context) => {
+          const requestedRole = String(request.input?.role ?? '').trim();
+          const nextRole = COE_PLAY_ROLES.some(role => role.id === requestedRole)
+            ? requestedRole as CoePlayRole
+            : detectCoePlayRole(request.intent ?? '', coePlayRole);
+          setCoePlayRole(nextRole);
+          setCoePlayActive(true);
+          setCoePlayNotice(`COE role switched to ${COE_PLAY_ROLES.find(role => role.id === nextRole)?.label ?? nextRole}.`);
+          return {
+            status: 'success',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: `COE role switched to ${nextRole}.`,
+            output: { role: nextRole },
+          };
+        },
+        'colosseum.explain_rules': (request, context) => ({
+          status: 'success',
+          actionId: request.actionId,
+          surfaceId: context.surfaceId,
+          message: 'COE prepared a rules explanation prompt from structured game state.',
+          output: buildCoePlayPrompt('explain_rules', request.intent ?? 'Explain the rules.', coePlaySnapshot),
+        }),
+        'colosseum.coach_move': (request, context) => ({
+          status: coePlaySnapshot.turnState.canSuggest ? 'success' : 'blocked',
+          actionId: request.actionId,
+          surfaceId: context.surfaceId,
+          message: coePlaySnapshot.turnState.canSuggest
+            ? 'COE prepared a move coaching prompt from structured game state.'
+            : coePlaySnapshot.turnState.reason,
+          output: coePlaySnapshot.turnState.canSuggest
+            ? buildCoePlayPrompt('coach_move', request.intent ?? 'Coach the next move.', coePlaySnapshot)
+            : undefined,
+        }),
+        'colosseum.narrate_turn': (request, context) => ({
+          status: 'success',
+          actionId: request.actionId,
+          surfaceId: context.surfaceId,
+          message: 'COE prepared a narration prompt from public game state.',
+          output: buildCoePlayPrompt('narrate_turn', request.intent ?? 'Narrate this turn.', coePlaySnapshot),
+        }),
+        'colosseum.play_turn': async (request, context) => {
+          const action = String(request.input?.action ?? request.input?.move ?? '').trim();
+          const policy = canCoeSubmitPlayAction(coePlaySnapshot, action, request.confirmed === true);
+          if (!policy.allowed) {
+            return {
+              status: policy.needsConfirmation ? 'needs_approval' : 'blocked',
+              actionId: request.actionId,
+              surfaceId: context.surfaceId,
+              message: policy.blockedReason ?? 'COE cannot submit this game action.',
+              needsApprovalReason: policy.needsConfirmation ? 'Game moves change match state and require explicit confirmation.' : undefined,
+            };
+          }
+          await handleHumanMove(action);
+          setCoePlayNotice(`COE submitted legal game action: ${action}.`);
+          return {
+            status: 'success',
+            actionId: request.actionId,
+            surfaceId: context.surfaceId,
+            message: `COE submitted legal game action: ${action}.`,
+          };
+        },
+      },
+    });
+  }, [activeMatch, coePlayRole, coePlaySnapshot, handleHumanMove, matchError]);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem('coe_active') !== 'true') return;
+    } catch {
+      return;
+    }
+    window.dispatchEvent(new CustomEvent('coe:play_context', { detail: coePlaySnapshot }));
+  }, [coePlaySnapshot]);
+
+  useEffect(() => {
+    const handleCoeCapabilityHandoff = (event: Event) => {
+      const detail = (event as CustomEvent<CoeCapabilityDecisionSummary>).detail;
+      if (!detail || detail.path !== 'delegate' || detail.primarySurfaceId !== 'colosseum') return;
+
+      const kind = classifyCoePlayIntent(detail.originalUserIntent);
+      const nextRole = detectCoePlayRole(detail.originalUserIntent, coePlayRole);
+      const requestedGame = detectCoePlayGame(detail.originalUserIntent, games);
+
+      if (kind === 'stop_play_mode') {
+        setCoePlayActive(false);
+        setCoePlayNotice('COE Play mode stopped.');
+        return;
+      }
+
+      setCoePlayActive(true);
+      setCoePlayRole(nextRole);
+
+      if (requestedGame && !activeMatch) {
+        setNewMatchInitialGame(requestedGame);
+        setShowNewMatch(true);
+        setTab('games');
+        setCoePlayNotice(`${detail.capabilityName ?? 'COE'} opened Play mode as ${nextRole} and prepared a ${requestedGame} match setup.`);
+        return;
+      }
+
+      if (!activeMatch) {
+        setShowNewMatch(true);
+        setTab('games');
+        setCoePlayNotice(`${detail.capabilityName ?? 'COE'} opened Play mode. Pick a game and start a match before COE can coach or play.`);
+        return;
+      }
+
+      setCoePlayNotice(buildCoePlayPrompt(kind, detail.originalUserIntent, coePlaySnapshot));
+    };
+
+    window.addEventListener('coe:capability-handoff', handleCoeCapabilityHandoff);
+    return () => window.removeEventListener('coe:capability-handoff', handleCoeCapabilityHandoff);
+  }, [activeMatch, coePlayRole, coePlaySnapshot, games]);
+
   return (
     <div className="colosseum-workspace">
       {/* Header */}
@@ -7095,6 +7288,54 @@ export default function ColosseumWorkspace() {
         <button className="col-nav__action col-nav__action--secondary" onClick={loadAll} title="Refresh — reload the Colosseum arena data">
           ↻ Refresh
         </button>
+      </div>
+
+      <div className={`col-coe-play-dock${coePlayActive ? ' col-coe-play-dock--active' : ''}`} data-testid="colosseum-coe-play-dock">
+        <div className="col-coe-play-dock__main">
+          <span className="col-coe-play-dock__pill">COE Play</span>
+          <span className="col-coe-play-dock__state">{coePlayActive ? 'ON' : 'OFF'}</span>
+          <span className="col-coe-play-dock__summary">
+            {coePlaySnapshot.gameLabel
+              ? `${coePlaySnapshot.gameLabel} - ${coePlaySnapshot.turnState.turnOwnerLabel}`
+              : 'No active match'}
+          </span>
+          <span className="col-coe-play-dock__reason">{coePlaySnapshot.turnState.reason}</span>
+        </div>
+        <div className="col-coe-play-dock__controls">
+          <label className="col-coe-play-dock__label" htmlFor="coe-play-role-select">Role</label>
+          <select
+            id="coe-play-role-select"
+            className="col-coe-play-dock__select"
+            value={coePlayRole}
+            onChange={event => {
+              const nextRole = event.target.value as CoePlayRole;
+              setCoePlayRole(nextRole);
+              setCoePlayNotice(`COE role set to ${COE_PLAY_ROLES.find(role => role.id === nextRole)?.label ?? nextRole}.`);
+            }}
+            title="Choose how COE participates in this game"
+          >
+            {COE_PLAY_ROLES.map(role => (
+              <option key={role.id} value={role.id}>{role.label}</option>
+            ))}
+          </select>
+          <button
+            className="col-coe-play-dock__button"
+            onClick={() => {
+              setCoePlayActive(prev => !prev);
+              setCoePlayNotice(!coePlayActive ? 'COE Play mode is on.' : 'COE Play mode is off.');
+            }}
+          >
+            {coePlayActive ? 'Stop Play Mode' : 'Start Play Mode'}
+          </button>
+        </div>
+        <div className="col-coe-play-dock__guardrail">
+          COE can play only inside Colosseum legal turns. No real-money purchases, installs, downloads, app settings, hidden answers, or out-of-turn moves.
+        </div>
+        {coePlayNotice && (
+          <div className="col-coe-play-dock__notice" data-testid="colosseum-coe-play-notice">
+            {coePlayNotice}
+          </div>
+        )}
       </div>
 
       {/* Body: sidebar-left | main | sidebar-right */}

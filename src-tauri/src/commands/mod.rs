@@ -37,6 +37,7 @@ pub mod external_apps;
 pub mod fabric;
 pub mod federation;
 pub mod firmware_revival;
+pub mod first_run_bootstrap;
 pub mod folder_watcher_service;
 pub mod fs;
 pub mod git;
@@ -67,6 +68,7 @@ pub mod music;
 pub mod negotiation;
 pub mod ollama;
 pub mod ollama_server;
+pub mod offline_export;
 pub mod onboarding;
 pub mod openrouter;
 pub mod orchestra_mode;
@@ -87,6 +89,7 @@ pub mod python_sidecar;
 pub mod reasoning_memory;
 pub mod replay;
 pub mod repo_index;
+pub mod runtime_dependencies;
 pub mod role_hash;
 pub mod route_catalog;
 pub mod scheduler;
@@ -263,6 +266,11 @@ pub mod agent_policy;
 pub mod bee;
 // The Bee Bot — Piper TTS sidecar launcher (port 7874)
 pub mod bee_tts;
+// COE location context - per-user AppData profile, not project files.
+pub mod location_geocode;
+pub mod location_profile;
+// COE live context - weather via Open-Meteo and provider-gated news/events.
+pub mod live_context;
 // DugBee OS & Info Skills (Phase D1)
 pub mod dugbee_os;
 pub mod dugbee_skills;

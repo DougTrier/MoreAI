@@ -11,6 +11,9 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { writeFile } from '@tauri-apps/plugin-fs';
+import type { ModelRecord } from '../types/models';
+import { getModelRouteInfo, isModelSelectable, modelMatchesUseCase, normalizeModelIdentity } from '../lib/modelUtils';
+import { buildPlainSetupAction, explainModelRuntimeChoice } from '../lib/setupLanguage';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -60,9 +63,318 @@ interface HighlightElement {
   color: string; opacity: number; blurAmount: number;
 }
 
+interface ImageModelStatus {
+  downloaded: boolean;
+  path?: string | null;
+  purpose?: string;
+  engine?: string;
+  label?: string;
+  size_mb?: number;
+  license?: string;
+  source_url?: string;
+  source?: string;
+  detected?: boolean;
+  runnable?: boolean;
+  requires_backend?: string;
+  setup_hint?: string;
+  alias?: boolean;
+  alias_of?: string;
+}
+
+interface ImageGenerationCapabilities {
+  backend?: string;
+  supports_gguf?: boolean;
+  generation_runtime_available?: boolean;
+  generation_runtime_package?: string;
+  runtime_installable?: boolean;
+  hardware_local_recommended?: boolean;
+  recommended_local_model?: string;
+  recommended_max_resolution?: number;
+  local_generation_model_count?: number;
+  comfyui_available?: boolean;
+  comfyui_url?: string;
+  comfyui_pid?: number | null;
+  comfyui_process?: string | null;
+  comfyui_match?: string | null;
+  comfyui_model_count?: number;
+}
+
+interface GeneratedImageLayer {
+  id: string;
+  src: string;
+  path: string;
+  prompt: string;
+  modelName: string;
+  engine: string;
+  x: number; y: number; w: number; h: number;
+  opacity: number;
+}
+
+interface GenerationHistoryItem {
+  id: string;
+  prompt: string;
+  imagePath: string;
+  imageSrc: string;
+  modelName: string;
+  engine: string;
+  seed: number;
+  width: number;
+  height: number;
+  createdAt: string;
+  warning?: string | null;
+}
+
+interface GenerationModelSettings {
+  width: number;
+  height: number;
+  steps: number;
+  cfg: number;
+  updatedAt?: string;
+}
+
+interface GenerateImageResult {
+  success: boolean;
+  generation_id: string;
+  prompt: string;
+  image_path: string;
+  metadata_path: string;
+  model_name: string;
+  engine: string;
+  seed: number;
+  width: number;
+  height: number;
+  created_at: string;
+  warning?: string | null;
+}
+
+type GenerationInsertMode = 'replace' | 'layer';
+
 type ActiveTool = 'select' | 'crop' | 'brush' | 'shapes' | 'arrows' | 'highlights' | 'text' | 'adjust' | 'ai' | 'resize';
 
 const DEFAULT_ADJ: Adjustments = { brightness:0, contrast:0, saturation:0, temperature:0, sharpness:0 };
+const GENERATION_HISTORY_KEY = 'picture_editor_generation_history_v1';
+const GENERATION_MODEL_SETTINGS_KEY = 'picture_editor_generation_model_settings_v1';
+const LOCAL_GENERATION_PREFIX = 'local:';
+const API_GENERATION_PREFIX = 'api:';
+
+interface GenerationModelOption {
+  value: string;
+  label: string;
+  kind: 'local' | 'api';
+  disabled?: boolean;
+  detected?: boolean;
+}
+
+const DEFAULT_LOCAL_IMAGE_MODEL = 'sd15_q4';
+const hostedImageModelPattern = /\b(dall[-\s]?e|gpt[-\s]?image|imagen|nano[-\s]?banana|image[-\s]?generation|imagegen|image-preview|gemini[^\s]*image|stable[-\s]?diffusion|flux|midjourney|ideogram|recraft)\b/i;
+
+const isSupportedHostedImageModel = (model: ModelRecord): boolean => {
+  const route = getModelRouteInfo(model);
+  const providerIsSupported = model.provider_type === 'openai'
+    || model.provider_type === 'custom_openai'
+    || model.provider_type === 'google'
+    || model.provider_type === 'openrouter'
+    || route.route === 'openrouter';
+  const text = `${model.display_name} ${model.model_name}`;
+  return providerIsSupported
+    && hostedImageModelPattern.test(text)
+    && isModelSelectable(model)
+    && modelMatchesUseCase(model, 'image_generation');
+};
+
+const filterSupportedHostedImageModels = (models: ModelRecord[]): ModelRecord[] => models
+  .filter(isSupportedHostedImageModel)
+  .sort((a, b) => {
+    const routeCompare = getModelRouteInfo(a).label.localeCompare(getModelRouteInfo(b).label);
+    if (routeCompare !== 0) return routeCompare;
+    return a.display_name.localeCompare(b.display_name);
+  });
+
+const apiGenerationValue = (modelId: string) => `${API_GENERATION_PREFIX}${modelId}`;
+const localGenerationValue = (modelName: string) => `${LOCAL_GENERATION_PREFIX}${modelName}`;
+const generationChoiceIsApi = (value: string) => value.startsWith(API_GENERATION_PREFIX);
+const generationChoiceModelName = (value: string) => (
+  value.startsWith(LOCAL_GENERATION_PREFIX)
+    ? value.slice(LOCAL_GENERATION_PREFIX.length) || 'texttoimage'
+    : value
+);
+
+const isCompatibleLocalImageModel = (name: string, info?: ImageModelStatus | null) => Boolean(
+  info?.downloaded
+  && info.runnable !== false
+  && (
+    info.purpose === 'text_to_image'
+    || info.engine === 'stable_diffusion_cpp'
+    || info.engine === 'comfyui'
+    || name === 'texttoimage'
+  )
+);
+
+const localRuntimeReadyForModel = (
+  info: ImageModelStatus | null | undefined,
+  capabilities: ImageGenerationCapabilities | null,
+) => {
+  if (!info?.downloaded || info.runnable === false) return false;
+  if (info.engine === 'comfyui') {
+    return capabilities?.comfyui_available === true || capabilities?.backend === 'comfyui';
+  }
+  return capabilities?.generation_runtime_available === true;
+};
+
+const isRunnableLocalImageModel = (
+  name: string,
+  info: ImageModelStatus | null | undefined,
+  capabilities: ImageGenerationCapabilities | null,
+) => (
+  isCompatibleLocalImageModel(name, info)
+  && localRuntimeReadyForModel(info, capabilities)
+);
+
+const isDownloadedImageModel = (info?: ImageModelStatus | null) => Boolean(
+  info?.downloaded && info.purpose === 'text_to_image'
+);
+
+const localImageModelIdentity = (name: string, info?: ImageModelStatus | null) => {
+  const normalizedPath = (info?.path || '').trim().replace(/\\/g, '/').toLowerCase();
+  if (normalizedPath) return `${info?.engine || ''}|${info?.source || ''}|${normalizedPath}`;
+  const normalizedLabel = normalizeModelIdentity(info?.label || name);
+  return `${info?.engine || ''}|${info?.source || ''}|${normalizedLabel}`;
+};
+
+const preferLocalImageModelEntry = (
+  current: [string, ImageModelStatus],
+  candidate: [string, ImageModelStatus],
+): [string, ImageModelStatus] => {
+  const [currentName, currentInfo] = current;
+  const [candidateName, candidateInfo] = candidate;
+  if ((currentInfo.alias || currentName === 'texttoimage') && !(candidateInfo.alias || candidateName === 'texttoimage')) {
+    return candidate;
+  }
+  if (currentInfo.runnable === false && candidateInfo.runnable !== false) return candidate;
+  return current;
+};
+
+const dedupeLocalImageModelEntries = (
+  entries: Array<[string, ImageModelStatus]>,
+): Array<[string, ImageModelStatus]> => {
+  const byIdentity = new Map<string, [string, ImageModelStatus]>();
+  entries.forEach(entry => {
+    const key = localImageModelIdentity(entry[0], entry[1]);
+    const existing = byIdentity.get(key);
+    byIdentity.set(key, existing ? preferLocalImageModelEntry(existing, entry) : entry);
+  });
+  return Array.from(byIdentity.values());
+};
+
+const apiImageModelLabel = (model: ModelRecord): string => {
+  const route = getModelRouteInfo(model);
+  return `${model.display_name} (${route.label})`;
+};
+
+const localModelSourceLabel = (source?: string) => ({
+  huggingface: 'Hugging Face',
+  lm_studio: 'LM Studio',
+  comfyui: 'ComfyUI',
+  automatic1111: 'Automatic1111',
+  fooocus: 'Fooocus',
+  invokeai: 'InvokeAI',
+  more_ai_hf: 'More AI HF Cache',
+  more_ai: 'More AI',
+  local: 'Local',
+}[source || ''] || source || 'Local');
+
+const recommendedLocalGenerationSettings = (
+  modelName: string,
+  info?: ImageModelStatus | null,
+  recommendedMaxResolution = 512,
+) => {
+  const text = `${modelName} ${info?.label || ''} ${info?.path || ''}`.toLowerCase();
+  const maxSide = Math.max(512, Math.min(1024, recommendedMaxResolution || 512));
+  let side = text.includes('sdxl') || text.includes('xl') || text.includes('flux') ? 1024 : 512;
+  let steps = 24;
+  let cfg = 7;
+
+  if (text.includes('turbo') || text.includes('lightning') || text.includes('lcm')) {
+    steps = 6;
+    cfg = 2;
+  } else if (text.includes('flux')) {
+    steps = 28;
+    cfg = 3.5;
+  } else if (text.includes('sdxl') || text.includes('xl')) {
+    steps = 28;
+    cfg = 6;
+  }
+
+  side = Math.min(side, maxSide);
+  return { width: side, height: side, steps, cfg };
+};
+
+const clampGenerationSettings = (settings: GenerationModelSettings): GenerationModelSettings => ({
+  width: Math.max(256, Math.min(2048, Math.round(settings.width || 512))),
+  height: Math.max(256, Math.min(2048, Math.round(settings.height || 512))),
+  steps: Math.max(1, Math.min(80, Math.round(settings.steps || 24))),
+  cfg: Math.max(1, Math.min(20, Number(settings.cfg) || 7)),
+  updatedAt: settings.updatedAt,
+});
+
+const loadStoredGenerationModelSettings = (): Record<string, GenerationModelSettings> => {
+  try {
+    const raw = localStorage.getItem(GENERATION_MODEL_SETTINGS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).map(([modelName, settings]) => [
+      modelName,
+      clampGenerationSettings(settings as GenerationModelSettings),
+    ]));
+  } catch {
+    return {};
+  }
+};
+
+const storedGenerationSettingsForModel = (modelName: string): GenerationModelSettings | null => (
+  loadStoredGenerationModelSettings()[modelName] || null
+);
+
+const saveStoredGenerationModelSettings = (modelName: string, settings: GenerationModelSettings) => {
+  if (!modelName.trim()) return;
+  const allSettings = loadStoredGenerationModelSettings();
+  allSettings[modelName] = clampGenerationSettings({
+    ...settings,
+    updatedAt: new Date().toISOString(),
+  });
+  try {
+    localStorage.setItem(GENERATION_MODEL_SETTINGS_KEY, JSON.stringify(allSettings));
+  } catch {
+    // Local storage can be unavailable in locked-down WebView contexts.
+  }
+};
+
+const generationSettingsForModel = (
+  modelName: string,
+  info?: ImageModelStatus | null,
+  recommendedMaxResolution = 512,
+) => (
+  storedGenerationSettingsForModel(modelName)
+  || recommendedLocalGenerationSettings(modelName, info, recommendedMaxResolution)
+);
+
+const formatImageUserError = (error: unknown, context = 'Image generation') => {
+  return buildPlainSetupAction(
+    error,
+    'image',
+    context.toLowerCase().includes('api') ? 'Choose Another Image Provider' : 'Set Up Local',
+  ).message;
+};
+
+const loadStoredGenerationHistory = (): GenerationHistoryItem[] => {
+  try {
+    const raw = localStorage.getItem(GENERATION_HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(0, 24) : [];
+  } catch {
+    return [];
+  }
+};
 
 // ── Platform crop presets ─────────────────────────────────────────────────────
 
@@ -198,7 +510,7 @@ const ShapeSVG: React.FC<{ sh: ShapeElement; hov: boolean }> = ({ sh, hov }) => 
 
 export const PictureEditorWorkspace: React.FC = () => {
   const [imageUrl, setImageUrl]         = useState<string | null>(null);
-  const [_imageFile, setImageFile]       = useState<string | null>(null);
+  const [imageFile, setImageFile]       = useState<string | null>(null);
   const [imageW, setImageW]             = useState(0);
   const [imageH, setImageH]             = useState(0);
   const [activeTool, setActiveTool]     = useState<ActiveTool>('select');
@@ -272,8 +584,27 @@ export const PictureEditorWorkspace: React.FC = () => {
   // IMG-4-I: AI Tools
   const [gpuInfo, setGpuInfo]             = useState<{gpu_name:string;vram_gb:number;has_cuda:boolean}|null>(null);
   const [aiRunning, setAiRunning]         = useState(false);
-  const [modelStatus, setModelStatus]     = useState<Record<string,{downloaded:boolean}>>({});
+  const [modelStatus, setModelStatus]     = useState<Record<string,ImageModelStatus>>({});
+  const [generationCapabilities, setGenerationCapabilities] = useState<ImageGenerationCapabilities | null>(null);
+  const [localSetupRunning, setLocalSetupRunning] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<Record<string,number>>({});
+  const [generationPrompt, setGenerationPrompt] = useState('');
+  const [generationNegativePrompt, setGenerationNegativePrompt] = useState('');
+  const [generationModel, setGenerationModel] = useState(localGenerationValue('texttoimage'));
+  const userSelectedGenerationModelRef = useRef(false);
+  const [apiImageModels, setApiImageModels] = useState<ModelRecord[]>([]);
+  const [generationOfferModelId, setGenerationOfferModelId] = useState<string | null>(null);
+  const [generationWidth, setGenerationWidth] = useState(512);
+  const [generationHeight, setGenerationHeight] = useState(512);
+  const [generationSteps, setGenerationSteps] = useState(24);
+  const [generationCfg, setGenerationCfg] = useState(7);
+  const [generationSeed, setGenerationSeed] = useState('');
+  const [generationInsertMode, setGenerationInsertMode] = useState<GenerationInsertMode>('replace');
+  const [generationHistory, setGenerationHistory] = useState<GenerationHistoryItem[]>(loadStoredGenerationHistory);
+  const [generatedImageLayers, setGeneratedImageLayers] = useState<GeneratedImageLayer[]>([]);
+  const [selectedGeneratedLayerId, setSelectedGeneratedLayerId] = useState<string | null>(null);
+  const [imagePromptListening, setImagePromptListening] = useState(false);
+  const promptRecognitionRef = useRef<SpeechRecognition | null>(null);
 
   // IMG-2-7: Screen capture state
   const [capturing, setCapturing]         = useState(false);
@@ -303,11 +634,13 @@ export const PictureEditorWorkspace: React.FC = () => {
     };
     img.src = url;
     setImageUrl(url);
-    if (filePath) setImageFile(filePath);
+    setImageFile(filePath || null);
     setTextElements([]);
     setShapeElements([]);
     setArrowElements([]);
     setHighlightElements([]);
+    setGeneratedImageLayers([]);
+    setSelectedGeneratedLayerId(null);
     setSelectedElId(null);
     setAdj(DEFAULT_ADJ);
     setRotation(0);
@@ -686,19 +1019,198 @@ export const PictureEditorWorkspace: React.FC = () => {
 
   // ── AI Tools (IMG-4-I) ────────────────────────────────────────────────────
 
-  const loadGpuInfo = async () => {
+  const refreshApiImageModels = async (): Promise<ModelRecord[]> => {
+    try {
+      const models = await invoke<ModelRecord[]>('list_models');
+      const supported = filterSupportedHostedImageModels(models);
+      setApiImageModels(supported);
+      if (generationOfferModelId && !supported.some(model => model.id === generationOfferModelId)) {
+        setGenerationOfferModelId(null);
+      }
+      return supported;
+    } catch {
+      setApiImageModels([]);
+      setGenerationOfferModelId(null);
+      return [];
+    }
+  };
+
+  const refreshLocalImageModels = async (): Promise<Record<string,ImageModelStatus>> => {
     try {
       await invoke('start_image_server');
       const info = await invoke<typeof gpuInfo>('get_image_gpu_info');
       setGpuInfo(info);
       const models = await invoke<typeof modelStatus>('list_image_models');
       setModelStatus(models as typeof modelStatus);
+      const capabilities = await invoke<ImageGenerationCapabilities>('get_image_generation_capabilities');
+      setGenerationCapabilities(capabilities);
+      return models as typeof modelStatus;
     } catch {}
+    return modelStatus;
   };
+
+  const refreshLocalImageReadiness = async (): Promise<{
+    models: Record<string,ImageModelStatus>;
+    capabilities: ImageGenerationCapabilities | null;
+  }> => {
+    const models = await refreshLocalImageModels();
+    try {
+      const capabilities = await invoke<ImageGenerationCapabilities>('get_image_generation_capabilities');
+      setGenerationCapabilities(capabilities);
+      return { models, capabilities };
+    } catch {
+      return { models, capabilities: generationCapabilities };
+    }
+  };
+
+  const loadGpuInfo = async () => {
+    await Promise.all([refreshLocalImageModels(), refreshApiImageModels()]);
+  };
+
+  const refreshGenerationModelPicker = async () => {
+    try {
+      const [models, apiModels] = await Promise.all([
+        refreshLocalImageModels(),
+        refreshApiImageModels(),
+      ]);
+      const selectedLocalName = generationChoiceModelName(generationModel);
+      const selectedLocalInfo = models[selectedLocalName];
+      const capabilities = await invoke<ImageGenerationCapabilities>('get_image_generation_capabilities');
+      setGenerationCapabilities(capabilities);
+      const compatibleLocal = dedupeLocalImageModelEntries(Object.entries(models)).find(([name, info]) => (
+        isRunnableLocalImageModel(name, info, capabilities)
+      ));
+
+      if (isRunnableLocalImageModel(selectedLocalName, selectedLocalInfo, capabilities)) return;
+
+      if (
+        generationChoiceIsApi(generationModel)
+        && userSelectedGenerationModelRef.current
+        && apiModels.some(model => apiGenerationValue(model.id) === generationModel)
+      ) {
+        return;
+      }
+
+      if (compatibleLocal) {
+        userSelectedGenerationModelRef.current = false;
+        setGenerationModel(localGenerationValue(compatibleLocal[0]));
+        return;
+      }
+      if (apiModels[0]) {
+        userSelectedGenerationModelRef.current = false;
+        setGenerationModel(apiGenerationValue(apiModels[0].id));
+        return;
+      }
+      userSelectedGenerationModelRef.current = false;
+      setGenerationModel(localGenerationValue('texttoimage'));
+    } catch {
+      // Generate will surface setup errors; opening the picker should stay quiet.
+    }
+  };
+
+  const applyRecommendedGenerationSettings = useCallback((choice: string, status = modelStatus) => {
+    if (generationChoiceIsApi(choice)) return;
+    const modelName = generationChoiceModelName(choice);
+    const info = status[modelName] || status.texttoimage || null;
+    const tuned = generationSettingsForModel(
+      modelName,
+      info,
+      generationCapabilities?.recommended_max_resolution || 512,
+    );
+    setGenerationWidth(tuned.width);
+    setGenerationHeight(tuned.height);
+    setGenerationSteps(tuned.steps);
+    setGenerationCfg(tuned.cfg);
+    setStatusMsg(`Auto settings applied for ${info?.label || modelName}`);
+  }, [generationCapabilities?.recommended_max_resolution, modelStatus]);
 
   useEffect(() => {
     if (activeTool === 'ai' && !gpuInfo) loadGpuInfo();
   }, [activeTool]);
+
+  useEffect(() => {
+    if (
+      generationChoiceIsApi(generationModel)
+      && !apiImageModels.some(model => apiGenerationValue(model.id) === generationModel)
+    ) {
+      userSelectedGenerationModelRef.current = false;
+      setGenerationModel(localGenerationValue('texttoimage'));
+    }
+  }, [apiImageModels, generationModel]);
+
+  useEffect(() => {
+    const firstLocal = dedupeLocalImageModelEntries(Object.entries(modelStatus)).find(([name, info]) => (
+      isRunnableLocalImageModel(name, info, generationCapabilities)
+    ));
+    if (
+      firstLocal
+      && (!generationChoiceIsApi(generationModel) || !userSelectedGenerationModelRef.current)
+      && generationModel !== localGenerationValue(firstLocal[0])
+    ) {
+      userSelectedGenerationModelRef.current = false;
+      setGenerationModel(localGenerationValue(firstLocal[0]));
+      return;
+    }
+
+    if (generationChoiceIsApi(generationModel)) return;
+    const localName = generationChoiceModelName(generationModel);
+    const localInfo = modelStatus[localName] || null;
+    if (isRunnableLocalImageModel(localName, localInfo, generationCapabilities)) return;
+
+    if (firstLocal) {
+      userSelectedGenerationModelRef.current = false;
+      setGenerationModel(localGenerationValue(firstLocal[0]));
+      return;
+    }
+    if (apiImageModels[0]) {
+      userSelectedGenerationModelRef.current = false;
+      setGenerationModel(apiGenerationValue(apiImageModels[0].id));
+    }
+  }, [apiImageModels, generationCapabilities, generationModel, modelStatus]);
+
+  useEffect(() => {
+    localStorage.setItem(GENERATION_HISTORY_KEY, JSON.stringify(generationHistory.slice(0, 24)));
+  }, [generationHistory]);
+
+  useEffect(() => {
+    let disposed = false;
+    const unsubs: Array<() => void> = [];
+    const refreshDetectedModels = async () => {
+      if (disposed) return;
+      try {
+        await invoke('start_image_server');
+        const models = await invoke<typeof modelStatus>('list_image_models');
+        if (!disposed) setModelStatus(models as typeof modelStatus);
+        const capabilities = await invoke<ImageGenerationCapabilities>('get_image_generation_capabilities');
+        if (!disposed) setGenerationCapabilities(capabilities);
+      } catch {
+        // Non-fatal. The next explicit refresh/generate path will surface errors.
+      }
+    };
+    import('@tauri-apps/api/event').then(({ listen }) => {
+      listen('models:updated', () => { void refreshDetectedModels(); }).then(unlisten => {
+        if (disposed) unlisten();
+        else unsubs.push(unlisten);
+      });
+      listen<{done?: boolean; error?: string | null}>('hf:download_progress', event => {
+        if (event.payload.done) void refreshDetectedModels();
+      }).then(unlisten => {
+        if (disposed) unlisten();
+        else unsubs.push(unlisten);
+      });
+    }).catch(() => {});
+    return () => {
+      disposed = true;
+      unsubs.forEach(unlisten => unlisten());
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      promptRecognitionRef.current?.stop();
+      promptRecognitionRef.current = null;
+    };
+  }, []);
 
   const handleRemoveBg = async () => {
     if (!imageUrl || aiRunning) return;
@@ -748,6 +1260,315 @@ export const PictureEditorWorkspace: React.FC = () => {
     } finally { unlisten(); }
   };
 
+  const handleSetupLocalGeneration = async () => {
+    if (localSetupRunning || aiRunning) return;
+    const candidate = modelStatus[DEFAULT_LOCAL_IMAGE_MODEL];
+    const existingLocalModel = dedupeLocalImageModelEntries(Object.entries(modelStatus)).find(([name, info]) => (
+      name !== DEFAULT_LOCAL_IMAGE_MODEL && isCompatibleLocalImageModel(name, info)
+    ));
+    const needsRuntime = generationCapabilities?.generation_runtime_available !== true;
+    const needsStarterModel = !existingLocalModel && !isCompatibleLocalImageModel(DEFAULT_LOCAL_IMAGE_MODEL, candidate);
+    const estimate = candidate?.size_mb ? `${(candidate.size_mb / 1024).toFixed(1)} GB` : 'about 1.6 GB';
+    const license = candidate?.license || 'model license shown by provider';
+    const setupWork = [
+      needsRuntime ? 'install the local diffusion runtime' : null,
+      needsStarterModel ? `download ${candidate?.label || 'Stable Diffusion 1.5 Q4'} (${estimate}, ${license})` : null,
+      existingLocalModel ? `use your detected model: ${existingLocalModel[1].label || existingLocalModel[0]}` : null,
+    ].filter(Boolean).join(' and ');
+    if (!window.confirm(`Set up local image generation?\n\nMore AI will ${setupWork}.`)) {
+      return;
+    }
+
+    setLocalSetupRunning(true);
+    setStatusMsg(needsRuntime ? 'Installing local image generation runtime...' : 'Preparing local image generation...');
+    try {
+      if (needsRuntime) {
+        await invoke('install_image_generation_runtime');
+      }
+      if (needsStarterModel) {
+        setStatusMsg(`Downloading local image model (${estimate})...`);
+        await handleDownloadModel(DEFAULT_LOCAL_IMAGE_MODEL);
+      }
+      const refreshedModels = await refreshLocalImageModels();
+      const preferred = Object.entries(refreshedModels).find(([name, info]) => isCompatibleLocalImageModel(name, info));
+      const preferredName = preferred?.[0] || DEFAULT_LOCAL_IMAGE_MODEL;
+      userSelectedGenerationModelRef.current = false;
+      setGenerationModel(localGenerationValue(preferredName));
+      applyRecommendedGenerationSettings(localGenerationValue(preferredName), refreshedModels);
+      setGenerationOfferModelId(null);
+      setStatusMsg('Local image generation is ready. Press Generate to create the image locally.');
+    } catch (e: any) {
+      setStatusMsg(formatImageUserError(e, 'Local setup'));
+    } finally {
+      setLocalSetupRunning(false);
+    }
+  };
+
+  const rememberGeneration = (item: GenerationHistoryItem) => {
+    setGenerationHistory(prev => [item, ...prev.filter(existing => existing.id !== item.id)].slice(0, 24));
+  };
+
+  const insertGeneratedResult = async (result: GenerateImageResult, mode: GenerationInsertMode) => {
+    const { convertFileSrc } = await import('@tauri-apps/api/core');
+    const src = convertFileSrc(result.image_path);
+    const historyItem: GenerationHistoryItem = {
+      id: result.generation_id,
+      prompt: result.prompt,
+      imagePath: result.image_path,
+      imageSrc: src,
+      modelName: result.model_name || generationModel,
+      engine: result.engine,
+      seed: result.seed,
+      width: result.width,
+      height: result.height,
+      createdAt: result.created_at,
+      warning: result.warning,
+    };
+    rememberGeneration(historyItem);
+
+    if (mode === 'layer' && imageUrl) {
+      const baseW = imageW || result.width;
+      const baseH = imageH || result.height;
+      const targetPixelW = Math.min(baseW * 0.55, result.width);
+      const layerW = Math.max(0.16, Math.min(0.8, targetPixelW / Math.max(1, baseW)));
+      const layerH = Math.max(0.16, Math.min(0.8, (targetPixelW * result.height / Math.max(1, result.width)) / Math.max(1, baseH)));
+      const layer: GeneratedImageLayer = {
+        id: result.generation_id,
+        src,
+        path: result.image_path,
+        prompt: result.prompt,
+        modelName: result.model_name || generationModel,
+        engine: result.engine,
+        x: Math.max(0.02, (1 - layerW) / 2),
+        y: Math.max(0.02, (1 - layerH) / 2),
+        w: layerW,
+        h: layerH,
+        opacity: 1,
+      };
+      setGeneratedImageLayers(prev => [...prev, layer]);
+      setSelectedGeneratedLayerId(layer.id);
+      setStatusMsg(result.engine === 'hosted_api' ? 'API image inserted as layer' : 'Generated image inserted as layer');
+      return;
+    }
+
+    loadImage(src, result.image_path);
+    setStatusMsg(result.engine === 'hosted_api' ? 'API image loaded' : 'Generated image loaded');
+  };
+
+  const handleGenerateImage = async (source: 'typed' | 'speech' = 'typed') => {
+    const prompt = generationPrompt.trim();
+    if (!prompt || aiRunning) {
+      if (!prompt) setStatusMsg('Enter or speak an image prompt first');
+      return;
+    }
+
+    const seedValue = generationSeed.trim() ? Number.parseInt(generationSeed.trim(), 10) : null;
+    if (seedValue !== null && !Number.isFinite(seedValue)) {
+      setStatusMsg('Seed must be a number');
+      return;
+    }
+
+    setActiveTool('ai');
+
+    let selectedApi = generationChoiceIsApi(generationModel);
+    let currentApiModels = apiImageModels;
+    let currentLocalStatus: Record<string,ImageModelStatus> | null = null;
+    let currentCapabilities = generationCapabilities;
+    let preferredLocalModelName: string | null = null;
+
+    if (selectedApi && !userSelectedGenerationModelRef.current) {
+      setStatusMsg('Checking local image generation setup...');
+      const readiness = await refreshLocalImageReadiness();
+      currentLocalStatus = readiness.models;
+      currentCapabilities = readiness.capabilities;
+      const firstLocal = dedupeLocalImageModelEntries(Object.entries(currentLocalStatus)).find(([name, info]) => (
+        isRunnableLocalImageModel(name, info, currentCapabilities)
+      ));
+      if (firstLocal) {
+        selectedApi = false;
+        preferredLocalModelName = firstLocal[0];
+        userSelectedGenerationModelRef.current = false;
+        const localValue = localGenerationValue(firstLocal[0]);
+        setGenerationModel(localValue);
+        applyRecommendedGenerationSettings(localValue, currentLocalStatus);
+      }
+    }
+
+    if (selectedApi && currentApiModels.length === 0) {
+      currentApiModels = await refreshApiImageModels();
+    }
+
+    if (selectedApi) {
+      const modelId = generationModel.slice(API_GENERATION_PREFIX.length);
+      const apiModel = currentApiModels.find(model => model.id === modelId);
+      if (!apiModel) {
+        setStatusMsg('That API image model is no longer available. Check your API key or pick another model.');
+        return;
+      }
+
+      setGenerationOfferModelId(null);
+      setAiRunning(true);
+      setStatusMsg(`Generating image with ${apiModel.display_name}...`);
+      try {
+        const result = await invoke<GenerateImageResult>('generate_online_image', {
+          request: {
+            model_id: apiModel.id,
+            prompt,
+            width: generationWidth,
+            height: generationHeight,
+            seed: seedValue,
+            source,
+          },
+        });
+        await insertGeneratedResult(result, generationInsertMode);
+        await refreshApiImageModels();
+      } catch (e: any) {
+        setStatusMsg(formatImageUserError(e, 'API image generation'));
+      } finally {
+        setAiRunning(false);
+      }
+      return;
+    }
+
+    setStatusMsg('Checking local image generation setup...');
+    if (!currentLocalStatus) {
+      const readiness = await refreshLocalImageReadiness();
+      currentLocalStatus = readiness.models;
+      currentCapabilities = readiness.capabilities;
+    }
+    if (currentApiModels.length === 0) {
+      currentApiModels = await refreshApiImageModels();
+    }
+
+    const localModelName = preferredLocalModelName || generationChoiceModelName(generationModel);
+    const localInfo = currentLocalStatus[localModelName] || currentLocalStatus.texttoimage;
+    const localModelRequestName = localInfo?.path || localModelName;
+    const localModelReady = isCompatibleLocalImageModel(localModelName, localInfo);
+    const localRuntimeReady = localRuntimeReadyForModel(localInfo, currentCapabilities);
+    const localReady = localModelReady && localRuntimeReady;
+    if (!localReady) {
+      const offeredModel = currentApiModels[0];
+      if (offeredModel) {
+        setGenerationOfferModelId(offeredModel.id);
+        const localReason = localInfo?.engine === 'comfyui' && !localRuntimeReady
+          ? 'ComfyUI model detected, but ComfyUI is not reachable from More AI'
+          : localModelReady && !localRuntimeReady
+          ? 'Local image model detected, but its generation backend needs setup'
+          : 'Local image generation is not ready';
+        setStatusMsg(localSetupAvailable
+          ? `${localReason}. Set it up locally or use ${offeredModel.display_name}.`
+          : `${localReason}. Use ${offeredModel.display_name} instead?`);
+      } else if (localSetupAvailable) {
+        setGenerationOfferModelId(null);
+        setStatusMsg(localInfo?.engine === 'comfyui' && !localRuntimeReady
+          ? 'ComfyUI model detected, but ComfyUI is not reachable from More AI. Start ComfyUI, then refresh the model list.'
+          : localModelReady && !localRuntimeReady
+          ? 'Local image model detected, but its generation backend needs setup. Use Set Up Local to install the runtime.'
+          : 'Local image generation is not ready. Use Set Up Local to install the runtime and model.');
+      } else {
+        setGenerationOfferModelId(null);
+        setStatusMsg('Local image generation is not ready and no configured API image model is available. Choose an online API or use Copilot/web generation, then import the image.');
+      }
+      return;
+    }
+
+    setAiRunning(true);
+    setStatusMsg('Generating image locally...');
+    try {
+      const result = await invoke<GenerateImageResult>('generate_image', {
+        request: {
+          prompt,
+          negative_prompt: generationNegativePrompt.trim(),
+          model_name: localModelRequestName,
+          width: generationWidth,
+          height: generationHeight,
+          steps: generationSteps,
+          cfg_scale: generationCfg,
+          seed: seedValue,
+          source,
+        },
+      });
+      await insertGeneratedResult(result, generationInsertMode);
+      saveStoredGenerationModelSettings(localModelName, {
+        width: generationWidth,
+        height: generationHeight,
+        steps: generationSteps,
+        cfg: generationCfg,
+      });
+      const models = await invoke<typeof modelStatus>('list_image_models');
+      setModelStatus(models as typeof modelStatus);
+    } catch (e: any) {
+      currentApiModels = apiImageModels.length > 0 ? apiImageModels : await refreshApiImageModels();
+      const offeredModel = currentApiModels[0];
+      if (offeredModel) {
+        setGenerationOfferModelId(offeredModel.id);
+        setStatusMsg(`${formatImageUserError(e, 'Local image generation')} Use ${offeredModel.display_name} instead?`);
+      } else {
+        setStatusMsg(formatImageUserError(e, 'Local image generation'));
+      }
+    } finally {
+      setAiRunning(false);
+    }
+  };
+
+  const startImagePromptDictation = () => {
+    if (imagePromptListening) {
+      promptRecognitionRef.current?.stop();
+      return;
+    }
+
+    const Recognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!Recognition) {
+      setStatusMsg('Speech recognition is not available in this WebView');
+      return;
+    }
+
+    const recognition = new Recognition() as SpeechRecognition;
+    promptRecognitionRef.current = recognition;
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.lang = 'en-US';
+    recognition.onstart = () => {
+      setImagePromptListening(true);
+      setStatusMsg('Listening for image prompt...');
+    };
+    recognition.onresult = event => {
+      const transcript = Array.from({ length: event.results.length }, (_, index) => event.results[index])
+        .map(result => result[0]?.transcript || '')
+        .join(' ')
+        .trim();
+      if (transcript) {
+        setGenerationPrompt(prev => `${prev} ${transcript}`.trim());
+        setStatusMsg('Prompt captured. Review it, then generate.');
+      }
+    };
+    recognition.onerror = event => {
+      setStatusMsg(`Speech prompt failed: ${event.error}`);
+    };
+    recognition.onend = () => {
+      setImagePromptListening(false);
+      promptRecognitionRef.current = null;
+    };
+    recognition.start();
+  };
+
+  const insertHistoryItem = async (item: GenerationHistoryItem, mode: GenerationInsertMode) => {
+    await insertGeneratedResult({
+      success: true,
+      generation_id: item.id,
+      prompt: item.prompt,
+      image_path: item.imagePath,
+      metadata_path: '',
+      model_name: item.modelName,
+      engine: item.engine,
+      seed: item.seed,
+      width: item.width,
+      height: item.height,
+      created_at: item.createdAt,
+      warning: item.warning,
+    }, mode);
+  };
+
   // ── Open in Video Editor (IMG-6-5) ────────────────────────────────────────
 
   const handleOpenInVideoEditor = async () => {
@@ -790,6 +1611,26 @@ export const PictureEditorWorkspace: React.FC = () => {
   const removeShape = (id: string) => setShapeElements(prev => prev.filter(e => e.id !== id));
   const removeArrow = (id: string) => setArrowElements(prev => prev.filter(e => e.id !== id));
   const removeHighlight = (id: string) => setHighlightElements(prev => prev.filter(e => e.id !== id));
+  const removeGeneratedLayer = (id: string) => {
+    setGeneratedImageLayers(prev => prev.filter(e => e.id !== id));
+    if (selectedGeneratedLayerId === id) setSelectedGeneratedLayerId(null);
+  };
+
+  const loadCanvasImage = (src: string) => new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`Cannot load image for export: ${src}`));
+    img.src = src;
+  });
+
+  const imageFileDataUrl = async (path?: string | null) => {
+    if (!path) return null;
+    try {
+      return await invoke<string>('image_file_data_url', { imagePath: path });
+    } catch {
+      return null;
+    }
+  };
 
   // ── Export ─────────────────────────────────────────────────────────────────
 
@@ -811,7 +1652,8 @@ export const PictureEditorWorkspace: React.FC = () => {
 
     try {
       const cvs = document.createElement('canvas');
-      const img = imgRef.current;
+      const cleanBaseSrc = await imageFileDataUrl(imageFile);
+      const img = cleanBaseSrc ? await loadCanvasImage(cleanBaseSrc) : imgRef.current;
       if (!img) { setExporting(false); return; }
 
       // Apply crop
@@ -834,6 +1676,22 @@ export const PictureEditorWorkspace: React.FC = () => {
       ctx.filter = buildFilter(adj);
       ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, cvs.width, cvs.height);
       ctx.restore();
+
+      // Burn in generated image layers before annotations and text.
+      for (const layer of generatedImageLayers) {
+        ctx.save();
+        const cleanLayerSrc = await imageFileDataUrl(layer.path);
+        const layerImg = await loadCanvasImage(cleanLayerSrc || layer.src);
+        ctx.globalAlpha = layer.opacity;
+        ctx.drawImage(
+          layerImg,
+          layer.x * cvs.width,
+          layer.y * cvs.height,
+          layer.w * cvs.width,
+          layer.h * cvs.height,
+        );
+        ctx.restore();
+      }
 
       // Burn in brush strokes from canvas overlay
       if (brushCanvasRef.current && brushCanvasRef.current.width > 0) {
@@ -920,15 +1778,21 @@ export const PictureEditorWorkspace: React.FC = () => {
       }
 
       const quality = fmt === 'png' ? undefined : 0.92;
-      cvs.toBlob(async blob => {
-        if (blob) {
-          const ab = await blob.arrayBuffer();
-          await writeFile(savePath, new Uint8Array(ab));
-          setStatusMsg(`Saved as ${savePath.split(/[/\\]/).pop()}`);
-          setTimeout(()=>setStatusMsg(''), 3000);
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        try {
+          cvs.toBlob(result => {
+            if (result) resolve(result);
+            else reject(new Error('Canvas export returned no image data.'));
+          }, `image/${fmt}`, quality);
+        } catch (err) {
+          reject(err);
         }
-        setExporting(false);
-      }, `image/${fmt}`, quality);
+      });
+      const ab = await blob.arrayBuffer();
+      await writeFile(savePath, new Uint8Array(ab));
+      setStatusMsg(`Saved as ${savePath.split(/[/\\]/).pop()}`);
+      setTimeout(()=>setStatusMsg(''), 3000);
+      setExporting(false);
 
     } catch (e: any) { setStatusMsg(String(e)); setExporting(false); }
   };
@@ -960,6 +1824,111 @@ export const PictureEditorWorkspace: React.FC = () => {
   const inpStyle: React.CSSProperties = {
     width:'100%', background:'var(--color-bg-input)', color:'var(--color-text-primary)',
     border:'1px solid var(--color-border)', borderRadius:3, padding:'4px 6px', fontSize:11, boxSizing:'border-box',
+  };
+
+  const localImageModelEntries = dedupeLocalImageModelEntries(Object.entries(modelStatus));
+  const localGenerationOptions: GenerationModelOption[] = localImageModelEntries
+    .filter(([name, info]) => isRunnableLocalImageModel(name, info, generationCapabilities))
+    .map(([name, info]) => ({
+      value: localGenerationValue(name),
+      label: `${info.label || name}${info.detected && info.source && info.source !== 'more_ai' ? ` (${localModelSourceLabel(info.source)})` : ''}`,
+      kind: 'local' as const,
+      disabled: false,
+      detected: info.detected,
+    }));
+
+  const apiGenerationOptions: GenerationModelOption[] = apiImageModels.map(model => ({
+    value: apiGenerationValue(model.id),
+    label: apiImageModelLabel(model),
+    kind: 'api' as const,
+  }));
+
+  const generationModelOptions: GenerationModelOption[] = [
+    ...localGenerationOptions,
+    ...apiGenerationOptions,
+  ];
+  const selectedGenerationModelValue = generationModelOptions.some(option => option.value === generationModel)
+    ? generationModel
+    : generationModelOptions[0]?.value || '';
+  const offeredApiImageModel = generationOfferModelId
+    ? apiImageModels.find(model => model.id === generationOfferModelId)
+    : null;
+  const selectedApiImageModel = generationChoiceIsApi(generationModel)
+    ? apiImageModels.find(model => model.id === generationModel.slice(API_GENERATION_PREFIX.length))
+    : null;
+  const anyCompatibleLocalImageModel = localImageModelEntries.some(([name, info]) => (
+    isCompatibleLocalImageModel(name, info)
+  ));
+  const hiddenUnavailableLocalImageModels = localImageModelEntries.filter(([name, info]) => (
+    isDownloadedImageModel(info)
+    && !isRunnableLocalImageModel(name, info, generationCapabilities)
+  ));
+  const hiddenLocalModelSummary = hiddenUnavailableLocalImageModels.length > 0
+    ? `${hiddenUnavailableLocalImageModels.length} local found`
+    : '';
+  const hiddenLocalModelTitle = hiddenUnavailableLocalImageModels
+    .map(([, info]) => `${info.label || info.path || 'Local image model'}: needs ${info.requires_backend || 'a supported image runner'}`)
+    .join('\n');
+  const detectedNonRunnableLocalImageModel = localImageModelEntries.find(([, info]) => (
+    isDownloadedImageModel(info) && info.runnable === false
+  ));
+  const anyLocalGenerationReady = localImageModelEntries.some(([name, info]) => (
+    isCompatibleLocalImageModel(name, info)
+    && localRuntimeReadyForModel(info, generationCapabilities)
+  ));
+  const defaultLocalGenerationInfo = modelStatus[
+    generationCapabilities?.recommended_local_model || DEFAULT_LOCAL_IMAGE_MODEL
+  ] || modelStatus[DEFAULT_LOCAL_IMAGE_MODEL];
+  const localHardwareRecommended = Boolean(
+    generationCapabilities?.hardware_local_recommended
+    || (gpuInfo?.has_cuda && (gpuInfo?.vram_gb ?? 0) >= 4)
+  );
+  const localSetupAvailable = !anyLocalGenerationReady
+    && (localHardwareRecommended || anyCompatibleLocalImageModel)
+    && Boolean(generationCapabilities?.runtime_installable !== false);
+  const localSetupProgress = downloadProgress[DEFAULT_LOCAL_IMAGE_MODEL] ?? 0;
+  const localSetupNeedsStarterModel = !anyCompatibleLocalImageModel;
+  const detectedLocalGenerationModel = localImageModelEntries.find(([name, info]) => (
+    isCompatibleLocalImageModel(name, info)
+  ));
+  const detectedBackendModel = detectedNonRunnableLocalImageModel?.[1];
+  const localSetupDescription = detectedBackendModel && localSetupNeedsStarterModel
+    ? detectedBackendModel.engine === 'comfyui'
+      ? `${detectedBackendModel.label || 'A ComfyUI checkpoint'} is installed, but ComfyUI is not reachable. Start ComfyUI, then refresh the model list.`
+      : `${detectedBackendModel.label || 'A downloaded image model'} is downloaded, but it needs ${detectedBackendModel.requires_backend || 'a supported image backend'} before Paint can generate with it. More AI can also install the starter local diffusion runtime and model.`
+    : localSetupNeedsStarterModel
+    ? explainModelRuntimeChoice({
+        feature: 'image',
+        selectedLabel: defaultLocalGenerationInfo?.label || 'the starter local image model',
+        localAvailable: false,
+        hostedAvailable: Boolean(offeredApiImageModel),
+        reason: `More AI can install the helper and download ${defaultLocalGenerationInfo?.size_mb ? `about ${(defaultLocalGenerationInfo.size_mb / 1024).toFixed(1)} GB` : 'about 1.6 GB'} of starter files.`,
+      })
+    : explainModelRuntimeChoice({
+        feature: 'image',
+        selectedLabel: detectedLocalGenerationModel?.[1].label || 'a local image model',
+        localAvailable: true,
+        hostedAvailable: Boolean(offeredApiImageModel),
+      });
+
+  const generationSizeValue = `${generationWidth}x${generationHeight}`;
+
+  const activateDetectedLocalModels = async () => {
+    setActiveTool('ai');
+    setStatusMsg('Checking detected local image runners...');
+    const readiness = await refreshLocalImageReadiness();
+    const firstLocal = dedupeLocalImageModelEntries(Object.entries(readiness.models)).find(([name, info]) => (
+      isRunnableLocalImageModel(name, info, readiness.capabilities)
+    ));
+    if (firstLocal) {
+      const value = localGenerationValue(firstLocal[0]);
+      userSelectedGenerationModelRef.current = false;
+      setGenerationModel(value);
+      applyRecommendedGenerationSettings(value, readiness.models);
+      setStatusMsg(`Local image generation is ready: ${firstLocal[1].label || firstLocal[0]}.`);
+      return;
+    }
+    setStatusMsg(`${hiddenLocalModelSummary || 'Local models found'}; More AI can see them, but no image runner is reachable yet.`);
   };
 
   const imgTransform = [
@@ -995,7 +1964,7 @@ export const PictureEditorWorkspace: React.FC = () => {
           </button>
           <button onClick={() => {
               if (imageUrl && !window.confirm('Close this image? All unsaved edits will be lost.')) return;
-              setImageUrl(null); setTextElements([]); setShapeElements([]); setArrowElements([]); setHighlightElements([]); setAdj(DEFAULT_ADJ);
+              setImageUrl(null); setTextElements([]); setShapeElements([]); setArrowElements([]); setHighlightElements([]); setGeneratedImageLayers([]); setSelectedGeneratedLayerId(null); setAdj(DEFAULT_ADJ);
             }}
             disabled={!imageUrl}
             title="Close image and return to empty canvas"
@@ -1028,6 +1997,163 @@ export const PictureEditorWorkspace: React.FC = () => {
           ))}
         </div>
       </div>
+
+      <div
+        style={{
+          flexShrink:0,
+          display:'grid',
+          gridTemplateColumns:'minmax(220px, 1fr) 34px 140px 112px 106px 98px',
+          gap:8,
+          alignItems:'center',
+          padding:'8px 14px',
+          borderBottom:'1px solid var(--color-border)',
+          background:'linear-gradient(180deg, rgba(124,58,237,0.12), rgba(15,23,42,0.2))',
+        }}>
+        <input
+          value={generationPrompt}
+          onChange={e => setGenerationPrompt(e.target.value)}
+          onFocus={() => { if (!gpuInfo) loadGpuInfo(); }}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) handleGenerateImage('typed');
+          }}
+          placeholder="Describe the image to create..."
+          style={{ ...inpStyle, height:32, fontSize:12 }}
+        />
+        <button
+          onClick={startImagePromptDictation}
+          title={imagePromptListening ? 'Stop listening' : 'Speak an image prompt'}
+          style={{
+            height:32,
+            border:'1px solid var(--color-border)',
+            borderRadius:4,
+            background:imagePromptListening ? '#dc2626' : 'var(--color-bg-elevated)',
+            color:'#fff',
+            cursor:'pointer',
+            fontSize:14,
+          }}>
+          Mic
+        </button>
+        <select
+          value={selectedGenerationModelValue}
+          onFocus={() => { void refreshGenerationModelPicker(); }}
+          onChange={e => {
+            const next = e.target.value;
+            if (!next) return;
+            userSelectedGenerationModelRef.current = true;
+            setGenerationModel(next);
+            applyRecommendedGenerationSettings(next);
+          }}
+          style={{ ...inpStyle, height:32, background:'#111827', color:'#f9fafb' }}
+          title="Generation model">
+          {generationModelOptions.map(option => (
+            <option key={option.value} value={option.value} disabled={option.disabled} style={{ background:'#111827', color:'#f9fafb' }}>
+              {option.kind === 'api' ? `API - ${option.label}` : `Local - ${option.label}`}
+            </option>
+          ))}
+          {generationModelOptions.length === 0 && (
+            <option value="" style={{ background:'#111827', color:'#f9fafb' }}>No runnable image models</option>
+          )}
+        </select>
+        {hiddenUnavailableLocalImageModels.length > 0 && (
+          <button
+            type="button"
+            onClick={() => { void activateDetectedLocalModels(); }}
+            title={hiddenLocalModelTitle}
+            style={{
+              height:32,
+              padding:'0 10px',
+              border:'1px solid rgba(251,191,36,0.55)',
+              borderRadius:4,
+              background:'rgba(251,191,36,0.12)',
+              color:'#fbbf24',
+              cursor:'pointer',
+              fontSize:11,
+              whiteSpace:'nowrap',
+            }}>
+            {hiddenLocalModelSummary}
+          </button>
+        )}
+        <select
+          value={generationSizeValue}
+          onChange={e => {
+            const [w, h] = e.target.value.split('x').map(Number);
+            setGenerationWidth(w); setGenerationHeight(h);
+          }}
+          style={{ ...inpStyle, height:32, background:'#111827', color:'#f9fafb' }}
+          title="Image size">
+          {['512x512','768x512','512x768','768x768','1024x576','1024x1024'].map(size => (
+            <option key={size} value={size} style={{ background:'#111827', color:'#f9fafb' }}>{size}</option>
+          ))}
+        </select>
+        <select
+          value={generationInsertMode}
+          onChange={e => setGenerationInsertMode(e.target.value as GenerationInsertMode)}
+          style={{ ...inpStyle, height:32, background:'#111827', color:'#f9fafb' }}
+          title="How to place the generated image">
+          <option value="replace" style={{ background:'#111827', color:'#f9fafb' }}>New Canvas</option>
+          <option value="layer" style={{ background:'#111827', color:'#f9fafb' }}>As Layer</option>
+        </select>
+        <button
+          onClick={() => handleGenerateImage(imagePromptListening ? 'speech' : 'typed')}
+          disabled={aiRunning || !generationPrompt.trim()}
+          style={{
+            height:32,
+            border:'none',
+            borderRadius:4,
+            background:aiRunning || !generationPrompt.trim() ? 'rgba(124,58,237,0.45)' : 'var(--color-accent)',
+            color:'#fff',
+            cursor:aiRunning || !generationPrompt.trim() ? 'default' : 'pointer',
+            fontSize:12,
+            fontWeight:700,
+          }}>
+          {aiRunning ? 'Working...' : 'Generate'}
+        </button>
+      </div>
+
+      {(offeredApiImageModel || localSetupAvailable) && (
+        <div style={{
+          flexShrink:0,
+          display:'flex',
+          alignItems:'center',
+          gap:8,
+          padding:'6px 14px',
+          borderBottom:'1px solid rgba(251,191,36,0.35)',
+          background:'rgba(251,191,36,0.1)',
+          color:'#fde68a',
+          fontSize:11,
+        }}>
+          <span style={{ flex:1 }}>
+            Local image generation is not ready.
+            {localSetupAvailable && ` ${localSetupDescription}`}
+            {offeredApiImageModel && ` Or use ${apiImageModelLabel(offeredApiImageModel)} for a real hosted image.`}
+          </span>
+          {localSetupAvailable && (
+            <button
+              onClick={handleSetupLocalGeneration}
+              disabled={localSetupRunning}
+              style={{ padding:'4px 9px', background:'#16a34a', border:'none', color:'#fff', borderRadius:4, cursor:localSetupRunning?'default':'pointer', fontSize:11, fontWeight:700, opacity:localSetupRunning?0.65:1 }}>
+              {localSetupRunning ? `Setting Up ${localSetupProgress ? `${localSetupProgress}%` : ''}`.trim() : 'Set Up Local'}
+            </button>
+          )}
+          {offeredApiImageModel && (
+            <button
+              onClick={() => {
+                userSelectedGenerationModelRef.current = true;
+                setGenerationModel(apiGenerationValue(offeredApiImageModel.id));
+                setGenerationOfferModelId(null);
+                setStatusMsg(`Selected ${offeredApiImageModel.display_name}. Press Generate to use the API model.`);
+              }}
+              style={{ padding:'4px 9px', background:'#2563eb', border:'none', color:'#fff', borderRadius:4, cursor:'pointer', fontSize:11, fontWeight:700 }}>
+              Use API Model
+            </button>
+          )}
+          <button
+            onClick={() => setGenerationOfferModelId(null)}
+            style={{ padding:'4px 9px', background:'transparent', border:'1px solid rgba(253,230,138,0.45)', color:'#fde68a', borderRadius:4, cursor:'pointer', fontSize:11 }}>
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div style={{ display:'flex', flex:1, overflow:'hidden' }}>
 
@@ -1064,6 +2190,98 @@ export const PictureEditorWorkspace: React.FC = () => {
                 style={{ display:'block', maxWidth:'100%', maxHeight:'calc(100vh - 200px)', filter:buildFilter(adj), transform:imgTransform, transformOrigin:'center center' }}
                 onLoad={e => { const i=e.currentTarget; setImageW(i.naturalWidth); setImageH(i.naturalHeight); setResizeW(i.naturalWidth); setResizeH(i.naturalHeight); syncBrushCanvas(); }}
               />
+
+              {generatedImageLayers.map(layer => {
+                const selected = selectedGeneratedLayerId === layer.id;
+                return (
+                  <div
+                    key={layer.id}
+                    onMouseDown={e => {
+                      e.stopPropagation();
+                      setSelectedGeneratedLayerId(layer.id);
+                      const wrapper = imageWrapperRef.current!;
+                      const rect = wrapper.getBoundingClientRect();
+                      const startX = e.clientX;
+                      const startY = e.clientY;
+                      const origX = layer.x;
+                      const origY = layer.y;
+                      const onMove = (ev: MouseEvent) => {
+                        const dx = (ev.clientX - startX) / rect.width;
+                        const dy = (ev.clientY - startY) / rect.height;
+                        setGeneratedImageLayers(prev => prev.map(item => item.id === layer.id
+                          ? { ...item, x: Math.max(0, Math.min(1 - item.w, origX + dx)), y: Math.max(0, Math.min(1 - item.h, origY + dy)) }
+                          : item
+                        ));
+                      };
+                      const onUp = () => {
+                        window.removeEventListener('mousemove', onMove);
+                        window.removeEventListener('mouseup', onUp);
+                      };
+                      window.addEventListener('mousemove', onMove);
+                      window.addEventListener('mouseup', onUp);
+                    }}
+                    style={{
+                      position:'absolute',
+                      left:`${layer.x*100}%`,
+                      top:`${layer.y*100}%`,
+                      width:`${layer.w*100}%`,
+                      height:`${layer.h*100}%`,
+                      opacity:layer.opacity,
+                      cursor:'move',
+                      outline:selected ? '2px dashed #f59e0b' : '1px solid rgba(255,255,255,0.18)',
+                      outlineOffset:2,
+                      zIndex:selected ? 18 : 8,
+                      boxSizing:'border-box',
+                    }}
+                    title={layer.prompt}>
+                    <img src={layer.src} alt=""
+                      draggable={false}
+                      style={{ width:'100%', height:'100%', objectFit:'cover', display:'block', pointerEvents:'none' }} />
+                    {selected && (
+                      <>
+                        <button
+                          onMouseDown={e => e.stopPropagation()}
+                          onClick={e => { e.stopPropagation(); removeGeneratedLayer(layer.id); }}
+                          title="Remove generated layer"
+                          style={{ position:'absolute', top:4, right:4, width:22, height:22, borderRadius:'50%', background:'#ef4444', border:'2px solid #fff', color:'#fff', fontSize:13, fontWeight:700, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', zIndex:31 }}>
+                          ×
+                        </button>
+                        <div
+                          onMouseDown={e => {
+                            e.stopPropagation();
+                            const wrapper = imageWrapperRef.current!;
+                            const rect = wrapper.getBoundingClientRect();
+                            const startX = e.clientX;
+                            const startY = e.clientY;
+                            const origW = layer.w;
+                            const origH = layer.h;
+                            const onMove = (ev: MouseEvent) => {
+                              const dw = (ev.clientX - startX) / rect.width;
+                              const dh = (ev.clientY - startY) / rect.height;
+                              setGeneratedImageLayers(prev => prev.map(item => item.id === layer.id
+                                ? {
+                                    ...item,
+                                    w: Math.max(0.08, Math.min(1 - item.x, origW + dw)),
+                                    h: Math.max(0.08, Math.min(1 - item.y, origH + dh)),
+                                  }
+                                : item
+                              ));
+                            };
+                            const onUp = () => {
+                              window.removeEventListener('mousemove', onMove);
+                              window.removeEventListener('mouseup', onUp);
+                            };
+                            window.addEventListener('mousemove', onMove);
+                            window.addEventListener('mouseup', onUp);
+                          }}
+                          title="Resize generated layer"
+                          style={{ position:'absolute', right:-7, bottom:-7, width:14, height:14, borderRadius:3, background:'#f59e0b', border:'2px solid #fff', cursor:'se-resize', zIndex:31 }}
+                        />
+                      </>
+                    )}
+                  </div>
+                );
+              })}
 
               {/* IMG-4-C: Brush canvas overlay */}
               <canvas ref={brushCanvasRef}
@@ -1718,6 +2936,153 @@ export const PictureEditorWorkspace: React.FC = () => {
                 <div style={{ fontSize:10, color:'var(--color-text-secondary)', marginBottom:10 }}>Detecting GPU…</div>
               )}
 
+              <div style={{ marginBottom:10, padding:'8px', background:'var(--color-bg-elevated)', borderRadius:6, border:'1px solid var(--color-border)' }}>
+                <div style={{ fontSize:11, fontWeight:600, marginBottom:6 }}>Text / Speech Image Creator</div>
+                <textarea
+                  value={generationPrompt}
+                  onChange={e => setGenerationPrompt(e.target.value)}
+                  placeholder="Image prompt..."
+                  style={{ ...inpStyle, minHeight:58, resize:'vertical', marginBottom:6 }}
+                />
+                <textarea
+                  value={generationNegativePrompt}
+                  onChange={e => setGenerationNegativePrompt(e.target.value)}
+                  placeholder="Negative prompt"
+                  style={{ ...inpStyle, minHeight:42, resize:'vertical', marginBottom:6 }}
+                />
+                <button
+                  onClick={() => applyRecommendedGenerationSettings(generationModel)}
+                  disabled={generationChoiceIsApi(generationModel)}
+                  style={{ ...inpStyle, marginBottom:6, cursor:generationChoiceIsApi(generationModel)?'not-allowed':'pointer', opacity:generationChoiceIsApi(generationModel)?0.55:1 }}
+                  title="Apply More AI's recommended local generation settings for the selected model">
+                  Auto Settings
+                </button>
+                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6, marginBottom:6 }}>
+                  <label style={{ fontSize:10, color:'var(--color-text-secondary)' }}>
+                    Steps
+                    <input type="number" min={1} max={80} value={generationSteps}
+                      onChange={e => setGenerationSteps(Math.max(1, Math.min(80, Number(e.target.value) || 24)))}
+                      style={{ ...inpStyle, marginTop:3 }} />
+                  </label>
+                  <label style={{ fontSize:10, color:'var(--color-text-secondary)' }}>
+                    CFG
+                    <input type="number" min={1} max={20} step={0.5} value={generationCfg}
+                      onChange={e => setGenerationCfg(Math.max(1, Math.min(20, Number(e.target.value) || 7)))}
+                      style={{ ...inpStyle, marginTop:3 }} />
+                  </label>
+                </div>
+                <input
+                  value={generationSeed}
+                  onChange={e => setGenerationSeed(e.target.value)}
+                  placeholder="Seed, blank for random"
+                  style={{ ...inpStyle, marginBottom:6 }}
+                />
+                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6 }}>
+                  <button onClick={startImagePromptDictation}
+                    style={{ padding:'6px', background:imagePromptListening?'#dc2626':'var(--color-bg-input)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:4, cursor:'pointer', fontSize:11 }}>
+                    {imagePromptListening ? 'Stop Mic' : 'Speak Prompt'}
+                  </button>
+                  <button onClick={() => handleGenerateImage(imagePromptListening ? 'speech' : 'typed')} disabled={!generationPrompt.trim() || aiRunning}
+                    style={{ padding:'6px', background:'var(--color-accent)', border:'none', color:'#fff', borderRadius:4, cursor:'pointer', fontSize:11, opacity:!generationPrompt.trim()||aiRunning?0.5:1 }}>
+                    {aiRunning ? 'Working...' : 'Generate'}
+                  </button>
+                </div>
+                {selectedApiImageModel && (
+                  <div style={{ marginTop:6, fontSize:10, color:'#93c5fd' }}>
+                    Hosted API selected: {apiImageModelLabel(selectedApiImageModel)}.
+                  </div>
+                )}
+                {hiddenUnavailableLocalImageModels.length > 0 && (
+                  <div
+                    title={hiddenUnavailableLocalImageModels.map(([, info]) => info.label || info.path || 'Local model').join('\n')}
+                    style={{ marginTop:6, fontSize:10, color:'#fbbf24' }}>
+                    {hiddenUnavailableLocalImageModels.length} downloaded local image model{hiddenUnavailableLocalImageModels.length === 1 ? '' : 's'} found, not runnable until a supported image runner is ready.
+                  </div>
+                )}
+                {!selectedApiImageModel && apiImageModels.length > 0 && (
+                  <div style={{ marginTop:6, fontSize:10, color:'#fbbf24' }}>
+                    API image fallback available if local generation is not ready.
+                  </div>
+                )}
+                {localSetupAvailable && (
+                  <button onClick={handleSetupLocalGeneration} disabled={localSetupRunning}
+                    style={{ width:'100%', marginTop:6, padding:'6px', background:'#16a34a', border:'none', color:'#fff', borderRadius:4, cursor:localSetupRunning?'default':'pointer', fontSize:11, opacity:localSetupRunning?0.65:1 }}>
+                    {localSetupRunning ? `Setting Up Local ${localSetupProgress ? `${localSetupProgress}%` : ''}`.trim() : 'Set Up Local Generation'}
+                  </button>
+                )}
+                {apiImageModels.length === 0 && (
+                  <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6, marginTop:6 }}>
+                    <button onClick={() => window.dispatchEvent(new CustomEvent('navigate:tab', { detail:'openrouter' }))}
+                      style={{ padding:'6px', background:'var(--color-bg-input)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:4, cursor:'pointer', fontSize:10 }}>
+                      OpenRouter Setup
+                    </button>
+                    <button onClick={() => window.dispatchEvent(new CustomEvent('navigate:tab', { detail:'settings' }))}
+                      style={{ padding:'6px', background:'var(--color-bg-input)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:4, cursor:'pointer', fontSize:10 }}>
+                      API Keys
+                    </button>
+                  </div>
+                )}
+                {!anyLocalGenerationReady && apiImageModels.length === 0 && !localSetupAvailable && (
+                  <button onClick={() => {
+                      window.dispatchEvent(new CustomEvent('navigate:tab', { detail:'webview' }));
+                      setStatusMsg('Use Copilot or a web image model, download the image, then import it here for editing.');
+                    }}
+                    style={{ width:'100%', marginTop:6, padding:'6px', background:'var(--color-bg-input)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:4, cursor:'pointer', fontSize:10 }}>
+                    Web / Copilot Handoff
+                  </button>
+                )}
+              </div>
+
+              {selectedGeneratedLayerId && (
+                <div style={{ marginBottom:10, padding:'8px', background:'var(--color-bg-elevated)', borderRadius:6, border:'1px solid var(--color-border)' }}>
+                  <div style={{ fontSize:11, fontWeight:600, marginBottom:6 }}>Selected Generated Layer</div>
+                  <label style={{ fontSize:10, color:'var(--color-text-secondary)' }}>
+                    Opacity
+                    <input type="range" min={0.1} max={1} step={0.05}
+                      value={generatedImageLayers.find(layer => layer.id === selectedGeneratedLayerId)?.opacity ?? 1}
+                      onChange={e => setGeneratedImageLayers(prev => prev.map(layer => layer.id === selectedGeneratedLayerId ? { ...layer, opacity:Number(e.target.value) } : layer))}
+                      style={{ width:'100%', marginTop:4 }} />
+                  </label>
+                  <button onClick={() => selectedGeneratedLayerId && removeGeneratedLayer(selectedGeneratedLayerId)}
+                    style={{ width:'100%', marginTop:6, padding:'5px', background:'transparent', border:'1px solid #ef4444', color:'#ef4444', borderRadius:4, cursor:'pointer', fontSize:10 }}>
+                    Remove Layer
+                  </button>
+                </div>
+              )}
+
+              {generationHistory.length > 0 && (
+                <div style={{ marginBottom:10, padding:'8px', background:'var(--color-bg-elevated)', borderRadius:6, border:'1px solid var(--color-border)' }}>
+                  <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:8, marginBottom:6 }}>
+                    <div style={{ fontSize:11, fontWeight:600 }}>Recent Generations</div>
+                    <button onClick={() => setGenerationHistory([])}
+                      style={{ background:'transparent', border:'1px solid var(--color-border)', color:'var(--color-text-secondary)', borderRadius:3, padding:'2px 5px', fontSize:9, cursor:'pointer' }}>
+                      Clear
+                    </button>
+                  </div>
+                  <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
+                    {generationHistory.slice(0, 5).map(item => (
+                      <div key={item.id} style={{ display:'grid', gridTemplateColumns:'42px 1fr', gap:6, alignItems:'center' }}>
+                        <img src={item.imageSrc} alt="" style={{ width:42, height:42, objectFit:'cover', borderRadius:4, border:'1px solid var(--color-border)' }} />
+                        <div style={{ minWidth:0 }}>
+                          <div title={item.prompt} style={{ fontSize:10, fontWeight:600, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{item.prompt}</div>
+                          <div style={{ fontSize:9, color:item.engine === 'hosted_api' ? '#93c5fd' : 'var(--color-text-secondary)' }}>{item.engine}</div>
+                          <div style={{ display:'flex', gap:4, marginTop:4 }}>
+                            <button onClick={() => insertHistoryItem(item, 'replace')}
+                              style={{ flex:1, padding:'3px 4px', background:'var(--color-bg-input)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:'pointer', fontSize:9 }}>
+                              Canvas
+                            </button>
+                            <button onClick={() => insertHistoryItem(item, 'layer')} disabled={!imageUrl}
+                              style={{ flex:1, padding:'3px 4px', background:'var(--color-bg-input)', border:'1px solid var(--color-border)', color:'var(--color-text-primary)', borderRadius:3, cursor:imageUrl?'pointer':'default', fontSize:9, opacity:imageUrl?1:0.45 }}>
+                              Layer
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* IMG-4-I-2: Remove Background — bundled, everyone */}
               <div style={{ marginBottom:10, padding:'8px', background:'var(--color-bg-elevated)', borderRadius:6, border:'1px solid var(--color-border)' }}>
                 <div style={{ fontSize:11, fontWeight:600, marginBottom:4 }}>✂ Remove Background</div>
@@ -1758,19 +3123,12 @@ export const PictureEditorWorkspace: React.FC = () => {
                 }
               </div>
 
-              {/* IMG-4-I-5/6: Inpainting / Text-to-Image — gated */}
-              {[
-                { label:'🎨 AI Inpainting', desc:'Remove objects', vram:8, model:'inpainting' },
-                { label:'🖼 Text-to-Image', desc:'Generate from prompt', vram:8, model:'texttoimage' },
-              ].map(item => (
-                <div key={item.model} style={{ marginBottom:8, padding:'7px 8px', background:'var(--color-bg-elevated)', borderRadius:6, border:'1px solid var(--color-border)', opacity:0.6 }}>
-                  <div style={{ fontSize:11, fontWeight:600 }}>{item.label}</div>
-                  <div style={{ fontSize:10, color:'var(--color-text-secondary)' }}
-                    title={`Requires ${item.vram} GB VRAM — not available on your GPU`}>
-                    🔒 Requires {item.vram} GB VRAM (you have {gpuInfo?.vram_gb.toFixed(1) ?? 0} GB)
-                  </div>
+              <div style={{ marginBottom:8, padding:'7px 8px', background:'var(--color-bg-elevated)', borderRadius:6, border:'1px solid var(--color-border)', opacity:0.72 }}>
+                <div style={{ fontSize:11, fontWeight:600 }}>AI Inpainting</div>
+                <div style={{ fontSize:10, color:'var(--color-text-secondary)' }}>
+                  Post-MVP. Text-to-image is active above.
                 </div>
-              ))}
+              </div>
             </div>
           )}
 
@@ -1780,6 +3138,7 @@ export const PictureEditorWorkspace: React.FC = () => {
               Original: {imageW}×{imageH}px<br/>
               Export: {resizeW}×{resizeH}px · {resizeDpi} dpi<br/>
               {textElements.length > 0 && `${textElements.length} text element${textElements.length>1?'s':''} placed`}
+              {generatedImageLayers.length > 0 && <><br/>{generatedImageLayers.length} generated layer{generatedImageLayers.length>1?'s':''}</>}
             </div>
           )}
         </div>

@@ -30,6 +30,7 @@ const PREFERRED_PORT: u16 = 7874;
 /// Defaults to PREFERRED_PORT; updated after successful port scan.
 static SERVER_PORT_ACTUAL: AtomicU16 = AtomicU16::new(PREFERRED_PORT);
 static SERVER_PID: Mutex<Option<u32>> = Mutex::new(None);
+static SERVER_START_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -192,6 +193,8 @@ fn kill_process(pid: u32) {
 /// 6. Register the actual port in the central PortRegistry.
 #[tauri::command]
 pub async fn start_bee_tts_server(app: AppHandle) -> Result<(), String> {
+    let _start_guard = SERVER_START_LOCK.lock().await;
+
     if server_alive().await {
         return Ok(());
     }

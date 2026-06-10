@@ -25,8 +25,14 @@
 
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::AsyncWriteExt;
+
+lazy_static::lazy_static! {
+    static ref BITNET_GGUF_CANCEL_REQUESTS: tokio::sync::Mutex<HashSet<String>> =
+        tokio::sync::Mutex::new(HashSet::new());
+}
 
 // ── Event payload ─────────────────────────────────────────────────────────────
 
@@ -73,6 +79,7 @@ pub async fn download_bitnet_gguf(
     hf_repo: String,    // e.g. "microsoft/bitnet_b1_58-2B_2T-GGUF"
     local_name: String, // e.g. "bitnet-2b-2t"  — becomes the Ollama model name
 ) -> Result<(), String> {
+    clear_bitnet_gguf_cancel(&local_name).await;
     // The model tag as the UI knows it — must match for progress listener to fire
     let tag = format!("hf.co/{}", hf_repo);
 
@@ -223,6 +230,20 @@ pub async fn download_bitnet_gguf(
     let mut last_emit = std::time::Instant::now();
 
     while let Some(chunk_res) = stream.next().await {
+        if take_bitnet_gguf_cancel(&local_name).await {
+            let _ = tokio::fs::remove_file(&gguf_path).await;
+            emit(
+                "canceled",
+                if total_bytes > 0 {
+                    (downloaded as f64 / total_bytes as f64) * 100.0
+                } else {
+                    0.0
+                },
+                false,
+                Some("Download canceled by user.".to_string()),
+            );
+            return Err("Download canceled by user.".to_string());
+        }
         let chunk = chunk_res.map_err(|e| format!("Stream error: {}", e))?;
         out.write_all(&chunk)
             .await
@@ -292,6 +313,23 @@ pub async fn download_bitnet_gguf(
     // 4. Done -----------------------------------------------------------------
     emit("success", 100.0, true, None);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn cancel_bitnet_gguf_download(local_name: String) -> Result<(), String> {
+    BITNET_GGUF_CANCEL_REQUESTS
+        .lock()
+        .await
+        .insert(local_name);
+    Ok(())
+}
+
+async fn clear_bitnet_gguf_cancel(local_name: &str) {
+    BITNET_GGUF_CANCEL_REQUESTS.lock().await.remove(local_name);
+}
+
+async fn take_bitnet_gguf_cancel(local_name: &str) -> bool {
+    BITNET_GGUF_CANCEL_REQUESTS.lock().await.remove(local_name)
 }
 
 /// Returns true for files that are worth downloading (weights + configs).
@@ -522,6 +560,7 @@ pub async fn download_hf_model(
             error: None,
         },
     );
+    let _ = app.emit("models:updated", ());
 
     Ok(())
 }

@@ -30,6 +30,70 @@
   padding: 0 0 120px;
 }
 
+.ms-coe-banner {
+  margin: 12px 12px 0;
+  padding: 10px;
+  border: 1px solid rgba(250, 204, 21, 0.28);
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.12), rgba(124, 58, 237, 0.1));
+  color: #fde68a;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.ms-coe-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+  font-weight: 800;
+}
+
+.ms-coe-pill {
+  padding: 2px 6px;
+  border: 1px solid rgba(250, 204, 21, 0.38);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.24);
+  color: #facc15;
+  letter-spacing: 0.08em;
+}
+
+.ms-coe-banner-body {
+  color: rgba(253, 230, 138, 0.9);
+}
+
+.ms-coe-banner-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.ms-coe-apply-btn,
+.ms-coe-dismiss-btn {
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ms-coe-apply-btn {
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.15);
+  color: #6ee7b7;
+}
+
+.ms-coe-dismiss-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.2);
+  color: var(--color-text-secondary);
+}
+
+.ms-coe-apply-btn:hover { background: rgba(52, 211, 153, 0.24); }
+.ms-coe-dismiss-btn:hover { color: var(--color-text-primary); }
+
 /* ── Sections ── */
 .ms-section {
   padding: 16px 16px 4px;

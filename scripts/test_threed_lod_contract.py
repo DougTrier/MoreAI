@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import sys
 import tempfile
 import unittest
 import uuid
@@ -10,15 +11,21 @@ from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[1]
 THREED_SERVER = ROOT / "threed_server.py"
+AUTH_HEADER = {"X-More-AI-Token": "fixture-token"}
 
 
-def load_threed_server():
+def load_threed_server(token: str = "fixture-token"):
     module_name = f"threed_lod_fixture_{uuid.uuid4().hex}"
     spec = importlib.util.spec_from_file_location(module_name, THREED_SERVER)
     if spec is None or spec.loader is None:
         raise RuntimeError("Cannot load threed_server.py fixture")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    old_argv = sys.argv[:]
+    try:
+        sys.argv.extend(["--token", token])
+        spec.loader.exec_module(module)
+    finally:
+        sys.argv = old_argv
     return module
 
 
@@ -40,9 +47,19 @@ class ThreeDLodContractTests(unittest.TestCase):
         response = TestClient(self.module.app).post(
             "/generate_lods",
             json={"mesh_path": mesh_path, "job_id": job_id},
+            headers=AUTH_HEADER,
         )
         self.assertEqual(response.status_code, 200)
         return parse_sse_events(response.text)
+
+    def test_sidecar_requires_session_token(self):
+        client = TestClient(self.module.app)
+        self.assertEqual(client.get("/").status_code, 401)
+        self.assertEqual(
+            client.get("/", headers={"X-More-AI-Token": "old-token"}).status_code,
+            401,
+        )
+        self.assertEqual(client.get("/", headers=AUTH_HEADER).status_code, 200)
 
     def test_missing_mesh_reports_unavailable_without_success(self):
         with tempfile.TemporaryDirectory() as td:

@@ -1,9 +1,23 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { type ModelRecord } from '../types/models';
+import {
+  MODEL_USE_CASE_OPTIONS,
+  compareDirectRoutePreference,
+  getPreferDirectRoutes,
+  getModelRouteInfo,
+  getModelUseCaseSortValue,
+  getPrimaryModelUseCaseLabel,
+  isModelSelectable,
+  modelMatchesUseCase,
+  setPreferDirectRoutes,
+  type ModelUseCase,
+} from '../lib/modelUtils';
 import RouteAwareModelSelect from './RouteAwareModelSelect';
+import ModelRouteBadge from './ModelRouteBadge';
 import type { ModelOffering, ProviderAccount, RouteRecord as RouteRecordType, VendorRecord } from '../types/apiStandards';
 import './CatalogWorkspace.css';
 
@@ -39,6 +53,15 @@ interface ProviderKeyHint {
   hint:          string | null;
 }
 
+interface ProviderSyncResult {
+  provider_type: string;
+  display_name:  string;
+  status:        'ok' | 'no_key' | 'error' | string;
+  error:         string | null;
+  models_found:  number;
+  models_added:  number;
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -49,6 +72,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   xai:          'xAI',
   mistral:      'Mistral',
   groq:         'Groq',
+  openrouter:   'OpenRouter',
   custom_openai:'OpenRouter',
   ollama:       'Ollama',
   llama_cpp:    'llama.cpp',
@@ -70,26 +94,262 @@ function fmtCtx(val: number | null): string {
   return String(val);
 }
 
-function fmtOrCost(raw: string | null): string {
-  if (!raw) return '—';
+function fmtUsdPerMillion(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  if (value === 0) return '$0';
+  const maximumFractionDigits = Math.abs(value) < 0.01 ? 4 : 2;
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits,
+  }).format(value);
+}
+
+function costClassName(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return 'catalog-price-value catalog-price-unknown';
+  if (value >= 100) return 'catalog-price-value catalog-price-extreme';
+  if (value >= 30) return 'catalog-price-value catalog-price-high';
+  return 'catalog-price-value';
+}
+
+function costTitle(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return 'No verified token price available for this exact model id.';
+  if (value >= 100) return 'Very high token price. Verify before routing normal work here.';
+  if (value >= 30) return 'High token price. Best for intentional premium use.';
+  return 'Verified token price per 1M tokens.';
+}
+
+function pricingDateLabel(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return value;
+  return new Date(ms).toLocaleDateString();
+}
+
+function pricingAgeDays(model: ModelRecord): number | null {
+  const stamp = model.pricing_observed_at ?? model.pricing_checked_at;
+  if (!stamp) return null;
+  const ms = Date.parse(stamp);
+  if (!Number.isFinite(ms)) return null;
+  return Math.max(0, Math.floor((Date.now() - ms) / 86_400_000));
+}
+
+function pricingIsStale(model: ModelRecord): boolean {
+  const sourceKind = model.pricing_source_kind ?? 'unknown';
+  const age = pricingAgeDays(model);
+  if (age == null) return sourceKind !== 'unknown';
+  const staleAfterDays = sourceKind === 'marketplace_api' ? 7 : 30;
+  return age > staleAfterDays;
+}
+
+function pricingSourceLabel(model: ModelRecord): string {
+  const sourceKind = model.pricing_source_kind ?? 'unknown';
+  const hasPrice = model.input_cost_per_mtok != null || model.output_cost_per_mtok != null;
+  if (!hasPrice || sourceKind === 'unknown') return 'Unknown';
+  if (pricingIsStale(model)) return 'Stale';
+  if (sourceKind === 'marketplace_api') return 'Live';
+  if (sourceKind === 'curated_official_docs') return 'Official';
+  if (model.pricing_confidence === 'provider_reported') return 'Provider';
+  return 'Verified';
+}
+
+function pricingSourceClass(model: ModelRecord): string {
+  const label = pricingSourceLabel(model).toLowerCase();
+  return `catalog-price-source-badge catalog-price-source-${label}`;
+}
+
+function pricingSourceTitle(model: ModelRecord): string {
+  const parts: string[] = [];
+  const label = pricingSourceLabel(model);
+  const sourceKind = model.pricing_source_kind ?? 'unknown';
+  if (label === 'Unknown') {
+    parts.push('No verified token price is available for this exact model id.');
+  } else if (sourceKind === 'marketplace_api') {
+    parts.push('Live marketplace/API catalog price converted to dollars per 1M tokens.');
+  } else if (sourceKind === 'curated_official_docs') {
+    parts.push('Reviewed price from official provider pricing documentation.');
+  } else {
+    parts.push('Verified price metadata is present for this model.');
+  }
+  if (pricingIsStale(model) && label !== 'Unknown') parts.push('This price should be refreshed.');
+  const checked = pricingDateLabel(model.pricing_checked_at);
+  const observed = pricingDateLabel(model.pricing_observed_at);
+  if (checked) parts.push(`Checked: ${checked}.`);
+  if (observed && observed !== checked) parts.push(`Observed: ${observed}.`);
+  if (model.pricing_confidence) parts.push(`Confidence: ${model.pricing_confidence.replace(/_/g, ' ')}.`);
+  if (model.pricing_source_url) parts.push(`Source: ${model.pricing_source_url}`);
+  if (model.pricing_note) parts.push(model.pricing_note);
+  return parts.join(' ');
+}
+
+function pricingSortValue(model: ModelRecord): string {
+  const label = pricingSourceLabel(model);
+  const age = pricingAgeDays(model);
+  return `${label}|${age ?? 9999}|${model.pricing_confidence ?? ''}`;
+}
+
+function CostValue({ value, model }: { value: number | null | undefined; model?: ModelRecord }) {
+  const baseTitle = costTitle(value);
+  const title = model ? `${baseTitle} ${pricingSourceTitle(model)}` : baseTitle;
+  return (
+    <span className={costClassName(value)} title={title}>
+      {fmtUsdPerMillion(value)}
+    </span>
+  );
+}
+
+function PriceSourceBadge({ model }: { model: ModelRecord }) {
+  const label = pricingSourceLabel(model);
+  const className = pricingSourceClass(model);
+  const title = pricingSourceTitle(model);
+  if (model.pricing_source_url && label !== 'Unknown') {
+    return (
+      <a
+        className={`${className} catalog-price-source-link`}
+        href={model.pricing_source_url}
+        target="_blank"
+        rel="noreferrer"
+        title={`${title} Open pricing source.`}
+      >
+        {label}
+      </a>
+    );
+  }
+  return <span className={className} title={title}>{label}</span>;
+}
+
+type SortDir = 'asc' | 'desc';
+type MyModelSortCol =
+  | 'route'
+  | 'provider'
+  | 'source'
+  | 'model'
+  | 'status'
+  | 'tier'
+  | 'input'
+  | 'output'
+  | 'pricing'
+  | 'context'
+  | 'purpose'
+  | 'caps';
+type OrModelSortCol =
+  | 'purpose'
+  | 'route'
+  | 'provider'
+  | 'model'
+  | 'context'
+  | 'input'
+  | 'output'
+  | 'caps';
+
+function compareText(a: string | null | undefined, b: string | null | undefined): number {
+  return (a ?? '').localeCompare(b ?? '', undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function compareNullableNumber(
+  a: number | null | undefined,
+  b: number | null | undefined,
+  dir: SortDir = 'asc',
+): number {
+  if (a == null && b == null) return 0;
+  if (a == null) return 1;
+  if (b == null) return -1;
+  const cmp = a - b;
+  return dir === 'asc' ? cmp : -cmp;
+}
+
+function parseOrCost(raw: string | null): number | null {
+  if (!raw) return null;
   const n = parseFloat(raw);
-  if (isNaN(n)) return '—';
-  // OR prices are per-token — multiply by 1M
-  const perM = n * 1_000_000;
-  return perM === 0 ? '$0' : `$${perM.toFixed(3)}`;
+  return Number.isFinite(n) && n >= 0 ? n * 1_000_000 : null;
 }
 
-function inferCategory(name: string, id: string, hasVision: boolean): string {
-  const s = (name + ' ' + id).toLowerCase();
-  if (hasVision) return 'Vision';
-  if (/\bcode\b|coder|codex|coding|program/.test(s)) return 'Code';
-  if (/reason|think(?:ing)?|\br1\b|\bo1\b|\bo3\b|qwq|deepthink/.test(s)) return 'Reasoning';
-  if (/embed|retriev/.test(s)) return 'Embeddings';
-  if (/instruct|chat|convers/.test(s)) return 'General';
-  return 'General';
+function OrCostValue({ raw }: { raw: string | null }) {
+  const value = parseOrCost(raw);
+  return <CostValue value={value} />;
 }
 
-const CATEGORY_ORDER = ['Reasoning', 'Vision', 'Code', 'General', 'Embeddings'];
+function sourceLabel(model: ModelRecord): string {
+  if (model.source_class === 'online_api') return 'Cloud API';
+  if (LOCAL_PROVIDERS.has(model.provider_type)) return 'Local';
+  return model.source_class.replace(/_/g, ' ');
+}
+
+function modelStatusLabel(model: ModelRecord): string {
+  if (model.availability_status === 'deprecated') return 'Deprecated';
+  if (model.availability_status === 'unavailable') return 'Unavailable';
+  return model.selection_status === 'selectable' ? 'Ready' : model.selection_status.replace(/_/g, ' ');
+}
+
+function modelStatusClass(model: ModelRecord): string {
+  if (model.availability_status === 'deprecated') return 'deprecated';
+  if (model.availability_status === 'unavailable') return 'unavailable';
+  return model.selection_status;
+}
+
+function modelStatusTitle(model: ModelRecord): string {
+  if (model.availability_status === 'deprecated') {
+    const parts = ['Provider catalog no longer returned this model.'];
+    if (model.deprecated_at) parts.push(`Marked deprecated: ${pricingDateLabel(model.deprecated_at)}.`);
+    if (model.deprecated_reason) parts.push(`Reason: ${model.deprecated_reason.replace(/_/g, ' ')}.`);
+    return parts.join(' ');
+  }
+  if (model.availability_status === 'unavailable') return 'Provider health check marked this model unavailable.';
+  return model.selection_status === 'selectable'
+    ? 'Ready for routing with the currently configured key.'
+    : model.selection_status.replace(/_/g, ' ');
+}
+
+function capabilitySortValue(model: ModelRecord): string {
+  return [
+    model.supports_vision ? 'vision' : '',
+    model.supports_streaming ? 'streaming' : '',
+  ].filter(Boolean).join('|');
+}
+
+function orUseCaseInput(model: OrModelRow) {
+  return {
+    id: model.id,
+    name: model.name,
+    model_name: model.id,
+    description: model.description,
+    provider_type: model.provider ?? model.id.split('/')[0],
+    has_vision: model.has_vision,
+    has_video: model.has_video,
+  };
+}
+
+function orProvider(model: OrModelRow): string {
+  return model.provider ?? model.id.split('/')[0];
+}
+
+function orCapabilitySortValue(model: OrModelRow): string {
+  return [
+    model.has_vision ? 'vision' : '',
+    model.has_video ? 'video' : '',
+  ].filter(Boolean).join('|');
+}
+
+interface SortableThProps<T extends string> {
+  column: T;
+  sortColumn: T;
+  sortDir: SortDir;
+  onSort: (column: T) => void;
+  children: ReactNode;
+}
+
+function SortableTh<T extends string>({ column, sortColumn, sortDir, onSort, children }: SortableThProps<T>) {
+  const active = column === sortColumn;
+  return (
+    <th
+      className={`catalog-sort-th${active ? ' catalog-sort-th--active' : ''}`}
+      onClick={() => onSort(column)}
+    >
+      {children}<span className="catalog-sort-indicator">{active ? (sortDir === 'asc' ? '^' : 'v') : '<>'}</span>
+    </th>
+  );
+}
 
 // ── Main component ────────────────────────────────────────────────────────────
 
@@ -120,13 +380,19 @@ export default function CatalogWorkspace() {
   const [orLastSync, setOrLastSync]     = useState<string | null>(null);
   const [orSyncMsg, setOrSyncMsg]       = useState<string | null>(null);
   const [orTestMsg, setOrTestMsg]       = useState<string | null>(null);
-  const [orCategoryFilter, setOrCategoryFilter] = useState('all');
+  const [orPurposeFilter, setOrPurposeFilter] = useState<ModelUseCase>('all');
+  const [orSortCol, setOrSortCol]       = useState<OrModelSortCol>('purpose');
+  const [orSortDir, setOrSortDir]       = useState<SortDir>('asc');
 
   // My models filters
   const [mySearch, setMySearch]           = useState('');
   const [myFilterProvider, setMyFilterProvider] = useState('all');
   const [myFilterSource, setMyFilterSource]   = useState<'all' | 'online' | 'local'>('all');
+  const [myPurposeFilter, setMyPurposeFilter] = useState<ModelUseCase>('all');
   const [myShowDisabled, setMyShowDisabled]   = useState(false);
+  const [mySortCol, setMySortCol]         = useState<MyModelSortCol>('model');
+  const [mySortDir, setMySortDir]         = useState<SortDir>('asc');
+  const [preferDirect, setPreferDirect]   = useState(getPreferDirectRoutes);
 
   // Provider key panel
   const [showKeyPanel, setShowKeyPanel]   = useState(false);
@@ -140,12 +406,26 @@ export default function CatalogWorkspace() {
   const [smokeTesting, setSmokeTesting]   = useState(false);
   const [smokeMsg, setSmokeMsg]           = useState<string | null>(null);
 
-  // Load my models
-  useEffect(() => {
+  const loadMyModels = useCallback(() => {
     invoke<ModelRecord[]>('list_models')
       .then(rows => { setMyModels(rows); setMyLoading(false); })
       .catch(() => setMyLoading(false));
   }, []);
+
+  // Load my models
+  useEffect(() => {
+    loadMyModels();
+  }, [loadMyModels]);
+
+  useEffect(() => {
+    const unlistenModels = listen('models:updated', () => loadMyModels());
+    const onPreferenceChanged = () => setPreferDirect(getPreferDirectRoutes());
+    window.addEventListener('models:route-preference-changed', onPreferenceChanged);
+    return () => {
+      unlistenModels.then(fn => fn());
+      window.removeEventListener('models:route-preference-changed', onPreferenceChanged);
+    };
+  }, [loadMyModels]);
 
   // Load OR count on mount
   useEffect(() => {
@@ -215,10 +495,7 @@ export default function CatalogWorkspace() {
       await invoke('save_direct_provider_key', { providerType, key });
       setKeyInput(prev => ({ ...prev, [providerType]: '' }));
       loadKeyHints();
-      // Reload my models — new catalog models may have been inserted
-      invoke<ModelRecord[]>('list_models')
-        .then(rows => setMyModels(rows))
-        .catch(() => {});
+      loadMyModels();
     } catch (e) {
       alert(`Failed to save key: ${e}`);
     } finally {
@@ -231,9 +508,7 @@ export default function CatalogWorkspace() {
     try {
       await invoke('clear_direct_provider_key', { providerType });
       loadKeyHints();
-      invoke<ModelRecord[]>('list_models')
-        .then(rows => setMyModels(rows))
-        .catch(() => {});
+      loadMyModels();
     } catch (e) {
       alert(`Failed to clear key: ${e}`);
     } finally {
@@ -245,10 +520,22 @@ export default function CatalogWorkspace() {
     setRefreshing(true);
     setRefreshMsg(null);
     try {
+      let syncResults: ProviderSyncResult[] = [];
+      let syncWarning = '';
+      try {
+        syncResults = await invoke<ProviderSyncResult[]>('sync_all_provider_models');
+      } catch (e) {
+        syncWarning = ` Direct provider sync failed: ${e}.`;
+      }
       const count = await invoke<number>('refresh_api_catalog_models');
-      setRefreshMsg(`Catalog refreshed — ${count} enabled online model${count !== 1 ? 's' : ''} registered.`);
-      const rows = await invoke<ModelRecord[]>('list_models');
-      setMyModels(rows);
+      const syncedProviders = syncResults.filter(r => r.status === 'ok').length;
+      const added = syncResults.reduce((sum, r) => sum + r.models_added, 0);
+      const errors = syncResults.filter(r => r.status === 'error').length;
+      const errorText = errors > 0 ? ` ${errors} provider${errors !== 1 ? 's' : ''} could not sync.` : '';
+      setRefreshMsg(
+        `Catalog refreshed: ${count} enabled online model${count !== 1 ? 's' : ''}, ${syncedProviders} provider${syncedProviders !== 1 ? 's' : ''} checked, ${added} new model${added !== 1 ? 's' : ''}. Unknown prices remain unknown.${errorText}${syncWarning}`,
+      );
+      loadMyModels();
     } catch (e) {
       setRefreshMsg(`Refresh failed: ${e}`);
     } finally {
@@ -263,8 +550,7 @@ export default function CatalogWorkspace() {
     try {
       const result = await invoke<SmokeTestSummary>('smoke_test_my_models');
       setSmokeMsg(`Tested ${result.tested} models: ${result.ok} OK, ${result.failed} offline — dropdowns updated.`);
-      const rows = await invoke<ModelRecord[]>('list_models');
-      setMyModels(rows);
+      loadMyModels();
     } catch (e) {
       setSmokeMsg(`Smoke test failed: ${e}`);
     } finally {
@@ -282,9 +568,7 @@ export default function CatalogWorkspace() {
       setOrSyncMsg(`Synced ${result.catalog_synced} models — ${result.models_imported} new added to My Models`);
       fetchOrModels(orSearch);
       // Reload my models too since new ones were imported
-      invoke<ModelRecord[]>('list_models')
-        .then(rows => setMyModels(rows))
-        .catch(() => {});
+      loadMyModels();
     } catch (e) {
       setOrSyncMsg(`Sync failed: ${e}`);
     } finally {
@@ -299,9 +583,7 @@ export default function CatalogWorkspace() {
       const result = await invoke<SmokeTestSummary>('smoke_test_openrouter', { limit: 40 });
       setOrTestMsg(`Tested ${result.tested} models: ${result.ok} working, ${result.failed} unavailable`);
       // Reload my models to reflect updated health_status
-      invoke<ModelRecord[]>('list_models')
-        .then(rows => setMyModels(rows))
-        .catch(() => {});
+      loadMyModels();
     } catch (e) {
       setOrTestMsg(`Verify failed: ${e}`);
     } finally {
@@ -310,12 +592,31 @@ export default function CatalogWorkspace() {
   };
 
   // ── My models filtered ────────────────────────────────────────────────────
+  const handleMySort = (column: MyModelSortCol) => {
+    if (mySortCol === column) {
+      setMySortDir(dir => dir === 'asc' ? 'desc' : 'asc');
+    } else {
+      setMySortCol(column);
+      setMySortDir('asc');
+    }
+  };
+
+  const handleOrSort = (column: OrModelSortCol) => {
+    if (orSortCol === column) {
+      setOrSortDir(dir => dir === 'asc' ? 'desc' : 'asc');
+    } else {
+      setOrSortCol(column);
+      setOrSortDir('asc');
+    }
+  };
+
   const allProviders = ['all', ...Array.from(new Set(myModels.map(m => m.provider_type))).sort()];
   const myFiltered = myModels.filter(m => {
-    if (!myShowDisabled && !m.enabled) return false;
+    if (!myShowDisabled && !isModelSelectable(m)) return false;
     if (myFilterSource === 'online' && LOCAL_PROVIDERS.has(m.provider_type)) return false;
     if (myFilterSource === 'local'  && !LOCAL_PROVIDERS.has(m.provider_type)) return false;
     if (myFilterProvider !== 'all'  && m.provider_type !== myFilterProvider) return false;
+    if (myPurposeFilter !== 'all' && !modelMatchesUseCase(m, myPurposeFilter)) return false;
     if (mySearch) {
       const q = mySearch.toLowerCase();
       return m.display_name.toLowerCase().includes(q)
@@ -324,6 +625,30 @@ export default function CatalogWorkspace() {
     }
     return true;
   });
+
+  const myVisibleModels = [...myFiltered].sort((a, b) => {
+    let cmp = 0;
+    if (mySortCol === 'route') cmp = compareText(getModelRouteInfo(a).label, getModelRouteInfo(b).label);
+    if (mySortCol === 'provider') cmp = compareText(PROVIDER_LABELS[a.provider_type] ?? a.provider_type, PROVIDER_LABELS[b.provider_type] ?? b.provider_type);
+    if (mySortCol === 'source') cmp = compareText(sourceLabel(a), sourceLabel(b));
+    if (mySortCol === 'model') cmp = compareText(a.display_name, b.display_name) || compareText(a.model_name, b.model_name);
+    if (mySortCol === 'status') cmp = compareText(modelStatusLabel(a), modelStatusLabel(b));
+    if (mySortCol === 'tier') cmp = compareText(a.cost_tier, b.cost_tier);
+    if (mySortCol === 'input') cmp = compareNullableNumber(a.input_cost_per_mtok, b.input_cost_per_mtok, mySortDir);
+    if (mySortCol === 'output') cmp = compareNullableNumber(a.output_cost_per_mtok, b.output_cost_per_mtok, mySortDir);
+    if (mySortCol === 'pricing') cmp = compareText(pricingSortValue(a), pricingSortValue(b));
+    if (mySortCol === 'context') cmp = compareNullableNumber(a.effective_context_tokens ?? a.max_context_tokens, b.effective_context_tokens ?? b.max_context_tokens, mySortDir);
+    if (mySortCol === 'purpose') cmp = compareText(getModelUseCaseSortValue(a), getModelUseCaseSortValue(b));
+    if (mySortCol === 'caps') cmp = compareText(capabilitySortValue(a), capabilitySortValue(b));
+    cmp ||= compareDirectRoutePreference(a, b, preferDirect);
+    if (mySortCol === 'input' || mySortCol === 'output' || mySortCol === 'context') return cmp;
+    return mySortDir === 'asc' ? cmp : -cmp;
+  });
+  const configuredKeyHints = keyHints.filter(h => h.hint);
+  const configuredProviderNames = configuredKeyHints.map(h => h.display_name).join(', ');
+  const onlineReadyCount = myModels.filter(
+    m => m.source_class === 'online_api' && m.enabled && isModelSelectable(m),
+  ).length;
 
   return (
     <div className="catalog-ws">
@@ -366,9 +691,24 @@ export default function CatalogWorkspace() {
             <select className="catalog-select" value={myFilterProvider} onChange={e => setMyFilterProvider(e.target.value)}>
               {allProviders.map(p => <option key={p} value={p}>{p === 'all' ? 'All Providers' : (PROVIDER_LABELS[p] ?? p)}</option>)}
             </select>
+            <select className="catalog-select" value={myPurposeFilter} onChange={e => setMyPurposeFilter(e.target.value as ModelUseCase)}>
+              {MODEL_USE_CASE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
             <label className="catalog-toggle">
               <input name="catalog-show-disabled" type="checkbox" checked={myShowDisabled} onChange={e => setMyShowDisabled(e.target.checked)} />
               Show disabled
+            </label>
+            <label className="catalog-toggle" title="When the same model is available directly and through OpenRouter, show the direct-key route first.">
+              <input
+                name="catalog-prefer-direct"
+                type="checkbox"
+                checked={preferDirect}
+                onChange={event => {
+                  setPreferDirect(event.target.checked);
+                  setPreferDirectRoutes(event.target.checked);
+                }}
+              />
+              Prefer direct
             </label>
             <button
               className="catalog-sync-btn"
@@ -404,9 +744,8 @@ export default function CatalogWorkspace() {
               value={orSearch}
               onChange={e => setOrSearch(e.target.value)}
             />
-            <select className="catalog-select" value={orCategoryFilter} onChange={e => setOrCategoryFilter(e.target.value)}>
-              <option value="all">All Categories</option>
-              {CATEGORY_ORDER.map(c => <option key={c} value={c}>{c}</option>)}
+            <select className="catalog-select" value={orPurposeFilter} onChange={e => setOrPurposeFilter(e.target.value as ModelUseCase)}>
+              {MODEL_USE_CASE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
             {orLastSync && (
               <span className="catalog-sync-ts">
@@ -424,6 +763,22 @@ export default function CatalogWorkspace() {
       </div>
 
       {/* ── Provider Key Panel ──────────────────────────────────────────────── */}
+      {sourceTab === 'my_models' && (
+        <div className="catalog-key-availability" data-testid="provider-key-availability">
+          <span>
+            API providers available: <strong>{configuredProviderNames || 'none yet'}</strong>
+          </span>
+          <span>
+            Showing {onlineReadyCount} keyed cloud model{onlineReadyCount !== 1 ? 's' : ''}. Removing a key disables that provider immediately.
+          </span>
+          {configuredKeyHints.length === 0 && (
+            <span className="catalog-key-availability-hint">
+              Add OpenRouter for the broadest hosted model list, or add direct provider keys for Claude, OpenAI, Gemini, and DeepSeek.
+            </span>
+          )}
+        </div>
+      )}
+
       {sourceTab === 'my_models' && showKeyPanel && (
         <div className="catalog-key-panel">
           <div className="catalog-key-panel-title">
@@ -481,39 +836,45 @@ export default function CatalogWorkspace() {
           <div className="catalog-loading">Loading models…</div>
         ) : (
           <div className="catalog-table-wrap">
-            <div className="catalog-result-count">{myFiltered.length} model{myFiltered.length !== 1 ? 's' : ''}</div>
+            <div className="catalog-result-count">{myVisibleModels.length} model{myVisibleModels.length !== 1 ? 's' : ''}</div>
             <table className="catalog-table">
               <thead>
                 <tr>
-                  <th>Provider</th>
-                  <th>Source</th>
-                  <th>Model</th>
-                  <th>Status</th>
-                  <th>Tier</th>
-                  <th>Input $/M</th>
-                  <th>Output $/M</th>
-                  <th>Context</th>
-                  <th>Caps</th>
+                  <SortableTh column="route" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Route</SortableTh>
+                  <SortableTh column="provider" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Provider</SortableTh>
+                  <SortableTh column="source" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Source</SortableTh>
+                  <SortableTh column="model" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Model</SortableTh>
+                  <SortableTh column="status" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Status</SortableTh>
+                  <SortableTh column="tier" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Tier</SortableTh>
+                  <SortableTh column="input" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Input $/M</SortableTh>
+                  <SortableTh column="output" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Output $/M</SortableTh>
+                  <SortableTh column="pricing" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Price Source</SortableTh>
+                  <SortableTh column="context" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Context</SortableTh>
+                  <SortableTh column="purpose" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Purpose</SortableTh>
+                  <SortableTh column="caps" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Caps</SortableTh>
                 </tr>
               </thead>
               <tbody>
-                {myFiltered.map(m => (
+                {myVisibleModels.map(m => (
                   <tr key={m.id} className={m.enabled ? '' : 'catalog-row-disabled'}>
+                    <td><ModelRouteBadge model={m} size="pill" /></td>
                     <td><span className="catalog-provider-badge">{PROVIDER_LABELS[m.provider_type] ?? m.provider_type}</span></td>
-                    <td><span className={`catalog-source-badge catalog-source-${m.source_class}`}>{m.source_class === 'online_api' ? 'Cloud API' : 'Local'}</span></td>
+                    <td><span className={`catalog-source-badge catalog-source-${m.source_class}`}>{sourceLabel(m)}</span></td>
                     <td>
                       <div className="catalog-model-name">{m.display_name}</div>
                       <div className="catalog-model-id">{m.model_name}</div>
                     </td>
                     <td>
-                      <span className={`catalog-status-pill catalog-status-${m.selection_status}`}>
-                        {m.selection_status === 'selectable' ? '● Ready' : m.selection_status.replace(/_/g, ' ')}
+                      <span className={`catalog-status-pill catalog-status-${modelStatusClass(m)}`} title={modelStatusTitle(m)}>
+                        {modelStatusLabel(m) === 'Ready' ? '● Ready' : modelStatusLabel(m)}
                       </span>
                     </td>
                     <td><span className="catalog-tier-badge" style={{ color: COST_TIER_COLORS[m.cost_tier] ?? '#999' }}>{m.cost_tier}</span></td>
-                    <td className="catalog-cost">{m.input_cost_per_mtok !== null ? `$${m.input_cost_per_mtok.toFixed(3)}` : '—'}</td>
-                    <td className="catalog-cost">{m.output_cost_per_mtok !== null ? `$${m.output_cost_per_mtok.toFixed(3)}` : '—'}</td>
+                    <td className="catalog-cost"><CostValue value={m.input_cost_per_mtok} model={m} /></td>
+                    <td className="catalog-cost"><CostValue value={m.output_cost_per_mtok} model={m} /></td>
+                    <td><PriceSourceBadge model={m} /></td>
                     <td className="catalog-ctx">{fmtCtx(m.effective_context_tokens ?? m.max_context_tokens)}</td>
+                    <td><span className="catalog-category-badge">{getPrimaryModelUseCaseLabel(m)}</span></td>
                     <td>
                       <div className="catalog-caps">
                         {m.supports_vision    && <span className="catalog-cap" title="Vision">👁</span>}
@@ -522,8 +883,8 @@ export default function CatalogWorkspace() {
                     </td>
                   </tr>
                 ))}
-                {myFiltered.length === 0 && (
-                  <tr><td colSpan={9} className="catalog-empty">
+                {myVisibleModels.length === 0 && (
+                  <tr><td colSpan={12} className="catalog-empty">
                     {myModels.length === 0
                       ? 'No models configured. Go to Agents LLM/API → Connect AI to add models.'
                       : 'No models match your filters.'}
@@ -542,28 +903,30 @@ export default function CatalogWorkspace() {
             <div className="catalog-or-empty-icon">🌐</div>
             <div className="catalog-or-empty-title">OpenRouter catalog not yet synced</div>
             <div className="catalog-or-empty-body">
-              Click <strong>Sync OpenRouter</strong> to fetch 400+ models. No API key needed for the catalog —
-              all models are automatically added to My Models.
+              Click <strong>Sync OpenRouter</strong> to fetch 400+ models. The catalog can be browsed without a key,
+              but models become usable only after an OpenRouter key is added.
             </div>
             <button className="catalog-sync-btn-large" onClick={handleSync} disabled={orSyncing}>
               {orSyncing ? 'Syncing…' : '⬇ Sync OpenRouter Catalog'}
             </button>
           </div>
         ) : (() => {
-          // Apply category filter on the frontend
-          const filtered = orModels.filter(m => {
-            if (orCategoryFilter === 'all') return true;
-            return inferCategory(m.name, m.id, m.has_vision) === orCategoryFilter;
+          const filtered = orModels.filter(m =>
+            orPurposeFilter === 'all' || modelMatchesUseCase(orUseCaseInput(m), orPurposeFilter)
+          );
+          const sorted = [...filtered].sort((a, b) => {
+            let cmp = 0;
+            if (orSortCol === 'purpose') cmp = compareText(getModelUseCaseSortValue(orUseCaseInput(a)), getModelUseCaseSortValue(orUseCaseInput(b)));
+            if (orSortCol === 'route') cmp = 0;
+            if (orSortCol === 'provider') cmp = compareText(orProvider(a), orProvider(b));
+            if (orSortCol === 'model') cmp = compareText(a.name, b.name) || compareText(a.id, b.id);
+            if (orSortCol === 'context') cmp = compareNullableNumber(a.context_length, b.context_length, orSortDir);
+            if (orSortCol === 'input') cmp = compareNullableNumber(parseOrCost(a.pricing_prompt), parseOrCost(b.pricing_prompt), orSortDir);
+            if (orSortCol === 'output') cmp = compareNullableNumber(parseOrCost(a.pricing_completion), parseOrCost(b.pricing_completion), orSortDir);
+            if (orSortCol === 'caps') cmp = compareText(orCapabilitySortValue(a), orCapabilitySortValue(b));
+            if (orSortCol === 'input' || orSortCol === 'output' || orSortCol === 'context') return cmp;
+            return orSortDir === 'asc' ? cmp : -cmp;
           });
-
-          // Group by category for display
-          const grouped = new Map<string, OrModelRow[]>();
-          for (const m of filtered) {
-            const cat = inferCategory(m.name, m.id, m.has_vision);
-            if (!grouped.has(cat)) grouped.set(cat, []);
-            grouped.get(cat)!.push(m);
-          }
-          const orderedCategories = CATEGORY_ORDER.filter(c => grouped.has(c));
 
           return (
             <div className="catalog-table-wrap">
@@ -572,37 +935,38 @@ export default function CatalogWorkspace() {
               {orLoading
                 ? <div className="catalog-loading">Loading…</div>
                 : <div className="catalog-result-count">
-                    {filtered.length} model{filtered.length !== 1 ? 's' : ''}
-                    {orSearch || orCategoryFilter !== 'all' ? ' matching' : ''} (of {orCount} total)
-                    {orCount > 0 && <span className="catalog-imported-hint"> — all auto-added to My Models</span>}
+                    {sorted.length} model{sorted.length !== 1 ? 's' : ''}
+                    {orSearch || orPurposeFilter !== 'all' ? ' matching' : ''} (of {orCount} total)
+                    {orCount > 0 && <span className="catalog-imported-hint"> - usable when your OpenRouter key is configured</span>}
                   </div>
               }
               <table className="catalog-table">
                 <thead>
                   <tr>
-                    <th>Category</th>
-                    <th>Provider</th>
-                    <th>Model</th>
-                    <th>Context</th>
-                    <th>Input $/M</th>
-                    <th>Output $/M</th>
-                    <th>Caps</th>
+                    <SortableTh column="purpose" sortColumn={orSortCol} sortDir={orSortDir} onSort={handleOrSort}>Purpose</SortableTh>
+                    <SortableTh column="route" sortColumn={orSortCol} sortDir={orSortDir} onSort={handleOrSort}>Route</SortableTh>
+                    <SortableTh column="provider" sortColumn={orSortCol} sortDir={orSortDir} onSort={handleOrSort}>Provider</SortableTh>
+                    <SortableTh column="model" sortColumn={orSortCol} sortDir={orSortDir} onSort={handleOrSort}>Model</SortableTh>
+                    <SortableTh column="context" sortColumn={orSortCol} sortDir={orSortDir} onSort={handleOrSort}>Context</SortableTh>
+                    <SortableTh column="input" sortColumn={orSortCol} sortDir={orSortDir} onSort={handleOrSort}>Input $/M</SortableTh>
+                    <SortableTh column="output" sortColumn={orSortCol} sortDir={orSortDir} onSort={handleOrSort}>Output $/M</SortableTh>
+                    <SortableTh column="caps" sortColumn={orSortCol} sortDir={orSortDir} onSort={handleOrSort}>Caps</SortableTh>
                   </tr>
                 </thead>
                 <tbody>
-                  {orderedCategories.length > 0
-                    ? orderedCategories.flatMap(cat =>
-                        (grouped.get(cat) ?? []).map((m, i) => (
+                  {sorted.length > 0
+                    ? sorted.map(m => (
                           <tr key={m.id}>
-                            <td>{i === 0 ? <span className="catalog-category-badge">{cat}</span> : ''}</td>
-                            <td><span className="catalog-provider-badge">{m.provider ?? m.id.split('/')[0]}</span></td>
+                            <td><span className="catalog-category-badge">{getPrimaryModelUseCaseLabel(orUseCaseInput(m))}</span></td>
+                            <td><span className="route-badge route-badge--openrouter" title="Routes via OpenRouter">OpenRouter</span></td>
+                            <td><span className="catalog-provider-badge">{orProvider(m)}</span></td>
                             <td>
                               <div className="catalog-model-name">{m.name}</div>
                               <div className="catalog-model-id">{m.id}</div>
                             </td>
                             <td className="catalog-ctx">{fmtCtx(m.context_length)}</td>
-                            <td className="catalog-cost">{fmtOrCost(m.pricing_prompt)}</td>
-                            <td className="catalog-cost">{fmtOrCost(m.pricing_completion)}</td>
+                            <td className="catalog-cost"><OrCostValue raw={m.pricing_prompt} /></td>
+                            <td className="catalog-cost"><OrCostValue raw={m.pricing_completion} /></td>
                             <td>
                               <div className="catalog-caps">
                                 {m.has_vision && <span className="catalog-cap" title="Vision">👁</span>}
@@ -610,10 +974,9 @@ export default function CatalogWorkspace() {
                               </div>
                             </td>
                           </tr>
-                        ))
-                      )
+                    ))
                     : !orLoading && (
-                        <tr><td colSpan={7} className="catalog-empty">
+                        <tr><td colSpan={8} className="catalog-empty">
                           {orCount === 0
                             ? 'No models synced yet.'
                             : `No models match "${orSearch}"` }

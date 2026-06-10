@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { buildAgentSpatialContext } from '../lib/uiMap';
 import { type ModelRecord } from '../types/models';
+import { filterSelectableModels } from '../lib/modelUtils';
 import ModelSelect from './ModelSelect';
 import './SwarmModeWorkspace.css';
 import { useTranslation } from '../i18n';
@@ -289,7 +290,7 @@ export default function SwarmModeWorkspace() {
 
   const loadModels = useCallback(async () => {
     try {
-      setModels((await invoke<ModelRecord[]>('list_models')).filter(m => m.selection_status === 'selectable'));
+      setModels(filterSelectableModels(await invoke<ModelRecord[]>('list_models')));
       setTrustLabels(await invoke<Record<string, string>>('get_all_trust_labels').catch(() => ({})));
     } catch {}
   }, []);
@@ -299,6 +300,13 @@ export default function SwarmModeWorkspace() {
   }, []);
 
   useEffect(() => { loadModels(); loadRuns(); }, [loadModels, loadRuns]);
+
+  useEffect(() => {
+    const unlistenModels = listen('models:updated', loadModels);
+    return () => {
+      unlistenModels.then(fn => fn());
+    };
+  }, [loadModels]);
 
   // Listen for peer model advertisements and resource consent decisions
   useEffect(() => {

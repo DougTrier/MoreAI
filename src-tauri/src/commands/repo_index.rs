@@ -47,7 +47,10 @@ pub async fn run_index_repo_background(root_path: String, pool: SqlitePool) -> R
     tokio::spawn(async move {
         let _ = sqlx::query("DELETE FROM repo_symbols").execute(&pool).await;
         let _ = sqlx::query("DELETE FROM repo_files").execute(&pool).await;
-        let walker = WalkDir::new(&root).into_iter().filter_map(|e| e.ok());
+        let walker = WalkDir::new(&root)
+            .follow_links(false)
+            .into_iter()
+            .filter_map(|e| e.ok());
         for entry in walker {
             let path = entry.path();
             if path.is_file() {
@@ -122,7 +125,10 @@ pub async fn index_repo(root_path: String, state: State<'_, AppState>) -> Result
         let _ = sqlx::query("DELETE FROM repo_symbols").execute(&pool).await;
         let _ = sqlx::query("DELETE FROM repo_files").execute(&pool).await;
 
-        let walker = WalkDir::new(&root).into_iter().filter_map(|e| e.ok());
+        let walker = WalkDir::new(&root)
+            .follow_links(false)
+            .into_iter()
+            .filter_map(|e| e.ok());
         for entry in walker {
             let path = entry.path();
             if path.is_file() {
@@ -286,7 +292,7 @@ fn start_watcher(root: String, pool: SqlitePool) {
 }
 
 async fn index_file(path: &Path, pool: &SqlitePool) -> Result<(), String> {
-    let content = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let content = read_indexable_text(path)?;
     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
     let file_path = path.to_string_lossy().to_string();
 
@@ -430,6 +436,43 @@ async fn index_file(path: &Path, pool: &SqlitePool) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+fn read_indexable_text(path: &Path) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return Ok(String::from_utf8_lossy(&bytes[3..]).into_owned());
+    }
+
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        return decode_utf16_bytes(&bytes[2..], true);
+    }
+
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        return decode_utf16_bytes(&bytes[2..], false);
+    }
+
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn decode_utf16_bytes(bytes: &[u8], little_endian: bool) -> Result<String, String> {
+    let chunks = bytes.chunks_exact(2);
+    if !chunks.remainder().is_empty() {
+        return Err("UTF-16 file has an odd byte length".to_string());
+    }
+
+    let units = chunks.map(|pair| {
+        if little_endian {
+            u16::from_le_bytes([pair[0], pair[1]])
+        } else {
+            u16::from_be_bytes([pair[0], pair[1]])
+        }
+    });
+
+    Ok(char::decode_utf16(units)
+        .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect())
 }
 
 async fn insert_repo_file(

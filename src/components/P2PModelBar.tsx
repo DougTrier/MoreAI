@@ -6,6 +6,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { useTranslation } from '../i18n';
 import EasySwarmLocalButton from './EasySwarmLocalButton';
 import FullSwarmButton from './FullSwarmButton';
@@ -14,6 +15,7 @@ import beeSwarmUrl from '../assets/bee_swarm.wav';
 import type { ModelRecord } from '../types/models';
 import { parseQuant, quantClass, isBitNet } from '../utils/quantUtils';
 import { findLocalModelConflict, localConflictMessage } from '../lib/localModelConflict';
+import { filterSelectableModels } from '../lib/modelUtils';
 
 interface SwarmPreset {
   id: string;
@@ -35,7 +37,16 @@ export default function P2PModelBar({ onModelsChange, statusLabel }: P2PModelBar
   const [models, setModels] = useState<ModelRecord[]>([]);
   const modelsRef = useRef<ModelRecord[]>([]);
   useEffect(() => {
-    invoke<ModelRecord[]>('list_models').then(m => { setModels(m); modelsRef.current = m; }).catch(() => {});
+    const loadModels = () => invoke<ModelRecord[]>('list_models').then(m => {
+      const selectable = filterSelectableModels(m);
+      setModels(selectable);
+      modelsRef.current = selectable;
+    }).catch(() => {});
+    loadModels();
+    const unlistenModels = listen('models:updated', loadModels);
+    return () => {
+      unlistenModels.then(fn => fn());
+    };
   }, []);
 
   const localModels = models.filter(m =>

@@ -8,8 +8,8 @@
 //
 // Modes:
 //   Push-to-Talk   — default, safest; browser SpeechRecognition when available
-//   Conversation   — push-to-talk reopens after DugBee finishes speaking
-//   Wake           — reserved; no persistent local wake-word runtime is wired
+//   Conversation   — browser ASR stays armed until the user turns it off
+//   Wake           — wake/address phrases while browser ASR is armed
 //   Agent Mode     — one agent routes through DugBee's voice
 //   Panel Mode     — two agents, DugBee moderates strict turn order
 //   Briefing       — DugBee reads queued agent updates one at a time
@@ -18,6 +18,11 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { beeTtsJsonHeaders } from '../lib/beeTtsAuth';
 import beeVoiceContract from '../lib/beeVoiceContract.json';
+import {
+  COE_SPEECH_MODE_LABELS,
+  COE_SPEECH_MODES,
+  type CoeSpeechMode,
+} from '../lib/coeVoiceDocumentContract';
 
 // ── Types (mirror voice_conductor.rs) ─────────────────────────────────────────
 
@@ -78,13 +83,29 @@ interface VoiceControlCenterProps {
   onStartListening?: () => void;
   /** Whether conversation mode is on (browser-ASR mic auto-reopens after TTS) */
   isConversationMode?: boolean;
-  /**
-   * Reserved for future local ASR/wake-word work; no persistent wake mode is
-   * currently available in this runtime.
-   */
+  /** Browser-ASR wake/address phrase mode while the mic is armed. */
   onVoiceModeChange?: (mode: VoiceMode) => void;
+  beeSessionId?: string;
+  speechMode?: CoeSpeechMode;
+  onSpeechModeChange?: (mode: CoeSpeechMode) => void;
+  silenceThresholdMs?: number;
+  onSilenceThresholdChange?: (ms: number) => void;
+  ttsStartupStatus?: 'warming' | 'ready' | 'fallback';
+  ttsEngineLabel?: string;
+  diagnosticsOpen?: boolean;
+  onOpenDiagnostics?: (anchorRect?: DOMRect) => void;
 }
 
+interface VoiceHistoryRow {
+  id: number;
+  session_id: string;
+  turn: string;
+  input_text: string;
+  response_text: string;
+  response_source: string;
+  intent: string | null;
+  created_at: string;
+}
 
 const PARTICIPANT_COLORS: Record<string, string> = {
   bee:     '#f59e0b',
@@ -93,6 +114,7 @@ const PARTICIPANT_COLORS: Record<string, string> = {
   local:   '#3b82f6',
   agent:   '#6b7280',
 };
+const VOICE_CONTROL_TOP_Z_INDEX = 2147483647;
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
@@ -104,7 +126,16 @@ export default function VoiceControlCenter({
   onClose,
   onStartListening,
   isConversationMode,
-  onVoiceModeChange: _onVoiceModeChange,  // reserved for Whisper STT re-add
+  onVoiceModeChange: _onVoiceModeChange,  // browser-ASR wake phrase mode hook
+  beeSessionId,
+  speechMode = 'normal',
+  onSpeechModeChange,
+  silenceThresholdMs = 1500,
+  onSilenceThresholdChange,
+  ttsStartupStatus = 'warming',
+  ttsEngineLabel = 'DugBee Local TTS',
+  diagnosticsOpen,
+  onOpenDiagnostics,
 }: VoiceControlCenterProps) {
   const [state, setState] = useState<ConductorState | null>(null);
   const [panelAgentA, setPanelAgentA] = useState('claude');
@@ -447,6 +478,37 @@ export default function VoiceControlCenter({
   };
 
   // stopSpeechTest / runSpeechTest removed — Web Speech API crashes WebView2.
+
+  const [showConversationHistory, setShowConversationHistory] = useState(false);
+  const [conversationHistory, setConversationHistory] = useState<VoiceHistoryRow[]>([]);
+  const [conversationHistoryLoading, setConversationHistoryLoading] = useState(false);
+
+  const loadConversationHistory = useCallback(async () => {
+    if (!beeSessionId) {
+      setConversationHistory([]);
+      return;
+    }
+    setConversationHistoryLoading(true);
+    try {
+      const rows = await invoke<VoiceHistoryRow[]>('bee_get_history', {
+        sessionId: beeSessionId,
+        limit: 40,
+      });
+      setConversationHistory(rows);
+    } catch {
+      setConversationHistory([]);
+    } finally {
+      setConversationHistoryLoading(false);
+    }
+  }, [beeSessionId]);
+
+  const toggleConversationHistory = useCallback(() => {
+    setShowConversationHistory(prev => {
+      const next = !prev;
+      if (next) void loadConversationHistory();
+      return next;
+    });
+  }, [loadConversationHistory]);
 
   const [showAmbient, setShowAmbient] = useState(false);
   const [ambientPacket, setAmbientPacket] = useState<AmbientContextPacket | null>(null);
@@ -1023,7 +1085,7 @@ export default function VoiceControlCenter({
     }).catch(() => {});
   }, [showAudioTest]);
 
-  // Voice Mode selector stays hidden until local ASR/wake-word runtime exists.
+  // Voice Mode selector is driven by the DugBee strip mic/conversation controls.
 
   const setActiveAgent = useCallback(async (agentId: string | null) => {
     await invoke('vc_set_active_agent', { agentId }).catch(() => {});
@@ -1063,11 +1125,11 @@ export default function VoiceControlCenter({
   const s = state;
 
   return (
-    <div style={{
+    <div data-voice-control-center="true" style={{
       position: 'fixed',
       bottom: 130,       // sits above the BeeStrip (~100px) with 30px breathing room
       right: 16,
-      zIndex: 99999,
+      zIndex: VOICE_CONTROL_TOP_Z_INDEX,
       width: 340,
       maxHeight: '80vh', // never taller than 80% of the viewport
       background: '#161b22',
@@ -1113,6 +1175,194 @@ export default function VoiceControlCenter({
 
       <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16,
         overflowY: 'auto', maxHeight: 'calc(80vh - 54px)' }}>
+
+        <section style={{
+          padding: 12,
+          borderRadius: 10,
+          border: '1px solid #30363d',
+          background: '#0d1117',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 10,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ fontSize: 11, color: '#8b949e', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+              Bee Strip Tools
+            </div>
+            <span style={{
+              fontSize: 10,
+              padding: '3px 7px',
+              borderRadius: 999,
+              border: `1px solid ${
+                ttsStartupStatus === 'ready' ? '#22c55e66' :
+                ttsStartupStatus === 'fallback' ? '#ef444466' :
+                '#f59e0b66'
+              }`,
+              background: '#161b22',
+              color:
+                ttsStartupStatus === 'ready' ? '#86efac' :
+                ttsStartupStatus === 'fallback' ? '#fca5a5' :
+                '#fbbf24',
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+            }}
+            title={`Current TTS engine: ${ttsEngineLabel}`}
+            >
+              Voice: {ttsStartupStatus} - {ttsEngineLabel}
+            </span>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <button
+              onClick={toggleConversationHistory}
+              style={{
+                padding: '7px 8px',
+                borderRadius: 7,
+                border: '1px solid #30363d',
+                background: showConversationHistory ? '#312e81' : '#161b22',
+                color: '#e6edf3',
+                cursor: 'pointer',
+                fontSize: 11,
+                fontWeight: 700,
+              }}
+            >
+              Conversation History
+            </button>
+            <button
+              data-bee-diag-trigger="true"
+              onClick={(e) => onOpenDiagnostics?.(e.currentTarget.getBoundingClientRect())}
+              style={{
+                padding: '7px 8px',
+                borderRadius: 7,
+                border: diagnosticsOpen ? '1px solid #60a5fa' : '1px solid #30363d',
+                background: diagnosticsOpen ? 'rgba(37,99,235,0.25)' : '#161b22',
+                color: '#e6edf3',
+                cursor: onOpenDiagnostics ? 'pointer' : 'not-allowed',
+                fontSize: 11,
+                fontWeight: 700,
+                opacity: onOpenDiagnostics ? 1 : 0.55,
+              }}
+              disabled={!onOpenDiagnostics}
+            >
+              Voice Diagnostics
+            </button>
+          </div>
+
+          <div>
+            <div style={{ fontSize: 10, color: '#8b949e', marginBottom: 5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+              Speaking Style
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>
+              {COE_SPEECH_MODES.map(mode => (
+                <button
+                  key={mode}
+                  onClick={() => onSpeechModeChange?.(mode)}
+                  disabled={!onSpeechModeChange}
+                  style={{
+                    padding: '6px 4px',
+                    borderRadius: 6,
+                    border: speechMode === mode ? '1px solid rgba(245,158,11,0.75)' : '1px solid #30363d',
+                    background: speechMode === mode ? 'rgba(245,158,11,0.20)' : '#161b22',
+                    color: speechMode === mode ? '#fbbf24' : '#8b949e',
+                    cursor: onSpeechModeChange ? 'pointer' : 'not-allowed',
+                    fontSize: 10,
+                    fontWeight: speechMode === mode ? 800 : 600,
+                  }}
+                  title={`${COE_SPEECH_MODE_LABELS[mode]} speaking style`}
+                >
+                  {mode === 'dictation' ? 'Dict' : COE_SPEECH_MODE_LABELS[mode]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div style={{ fontSize: 10, color: '#8b949e', marginBottom: 5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+              Conversation Pause
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>
+              {([800, 1500, 3000] as const).map(ms => (
+                <button
+                  key={ms}
+                  onClick={() => onSilenceThresholdChange?.(ms)}
+                  disabled={!onSilenceThresholdChange}
+                  style={{
+                    padding: '6px 4px',
+                    borderRadius: 6,
+                    border: silenceThresholdMs === ms ? '1px solid rgba(129,140,248,0.75)' : '1px solid #30363d',
+                    background: silenceThresholdMs === ms ? 'rgba(99,102,241,0.24)' : '#161b22',
+                    color: silenceThresholdMs === ms ? '#a5b4fc' : '#8b949e',
+                    cursor: onSilenceThresholdChange ? 'pointer' : 'not-allowed',
+                    fontSize: 10,
+                    fontWeight: silenceThresholdMs === ms ? 800 : 600,
+                  }}
+                  title={`Silence timeout: ${ms === 800 ? '0.8s fast' : ms === 1500 ? '1.5s default' : '3s patient'}`}
+                >
+                  {ms === 800 ? '0.8s' : ms === 1500 ? '1.5s' : '3s'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {showConversationHistory && (
+            <div style={{
+              maxHeight: 210,
+              overflowY: 'auto',
+              borderRadius: 8,
+              border: '1px solid #21262d',
+              background: '#090d14',
+              padding: 8,
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <span style={{ fontSize: 10, color: '#8b949e', fontWeight: 700 }}>This Session</span>
+                <button
+                  onClick={loadConversationHistory}
+                  disabled={conversationHistoryLoading}
+                  style={{
+                    border: '1px solid #30363d',
+                    background: '#161b22',
+                    color: '#8b949e',
+                    borderRadius: 5,
+                    padding: '2px 6px',
+                    fontSize: 10,
+                    cursor: conversationHistoryLoading ? 'default' : 'pointer',
+                  }}
+                >
+                  {conversationHistoryLoading ? '...' : 'Refresh'}
+                </button>
+              </div>
+              {conversationHistoryLoading ? (
+                <div style={{ fontSize: 11, color: '#6e7681', padding: '10px 0' }}>Loading conversation history...</div>
+              ) : conversationHistory.length === 0 ? (
+                <div style={{ fontSize: 11, color: '#6e7681', padding: '10px 0' }}>No conversation yet this session.</div>
+              ) : (
+                [...conversationHistory].reverse().map(row => (
+                  <div key={row.id} style={{
+                    padding: '6px 0',
+                    borderBottom: '1px solid rgba(255,255,255,0.05)',
+                  }}>
+                    <div style={{
+                      fontSize: 9,
+                      color: row.turn === 'user' ? '#a5b4fc' : '#fbbf24',
+                      fontWeight: 800,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.06em',
+                      marginBottom: 2,
+                    }}>
+                      {row.turn === 'user' ? 'You' : 'DugBee'}
+                    </div>
+                    <div style={{ fontSize: 11, color: '#c9d1d9', lineHeight: 1.45 }}>
+                      {row.turn === 'user' ? row.input_text : row.response_text}
+                    </div>
+                    {row.intent && (
+                      <div style={{ fontSize: 9, color: '#6e7681', marginTop: 2 }}>{row.intent}</div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </section>
 
         {/* STOP button — always visible, always works */}
         <button onClick={handleStop} style={{

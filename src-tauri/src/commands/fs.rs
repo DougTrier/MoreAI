@@ -1,8 +1,10 @@
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024; // 5 MB
+const MAX_IMAGE_PREVIEW_SIZE: u64 = 25 * 1024 * 1024; // 25 MB
 
 /// Filenames that are ALWAYS denied from save/write APIs regardless of caller.
 /// Protects governance, database, and key material from being overwritten.
@@ -258,6 +260,52 @@ pub async fn read_file_content(
     Ok(content)
 }
 
+fn image_mime_for_path(path: &Path) -> Option<&'static str> {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "svg" => Some("image/svg+xml"),
+        "ico" => Some("image/x-icon"),
+        "tif" | "tiff" => Some("image/tiff"),
+        "avif" => Some("image/avif"),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+pub async fn read_workspace_image_data_url(
+    workspace_path: String,
+    target_path: String,
+) -> Result<String, String> {
+    let safe_target = enforce_boundary(&workspace_path, &target_path)?;
+    let mime = image_mime_for_path(&safe_target)
+        .ok_or_else(|| "This file type is not supported by the IDE image preview.".to_string())?;
+
+    let metadata =
+        fs::metadata(&safe_target).map_err(|e| format!("Failed to read image metadata: {}", e))?;
+    if !metadata.is_file() {
+        return Err("Only files can be previewed as images.".to_string());
+    }
+    if metadata.len() > MAX_IMAGE_PREVIEW_SIZE {
+        return Err(format!(
+            "Image is too large to preview in the IDE ({} bytes). Maximum supported preview size is 25MB.",
+            metadata.len()
+        ));
+    }
+
+    let bytes = fs::read(&safe_target).map_err(|e| format!("Failed to read image: {}", e))?;
+    Ok(format!("data:{};base64,{}", mime, B64.encode(bytes)))
+}
+
 /// Read a conductor file that lives outside the active workspace.
 /// Conductor files are private to the user and conductor model; sub-agents never see them.
 /// This command intentionally bypasses the workspace boundary check.
@@ -343,9 +391,8 @@ pub async fn save_text_file(path: String, content: String) -> Result<(), String>
 
 #[tauri::command]
 pub async fn save_binary_file(path: String, data_base64: String) -> Result<(), String> {
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(&data_base64)
+    let bytes = B64
+        .decode(data_base64)
         .map_err(|e| format!("Invalid base64 data: {e}"))?;
     let p = std::path::Path::new(&path);
     // AUDIT-CRIT-004: Block writes to protected filenames and governance dir.

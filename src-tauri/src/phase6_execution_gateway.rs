@@ -860,6 +860,148 @@ impl ModelExecutionGateway {
                 }
                 let _ = tx.send(crate::adapters::AdapterEvent::Done).await;
             }
+            TransportAdapter::OllamaNative => {
+                #[derive(Deserialize)]
+                struct OllamaStreamMessage {
+                    content: Option<String>,
+                }
+
+                #[derive(Deserialize)]
+                struct OllamaStreamChunk {
+                    message: Option<OllamaStreamMessage>,
+                    response: Option<String>,
+                    done: Option<bool>,
+                    prompt_eval_count: Option<u32>,
+                    eval_count: Option<u32>,
+                }
+
+                let client = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(request.timeout_secs.max(10)))
+                    .build()
+                    .map_err(|e| GatewayError {
+                        error_type: GatewayErrorType::NetworkError,
+                        message: format!("Client error: {e}"),
+                        offering_id: request.offering_id.clone(),
+                        route_id: Some(route.route_id.clone()),
+                        adapter: Some("ollama_native".to_string()),
+                        http_status: None,
+                        provider_error_code: None,
+                        retryable: false,
+                    })?;
+
+                let base = route.base_url.trim_end_matches('/');
+                let url = if base.ends_with("/api") {
+                    format!("{base}/chat")
+                } else {
+                    format!("{base}/api/chat")
+                };
+                let mut messages: Vec<serde_json::Value> = history
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(r, c)| serde_json::json!({"role": r, "content": c}))
+                    .collect();
+                if let Some(sp) = &request.system_prompt {
+                    if !sp.trim().is_empty() {
+                        messages.insert(0, serde_json::json!({"role": "system", "content": sp}));
+                    }
+                }
+                messages.push(serde_json::json!({"role": "user", "content": prompt}));
+
+                let mut body = serde_json::json!({
+                    "model": upstream_model_id,
+                    "messages": messages,
+                    "stream": true,
+                });
+                if let Some(mt) = request.max_tokens {
+                    body["options"] = serde_json::json!({ "num_predict": mt });
+                }
+
+                let resp = client
+                    .post(url)
+                    .json(&body)
+                    .send()
+                    .await
+                    .map_err(|e| GatewayError {
+                        error_type: GatewayErrorType::NetworkError,
+                        message: format!("Request failed: {e}"),
+                        offering_id: request.offering_id.clone(),
+                        route_id: Some(route.route_id.clone()),
+                        adapter: Some("ollama_native".to_string()),
+                        http_status: None,
+                        provider_error_code: None,
+                        retryable: true,
+                    })?;
+
+                if !resp.status().is_success() {
+                    let status = resp.status().as_u16();
+                    let body_text = resp.text().await.unwrap_or_default();
+                    let _ = tx
+                        .send(crate::adapters::AdapterEvent::Error(format!(
+                            "Ollama HTTP {status}: {body_text}"
+                        )))
+                        .await;
+                    return Ok(());
+                }
+
+                let mut stream = resp.bytes_stream();
+                let mut buf = String::new();
+                loop {
+                    let chunk_opt = tokio::select! {
+                        chunk = stream.next() => chunk,
+                        _ = cancel_token.cancelled() => {
+                            let _ = tx.send(crate::adapters::AdapterEvent::Done).await;
+                            return Ok(());
+                        }
+                    };
+                    let Some(chunk_result) = chunk_opt else {
+                        break;
+                    };
+                    let chunk = match chunk_result {
+                        Ok(c) => c,
+                        Err(e) => {
+                            let _ = tx
+                                .send(crate::adapters::AdapterEvent::Error(format!(
+                                    "Ollama stream error: {e}"
+                                )))
+                                .await;
+                            return Ok(());
+                        }
+                    };
+                    buf.push_str(&String::from_utf8_lossy(&chunk));
+                    while let Some(pos) = buf.find('\n') {
+                        let line = buf[..pos].trim().to_string();
+                        buf.drain(..=pos);
+                        if line.is_empty() {
+                            continue;
+                        }
+                        let parsed: OllamaStreamChunk = match serde_json::from_str(&line) {
+                            Ok(v) => v,
+                            Err(_) => continue,
+                        };
+                        let text = parsed
+                            .message
+                            .and_then(|m| m.content)
+                            .or(parsed.response)
+                            .unwrap_or_default();
+                        if !text.is_empty() {
+                            let _ = tx.send(crate::adapters::AdapterEvent::Chunk(text)).await;
+                        }
+                        if parsed.done.unwrap_or(false) {
+                            if parsed.prompt_eval_count.is_some() || parsed.eval_count.is_some() {
+                                let _ = tx
+                                    .send(crate::adapters::AdapterEvent::Usage {
+                                        input_tokens: parsed.prompt_eval_count.unwrap_or(0),
+                                        output_tokens: parsed.eval_count.unwrap_or(0),
+                                    })
+                                    .await;
+                            }
+                            let _ = tx.send(crate::adapters::AdapterEvent::Done).await;
+                            return Ok(());
+                        }
+                    }
+                }
+                let _ = tx.send(crate::adapters::AdapterEvent::Done).await;
+            }
             _ => {
                 // OpenAI-compatible — delegate to OpenAIAdapter::stream_prompt()
                 use crate::adapters::openai_adapter::OpenAIAdapter;

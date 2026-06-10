@@ -5,20 +5,13 @@
 // command dispatch, not real model responses.
 
 import { test, expect } from '@playwright/test';
-import { mockTauriIPC } from './mock-tauri';
+import { setupApp } from './helpers';
 
 // ── Shared setup ──────────────────────────────────────────────────────────────
 
 async function setup(page: any) {
   page.on('pageerror', (err: any) => console.log('PAGE ERROR:', err.message));
-  await page.addInitScript(mockTauriIPC);
-  await page.addInitScript(() => {
-    localStorage.setItem('more_ai_role', 'everything');
-    localStorage.setItem('more_ai_goal_screen_dismissed', 'true');
-    localStorage.setItem('ide_first_run_complete', 'true');
-    localStorage.setItem('ide_first_agent_complete', 'true');
-  });
-  await page.goto('/');
+  await setupApp(page);
 }
 
 // ── 13.1 Conductor ────────────────────────────────────────────────────────────
@@ -459,5 +452,4 @@ test.describe('13.6 IDE acceptance scenarios', () => {
     // Should fail with model not found or similar — not "accepted" with no validation
     expect(result).not.toBe('accepted');
   });
-});
 });

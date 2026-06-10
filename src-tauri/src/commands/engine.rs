@@ -32,9 +32,9 @@ use sqlx::Row;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -54,6 +54,20 @@ use crate::commands::engine_repository::{
 /// so operators can distinguish "system healthy" from "system near-backpressure" in logs.
 /// Channel capacity is 100; threshold is 25 remaining (75% consumed).
 const MPSC_BACKPRESSURE_THRESHOLD: usize = 25;
+const OPENROUTER_MAX_IN_FLIGHT: usize = 6;
+const OPENROUTER_QUEUE_TIMEOUT_SECS: u64 = 45;
+
+static OPENROUTER_EXECUTION_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+fn openrouter_execution_semaphore() -> Arc<Semaphore> {
+    OPENROUTER_EXECUTION_SEMAPHORE
+        .get_or_init(|| Arc::new(Semaphore::new(OPENROUTER_MAX_IN_FLIGHT)))
+        .clone()
+}
+
+fn is_openrouter_route(provider_type: &str, endpoint_url: &str) -> bool {
+    provider_type == "openrouter" || endpoint_url.contains("openrouter.ai")
+}
 
 // ── ARCH-002-D: Execution pipeline state machine ──────────────────────────────
 
@@ -1942,6 +1956,36 @@ pub async fn execute_prompt(
                 )).await;
                 return;
             }
+
+            let _openrouter_permit = if is_openrouter_route(&provider_type, &endpoint_url) {
+                match tokio::time::timeout(
+                    std::time::Duration::from_secs(OPENROUTER_QUEUE_TIMEOUT_SECS),
+                    openrouter_execution_semaphore().acquire_owned(),
+                )
+                .await
+                {
+                    Ok(Ok(permit)) => Some(permit),
+                    Ok(Err(_)) => {
+                        let _ = tx_adapter
+                            .send(AdapterEvent::Error(
+                                "OpenRouter execution throttle is unavailable.".to_string(),
+                            ))
+                            .await;
+                        return;
+                    }
+                    Err(_) => {
+                        let _ = tx_adapter
+                            .send(AdapterEvent::Error(format!(
+                                "OpenRouter is busy. More AI queued this model for {}s to avoid provider rate limits; try fewer OpenRouter models at once or run the turn again.",
+                                OPENROUTER_QUEUE_TIMEOUT_SECS
+                            )))
+                            .await;
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
 
             // Streaming gateway path: if this model has a normalized offering_id,
             // use the streaming gateway for proper credential resolution and native adapter dispatch.
