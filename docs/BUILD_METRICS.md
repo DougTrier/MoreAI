@@ -1,46 +1,46 @@
 # Build Metrics - More AI by Trier OS
 
 **Version:** 1.0.8  
-**Updated:** 2026-06-09
+**Updated:** 2026-06-10
 **Project started:** 2026-05-12 (first commit: `c21a131`)  
 **Platform:** Tauri 2 (Rust + WebView2) + React 19 + TypeScript + SQLite  
 **Maintained by:** Doug Trier / Trier OS
 
-This snapshot was refreshed from the live repository, current `dist/assets` output, `package.json`, `npm ls --depth=0`, `node scripts\scan_ipc.cjs`, and direct source-tree counts. Release installers were not regenerated during this documentation/code update.
+This snapshot was refreshed from the live repository, fresh `dist/assets` output from `npm run build`, `package.json`, `npm ls --depth=0`, `npm run e2e`, `node scripts\scan_ipc.cjs`, and direct tracked-source counts. Release installers were not regenerated during this documentation/code update.
 
 ---
 
 ## Source Code Snapshot
 
-The active measured set excludes `node_modules`, `dist`, Rust build targets (`src-tauri/target*`), `.git`, Playwright output, test result output, `vendor`, and Python cache folders.
+The measured set is based on tracked repository files and excludes `node_modules`, `dist`, Rust build targets (`src-tauri/target*`), `.git`, Playwright output, test result output, `vendor`, archive folders, Python cache folders, and the generated `.more_ai/workspace_index.json`.
 
 | Metric | Count |
 |---|---:|
-| TypeScript files (`.ts`) | 74 |
+| TypeScript files (`.ts`) | 75 |
 | React/TSX files (`.tsx`) | 195 |
-| Rust files in active source set | 359 |
-| Rust files under `src-tauri/src` | 357 |
+| Rust files in measured source set | 362 |
+| Rust files under `src-tauri/src` | 360 |
 | CSS files | 138 |
-| SQL files | 293 |
+| SQL files | 294 |
 | Python files in active source set | 33 |
-| CommonJS scripts | 45 |
-| JSON config/catalog/i18n files | 64 |
-| Markdown docs/task files | 126 |
-| **Active measured files** | **1,485** |
+| CommonJS scripts | 52 |
+| JSON config/catalog/i18n files | 595 |
+| Markdown docs/task files | 134 |
+| **Measured code/docs files** | **1,878** |
 
 | Line Metric | Lines |
 |---|---:|
-| TypeScript lines | 16,789 |
-| TSX lines | 93,544 |
-| Rust lines | 170,011 |
-| CSS lines | 50,582 |
-| SQL lines | 7,471 |
-| Python lines in active source set | 11,897 |
-| CommonJS script lines | 5,992 |
-| JSON lines | 52,332 |
-| **Active measured source lines** | **408,618** |
-| Markdown documentation/task lines | 7,540 |
-| Root Python sidecar/agent subset | 18 files / 9,345 lines |
+| TypeScript lines | 17,050 |
+| TSX lines | 95,156 |
+| Rust lines | 174,217 |
+| CSS lines | 50,649 |
+| SQL lines | 7,483 |
+| Python lines in active source set | 11,943 |
+| CommonJS script lines | 6,649 |
+| JSON lines | 66,849 |
+| **Measured code/docs lines** | **438,066** |
+| Markdown documentation/task lines | 8,070 |
+| Root Python sidecar/agent subset | 18 files / 9,375 lines |
 
 ---
 
@@ -50,12 +50,12 @@ The active measured set excludes `node_modules`, `dist`, Rust build targets (`sr
 |---|---:|
 | Workspaces / `TabId` routes | 39 |
 | Top-level TSX component files in `src/components` | 173 |
-| Registered Rust Tauri handlers | 1,726 |
-| Distinct frontend literal invokes | 948 |
+| Registered Rust Tauri handlers | 1,740 |
+| Distinct frontend literal invokes | 962 |
 | Frontend invokes missing Rust handlers | 0 |
-| Rust command modules in `src-tauri/src/commands` | 265 |
-| SQLite migration files | 284 |
-| Latest migration | `0307_pricing_provenance.sql` |
+| Rust command modules in `src-tauri/src/commands` | 287 |
+| SQLite migration files | 285 |
+| Latest migration | `0308_external_app_api_contract.sql` |
 | Playwright spec files | 12 |
 | i18n JSON files | 24 |
 | Manual body translation files | 11 |
@@ -78,31 +78,34 @@ Current production assets show the Phase 12 frontend split: the app shell is muc
 
 | Asset | Bytes | MiB | Notes |
 |---|---:|---:|---|
-| `index-B6xipJ-8.js` | 2,525,112 | 2.41 | Current app shell JS |
-| `IdeWorkspace-C6EYtZoL.js` | 4,027,081 | 3.84 | Deferred IDE workspace |
-| `ChatWorkspace-BM14MLTo.js` | 960,751 | 0.92 | Deferred chat workspace |
-| `ts.worker-BH9nVgjN.js` | 7,010,226 | 6.69 | Monaco TypeScript worker |
-| `css.worker-DBVD8oXr.js` | 1,030,360 | 0.98 | Monaco CSS worker |
-| `html.worker-CwpTb9lJ.js` | 693,161 | 0.66 | Monaco HTML worker |
-| `wardley-L42UT6IY-DwgDw1-o.js` | 612,514 | 0.58 | Deferred visualization dependency |
-| `index-_49d8aHM.css` | 110,418 | 0.11 | Current app shell CSS |
-| `IdeWorkspace-DIOWx-14.css` | 234,542 | 0.22 | Deferred IDE workspace CSS |
+| `index-CXb633EZ.js` | 2,529,900 | 2.41 | Current app shell JS |
+| `IdeWorkspace-jRmE0S_q.js` | 3,913,929 | 3.73 | Deferred IDE workspace |
+| `ChatWorkspace-ctNYrWAL.js` | 961,004 | 0.92 | Deferred chat workspace |
+| `ts.worker-Ct8xGfhc.js` | 6,034,986 | 5.76 | Monaco TypeScript worker |
+| `css.worker-DvvB8wZy.js` | 1,030,946 | 0.98 | Monaco CSS worker |
+| `html.worker-DQ8-lMZb.js` | 693,661 | 0.66 | Monaco HTML worker |
+| `json.worker-CZ0dlvk8.js` | 383,595 | 0.37 | Monaco JSON worker |
+| `editor.worker-CZyr7Ur9.js` | 252,315 | 0.24 | Monaco editor worker |
+| `wardley-L42UT6IY-C_UIqO6y.js` | 612,514 | 0.58 | Deferred visualization dependency |
+| `mermaid.core-BHMDRqOH.js` | 588,196 | 0.56 | Deferred Mermaid dependency |
+| `index-BFJo00wo.css` | 111,205 | 0.11 | Current app shell CSS |
+| `IdeWorkspace-Clk-RhI2.css` | 232,498 | 0.22 | Deferred IDE workspace CSS |
 | `ChatWorkspace-BnbI9Mbd.css` | 79,452 | 0.08 | Deferred chat workspace CSS |
 
 ### Phase 12 Performance Delta
 
-| Metric | Before Phase 12 | Current / After Phase 12 |
+| Metric | Before Phase 12 | Current asset output / last measured runtime result |
 |---|---:|---:|
-| Main JS bundle | 9.358 MiB | 2.408 MiB |
-| Main CSS bundle | 0.914 MiB | 0.105 MiB |
-| Total JS shipped | 23.539 MiB | 23.904 MiB |
+| Main JS bundle | 9.358 MiB | 2.41 MiB |
+| Main CSS bundle | 0.914 MiB | 0.11 MiB |
+| Total JS shipped | 23.539 MiB | 22.974 MiB |
 | Total CSS shipped | 0.915 MiB | 0.946 MiB |
 | App shell ready average | 2,864 ms | 2,459 ms |
 | DOMContentLoaded | 1,602 ms | 320 ms |
 | JS heap used | 21.12 MiB | 12.27 MiB |
 | DOM nodes at shell load | 12,020 | 480 |
 
-The total JS footprint is intentionally similar because heavy functionality was deferred, not removed. The user-visible improvement is that the initial shell no longer mounts every major workspace at startup.
+The total JS footprint is intentionally similar because heavy functionality was deferred, not removed. Current `npm run build` also reports expected Vite warnings for large deferred chunks and modules imported both statically and dynamically. The user-visible improvement is that the initial shell no longer mounts every major workspace at startup.
 
 ---
 
@@ -147,7 +150,7 @@ The old `unsafe-eval` and `worker-src data:` assumptions are no longer current.
 | `@tauri-apps/plugin-dialog` | 2.7.0 |
 | `@tauri-apps/plugin-fs` | 2.5.1 |
 | `@tauri-apps/plugin-opener` | 2.5.3 |
-| `monaco-editor` | 0.55.1 |
+| `monaco-editor` | 0.53.0 |
 | `@monaco-editor/react` | 4.7.0 |
 | `@react-three/fiber` | 9.6.1 |
 | `@react-three/drei` | 10.7.7 |
@@ -172,6 +175,7 @@ Key crates remain Tauri 2, Tokio, SQLx, Reqwest 0.12, rustls, aes-gcm, argon2, s
 |---|---|
 | CSP script policy | `script-src 'self'` |
 | CSP worker policy | `worker-src 'self' blob:` |
+| CSP frame source policy | `frame-src 'self' blob: data: asset: http://asset.localhost https://asset.localhost` |
 | CSP object policy | `object-src 'none'` |
 | CSP frame policy | `frame-ancestors 'none'` |
 | `unsafe-eval` | Removed from production CSP |
@@ -188,6 +192,7 @@ Key crates remain Tauri 2, Tokio, SQLx, Reqwest 0.12, rustls, aes-gcm, argon2, s
 | Audit chain | Agentic decisions remain recorded through SHA-256 chain/checkpoint mechanisms |
 | Command policy | `0306_agent_policy_require_approval_default.sql` sets approval-required policy defaults |
 | Pricing provenance | `0307_pricing_provenance.sql` records pricing refresh/source metadata for honest model-cost display |
+| External app API contract | `0308_external_app_api_contract.sql` records external app API contract metadata |
 
 Current CSP in `src-tauri/tauri.conf.json`:
 
@@ -199,6 +204,7 @@ font-src https://fonts.gstatic.com;
 img-src 'self' data: asset: http://asset.localhost https://asset.localhost;
 media-src 'self' blob: asset: http://asset.localhost https://asset.localhost;
 connect-src 'self' http://127.0.0.1:* asset: http://asset.localhost https://asset.localhost;
+frame-src 'self' blob: data: asset: http://asset.localhost https://asset.localhost;
 worker-src 'self' blob:;
 object-src 'none';
 base-uri 'none';
@@ -227,7 +233,7 @@ frame-ancestors 'none'
 | `threed_server.py` | 7867 | 3D generation legacy path | No | Retained; removed from primary UI |
 | `game_asset_server.py` | 7869 | Game asset legacy path | No | Retained; removed from primary UI |
 
-Root Python sidecar/agent files total 18 files and 9,345 lines.
+Root Python sidecar/agent files total 18 files and 9,375 lines.
 
 ---
 
@@ -245,7 +251,7 @@ Root Python sidecar/agent files total 18 files and 9,345 lines.
 
 ## Clean-Machine / First-Run Release Gates
 
-These gates are measurable release-candidate checks for the compilation/runtime promise. They were added as acceptance targets during this documentation pass; they were not executed as part of the 2026-06-09 metrics refresh.
+These gates are measurable release-candidate checks for the compilation/runtime promise. They are acceptance targets, not proof of a completed clean-machine run; they were not executed as part of the 2026-06-10 metrics refresh.
 
 | Gate | Scenario | Pass Condition |
 |---|---|---|
@@ -291,6 +297,7 @@ npm run typecheck
 npm run lint
 npm run build
 npm run e2e:smoke
+npm run e2e
 node scripts\scan_ipc.cjs
 node scripts\test_frontend_lazy_tabs_contract.cjs
 node scripts\test_monaco_editor_contract.cjs
@@ -299,13 +306,18 @@ node scripts\test_renderer_boundary_contract.cjs
 node scripts\measure_frontend_performance.cjs
 ```
 
-Document refresh checks run on 2026-06-09:
+Document refresh checks run on 2026-06-10:
 
-- `node scripts\scan_ipc.cjs`: 1,726 registered Rust handlers, 948 frontend literal invokes, 0 missing handlers
-- Current `dist/assets` inspected for app shell and deferred workspace chunk sizes
-- Current migrations inspected: 284 SQL migrations, latest `0307_pricing_provenance.sql`
+- `npm run typecheck`: passed
+- `npm run lint`: passed
+- `npm run build`: passed; Vite reported non-fatal large-chunk and static/dynamic import warnings
+- `npm run e2e`: passed full Playwright traversal; 218 passed and 6 skipped
+- `node scripts\scan_ipc.cjs`: 1,740 registered Rust handlers, 962 frontend literal invokes, 0 missing handlers
+- Current `dist/assets` inspected after a fresh production frontend build: 254 asset files, 22.974 MiB JS, 0.946 MiB CSS
+- Current migrations inspected: 285 SQL migrations, latest `0308_external_app_api_contract.sql`
 - Current CSP and capability files inspected directly
 - Current Monaco worker/language-service wiring inspected directly
+- Rust `cargo` test suites were not rerun during this 2026-06-10 documentation refresh
 
 Phase 12 validation already completed before this documentation refresh:
 
@@ -328,7 +340,7 @@ The last archived release-output note remains v1.0.8:
 | MSI installer | 1,039 MB | `src-tauri/target/release/bundle/msi/More AI by Trier OS_1.0.8_x64_en-US.msi` |
 | NSIS EXE installer | 1,023 MB | `src-tauri/target/release/bundle/nsis/More AI by Trier OS_1.0.8_x64-setup.exe` |
 
-Those installers were not rebuilt as part of the 2026-06-09 documentation/code update.
+Those installers were not rebuilt as part of the 2026-06-10 documentation refresh.
 
 ---
 
@@ -353,4 +365,4 @@ npm run e2e:smoke
 
 ---
 
-*More AI by Trier OS v1.0.8 - Build Metrics - Updated 2026-06-09*
+*More AI by Trier OS v1.0.8 - Build Metrics - Updated 2026-06-10*

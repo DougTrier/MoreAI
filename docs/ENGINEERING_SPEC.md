@@ -1,7 +1,7 @@
 # Engineering Specification - More AI by Trier OS
 
 **Version:** 1.0.8  
-**Date:** 2026-06-09
+**Date:** 2026-06-10
 **Author:** Doug Trier / Trier OS  
 **Classification:** Internal - Current Application State
 
@@ -15,9 +15,12 @@ Source of truth used for this refresh:
 - `src-tauri\tauri.conf.json`
 - `src-tauri\capabilities\default.json`
 - `src-tauri\migrations`
-- `dist\assets`
-- `package.json`
-- `npm ls --depth=0`
+- Fresh `dist\assets` from `npm run build`
+- `package.json` and `npm ls --depth=0`
+- `npm run typecheck`
+- `npm run lint`
+- `npm run build`
+- `npm run e2e`
 - `node scripts\scan_ipc.cjs`
 
 ---
@@ -45,7 +48,7 @@ Core invariants:
 |---|---|
 | Desktop shell | Tauri 2 |
 | Frontend | React 19, TypeScript 5.8.3, Vite 7.3.2 |
-| Editor | Monaco Editor 0.55.1 via `@monaco-editor/react` 4.7.0 |
+| Editor | Monaco Editor 0.53.0 via `@monaco-editor/react` 4.7.0 |
 | Backend | Rust, Tokio, SQLx, Reqwest 0.12, rustls |
 | Data | SQLite databases in OS app data directories |
 | Crypto/keying | aes-gcm, argon2, sha2, keyring, zeroize, p256 |
@@ -74,8 +77,8 @@ React/Tauri WebView shell
   -> Tauri invoke calls and event listeners
 
 Tauri 2 Rust bridge
-  -> 1,726 registered handlers
-  -> 948 distinct frontend literal invokes
+  -> 1,740 registered handlers
+  -> 962 distinct frontend literal invokes
   -> 0 missing frontend-to-Rust handlers
   -> provider adapters, model registry, governance, DB pools, sidecar lifecycle
 
@@ -97,13 +100,13 @@ Current repository counts:
 |---|---:|
 | Workspaces / `TabId` routes | 39 |
 | Top-level TSX component files in `src/components` | 173 |
-| Registered Rust Tauri handlers | 1,726 |
-| Distinct frontend literal invokes | 948 |
+| Registered Rust Tauri handlers | 1,740 |
+| Distinct frontend literal invokes | 962 |
 | Missing frontend-to-Rust handlers | 0 |
-| Rust command modules in `src-tauri/src/commands` | 265 |
-| Rust files under `src-tauri/src` | 357 |
-| SQLite migration files | 284 |
-| Latest migration | `0307_pricing_provenance.sql` |
+| Rust command modules in `src-tauri/src/commands` | 287 |
+| Rust files under `src-tauri/src` | 360 |
+| SQLite migration files | 285 |
+| Latest migration | `0308_external_app_api_contract.sql` |
 | Playwright spec files | 12 |
 | i18n JSON files | 24 |
 | Manual body translation files | 11 |
@@ -112,21 +115,21 @@ Current repository counts:
 
 ## 4. Source Code Metrics
 
-The active measured set excludes `node_modules`, `dist`, Rust build targets (`src-tauri/target*`), `.git`, Playwright output, test result output, `vendor`, and Python cache folders.
+The active measured set is based on tracked repository files and excludes `node_modules`, `dist`, Rust build targets (`src-tauri/target*`), `.git`, Playwright output, test result output, `vendor`, archive folders, Python cache folders, and the generated `.more_ai/workspace_index.json`.
 
 | File Type | Files | Lines |
 |---|---:|---:|
-| `.ts` | 74 | 16,789 |
-| `.tsx` | 195 | 93,544 |
-| `.rs` | 359 | 170,011 |
-| `.css` | 138 | 50,582 |
-| `.sql` | 293 | 7,471 |
-| `.py` in active source set | 33 | 11,897 |
-| `.cjs` | 45 | 5,992 |
-| `.json` | 64 | 52,332 |
-| `.md` docs/task files | 126 | 7,540 |
-| **Active measured source set** | **1,485** | **408,618 source lines** |
-| Root Python sidecar/agent subset | 18 | 9,345 |
+| `.ts` | 75 | 17,050 |
+| `.tsx` | 195 | 95,156 |
+| `.rs` | 362 | 174,217 |
+| `.css` | 138 | 50,649 |
+| `.sql` | 294 | 7,483 |
+| `.py` in active source set | 33 | 11,943 |
+| `.cjs` | 52 | 6,649 |
+| `.json` | 595 | 66,849 |
+| `.md` docs/task files | 134 | 8,070 |
+| **Measured code/docs set** | **1,878** | **438,066 lines** |
+| Root Python sidecar/agent subset | 18 | 9,375 |
 
 ---
 
@@ -162,9 +165,9 @@ More AI by Trier OS/
       score_store.rs                Model run metrics
       provenance_store.rs           Code provenance and hash chain
       adapters/                     Provider adapters
-      commands/                     265 Rust command modules
+      commands/                     287 Rust command modules
       memory/                       Reasoning memory subsystem
-    migrations/                     284 SQL migrations, latest 0307
+    migrations/                     285 SQL migrations, latest 0308
     capabilities/default.json       Tauri capability scope
     tauri.conf.json                 App config, CSP, asset protocol
 
@@ -208,31 +211,34 @@ Current `MODEL_AWARE_TABS`:
 
 | Asset | Bytes | MiB | Role |
 |---|---:|---:|---|
-| `index-B6xipJ-8.js` | 2,525,112 | 2.41 | App shell |
-| `IdeWorkspace-C6EYtZoL.js` | 4,027,081 | 3.84 | Deferred IDE workspace |
-| `ChatWorkspace-BM14MLTo.js` | 960,751 | 0.92 | Deferred chat workspace |
-| `ts.worker-BH9nVgjN.js` | 7,010,226 | 6.69 | Monaco TypeScript worker |
-| `css.worker-DBVD8oXr.js` | 1,030,360 | 0.98 | Monaco CSS worker |
-| `html.worker-CwpTb9lJ.js` | 693,161 | 0.66 | Monaco HTML worker |
-| `wardley-L42UT6IY-DwgDw1-o.js` | 612,514 | 0.58 | Deferred visualization dependency |
-| `index-_49d8aHM.css` | 110,418 | 0.11 | App shell CSS |
-| `IdeWorkspace-DIOWx-14.css` | 234,542 | 0.22 | Deferred IDE workspace CSS |
+| `index-CXb633EZ.js` | 2,529,900 | 2.41 | App shell JS |
+| `IdeWorkspace-jRmE0S_q.js` | 3,913,929 | 3.73 | Deferred IDE workspace |
+| `ChatWorkspace-ctNYrWAL.js` | 961,004 | 0.92 | Deferred chat workspace |
+| `ts.worker-Ct8xGfhc.js` | 6,034,986 | 5.76 | Monaco TypeScript worker |
+| `css.worker-DvvB8wZy.js` | 1,030,946 | 0.98 | Monaco CSS worker |
+| `html.worker-DQ8-lMZb.js` | 693,661 | 0.66 | Monaco HTML worker |
+| `json.worker-CZ0dlvk8.js` | 383,595 | 0.37 | Monaco JSON worker |
+| `editor.worker-CZyr7Ur9.js` | 252,315 | 0.24 | Monaco editor worker |
+| `wardley-L42UT6IY-C_UIqO6y.js` | 612,514 | 0.58 | Deferred visualization dependency |
+| `mermaid.core-BHMDRqOH.js` | 588,196 | 0.56 | Deferred Mermaid dependency |
+| `index-BFJo00wo.css` | 111,205 | 0.11 | App shell CSS |
+| `IdeWorkspace-Clk-RhI2.css` | 232,498 | 0.22 | Deferred IDE workspace CSS |
 | `ChatWorkspace-BnbI9Mbd.css` | 79,452 | 0.08 | Deferred chat workspace CSS |
 
 Phase 12 performance result:
 
-| Metric | Before Phase 12 | Current / After Phase 12 |
+| Metric | Before Phase 12 | Current asset output / last measured runtime result |
 |---|---:|---:|
-| Main JS bundle | 9.358 MiB | 2.408 MiB |
-| Main CSS bundle | 0.914 MiB | 0.105 MiB |
-| Total JS shipped | 23.539 MiB | 23.904 MiB |
+| Main JS bundle | 9.358 MiB | 2.41 MiB |
+| Main CSS bundle | 0.914 MiB | 0.11 MiB |
+| Total JS shipped | 23.539 MiB | 22.974 MiB |
 | Total CSS shipped | 0.915 MiB | 0.946 MiB |
 | App shell ready average | 2,864 ms | 2,459 ms |
 | DOMContentLoaded | 1,602 ms | 320 ms |
 | JS heap used | 21.12 MiB | 12.27 MiB |
 | DOM nodes at shell load | 12,020 | 480 |
 
-Total JS stayed similar because code was deferred, not removed. Initial-load pressure is substantially lower.
+Total JS stayed similar because code was deferred, not removed. Current `npm run build` also reports expected Vite warnings for large deferred chunks and modules imported both statically and dynamically. Initial-load pressure is substantially lower than the pre-split baseline.
 
 ---
 
@@ -274,11 +280,11 @@ Current implication: the production CSP does not require `unsafe-eval` and does 
 
 Current Rust backend state:
 
-- 1,726 registered Tauri handlers.
-- 948 distinct frontend literal invokes.
+- 1,740 registered Tauri handlers.
+- 962 distinct frontend literal invokes.
 - 0 missing frontend-to-Rust handlers according to `node scripts\scan_ipc.cjs`.
-- 265 Rust modules under `src-tauri/src/commands`.
-- 357 Rust source files under `src-tauri/src`.
+- 287 Rust modules under `src-tauri/src/commands`.
+- 360 Rust source files under `src-tauri/src`.
 - Shared app state includes model execution, DB pools, memory pool, key storage, governance, and sidecar lifecycle support.
 
 Core backend responsibilities:
@@ -395,7 +401,7 @@ Release candidates should be judged against these measurable first-run gates:
 
 ### 9.2 Migrations
 
-Current migration count: 284.
+Current migration count: 285.
 
 Latest migrations:
 
@@ -409,6 +415,7 @@ Latest migrations:
 | `0305_backfill_normalized_catalog.sql` | Backfill normalized catalog rows |
 | `0306_agent_policy_require_approval_default.sql` | Approval-required default for agent command policy |
 | `0307_pricing_provenance.sql` | Pricing refresh/source provenance for model catalog honesty |
+| `0308_external_app_api_contract.sql` | External app API contract and integration metadata |
 
 Migration invariant: applied migrations are immutable. Add a new migration instead of editing an old one.
 
@@ -428,6 +435,7 @@ font-src https://fonts.gstatic.com;
 img-src 'self' data: asset: http://asset.localhost https://asset.localhost;
 media-src 'self' blob: asset: http://asset.localhost https://asset.localhost;
 connect-src 'self' http://127.0.0.1:* asset: http://asset.localhost https://asset.localhost;
+frame-src 'self' blob: data: asset: http://asset.localhost https://asset.localhost;
 worker-src 'self' blob:;
 object-src 'none';
 base-uri 'none';
@@ -440,6 +448,7 @@ Important current facts:
 - `unsafe-eval` is not allowed.
 - `worker-src data:` is not allowed.
 - `worker-src 'self' blob:` supports bundled Monaco workers.
+- `frame-src` allows app-owned, blob, data, and asset frames needed by embedded local surfaces.
 - Devtools are `false` in `tauri.conf.json`.
 
 ### 10.2 Asset Protocol Scope
@@ -487,7 +496,7 @@ Current security constraints:
 
 ## 11. Python Sidecars
 
-Current root Python sidecar/agent files: 18 files, 9,345 lines.
+Current root Python sidecar/agent files: 18 files, 9,375 lines.
 
 | Server | Port | Primary Surface | Token Auth | Current Status |
 |---|---:|---|---|---|
@@ -594,6 +603,7 @@ npm run typecheck
 npm run lint
 npm run build
 npm run e2e:smoke
+npm run e2e
 node scripts\scan_ipc.cjs
 node scripts\test_frontend_lazy_tabs_contract.cjs
 node scripts\test_monaco_editor_contract.cjs
@@ -602,13 +612,18 @@ node scripts\test_renderer_boundary_contract.cjs
 node scripts\measure_frontend_performance.cjs
 ```
 
-Document refresh checks performed on 2026-06-09:
+Document refresh checks performed on 2026-06-10:
 
-- `node scripts\scan_ipc.cjs`: 1,726 registered Rust handlers, 948 frontend literal invokes, 0 missing handlers.
-- Current `dist/assets` inspected for app shell and deferred chunk sizes.
-- Current migrations inspected: 284 SQL migrations, latest `0307_pricing_provenance.sql`.
+- `npm run typecheck`: passed.
+- `npm run lint`: passed.
+- `npm run build`: passed; Vite reported non-fatal large-chunk and static/dynamic import warnings.
+- `npm run e2e`: passed full Playwright traversal; 218 passed and 6 skipped.
+- `node scripts\scan_ipc.cjs`: 1,740 registered Rust handlers, 962 frontend literal invokes, 0 missing handlers.
+- Current `dist/assets` inspected after a fresh production frontend build: 254 asset files, 22.974 MiB JS, 0.946 MiB CSS.
+- Current migrations inspected: 285 SQL migrations, latest `0308_external_app_api_contract.sql`.
 - Current CSP and Tauri capability files inspected directly.
 - Current Monaco worker/language-service wiring inspected directly.
+- Rust `cargo` test suites were not rerun during this 2026-06-10 documentation refresh.
 
 Previously completed Phase 12 gate:
 
@@ -688,7 +703,7 @@ Installed package versions:
 | `@tauri-apps/plugin-dialog` | 2.7.0 |
 | `@tauri-apps/plugin-fs` | 2.5.1 |
 | `@tauri-apps/plugin-opener` | 2.5.3 |
-| `monaco-editor` | 0.55.1 |
+| `monaco-editor` | 0.53.0 |
 | `@monaco-editor/react` | 4.7.0 |
 | `@react-three/fiber` | 9.6.1 |
 | `@react-three/drei` | 10.7.7 |
@@ -718,5 +733,5 @@ Future audits should pay special attention to:
 
 ---
 
-*More AI by Trier OS v1.0.8 - Engineering Specification - Updated 2026-06-09*
+*More AI by Trier OS v1.0.8 - Engineering Specification - Updated 2026-06-10*
 *Copyright 2026 Doug Trier / Trier OS. All Rights Reserved.*

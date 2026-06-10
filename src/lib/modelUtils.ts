@@ -376,7 +376,7 @@ export function getRecommendedTier(model: ModelRecord): 'recommended' | 'advance
   const isGeneralPurpose = useCases.some(value => (
     value === 'chat' || value === 'reasoning' || value === 'code' || value === 'vision'
   ));
-  const hasKnownStrength = model.role_badges.length > 0 || model.supports_vision || model.max_context_tokens != null;
+  const hasKnownStrength = (model.role_badges ?? []).length > 0 || model.supports_vision || model.max_context_tokens != null;
 
   if (isGeneralPurpose && hasKnownStrength && route !== 'peer') return 'recommended';
   if (model.cost_tier === 'premium' || useCases.length > 2 || route === 'peer') return 'advanced';
