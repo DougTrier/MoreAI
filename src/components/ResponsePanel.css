@@ -338,6 +338,15 @@
   color: #f59e0b;
 }
 
+/* ── Model warm-up hint ── */
+.response-warming-hint {
+  padding: 6px 12px 2px;
+  font-size: 11px;
+  color: var(--color-text-dim, #6b7280);
+  font-style: italic;
+  opacity: 0.85;
+}
+
 /* ── Attribution Footer (Phase 3 — Model Attribution Timeline) ── */
 .response-attribution {
   display: flex;

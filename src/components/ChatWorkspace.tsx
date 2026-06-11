@@ -509,6 +509,9 @@ export default function ChatWorkspace({
   const [_aiRouterMode, _setAiRouterMode] = useState<RouterMode>('balanced'); // reserved for future auto-router integration
 
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  // Track model IDs that are loading (>5s since send, no first token yet) so we can show
+  // "Loading model into memory…" instead of a blank spinner.
+  const [warmingModelIds, setWarmingModelIds] = useState<Set<string>>(new Set());
   // Track ALL currently-running sessions so new sends are allowed while agents are still streaming.
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(new Set());
   const isExecuting = runningSessionIds.size > 0;
@@ -1628,6 +1631,24 @@ export default function ChatWorkspace({
     return () => window.removeEventListener('bee:add-to-chat', handler);
   }, [models]); // re-register when models list changes so we always see current entries
 
+  // Pre-warm Ollama models when the user adds them to the selection so the
+  // model is loaded into VRAM/RAM while they type, not after they hit Send.
+  const prevLocalIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const prev = prevLocalIdsRef.current;
+    selectedLocalIds.forEach(id => {
+      if (prev.has(id)) return;
+      const model = models.find(m => m.id === id);
+      if (!model) return;
+      if (model.provider_type === 'ollama' || model.source_class === 'local_llm') {
+        if (model.model_name) {
+          invoke('prewarm_ollama_model', { modelName: model.model_name }).catch(() => {});
+        }
+      }
+    });
+    prevLocalIdsRef.current = new Set(selectedLocalIds);
+  }, [selectedLocalIds, models]);
+
   // Persist model selections across tab switches and refreshes
   useEffect(() => { localStorage.setItem('chat_local_model_ids', JSON.stringify([...selectedLocalIds])); }, [selectedLocalIds]);
   useEffect(() => { localStorage.setItem('chat_online_model_ids', JSON.stringify([...selectedOnlineIds])); }, [selectedOnlineIds]);
@@ -2518,7 +2539,25 @@ export default function ChatWorkspace({
           const isVoiceStreamModel = isVoiceTrigger && shouldSpeakBeeResponse && !spokeId && modelIdx === 0;
           let sentBuf = ''; // sentence accumulation buffer for this model
 
+          // Show "Loading model into memory…" if no first token arrives within 5s.
+          // Cleared immediately on first chunk. Only applies to local Ollama/llama_cpp models.
+          const isLocalModel = model.provider_type === 'ollama' || model.source_class === 'local_llm' || model.provider_type === 'llama_cpp';
+          let firstTokenReceived = false;
+          let warmTimer: ReturnType<typeof setTimeout> | null = null;
+          if (isLocalModel) {
+            warmTimer = setTimeout(() => {
+              if (!firstTokenReceived) {
+                setWarmingModelIds(prev => new Set([...prev, model.id]));
+              }
+            }, 5000);
+          }
+
           const unsubChunk = listen<{ chunk: string }>(`stream:chunk:${sessionId}:${model.id}`, e => {
+            if (!firstTokenReceived) {
+              firstTokenReceived = true;
+              if (warmTimer) clearTimeout(warmTimer);
+              setWarmingModelIds(prev => { const n = new Set(prev); n.delete(model.id); return n; });
+            }
             acc += e.payload.chunk;
             if (isVoiceStreamModel) {
               sentBuf += e.payload.chunk;
@@ -2544,6 +2583,8 @@ export default function ChatWorkspace({
           });
           // Must be declared before use in the callbacks below.
           const unsubDone = listen(`stream:done:${sessionId}:${model.id}`, () => {
+            if (warmTimer) clearTimeout(warmTimer);
+            setWarmingModelIds(prev => { const n = new Set(prev); n.delete(model.id); return n; });
             turnResponsesRef.current.set(`${sessionId}:${model.id}`, acc);
             // Flush any remaining sentence buffer (response ended mid-sentence or short phrase)
             if (isVoiceStreamModel && sentBuf.trim().length > 4) {
@@ -3933,6 +3974,7 @@ export default function ChatWorkspace({
                               model={m}
                               sessionId={effectiveSessionId}
                               isHistorical={false}
+                              warmingHint={warmingModelIds.has(m.id)}
                               onRetry={turn.sessionId === activeSessionId ? () => handleRetry(model.id) : undefined}
                               onStop={turn.sessionId === activeSessionId && isExecuting ? () => handleCancelModel(effectiveSessionId, m.id) : undefined}
                             />
@@ -4013,6 +4055,7 @@ export default function ChatWorkspace({
                               model={model}
                               sessionId={effectiveSessionId}
                               isHistorical={false}
+                              warmingHint={warmingModelIds.has(model.id)}
                               onRetry={turn.sessionId === activeSessionId ? () => handleRetry(model.id) : undefined}
                               onStop={turn.sessionId === activeSessionId && isExecuting ? () => handleCancelModel(effectiveSessionId, model.id) : undefined}
                             />

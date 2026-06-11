@@ -594,6 +594,12 @@ pub fn run() {
                             commands::bee_tts::bee_tts_watchdog(app_for_bee_watchdog).await;
                         });
 
+                        // Ollama watchdog — polls /api/tags every 30 s; auto-recovers crashes.
+                        commands::ollama_server::start_ollama_watchdog(app_handle.clone());
+
+                        // BitNet watchdog — polls /health every 30 s; auto-recovers llama-server crashes.
+                        commands::bitnet_server::start_bitnet_watchdog(app_handle.clone());
+
                         // Phase 3: CLI Bus, Operator Terminal, MCP Server, Mesh Router, Browser CLI.
                         crate::startup::spawn_server_init(pool.clone(), app_handle.clone());
 
@@ -897,6 +903,7 @@ pub fn run() {
             commands::ollama_server::get_ollama_server_running,
             commands::ollama_server::restart_ollama_service,
             commands::ollama_server::download_and_install_ollama,
+            commands::ollama_server::prewarm_ollama_model,
             commands::port_manager::check_all_ports,
             commands::port_manager::kill_port,
             commands::port_manager::force_kill_managed_port,

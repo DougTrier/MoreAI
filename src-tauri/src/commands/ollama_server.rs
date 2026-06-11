@@ -335,41 +335,9 @@ pub async fn ensure_ollama_running(app: &tauri::AppHandle) -> Result<(), String>
         {
             emit_log(app, "[More AI] Ollama ready.");
             emit_status(app, true);
-            // Bug 3 fix: fire a background warm-up request so the first loaded model
-            // is already in VRAM before the user sends a real prompt.
-            tokio::spawn(async {
-                let Ok(wc) = reqwest::Client::builder()
-                    .timeout(std::time::Duration::from_secs(120))
-                    .build()
-                else {
-                    return;
-                };
-                // Ask /api/tags for the first available model and prime it.
-                let Ok(tags_resp) = wc.get(&format!("{OLLAMA_BASE}/api/tags")).send().await
-                else {
-                    return;
-                };
-                let Ok(tags) = tags_resp.json::<serde_json::Value>().await else {
-                    return;
-                };
-                let model = tags["models"]
-                    .as_array()
-                    .and_then(|a| a.first())
-                    .and_then(|m| m["name"].as_str())
-                    .map(|s| s.to_string());
-                if let Some(model_name) = model {
-                    let _ = wc
-                        .post(&format!("{OLLAMA_BASE}/api/generate"))
-                        .json(&serde_json::json!({
-                            "model": model_name,
-                            "prompt": "",
-                            "stream": false,
-                            "keep_alive": "30m"
-                        }))
-                        .send()
-                        .await;
-                }
-            });
+            // The frontend calls prewarm_ollama_model when the user selects a model,
+            // so by the time they send their first message the specific model is already
+            // loaded. No blind tags[0] warm-up here — that loaded the wrong model.
             return Ok(());
         }
     }
@@ -483,9 +451,37 @@ pub async fn restart_ollama_service(app: tauri::AppHandle) -> Result<(), String>
     Err("Ollama did not become healthy within 30 seconds".to_string())
 }
 
+/// Pre-warm a specific Ollama model by sending an empty prompt in the background.
+/// Returns immediately — the warm-up runs in a spawned task so the caller is never blocked.
+/// Call this when the user selects a model in the UI so the model is loaded into
+/// VRAM/RAM while they type their message rather than after they hit Send.
+#[tauri::command]
+pub async fn prewarm_ollama_model(model_name: String) -> Result<(), String> {
+    tokio::spawn(async move {
+        let Ok(client) = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(120))
+            .build()
+        else {
+            return;
+        };
+        let _ = client
+            .post(&format!("{OLLAMA_BASE}/api/generate"))
+            .json(&serde_json::json!({
+                "model": model_name,
+                "prompt": "",
+                "stream": false,
+                "keep_alive": "30m"
+            }))
+            .send()
+            .await;
+    });
+    Ok(())
+}
+
 // ── start_ollama_watchdog ─────────────────────────────────────────────────────
 // Background task started at app launch. Every 30s it pings /api/tags.
-// If Ollama stops responding and we own the process, it auto-restarts silently.
+// Auto-recovers if unresponsive, whether Ollama was started by the app or externally.
+// Tracks last-known health so it can detect externally-started Ollama going down.
 pub fn start_ollama_watchdog(app: tauri::AppHandle) {
     tokio::spawn(async move {
         let client = reqwest::Client::builder()
@@ -493,21 +489,14 @@ pub fn start_ollama_watchdog(app: tauri::AppHandle) {
             .build()
             .expect("valid reqwest client config");
 
+        let mut was_healthy = false;
+
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
 
-            // Skip if user explicitly stopped, or if we never started it
+            // Skip if user explicitly stopped
             if USER_STOPPED.load(Ordering::Relaxed) {
-                continue;
-            }
-            if SERVER_PID
-                .lock()
-                .unwrap_or_else(|e| {
-                    eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
-                    e.into_inner()
-                })
-                .is_none()
-            {
+                was_healthy = false;
                 continue;
             }
 
@@ -517,6 +506,25 @@ pub fn start_ollama_watchdog(app: tauri::AppHandle) {
                 .await
                 .map(|r| r.status().is_success())
                 .unwrap_or(false);
+
+            if ok {
+                was_healthy = true;
+                continue;
+            }
+
+            // Only auto-recover if we own the process OR we previously saw it healthy.
+            // Prevents spurious restarts when the user never started Ollama at all.
+            let we_own_it = SERVER_PID
+                .lock()
+                .unwrap_or_else(|e| {
+                    eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+                    e.into_inner()
+                })
+                .is_some();
+
+            if !we_own_it && !was_healthy {
+                continue;
+            }
 
             if !ok {
                 emit_log(&app, "[Watchdog] Ollama unresponsive — auto-recovering…");

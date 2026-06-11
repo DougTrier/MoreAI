@@ -123,6 +123,8 @@ interface Props {
   onRetry?: () => void;
   /** Called to stop just this model's stream, leaving other models running. */
   onStop?: () => void;
+  /** When set, shows a loading hint below the spinner (e.g. "Loading model into memory…"). */
+  warmingHint?: boolean;
 }
 
 type Status = 'streaming' | 'complete' | 'error' | 'cancelled';
@@ -136,6 +138,7 @@ export default function ResponsePanel({
   initialError = null,
   onRetry,
   onStop,
+  warmingHint = false,
 }: Props) {
   const { t } = useTranslation();
   const [content, setContent] = useState(initialContent);
@@ -322,6 +325,12 @@ export default function ResponsePanel({
           </div>
         </div>
       </div>
+
+      {warmingHint && status === 'streaming' && !content && (
+        <div className="response-warming-hint">
+          Loading model into memory… this takes 15–60 s the first time.
+        </div>
+      )}
 
       <div className="response-content" ref={contentRef}>
         <div className="markdown-body">
