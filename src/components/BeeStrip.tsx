@@ -3370,7 +3370,14 @@ export default function BeeStrip() {
 
       try {
         const alive = await invoke<boolean>('dugbee_ping_brain', { brainId });
-        if (!alive) await invoke('dugbee_start_local_brain', { brainId });
+        if (!alive) {
+          await invoke('dugbee_start_local_brain', { brainId });
+        } else if (brainId.startsWith('ollama_')) {
+          // Ollama is running but the specific model may not be loaded in VRAM yet.
+          // Fire a background prewarm so the first voice query doesn't pay the load cost.
+          const modelName = brainId.slice('ollama_'.length).replace(/_/g, ':');
+          invoke('prewarm_ollama_model', { modelName }).catch(() => {});
+        }
         recordCoeLatencyMetric({
           turnId,
           name: 'model_startup',
