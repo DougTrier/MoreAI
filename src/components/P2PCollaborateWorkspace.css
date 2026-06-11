@@ -2,6 +2,264 @@
 
 /* P2PCollaborateWorkspace supplemental styles (primary: src/p2p-collaborate.css) */
 
+.p2p-workspace-container .chat-model-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  min-height: 76px;
+  background: rgba(14, 16, 24, 0.78);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  flex-shrink: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.p2p-workspace-container .model-bar-left,
+.p2p-workspace-container .model-bar-right,
+.p2p-workspace-container .model-bar-extra {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.p2p-workspace-container .model-bar-left {
+  flex-shrink: 0;
+}
+
+.p2p-workspace-container .model-bar-right {
+  flex: 1 1 auto;
+}
+
+.p2p-workspace-container .model-bar-section-label {
+  flex-shrink: 0;
+  padding-right: 9px;
+  margin-right: 2px;
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.p2p-workspace-container .model-bar-popover-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.p2p-workspace-container .model-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.045);
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.p2p-workspace-container .model-bar-btn:hover {
+  border-color: rgba(129, 140, 248, 0.45);
+  background: rgba(129, 140, 248, 0.1);
+  color: #fff;
+}
+
+.p2p-workspace-container .model-bar-btn.active {
+  border-color: rgba(129, 140, 248, 0.65);
+  background: rgba(129, 140, 248, 0.16);
+  color: #a5b4fc;
+}
+
+.p2p-workspace-container .model-bar-btn-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #6366f1;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.p2p-workspace-container .p2p-status-bar {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.p2p-workspace-container .chat-online-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: #10131c;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.p2p-workspace-container .model-select-panel-close {
+  border: 0;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.65);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 4px 7px;
+}
+
+.p2p-workspace-container .chat-online-table-wrap {
+  max-height: 280px;
+  overflow: auto;
+}
+
+.p2p-workspace-container .chat-online-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #05060a;
+  font-size: 12px;
+}
+
+.p2p-workspace-container .chat-online-th,
+.p2p-workspace-container .chat-online-td {
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  text-align: left;
+}
+
+.p2p-workspace-container .chat-online-th {
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.p2p-workspace-container .chat-online-th--c,
+.p2p-workspace-container .chat-online-td--c {
+  text-align: center;
+}
+
+.p2p-workspace-container .chat-online-row {
+  cursor: pointer;
+}
+
+.p2p-workspace-container .chat-online-row:hover {
+  background: rgba(129, 140, 248, 0.08);
+}
+
+.p2p-workspace-container .chat-online-row--active {
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.p2p-workspace-container .chat-online-model-name,
+.p2p-workspace-container .chat-online-model-id {
+  display: block;
+}
+
+.p2p-workspace-container .chat-online-model-name {
+  color: rgba(255, 255, 255, 0.88);
+  font-weight: 650;
+}
+
+.p2p-workspace-container .chat-online-model-id {
+  margin-top: 2px;
+  color: rgba(255, 255, 255, 0.38);
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+}
+
+.p2p-workspace-container .chat-online-toggle {
+  display: inline-flex;
+  min-width: 34px;
+  justify-content: center;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  text-transform: uppercase;
+}
+
+.p2p-workspace-container .chat-online-toggle--on {
+  background: rgba(34, 197, 94, 0.17);
+  color: #86efac;
+}
+
+.p2p-workspace-container .model-bar-popover-empty,
+.p2p-workspace-container .model-select-panel-footer,
+.p2p-workspace-container .model-bar-popover-title {
+  padding: 12px 14px;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 12px;
+}
+
+.p2p-workspace-container .model-select-panel-footer {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.p2p-workspace-container .model-bar-popover-list {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+
+.p2p-workspace-container .model-bar-popover-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 7px;
+  color: rgba(255, 255, 255, 0.78);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.p2p-workspace-container .model-bar-popover-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.local-conflict-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fcd34d;
+  font-size: 12px;
+}
+
+.local-conflict-dismiss {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 13px;
+}
+
 .invite-code-ttl--urgent {
   color: #ef4444;
   font-weight: 600;

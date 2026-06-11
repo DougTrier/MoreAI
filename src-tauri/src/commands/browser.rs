@@ -1528,6 +1528,7 @@ fn launch_server(
     playwright_browsers: Option<&Path>,
 ) -> Result<(), String> {
     let mut cmd = std::process::Command::new(py);
+    crate::commands::process_utils::hide_window(&mut cmd);
     cmd.arg(script);
     if let Some(p) = playwright_browsers {
         cmd.env("PLAYWRIGHT_BROWSERS_PATH", p);
@@ -1605,8 +1606,9 @@ fn ensure_playwright_browsers(app: &AppHandle) -> Option<PathBuf> {
 fn kill_process(pid: u32) -> bool {
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
+        let mut cmd = std::process::Command::new("taskkill");
+        crate::commands::process_utils::hide_window(&mut cmd);
+        cmd.args(["/F", "/PID", &pid.to_string()])
             .status()
             .map_or(false, |s| s.success())
     }

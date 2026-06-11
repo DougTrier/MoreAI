@@ -10,7 +10,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import { useBrain, type BrainAction } from '../lib/brainContext';
 import { buildFullNavGuide } from '../lib/uiMap';
 import type { ModelRecord } from '../types/models';

@@ -615,7 +615,9 @@ async fn handle_ide(cmd: &CLICommand, app: &tauri::AppHandle) -> Result<Dispatch
                 })
                 .unwrap_or_else(|_| std::path::PathBuf::from("."));
 
-            let output = tokio::process::Command::new("cargo")
+            let mut cargo_build = tokio::process::Command::new("cargo");
+            crate::commands::process_utils::hide_window_tokio(&mut cargo_build);
+            let output = cargo_build
                 .arg("build")
                 .current_dir(&workspace_root)
                 .output()
@@ -645,7 +647,9 @@ async fn handle_ide(cmd: &CLICommand, app: &tauri::AppHandle) -> Result<Dispatch
                 })
                 .unwrap_or_else(|_| std::path::PathBuf::from("."));
 
-            let output = tokio::process::Command::new("cargo")
+            let mut cargo_check = tokio::process::Command::new("cargo");
+            crate::commands::process_utils::hide_window_tokio(&mut cargo_check);
+            let output = cargo_check
                 .arg("check")
                 .current_dir(&workspace_root)
                 .output()

@@ -16,6 +16,44 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use tokio_util::sync::CancellationToken;
 
+fn normalize_ollama_base_url(base_url: &str) -> String {
+    let mut base = base_url
+        .trim()
+        .trim_end_matches('/')
+        .replace("http://localhost:11434", "http://127.0.0.1:11434");
+    for suffix in ["/v1", "/api"] {
+        if base.ends_with(suffix) {
+            base.truncate(base.len() - suffix.len());
+        }
+    }
+    if base.is_empty() {
+        "http://127.0.0.1:11434".to_string()
+    } else {
+        base
+    }
+}
+
+async fn wait_for_ollama_ready(client: &reqwest::Client, base_url: &str) -> Result<(), String> {
+    let url = format!("{}/api/tags", normalize_ollama_base_url(base_url));
+    for attempt in 0..20 {
+        if client
+            .get(&url)
+            .send()
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false)
+        {
+            return Ok(());
+        }
+        if attempt < 19 {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+    }
+    Err(format!(
+        "Ollama is not responding at {url}. Start or restart the local server, then retry."
+    ))
+}
+
 // ── Gateway Request Contract ─────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -702,7 +740,7 @@ impl ModelExecutionGateway {
         let endpoint_url = match &adapter_type {
             TransportAdapter::AnthropicMessages => base.to_string(),
             TransportAdapter::GoogleGenerateContent => base.to_string(),
-            TransportAdapter::OllamaNative => format!("{base}/api"),
+            TransportAdapter::OllamaNative => format!("{}/api", normalize_ollama_base_url(base)),
             _ => {
                 // OpenAI-compatible: use /v1 base
                 if base.ends_with("/v1") || base.contains("/v1/") {
@@ -889,12 +927,18 @@ impl ModelExecutionGateway {
                         retryable: false,
                     })?;
 
-                let base = route.base_url.trim_end_matches('/');
-                let url = if base.ends_with("/api") {
-                    format!("{base}/chat")
-                } else {
-                    format!("{base}/api/chat")
-                };
+                let base = normalize_ollama_base_url(&route.base_url);
+                wait_for_ollama_ready(&client, &base).await.map_err(|e| GatewayError {
+                    error_type: GatewayErrorType::NetworkError,
+                    message: e,
+                    offering_id: request.offering_id.clone(),
+                    route_id: Some(route.route_id.clone()),
+                    adapter: Some("ollama_native".to_string()),
+                    http_status: None,
+                    provider_error_code: None,
+                    retryable: true,
+                })?;
+                let url = format!("{base}/api/chat");
                 let mut messages: Vec<serde_json::Value> = history
                     .unwrap_or_default()
                     .into_iter()
@@ -911,26 +955,43 @@ impl ModelExecutionGateway {
                     "model": upstream_model_id,
                     "messages": messages,
                     "stream": true,
+                    "keep_alive": "30m",
                 });
                 if let Some(mt) = request.max_tokens {
                     body["options"] = serde_json::json!({ "num_predict": mt });
                 }
 
-                let resp = client
-                    .post(url)
-                    .json(&body)
-                    .send()
-                    .await
-                    .map_err(|e| GatewayError {
-                        error_type: GatewayErrorType::NetworkError,
-                        message: format!("Request failed: {e}"),
-                        offering_id: request.offering_id.clone(),
-                        route_id: Some(route.route_id.clone()),
-                        adapter: Some("ollama_native".to_string()),
-                        http_status: None,
-                        provider_error_code: None,
-                        retryable: true,
-                    })?;
+                // Bug 2 fix: retry the connection up to 3 times with 1 s backoff so a
+                // single transient "connection refused" right after ensure_ollama_running
+                // does not surface as a hard error.
+                let resp = {
+                    let mut last_err: Option<GatewayError> = None;
+                    let mut result = None;
+                    for attempt in 0u8..3 {
+                        if attempt > 0 {
+                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        }
+                        match client.post(&url).json(&body).send().await {
+                            Ok(r) => { result = Some(r); break; }
+                            Err(e) => {
+                                last_err = Some(GatewayError {
+                                    error_type: GatewayErrorType::NetworkError,
+                                    message: format!("Request failed: {e}"),
+                                    offering_id: request.offering_id.clone(),
+                                    route_id: Some(route.route_id.clone()),
+                                    adapter: Some("ollama_native".to_string()),
+                                    http_status: None,
+                                    provider_error_code: None,
+                                    retryable: true,
+                                });
+                            }
+                        }
+                    }
+                    match result {
+                        Some(r) => r,
+                        None => return Err(last_err.expect("last_err set on failure")),
+                    }
+                };
 
                 if !resp.status().is_success() {
                     let status = resp.status().as_u16();
@@ -956,16 +1017,11 @@ impl ModelExecutionGateway {
                     let Some(chunk_result) = chunk_opt else {
                         break;
                     };
+                    // Bug 1 fix: on a decode error (invalid UTF-8 or abrupt stream end)
+                    // treat it as end-of-stream rather than surfacing a hard error to the UI.
                     let chunk = match chunk_result {
                         Ok(c) => c,
-                        Err(e) => {
-                            let _ = tx
-                                .send(crate::adapters::AdapterEvent::Error(format!(
-                                    "Ollama stream error: {e}"
-                                )))
-                                .await;
-                            return Ok(());
-                        }
+                        Err(_) => break,
                     };
                     buf.push_str(&String::from_utf8_lossy(&chunk));
                     while let Some(pos) = buf.find('\n') {
@@ -1443,25 +1499,109 @@ impl ModelExecutionGateway {
         start: std::time::Instant,
         cancellation: Option<&CancellationToken>,
     ) -> Result<(serde_json::Value, u64), GatewayError> {
-        let base = route.base_url.trim_end_matches('/');
+        Self::ensure_not_cancelled(cancellation, &request.offering_id, Some(&route.route_id), Some(caps.adapter.as_str()))?;
+        let base = normalize_ollama_base_url(&route.base_url);
+        wait_for_ollama_ready(client, &base)
+            .await
+            .map_err(|e| GatewayError {
+                error_type: GatewayErrorType::NetworkError,
+                message: e,
+                offering_id: request.offering_id.clone(),
+                route_id: Some(route.route_id.clone()),
+                adapter: Some(caps.adapter.as_str().to_string()),
+                http_status: None,
+                provider_error_code: None,
+                retryable: true,
+            })?;
         let url = format!("{base}/api/chat");
 
         let body = serde_json::json!({
             "model": upstream_model_id,
             "messages": Self::build_oai_messages(request),
             "stream": false,
+            "keep_alive": "30m",
         });
 
-        let req = client.post(&url).json(&body);
-        Self::send_and_parse(
-            req,
-            &request.offering_id,
-            &route.route_id,
-            caps.adapter.as_str(),
-            start,
-            cancellation,
-        )
-        .await
+        // Bug 2 fix: retry the POST up to 3 times with 1 s backoff so a transient
+        // connection failure right after ensure_ollama_running doesn't hard-fail.
+        let mut last_send_err: Option<reqwest::Error> = None;
+        let mut resp_opt: Option<reqwest::Response> = None;
+        for attempt in 0u8..3 {
+            if attempt > 0 {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+            match client.post(&url).json(&body).send().await {
+                Ok(r) => { resp_opt = Some(r); break; }
+                Err(e) => { last_send_err = Some(e); }
+            }
+        }
+        let resp = match resp_opt {
+            Some(r) => r,
+            None => {
+                let e = last_send_err.expect("last_send_err set on failure");
+                return Err(GatewayError {
+                    error_type: if e.is_timeout() {
+                        GatewayErrorType::Timeout
+                    } else {
+                        GatewayErrorType::NetworkError
+                    },
+                    message: format!("Request failed: {e}"),
+                    offering_id: request.offering_id.clone(),
+                    route_id: Some(route.route_id.clone()),
+                    adapter: Some(caps.adapter.as_str().to_string()),
+                    http_status: None,
+                    provider_error_code: None,
+                    retryable: e.is_timeout() || e.is_connect(),
+                });
+            }
+        };
+
+        let latency_ms = start.elapsed().as_millis() as u64;
+        let status = resp.status();
+        if !status.is_success() {
+            let code = status.as_u16();
+            let body_text = resp.text().await.unwrap_or_default();
+            let provider_error = serde_json::from_str::<serde_json::Value>(&body_text)
+                .ok()
+                .and_then(|v| {
+                    v["error"]["code"]
+                        .as_str()
+                        .or(v["type"].as_str())
+                        .map(str::to_string)
+                });
+            let error_type = match code {
+                401 => GatewayErrorType::CredentialInvalid,
+                402 => GatewayErrorType::PaymentRequired,
+                403 => GatewayErrorType::AccessDenied,
+                404 => GatewayErrorType::ModelNotFound,
+                429 => GatewayErrorType::RateLimited,
+                500..=599 => GatewayErrorType::ServerError,
+                _ => GatewayErrorType::Unknown,
+            };
+            return Err(GatewayError {
+                error_type,
+                message: crate::text_utils::truncate_bytes(&body_text, 500).to_string(),
+                offering_id: request.offering_id.clone(),
+                route_id: Some(route.route_id.clone()),
+                adapter: Some(caps.adapter.as_str().to_string()),
+                http_status: Some(code),
+                provider_error_code: provider_error,
+                retryable: matches!(code, 429 | 500 | 502 | 503 | 504),
+            });
+        }
+
+        let json: serde_json::Value = resp.json().await.map_err(|e| GatewayError {
+            error_type: GatewayErrorType::AdapterError,
+            message: format!("Response parse failed: {e}"),
+            offering_id: request.offering_id.clone(),
+            route_id: Some(route.route_id.clone()),
+            adapter: Some(caps.adapter.as_str().to_string()),
+            http_status: Some(status.as_u16()),
+            provider_error_code: None,
+            retryable: false,
+        })?;
+
+        Ok((json, latency_ms))
     }
 
     fn apply_auth(

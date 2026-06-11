@@ -1113,7 +1113,9 @@ fn set_build_status(
 
 /// Check whether WSL2 is available and has a Linux distribution installed.
 fn detect_wsl2() -> Option<String> {
-    let out = std::process::Command::new("wsl")
+    let mut wsl_cmd = std::process::Command::new("wsl");
+    crate::commands::process_utils::hide_window(&mut wsl_cmd);
+    let out = wsl_cmd
         .args(["--list", "--quiet"])
         .output()
         .ok()?;
@@ -1237,7 +1239,9 @@ pub async fn execute_firmware_build(
         echo "BUILD_PREREQS_OK"
     "#;
 
-    let prereq_out = std::process::Command::new("wsl")
+    let mut wsl_prereq = std::process::Command::new("wsl");
+    crate::commands::process_utils::hide_window(&mut wsl_prereq);
+    let prereq_out = wsl_prereq
         .args(["-d", &distro, "--", "bash", "-c", prereq_script])
         .output()
         .map_err(|e| format!("WSL2 prereq install failed: {e}"))?;
@@ -1287,7 +1291,9 @@ pub async fn execute_firmware_build(
             None,
         );
 
-        let step_out = std::process::Command::new("wsl")
+        let mut wsl_step = std::process::Command::new("wsl");
+        crate::commands::process_utils::hide_window(&mut wsl_step);
+        let step_out = wsl_step
             .args(["-d", &distro, "--", "bash", "-c", cmd])
             .output()
             .map_err(|e| format!("WSL2 command failed: {e}"))?;
@@ -1325,7 +1331,9 @@ pub async fn execute_firmware_build(
 
     // ── Look for build output ──────────────────────────────────────────────────
     // OpenWrt places images in openwrt/bin/targets/...
-    let find_out = std::process::Command::new("wsl")
+    let mut wsl_find = std::process::Command::new("wsl");
+    crate::commands::process_utils::hide_window(&mut wsl_find);
+    let find_out = wsl_find
         .args([
             "-d",
             &distro,

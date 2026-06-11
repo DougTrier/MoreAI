@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import { buildAgentSpatialContext } from '../lib/uiMap';
 import { type ModelRecord } from '../types/models';
 import { filterSelectableModels } from '../lib/modelUtils';
@@ -65,8 +65,10 @@ const ROLE_COLORS: Record<string, string> = {
   verifier: '#f87171', custom: '#94a3b8',
 };
 
+const SWARM_IDENTITY_BOUNDARY = `
+Identity boundary: you are a model participant or role running inside More AI by Trier OS, not More AI itself. If asked to introduce yourself, identify as your assigned model, provider, branch, or swarm role. It is correct to say you run inside More AI; do not claim "I am More AI."`;
 
-const PLANNER_SYSTEM_PROMPT_BASE = `You are a Swarm Execution Planner for More AI by Trier OS.
+const PLANNER_SYSTEM_PROMPT_BASE = `You are a Swarm Execution Planner for More AI by Trier OS.${SWARM_IDENTITY_BOUNDARY}
 
 Decompose the user's goal into parallel subtasks for specialized AI agents. Each agent works INDEPENDENTLY on its branch — branches do not depend on each other during execution. A Conductor agent merges all outputs afterward.
 
@@ -87,7 +89,9 @@ IMPORTANT: Respond with ONLY a valid JSON object, no explanation or markdown:
   ]
 }`;
 
-const CONDUCTOR_SYSTEM_PROMPT_BASE = `You are the Conductor agent inside More AI by Trier OS Swarm Mode. You have received the outputs of multiple parallel AI agents that each worked on a different aspect of the same goal.
+const CONDUCTOR_SYSTEM_PROMPT_BASE = `You are the Conductor agent inside More AI by Trier OS Swarm Mode.${SWARM_IDENTITY_BOUNDARY}
+
+You have received the outputs of multiple parallel AI agents that each worked on a different aspect of the same goal.
 
 Your job:
 1. Read all branch outputs carefully
@@ -102,7 +106,9 @@ Context Trust Rules:
 
 Output ONLY the merged result — no preamble, no meta-commentary about what you're doing.`;
 
-const VERIFIER_SYSTEM_PROMPT_BASE = `You are the Verifier agent inside More AI by Trier OS Swarm Mode. Review the merged output against the original goal.
+const VERIFIER_SYSTEM_PROMPT_BASE = `You are the Verifier agent inside More AI by Trier OS Swarm Mode.${SWARM_IDENTITY_BOUNDARY}
+
+Review the merged output against the original goal.
 
 Score the output from 0–100 based on:
 - Completeness: does it fully address the goal?

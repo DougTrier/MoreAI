@@ -9,7 +9,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { listen, type UnlistenFn } from '../lib/tauriEvents';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import './DocExtractorWorkspace.css';
 import { useTranslation } from '../i18n';

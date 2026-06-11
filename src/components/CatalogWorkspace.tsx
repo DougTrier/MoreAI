@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import { type ModelRecord } from '../types/models';
 import {
   MODEL_USE_CASE_OPTIONS,
@@ -20,6 +20,7 @@ import RouteAwareModelSelect from './RouteAwareModelSelect';
 import ModelRouteBadge from './ModelRouteBadge';
 import type { ModelOffering, ProviderAccount, RouteRecord as RouteRecordType, VendorRecord } from '../types/apiStandards';
 import './CatalogWorkspace.css';
+import GgufBrowserPanel from './GgufBrowserPanel';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -353,7 +354,7 @@ function SortableTh<T extends string>({ column, sortColumn, sortDir, onSort, chi
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-type SourceTab = 'my_models' | 'openrouter' | 'route_aware';
+type SourceTab = 'my_models' | 'openrouter' | 'route_aware' | 'gguf';
 
 export default function CatalogWorkspace() {
   const [sourceTab, setSourceTab] = useState<SourceTab>('my_models');
@@ -677,6 +678,13 @@ export default function CatalogWorkspace() {
             Route Catalog
             <span className="catalog-src-count">{raOfferings.length > 0 ? raOfferings.length : '—'}</span>
           </button>
+          <button
+            className={`catalog-src-tab ${sourceTab === 'gguf' ? 'active' : ''}`}
+            onClick={() => setSourceTab('gguf')}
+            title="Browse and import GGUF models from LM Studio or HuggingFace directly into Ollama"
+          >
+            GGUF / LM Studio
+          </button>
         </div>
 
         {/* Filters change per tab */}
@@ -991,6 +999,12 @@ export default function CatalogWorkspace() {
       )}
 
       {/* ── Route-Aware catalog (Phase 6 / 0300 schema) ──────────────────────── */}
+      {sourceTab === 'gguf' && (
+        <div className="catalog-gguf-panel">
+          <GgufBrowserPanel />
+        </div>
+      )}
+
       {sourceTab === 'route_aware' && (
         <div style={{ padding: '16px' }}>
           {raLoading ? (

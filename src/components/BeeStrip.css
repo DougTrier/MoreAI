@@ -333,6 +333,126 @@
   overflow: hidden;
 }
 
+.bee-reminder-stack {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(620px, 100%);
+  max-width: calc(100% - 8px);
+  min-height: 30px;
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+.bee-reminder-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 144px;
+  max-width: 230px;
+  height: 30px;
+  padding: 4px 6px 4px 8px;
+  border-radius: 8px;
+  background: rgba(10, 16, 32, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  color: rgba(248, 250, 252, 0.94);
+  overflow: hidden;
+}
+
+.bee-reminder-card--timer {
+  border-color: rgba(96, 165, 250, 0.46);
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(12, 35, 58, 0.88));
+}
+
+.bee-reminder-card--alarm {
+  border-color: rgba(248, 113, 113, 0.58);
+  background: linear-gradient(135deg, rgba(32, 12, 20, 0.94), rgba(56, 20, 24, 0.9));
+}
+
+.bee-reminder-card--ringing {
+  border-color: rgba(250, 204, 21, 0.78);
+  animation: beeReminderPulse 0.82s ease-in-out infinite;
+}
+
+.bee-reminder-kind {
+  flex: 0 0 auto;
+  font-size: 0.55rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: rgba(250, 204, 21, 0.9);
+}
+
+.bee-reminder-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.05;
+}
+
+.bee-reminder-label,
+.bee-reminder-time {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bee-reminder-label {
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: rgba(226, 232, 240, 0.86);
+}
+
+.bee-reminder-time {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+  font-weight: 900;
+  color: #ffffff;
+}
+
+.bee-reminder-cancel {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid rgba(248, 250, 252, 0.16);
+  background: rgba(15, 23, 42, 0.72);
+  color: rgba(248, 250, 252, 0.9);
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.bee-reminder-cancel:hover,
+.bee-reminder-cancel:focus-visible {
+  border-color: rgba(248, 113, 113, 0.72);
+  color: #ffffff;
+  background: rgba(127, 29, 29, 0.8);
+  outline: none;
+}
+
+.bee-reminder-more {
+  flex: 0 0 auto;
+  font-size: 0.7rem;
+  font-weight: 900;
+  color: rgba(250, 204, 21, 0.9);
+}
+
+@keyframes beeReminderPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 rgba(250, 204, 21, 0), 0 8px 24px rgba(0, 0, 0, 0.34);
+  }
+  50% {
+    box-shadow: 0 0 24px rgba(250, 204, 21, 0.36), 0 8px 24px rgba(0, 0, 0, 0.34);
+  }
+}
+
 .bee-response-text {
   font-size: 0.88rem;
   color: rgba(255, 235, 180, 0.92);

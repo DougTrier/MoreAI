@@ -165,7 +165,7 @@ pub async fn trigger_prewarming(
                         "model": model_name,
                         "prompt": "",
                         "stream": false,
-                        "keep_alive": "5m"
+                        "keep_alive": "30m"
                     }))
                     .timeout(std::time::Duration::from_secs(5))
                     .send()
@@ -258,7 +258,7 @@ pub(crate) async fn trigger_keepalive_for_recent_models(pool: &sqlx::SqlitePool)
                     "model": model_name,
                     "prompt": "",
                     "stream": false,
-                    "keep_alive": "5m"
+                    "keep_alive": "30m"
                 }))
                 .timeout(std::time::Duration::from_secs(5))
                 .send()

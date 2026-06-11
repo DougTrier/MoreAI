@@ -437,6 +437,7 @@ pub async fn start_lsp_client(
     }
 
     let mut cmd = Command::new(&server_path);
+    crate::commands::process_utils::hide_window_tokio(&mut cmd);
     if let Some(args) = extra_args {
         cmd.args(args);
     }
@@ -1221,10 +1222,9 @@ pub async fn auto_start_lsp(
         let mut found: Option<String> = None;
         for candidate in candidates {
             let which = if cfg!(target_os = "windows") {
-                std::process::Command::new("where")
-                    .arg(candidate)
-                    .output()
-                    .ok()
+                let mut where_cmd = std::process::Command::new("where");
+                crate::commands::process_utils::hide_window(&mut where_cmd);
+                where_cmd.arg(candidate).output().ok()
             } else {
                 std::process::Command::new("which")
                     .arg(candidate)

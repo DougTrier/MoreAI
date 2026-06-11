@@ -1,8 +1,8 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { canUseTauriInvoke, listen } from '../lib/tauriEvents';
 import { useTranslation } from '../i18n';
 import './ManualAgentPanel.css';
 
@@ -34,6 +34,13 @@ export default function ManualAgentPanel({ onNavigate, activeTabContext = 'manua
   const [isLoading, setIsLoading] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  const localizeAgentText = useCallback((text: string): string => {
+    if (text.includes("I'm the Manual Agent. I'm here if you have questions about this screen.")) {
+      return t('manualpanel.greeting', "I'm the Manual Agent. I'm here if you have questions about this screen.");
+    }
+    return text;
+  }, [t]);
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
@@ -43,16 +50,17 @@ export default function ManualAgentPanel({ onNavigate, activeTabContext = 'manua
     const unl = listen<{ tab: string; suggestion: string }>('manual:suggestion', e => {
       setMessages(prev => [
         ...prev,
-        { id: nextMsgId(), role: 'agent', text: e.payload.suggestion },
+        { id: nextMsgId(), role: 'agent', text: localizeAgentText(e.payload.suggestion) },
       ]);
     });
     return () => { unl.then(f => f()); };
-  }, []);
+  }, [localizeAgentText]);
 
   // Send proactive greeting only when the panel becomes visible — clears stale messages each open
   useEffect(() => {
     if (!isActive) return;
     setMessages([]);
+    if (!canUseTauriInvoke()) return;
     invoke('emit_proactive_suggestion', { tabId: activeTabContext }).catch(console.error);
   }, [isActive]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -69,6 +77,11 @@ export default function ManualAgentPanel({ onNavigate, activeTabContext = 'manua
     setInput('');
     setIsLoading(true);
 
+    if (!canUseTauriInvoke()) {
+      setIsLoading(false);
+      return;
+    }
+
     try {
       const tabContext = await invoke('get_current_tab_context', { tabId: activeTabContext });
       const res: any = await invoke('chat_with_manual', {
@@ -81,7 +94,7 @@ export default function ManualAgentPanel({ onNavigate, activeTabContext = 'manua
         {
           id: nextMsgId(),
           role: 'agent',
-          text: res.text,
+          text: localizeAgentText(res.text),
           actions: res.actions
         }
       ]);
@@ -91,7 +104,7 @@ export default function ManualAgentPanel({ onNavigate, activeTabContext = 'manua
         {
           id: nextMsgId(),
           role: 'agent',
-          text: `Error communicating with manual agent: ${e}`
+          text: t('manualpanel.error', 'Error communicating with manual agent: {{error}}').replace('{{error}}', String(e))
         }
       ]);
     } finally {
@@ -105,12 +118,12 @@ export default function ManualAgentPanel({ onNavigate, activeTabContext = 'manua
       if (validTabs.includes(action.payload)) {
         onNavigate(action.payload);
       } else {
-        alert(`Cannot open tab '${action.payload}': feature unavailable.`);
+        alert(t('manualpanel.openTabUnavailable', "Cannot open tab '{{tab}}': feature unavailable.").replace('{{tab}}', action.payload));
       }
     } else if (action.action_type === 'BUILD_PIPELINE') {
-      alert(`Agent initiated BUILD_PIPELINE payload: ${action.payload} (Pipeline builder is currently unavailable)`);
+      alert(t('manualpanel.pipelineUnavailable', 'Agent initiated BUILD_PIPELINE payload: {{payload}} (Pipeline builder is currently unavailable)').replace('{{payload}}', action.payload));
     } else if (action.action_type === 'RUN_PIPELINE') {
-      alert(`Agent initiated RUN_PIPELINE payload: ${action.payload}`);
+      alert(t('manualpanel.runPipeline', 'Agent initiated RUN_PIPELINE payload: {{payload}}').replace('{{payload}}', action.payload));
     }
   };
 

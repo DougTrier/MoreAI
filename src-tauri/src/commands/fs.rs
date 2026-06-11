@@ -337,6 +337,60 @@ pub async fn write_conductor_file(target_path: String, content: String) -> Resul
     Ok(())
 }
 
+fn allowed_conductor_delete_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(data_dir) = dirs::data_dir() {
+        roots.push(data_dir.join("com.trieross.more-ai"));
+        roots.push(data_dir.join("more-ai-by-trier-os"));
+        roots.push(data_dir.join("More AI by Trier OS"));
+    }
+    if let Some(dir) = dirs::download_dir() {
+        roots.push(dir);
+    }
+    if let Some(dir) = dirs::document_dir() {
+        roots.push(dir);
+    }
+    if let Some(dir) = dirs::desktop_dir() {
+        roots.push(dir);
+    }
+    if let Some(dir) = dirs::video_dir() {
+        roots.push(dir);
+    }
+    if let Some(dir) = dirs::picture_dir() {
+        roots.push(dir);
+    }
+    roots
+        .into_iter()
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .collect()
+}
+
+/// Delete a saved Conductor file after an explicit UI confirmation.
+/// Unlike workspace deletes, Conductor files may live outside the active project,
+/// so this command is constrained to the same user/app storage roots exposed to
+/// the desktop window and never removes directories or protected filenames.
+#[tauri::command]
+pub async fn delete_conductor_file(target_path: String) -> Result<(), String> {
+    let path = std::path::Path::new(&target_path);
+    check_save_denylist(path)?;
+    let safe =
+        fs::canonicalize(path).map_err(|e| format!("Cannot locate conductor file: {}", e))?;
+    let meta = fs::metadata(&safe).map_err(|e| format!("Cannot stat conductor file: {}", e))?;
+    if !meta.is_file() {
+        return Err("Only individual Conductor files can be deleted from this panel.".to_string());
+    }
+    if !allowed_conductor_delete_roots()
+        .iter()
+        .any(|root| safe.starts_with(root))
+    {
+        return Err(
+            "This file is outside More AI's allowed user document locations. Remove it from Conductor Files here, then delete it from its original folder if needed."
+                .to_string(),
+        );
+    }
+    fs::remove_file(&safe).map_err(|e| format!("Failed to delete conductor file: {}", e))
+}
+
 #[tauri::command]
 pub async fn write_file_content(
     workspace_path: String,

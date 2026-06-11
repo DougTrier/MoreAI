@@ -12,7 +12,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { MUSIC_SERVER_URL } from '../lib/constants';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { registerCoeSurfaceAdapter } from '../lib/coeSurfaceContract';
 import type { CoeCapabilityDecisionSummary } from '../lib/coeCapabilityRegistry';
@@ -442,7 +442,7 @@ function AudioServiceDialog({ config, onSave, onClose }: {
     setRestartMsg('Stopping old server...');
     setRestartOk(null);
 
-    const { listen } = await import('@tauri-apps/api/event');
+    const { listen } = await import('../lib/tauriEvents');
     const unlisten = await listen<{ msg: string }>('music:progress', e => {
       setRestartMsg(e.payload.msg);
     });

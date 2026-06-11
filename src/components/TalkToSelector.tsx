@@ -19,7 +19,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { canUseTauriInvoke, listen } from '../lib/tauriEvents';
 import type { ModelRecord, ProviderType } from '../types/models';
 import { isModelSelectable } from '../lib/modelUtils';
 import ModelRouteBadge from './ModelRouteBadge';
@@ -74,6 +74,18 @@ interface CoeBrainStateDetail {
   notice: string;
 }
 
+interface CoeBrainConfigChangeDetail {
+  mode?: CoeBrainMode;
+  brainId?: string;
+}
+
+interface TalkToMenuPosition {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+}
+
 const PROVIDER_ICONS: Partial<Record<ProviderType, string>> = {
   anthropic:    '🎭',
   openai:       '🤖',
@@ -98,7 +110,48 @@ const COE_OVERRIDE_ACTIVE_KEY = 'coe_override_active';
 const COE_BRAIN_EFFECTIVE_LABEL_KEY = 'coe_brain_effective_label';
 const COE_BRAIN_NOTICE_KEY = 'coe_brain_notice';
 const COE_TALK_TO_LIST_KEY = 'coe_talk_to_entries';
+const COE_BRAIN_CONFIG_EVENT = 'coe:brain-config-changed';
 const DEFAULT_DUGBEE_TTS_ENGINE_LABEL = 'DugBee Local TTS';
+const TALK_TO_MENU_MIN_WIDTH = 260;
+const TALK_TO_MENU_MAX_WIDTH = 420;
+const TALK_TO_MENU_MAX_HEIGHT = 400;
+const TALK_TO_MENU_MIN_HEIGHT = 180;
+const TALK_TO_MENU_MARGIN = 8;
+
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+function calculateTalkToMenuPosition(anchorRect: DOMRect): TalkToMenuPosition {
+  const visualViewport = window.visualViewport;
+  const viewportLeft = visualViewport?.offsetLeft ?? 0;
+  const viewportTop = visualViewport?.offsetTop ?? 0;
+  const viewportWidth = visualViewport?.width ?? Math.max(document.documentElement.clientWidth, window.innerWidth || 0);
+  const viewportHeight = visualViewport?.height ?? Math.max(document.documentElement.clientHeight, window.innerHeight || 0);
+  const viewportRight = viewportLeft + viewportWidth;
+  const viewportBottom = viewportTop + viewportHeight;
+  const maxWidth = Math.max(TALK_TO_MENU_MIN_WIDTH, viewportWidth - (TALK_TO_MENU_MARGIN * 2));
+  const width = clampNumber(
+    Math.max(anchorRect.width, TALK_TO_MENU_MIN_WIDTH),
+    Math.min(TALK_TO_MENU_MIN_WIDTH, maxWidth),
+    Math.min(TALK_TO_MENU_MAX_WIDTH, maxWidth),
+  );
+  const maxLeft = Math.max(viewportLeft + TALK_TO_MENU_MARGIN, viewportRight - width - TALK_TO_MENU_MARGIN);
+  const left = clampNumber(anchorRect.left, viewportLeft + TALK_TO_MENU_MARGIN, maxLeft);
+  const belowTop = anchorRect.bottom + 4;
+  const availableBelow = viewportBottom - belowTop - TALK_TO_MENU_MARGIN;
+  const availableAbove = anchorRect.top - viewportTop - TALK_TO_MENU_MARGIN - 4;
+
+  if (availableBelow >= TALK_TO_MENU_MIN_HEIGHT || availableBelow >= availableAbove) {
+    const maxHeight = clampNumber(availableBelow, TALK_TO_MENU_MIN_HEIGHT, TALK_TO_MENU_MAX_HEIGHT);
+    const top = clampNumber(belowTop, viewportTop + TALK_TO_MENU_MARGIN, viewportBottom - maxHeight - TALK_TO_MENU_MARGIN);
+    return { top, left, width, maxHeight };
+  }
+
+  const maxHeight = clampNumber(availableAbove, TALK_TO_MENU_MIN_HEIGHT, TALK_TO_MENU_MAX_HEIGHT);
+  const top = clampNumber(anchorRect.top - maxHeight - 4, viewportTop + TALK_TO_MENU_MARGIN, viewportBottom - maxHeight - TALK_TO_MENU_MARGIN);
+  return { top, left, width, maxHeight };
+}
 
 function readDugBeeTtsStatus(): { status: DugBeeTtsStatus; engineLabel: string } {
   const globalStatus = (window as Window & {
@@ -188,7 +241,7 @@ export default function TalkToSelector() {
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [active, setActive]           = useState<string>('');
   const [loading, setLoading]         = useState(false);
-  const [menuPos, setMenuPos]         = useState({ top: 0, left: 0 });
+  const [menuPos, setMenuPos]         = useState<TalkToMenuPosition>({ top: 0, left: 0, width: TALK_TO_MENU_MIN_WIDTH, maxHeight: TALK_TO_MENU_MAX_HEIGHT });
   const [sessionState, setSessionState] = useState<BrainState | null>(null);
   // ID of the local brain currently being started (shows amber "Starting…" badge)
   const [startingId, setStartingId] = useState<string | null>(null);
@@ -206,8 +259,15 @@ export default function TalkToSelector() {
   const btnRef  = useRef<HTMLButtonElement>(null);
   const coeOverrideActiveRef = useRef(readStorage(COE_OVERRIDE_ACTIVE_KEY) === 'true');
 
+  const updateMenuPosition = useCallback(() => {
+    const rect = btnRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setMenuPos(calculateTalkToMenuPosition(rect));
+  }, []);
+
   // Poll session state every 5 s so the button reflects active brain
   useEffect(() => {
+    if (!canUseTauriInvoke()) return;
     let alive = true;
     const poll = async () => {
       try {
@@ -219,6 +279,36 @@ export default function TalkToSelector() {
     const id = setInterval(poll, 5000);
     return () => { alive = false; clearInterval(id); };
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+
+    let frame = 0;
+    const schedulePositionUpdate = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(updateMenuPosition);
+    };
+
+    schedulePositionUpdate();
+    window.addEventListener('resize', schedulePositionUpdate);
+    window.addEventListener('scroll', schedulePositionUpdate, true);
+    window.visualViewport?.addEventListener('resize', schedulePositionUpdate);
+    window.visualViewport?.addEventListener('scroll', schedulePositionUpdate);
+
+    const observer = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(schedulePositionUpdate)
+      : null;
+    if (observer && btnRef.current) observer.observe(btnRef.current);
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('resize', schedulePositionUpdate);
+      window.removeEventListener('scroll', schedulePositionUpdate, true);
+      window.visualViewport?.removeEventListener('resize', schedulePositionUpdate);
+      window.visualViewport?.removeEventListener('scroll', schedulePositionUpdate);
+      observer?.disconnect();
+    };
+  }, [open, updateMenuPosition]);
 
   useEffect(() => {
     const syncDugBeeTtsStatus = (event?: Event) => {
@@ -241,6 +331,7 @@ export default function TalkToSelector() {
   // Load catalog models whenever selectedApiModelIds changes
   useEffect(() => {
     if (selectedApiModelIds.size === 0) { setCatalogModels([]); return; }
+    if (!canUseTauriInvoke()) { setCatalogModels([]); return; }
     const loadCatalogModels = () => invoke<ModelRecord[]>('list_models')
       .then(all => setCatalogModels(all.filter(m => selectedApiModelIds.has(m.id) && isModelSelectable(m))))
       .catch(console.error);
@@ -253,6 +344,11 @@ export default function TalkToSelector() {
 
   const load = useCallback(async () => {
     setLoading(true);
+    if (!canUseTauriInvoke()) {
+      setList([]);
+      setLoading(false);
+      return;
+    }
     try {
       const data = await invoke<TalkToEntry[]>('dugbee_get_talk_to_list');
       setList(data);
@@ -428,11 +524,40 @@ export default function TalkToSelector() {
   }, [coeBrainId]);
 
   useEffect(() => {
+    const applyBrainConfig = (detail: CoeBrainConfigChangeDetail) => {
+      const nextMode = detail.mode;
+      const nextBrainId = detail.brainId;
+      if (nextMode) {
+        setCoeBrainMode(nextMode);
+        writeStorage(COE_BRAIN_MODE_KEY, nextMode);
+      }
+      if (nextBrainId) {
+        setCoeBrainId(nextBrainId);
+        writeStorage(COE_BRAIN_ID_KEY, nextBrainId);
+        if (!nextMode) {
+          setCoeBrainMode('dedicated');
+          writeStorage(COE_BRAIN_MODE_KEY, 'dedicated');
+        }
+      } else if (nextMode === 'dedicated' && !readStorage(COE_BRAIN_ID_KEY)) {
+        setCoeBrainId(COE_STARTUP_RECEPTION_BRAIN_ID);
+        writeStorage(COE_BRAIN_ID_KEY, COE_STARTUP_RECEPTION_BRAIN_ID);
+      }
+      setCoeBrainNotice('');
+    };
+    const onBrainConfigChanged = (event: Event) => {
+      applyBrainConfig((event as CustomEvent<CoeBrainConfigChangeDetail>).detail ?? {});
+    };
     const onStorage = (event: StorageEvent) => {
       if (event.key === COE_ACTIVE_STORAGE_KEY) setCoeActive(event.newValue === 'true');
+      if (event.key === COE_BRAIN_MODE_KEY) setCoeBrainMode(readCoeBrainMode());
+      if (event.key === COE_BRAIN_ID_KEY) setCoeBrainId(event.newValue || COE_STARTUP_RECEPTION_BRAIN_ID);
     };
+    window.addEventListener(COE_BRAIN_CONFIG_EVENT, onBrainConfigChanged);
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(COE_BRAIN_CONFIG_EVENT, onBrainConfigChanged);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   useEffect(() => {
@@ -537,12 +662,7 @@ export default function TalkToSelector() {
         className={`tts-btn${open ? ' tts-btn--open' : ''}`}
         onClick={() => {
           if (!open) {
-            const r = btnRef.current?.getBoundingClientRect();
-            if (r) {
-              const menuWidth = 260;
-              const left = Math.max(8, r.right - menuWidth);
-              setMenuPos({ top: r.bottom + 4, left });
-            }
+            updateMenuPosition();
             if (!list.length) load();
           }
           setOpen(v => !v);
@@ -646,7 +766,7 @@ export default function TalkToSelector() {
       {open && createPortal(
         <div
           className="tts-menu"
-          style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, zIndex: 2147483647 }}
+          style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, width: menuPos.width, maxHeight: menuPos.maxHeight, zIndex: 2147483647 }}
           role="listbox"
         >
           {/* ── SESSION BANNER — only when a session is active ── */}

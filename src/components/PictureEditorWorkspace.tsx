@@ -1187,7 +1187,7 @@ export const PictureEditorWorkspace: React.FC = () => {
         // Non-fatal. The next explicit refresh/generate path will surface errors.
       }
     };
-    import('@tauri-apps/api/event').then(({ listen }) => {
+    import('../lib/tauriEvents').then(({ listen }) => {
       listen('models:updated', () => { void refreshDetectedModels(); }).then(unlisten => {
         if (disposed) unlisten();
         else unsubs.push(unlisten);
@@ -1249,7 +1249,7 @@ export const PictureEditorWorkspace: React.FC = () => {
 
   const handleDownloadModel = async (modelName: string) => {
     setDownloadProgress(prev => ({ ...prev, [modelName]: 0 }));
-    const { listen } = await import('@tauri-apps/api/event');
+    const { listen } = await import('../lib/tauriEvents');
     const unlisten = await listen<{percent:number;complete?:boolean}>('image:download_progress', e => {
       setDownloadProgress(prev => ({ ...prev, [modelName]: e.payload.percent }));
     });

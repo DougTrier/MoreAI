@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { listen, type UnlistenFn } from '../lib/tauriEvents';
 import { useTranslation } from '../i18n';
 import { registerCoeSurfaceAdapter } from '../lib/coeSurfaceContract';
 import {

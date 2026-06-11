@@ -7,8 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
-const FALLBACK_DEPENDENCY_MANIFEST: &str =
-    include_str!("../../resources/dependency_manifest.json");
+const FALLBACK_DEPENDENCY_MANIFEST: &str = include_str!("../../resources/dependency_manifest.json");
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -116,7 +115,10 @@ pub async fn list_runtime_dependency_status(
         .iter()
         .filter(|d| !d.installed && d.status == "missing")
         .count();
-    let warning_count = dependencies.iter().filter(|d| d.status == "warning").count();
+    let warning_count = dependencies
+        .iter()
+        .filter(|d| d.status == "warning")
+        .count();
     let summary = format!(
         "{installed_count} ready, {missing_count} missing, {warning_count} need attention."
     );
@@ -167,7 +169,9 @@ async fn resolve_dependency_status(
                 _ if detected_path.is_some() => {
                     status = "warning".into();
                     installed = true;
-                    details = "Ollama executable was found, but the local service is not responding yet.".into();
+                    details =
+                        "Ollama executable was found, but the local service is not responding yet."
+                            .into();
                 }
                 _ => {}
             }
@@ -199,11 +203,21 @@ async fn resolve_dependency_status(
                 .path()
                 .app_data_dir()
                 .ok()
-                .map(|p| p.join("python_embed").join(if cfg!(windows) { "python.exe" } else { "bin/python" }))
+                .map(|p| {
+                    p.join("python_embed").join(if cfg!(windows) {
+                        "python.exe"
+                    } else {
+                        "bin/python"
+                    })
+                })
                 .filter(|p| p.exists());
             detected_path = extracted.or_else(|| zip.clone());
             installed = detected_path.is_some();
-            status = if installed { "ready".into() } else { "missing".into() };
+            status = if installed {
+                "ready".into()
+            } else {
+                "missing".into()
+            };
             details = if let Some(path) = zip {
                 format!("Bundled Python archive found at {}.", path.display())
             } else {
@@ -220,7 +234,11 @@ async fn resolve_dependency_status(
             let zip = find_resource_path(app, "python_env.zip");
             detected_path = site_packages.or(zip);
             installed = detected_path.is_some();
-            status = if installed { "ready".into() } else { "missing".into() };
+            status = if installed {
+                "ready".into()
+            } else {
+                "missing".into()
+            };
             details = if installed {
                 "Reviewed Python wheelhouse is present or bundled in python_env.zip.".into()
             } else {
@@ -242,7 +260,8 @@ async fn resolve_dependency_status(
             details = if running {
                 "DugBee Local TTS is healthy and ready for polished speech.".into()
             } else if installed {
-                "DugBee voice assets exist, but the local TTS service is still warming or stopped.".into()
+                "DugBee voice assets exist, but the local TTS service is still warming or stopped."
+                    .into()
             } else {
                 entry.missing_user_message.clone()
             };
@@ -250,16 +269,59 @@ async fn resolve_dependency_status(
         "web_speech_fallback" => {
             installed = true;
             status = "ready".into();
-            details = "Browser/OS speech fallback is available when local TTS cannot be used.".into();
+            details =
+                "Browser/OS speech fallback is available when local TTS cannot be used.".into();
         }
         "ffmpeg_media_tools" => {
             detected_path = find_resource_path(app, "ffmpeg")
                 .or_else(|| find_resource_path(app, "ffmpeg.exe"))
-                .or_else(|| find_path_on_env(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" }));
+                .or_else(find_managed_ffmpeg)
+                .or_else(|| {
+                    find_path_on_env(if cfg!(windows) {
+                        "ffmpeg.exe"
+                    } else {
+                        "ffmpeg"
+                    })
+                });
             installed = detected_path.is_some();
-            status = if installed { "ready".into() } else { "missing".into() };
+            status = if installed {
+                "ready".into()
+            } else {
+                "missing".into()
+            };
             details = if installed {
-                "FFmpeg/media tooling was found for recording, extraction, and export workflows.".into()
+                "FFmpeg/media tooling was found for recording, extraction, and export workflows."
+                    .into()
+            } else {
+                entry.missing_user_message.clone()
+            };
+        }
+        "ace_step_music_runtime" => {
+            let zip = find_resource_path(app, "python_music_env.zip");
+            let extracted = app
+                .path()
+                .app_data_dir()
+                .ok()
+                .map(|p| {
+                    p.join("python_music_embed").join(if cfg!(windows) {
+                        "python.exe"
+                    } else {
+                        "bin/python"
+                    })
+                })
+                .filter(|p| p.exists());
+            detected_path = extracted.or_else(|| zip.clone());
+            installed = detected_path.is_some();
+            status = if installed {
+                "ready".into()
+            } else {
+                "missing".into()
+            };
+            details = if let Some(path) = zip {
+                format!(
+                    "Bundled ACE-Step music runtime archive found at {}.",
+                    path.display()
+                )
             } else {
                 entry.missing_user_message.clone()
             };
@@ -267,7 +329,11 @@ async fn resolve_dependency_status(
         "playwright_browsers" => {
             detected_path = find_resource_path(app, "playwright_browsers.zip");
             installed = detected_path.is_some();
-            status = if installed { "ready".into() } else { "missing".into() };
+            status = if installed {
+                "ready".into()
+            } else {
+                "missing".into()
+            };
             details = if installed {
                 "Bundled browser automation runtime is available for offline bridge checks.".into()
             } else {
@@ -283,7 +349,10 @@ async fn resolve_dependency_status(
                 "warning".into()
             };
             details = if let Some(path) = &installer_path {
-                format!("WebView2 is active and the offline bootstrapper is bundled at {}.", path.display())
+                format!(
+                    "WebView2 is active and the offline bootstrapper is bundled at {}.",
+                    path.display()
+                )
             } else {
                 "WebView2 is active because More AI is running. Bundle the bootstrapper for clean offline Windows installs.".into()
             };
@@ -361,7 +430,12 @@ fn load_dependency_manifest(app: &AppHandle) -> Result<(DependencyManifest, Stri
     }
 
     serde_json::from_str::<DependencyManifest>(FALLBACK_DEPENDENCY_MANIFEST)
-        .map(|manifest| (manifest, "compiled fallback dependency manifest".to_string()))
+        .map(|manifest| {
+            (
+                manifest,
+                "compiled fallback dependency manifest".to_string(),
+            )
+        })
         .map_err(|e| format!("Cannot parse dependency manifest fallback: {e}"))
 }
 
@@ -403,7 +477,12 @@ fn find_path_on_env(file_name: &str) -> Option<PathBuf> {
 }
 
 fn find_ollama_exe() -> Option<PathBuf> {
-    find_path_on_env(if cfg!(windows) { "ollama.exe" } else { "ollama" }).or_else(|| {
+    find_path_on_env(if cfg!(windows) {
+        "ollama.exe"
+    } else {
+        "ollama"
+    })
+    .or_else(|| {
         #[cfg(target_os = "windows")]
         {
             let local = std::env::var_os("LOCALAPPDATA")
@@ -455,6 +534,16 @@ fn find_bitnet_engine(app: &AppHandle) -> Option<PathBuf> {
     })
 }
 
+fn find_managed_ffmpeg() -> Option<PathBuf> {
+    dirs::home_dir()
+        .map(|h| h.join(".more_ai").join("ffmpeg").join(if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        }))
+        .filter(|p| p.exists())
+}
+
 fn find_dugbee_voice_asset(app: &AppHandle) -> Option<PathBuf> {
     let manifest_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_root
@@ -480,7 +569,12 @@ fn find_comfyui_dir() -> Option<PathBuf> {
         candidates.push(home.join("ComfyUI"));
         candidates.push(home.join("Documents").join("ComfyUI"));
         candidates.push(home.join("Desktop").join("ComfyUI"));
-        candidates.push(home.join("AppData").join("Local").join("Programs").join("ComfyUI"));
+        candidates.push(
+            home.join("AppData")
+                .join("Local")
+                .join("Programs")
+                .join("ComfyUI"),
+        );
     }
     if cfg!(windows) {
         candidates.push(PathBuf::from("C:\\ComfyUI"));
@@ -490,9 +584,13 @@ fn find_comfyui_dir() -> Option<PathBuf> {
 }
 
 fn find_gpu_tool() -> Option<PathBuf> {
-    find_path_on_env(if cfg!(windows) { "nvidia-smi.exe" } else { "nvidia-smi" })
-        .or_else(|| find_path_on_env("rocminfo"))
-        .or_else(|| find_path_on_env("clinfo"))
+    find_path_on_env(if cfg!(windows) {
+        "nvidia-smi.exe"
+    } else {
+        "nvidia-smi"
+    })
+    .or_else(|| find_path_on_env("rocminfo"))
+    .or_else(|| find_path_on_env("clinfo"))
 }
 
 fn describe_gpu_guidance(

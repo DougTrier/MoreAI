@@ -1160,7 +1160,9 @@ pub async fn what_changed_briefing(workspace_path: &str) -> String {
     let git_log = if !workspace_path.is_empty() && std::path::Path::new(workspace_path).is_dir() {
         // is_dir() above already rejects flag-like strings (e.g. "--upload-pack=x")
         // since they won't resolve to actual directories.
-        let output = std::process::Command::new("git")
+        let mut git_cmd = std::process::Command::new("git");
+        crate::commands::process_utils::hide_window(&mut git_cmd);
+        let output = git_cmd
             .args([
                 "-C",
                 workspace_path,
@@ -2140,7 +2142,9 @@ async fn check_git_revert(workspace_path: &str, files: &[String], since_date: &s
     let file_args: Vec<&str> = files.iter().take(5).map(|f| f.as_str()).collect();
     let mut args = vec!["log", "--oneline", &since_arg, "--"];
     args.extend_from_slice(&file_args);
-    let out = tokio::process::Command::new("git")
+    let mut git_cmd = tokio::process::Command::new("git");
+    #[cfg(windows)] { git_cmd.creation_flags(0x0800_0000); }
+    let out = git_cmd
         .current_dir(workspace_path)
         .args(&args)
         .output()

@@ -22,10 +22,10 @@
 
 use crate::AppState;
 use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use sqlx::SqlitePool;
 use tauri::{AppHandle, Manager, State};
 
 // ── Public model record returned to the frontend ─────────────────────────────
@@ -353,7 +353,10 @@ fn default_meta_for_category(category: &str, source: &str) -> ManifestModelMeta 
     }
 }
 
-fn merge_meta(mut base: ManifestModelMeta, overlay: Option<&ManifestModelMeta>) -> ManifestModelMeta {
+fn merge_meta(
+    mut base: ManifestModelMeta,
+    overlay: Option<&ManifestModelMeta>,
+) -> ManifestModelMeta {
     if let Some(specific) = overlay {
         macro_rules! overlay_field {
             ($field:ident) => {
@@ -472,8 +475,12 @@ fn enrich_catalogue_row(
         pinned: row.pinned,
         runtime_target: meta.runtime_target.unwrap_or_else(|| "unknown".to_string()),
         capability_tags: meta.capability_tags.unwrap_or_default(),
-        input_modalities: meta.input_modalities.unwrap_or_else(|| vec!["text".to_string()]),
-        output_modalities: meta.output_modalities.unwrap_or_else(|| vec!["text".to_string()]),
+        input_modalities: meta
+            .input_modalities
+            .unwrap_or_else(|| vec!["text".to_string()]),
+        output_modalities: meta
+            .output_modalities
+            .unwrap_or_else(|| vec!["text".to_string()]),
         download_size_bytes: download_size,
         installed_size_bytes: meta.installed_size_bytes.or(download_size),
         minimum_ram_mb: meta.minimum_ram_mb,
@@ -489,7 +496,9 @@ fn enrich_catalogue_row(
         quality_tier: meta.quality_tier.unwrap_or_else(|| "balanced".to_string()),
         source_url,
         license_notes: meta.license_notes,
-        last_verified_at: meta.last_verified_at.or_else(|| manifest.last_updated.clone()),
+        last_verified_at: meta
+            .last_verified_at
+            .or_else(|| manifest.last_updated.clone()),
         deprecation_status,
         recommended_replacement: row.replacement_model_id.or(meta.recommended_replacement),
         refresh_source_url: manifest.refresh_source_url.clone(),
@@ -515,8 +524,8 @@ async fn refresh_curated_model_manifest_impl(app: &AppHandle) -> Result<String, 
         .text()
         .await
         .map_err(|e| format!("Model manifest download failed: {e}"))?;
-    let parsed: CuratedModelManifest = serde_json::from_str(&raw)
-        .map_err(|e| format!("Model manifest parse failed: {e}"))?;
+    let parsed: CuratedModelManifest =
+        serde_json::from_str(&raw).map_err(|e| format!("Model manifest parse failed: {e}"))?;
     if parsed.models.is_empty() || parsed.defaults_by_category.is_empty() {
         return Err("Downloaded model manifest did not contain usable model metadata.".to_string());
     }
@@ -803,7 +812,10 @@ async fn refresh_from_ollama(
 /// Search the Ollama library live. Returns transient CatalogueModel records — not persisted to DB.
 /// Cloud-hosted models (tag names containing "cloud") are excluded.
 #[tauri::command]
-pub async fn search_ollama_library(app: AppHandle, query: String) -> Result<Vec<CatalogueModel>, String> {
+pub async fn search_ollama_library(
+    app: AppHandle,
+    query: String,
+) -> Result<Vec<CatalogueModel>, String> {
     let (manifest, manifest_source) = load_curated_model_manifest(&app);
     let by_key = manifest_by_key(&manifest);
     let client = reqwest::Client::builder()

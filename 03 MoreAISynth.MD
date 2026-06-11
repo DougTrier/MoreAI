@@ -1,6 +1,9 @@
 # More AI Synth
 *Owner: Doug Trier / Trier OS*
 *Created: 2026-06-07*
+*Status: Future Project*
+*Implementation: On demand only*
+*Current decision: Parked for future work; do not implement unless explicitly requested.*
 
 ---
 

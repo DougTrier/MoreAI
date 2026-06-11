@@ -5,7 +5,9 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const manualPath = path.join(root, 'src', 'i18n', 'manual_body_en.json');
 const manualWorkspacePath = path.join(root, 'src', 'components', 'ManualWorkspace.tsx');
-const roadmapPath = path.join(root, 'COE Roadmap Tasklist.MD');
+const rootRoadmapPath = path.join(root, 'COE Roadmap Tasklist.MD');
+const archivedRoadmapPath = path.join(root, '_archive', 'COE Roadmap Tasklist.MD');
+const roadmapPath = fs.existsSync(rootRoadmapPath) ? rootRoadmapPath : archivedRoadmapPath;
 const packageJsonPath = path.join(root, 'package.json');
 
 const manual = JSON.parse(fs.readFileSync(manualPath, 'utf8'));

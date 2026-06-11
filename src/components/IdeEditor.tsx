@@ -1,7 +1,6 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-import { useRef, useEffect } from 'react';
-import Editor, { loader, OnMount } from '@monaco-editor/react';
+import { useRef, useEffect, useState } from 'react';
 import * as monacoEditor from 'monaco-editor';
 import 'monaco-editor/esm/vs/language/css/monaco.contribution';
 import 'monaco-editor/esm/vs/language/html/monaco.contribution';
@@ -13,9 +12,6 @@ import HtmlWorker from 'monaco-editor/esm/vs/language/html/html.worker?worker';
 import JsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker';
 import TsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker';
 import type { CoeIdeDiagnostic } from '../lib/coeIdeContract';
-
-// Use the locally-bundled Monaco rather than the CDN — required inside Tauri's WebView
-loader.config({ monaco: monacoEditor });
 
 type MonacoEnvironmentHost = typeof globalThis & {
   MonacoEnvironment?: {
@@ -145,6 +141,76 @@ export function detectLanguage(filename: string): string {
   return EXT_LANG[ext] ?? 'plaintext';
 }
 
+const IDE_MODEL_SCHEME = 'more-ai-ide';
+
+function buildModelUri(filename: string): monacoEditor.Uri {
+  const safeName = encodeURIComponent(filename || 'untitled');
+  return monacoEditor.Uri.from({ scheme: IDE_MODEL_SCHEME, path: `/${safeName}` });
+}
+
+function disposeIdeModel(model: monacoEditor.editor.ITextModel | null | undefined): void {
+  if (!model || model.uri.scheme !== IDE_MODEL_SCHEME || model.isDisposed()) return;
+  model.dispose();
+}
+
+function createEditorOptions(readOnly: boolean): monacoEditor.editor.IStandaloneEditorConstructionOptions {
+  return {
+    readOnly,
+    fontSize: 13,
+    fontFamily: "'Cascadia Code', 'Fira Code', Consolas, 'Courier New', monospace",
+    fontLigatures: true,
+    minimap: { enabled: true, scale: 1 },
+    scrollBeyondLastLine: false,
+    wordWrap: 'off',
+    lineNumbers: 'on',
+    folding: true,
+    bracketPairColorization: { enabled: true },
+    renderLineHighlight: 'line',
+    smoothScrolling: true,
+    cursorSmoothCaretAnimation: 'on',
+    padding: { top: 8, bottom: 8 },
+    scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
+    automaticLayout: true,
+    tabSize: 2,
+    insertSpaces: true,
+    renderWhitespace: 'selection',
+    guides: { bracketPairs: true, indentation: true },
+    codeLens: true,
+    colorDecorators: true,
+    contextmenu: true,
+    find: { addExtraSpaceOnTop: false, autoFindInSelection: 'multiline' },
+    formatOnPaste: true,
+    formatOnType: true,
+    inlayHints: { enabled: 'on' },
+    lightbulb: { enabled: monacoEditor.editor.ShowLightbulbIconMode.On },
+    links: true,
+    multiCursorModifier: 'alt',
+    parameterHints: { enabled: true, cycle: true },
+    quickSuggestions: { other: true, comments: true, strings: true },
+    renderValidationDecorations: 'on',
+    selectionClipboard: true,
+    snippetSuggestions: 'inline',
+    stickyScroll: { enabled: true },
+    suggest: {
+      preview: true,
+      showDeprecated: true,
+      showInlineDetails: true,
+      showStatusBar: true,
+    },
+    suggestOnTriggerCharacters: true,
+  };
+}
+
+function getOrCreateModel(filename: string, value: string, language: string): monacoEditor.editor.ITextModel {
+  const uri = buildModelUri(filename);
+  const existing = monacoEditor.editor.getModel(uri);
+  if (existing) {
+    monacoEditor.editor.setModelLanguage(existing, language);
+    return existing;
+  }
+  return monacoEditor.editor.createModel(value, language, uri);
+}
+
 interface IdeEditorProps {
   filename: string;
   value: string;
@@ -168,135 +234,213 @@ export default function IdeEditor({
   onSelectionChange,
   onDiagnosticsChange,
 }: IdeEditorProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<monacoEditor.editor.IStandaloneCodeEditor | null>(null);
+  const modelRef = useRef<monacoEditor.editor.ITextModel | null>(null);
+  const disposablesRef = useRef<monacoEditor.IDisposable[]>([]);
+  const applyingExternalValueRef = useRef(false);
+  const [editorError, setEditorError] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState(0);
   const language = detectLanguage(filename);
 
-  const handleMount: OnMount = (editor, monaco) => {
-    editorRef.current = editor;
-    configureMonacoLanguageServices(monaco);
+  const onChangeRef = useRef(onChange);
+  const onChangeRawRef = useRef(onChangeRaw);
+  const onSaveRef = useRef(onSave);
+  const onCursorChangeRef = useRef(onCursorChange);
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  const onDiagnosticsChangeRef = useRef(onDiagnosticsChange);
 
-    const markerSeverityLabel = (severity: number): CoeIdeDiagnostic['severity'] => {
-      if (severity === monaco.MarkerSeverity.Error) return 'error';
-      if (severity === monaco.MarkerSeverity.Warning) return 'warning';
-      if (severity === monaco.MarkerSeverity.Info) return 'info';
-      return 'hint';
-    };
-    const emitSelection = () => {
-      const model = editor.getModel();
-      const selection = editor.getSelection();
-      if (!model || !selection || selection.isEmpty()) {
-        onSelectionChange?.('');
-        return;
+  onChangeRef.current = onChange;
+  onChangeRawRef.current = onChangeRaw;
+  onSaveRef.current = onSave;
+  onCursorChangeRef.current = onCursorChange;
+  onSelectionChangeRef.current = onSelectionChange;
+  onDiagnosticsChangeRef.current = onDiagnosticsChange;
+
+  useEffect(() => {
+    const host = containerRef.current;
+    if (!host) return undefined;
+
+    try {
+      configureMonacoLanguageServices(monacoEditor);
+      const model = getOrCreateModel(filename, value, language);
+      const editor = monacoEditor.editor.create(host, {
+        ...createEditorOptions(readOnly),
+        model,
+      });
+
+      editorRef.current = editor;
+      modelRef.current = model;
+      monacoEditor.editor.setTheme('vs-dark');
+      setEditorError(null);
+
+      const markerSeverityLabel = (severity: number): CoeIdeDiagnostic['severity'] => {
+        if (severity === monacoEditor.MarkerSeverity.Error) return 'error';
+        if (severity === monacoEditor.MarkerSeverity.Warning) return 'warning';
+        if (severity === monacoEditor.MarkerSeverity.Info) return 'info';
+        return 'hint';
+      };
+      const emitSelection = () => {
+        const activeModel = editor.getModel();
+        const selection = editor.getSelection();
+        if (!activeModel || !selection || selection.isEmpty()) {
+          onSelectionChangeRef.current?.('');
+          return;
+        }
+        onSelectionChangeRef.current?.(activeModel.getValueInRange(selection));
+      };
+      const emitDiagnostics = () => {
+        const activeModel = editor.getModel();
+        if (!activeModel) {
+          onDiagnosticsChangeRef.current?.([]);
+          return;
+        }
+        const markers: monacoEditor.editor.IMarker[] = monacoEditor.editor.getModelMarkers({ resource: activeModel.uri });
+        onDiagnosticsChangeRef.current?.(markers.map((marker) => ({
+          message: marker.message,
+          severity: markerSeverityLabel(marker.severity),
+          line: marker.startLineNumber,
+          column: marker.startColumn,
+          source: marker.source,
+          code: typeof marker.code === 'string' ? marker.code : marker.code?.value,
+        })));
+      };
+
+      editor.addCommand(monacoEditor.KeyMod.CtrlCmd | monacoEditor.KeyCode.KeyS, () => onSaveRef.current?.());
+
+      disposablesRef.current = [
+        editor.onDidChangeCursorPosition(e => {
+          onCursorChangeRef.current?.(e.position.lineNumber, e.position.column);
+        }),
+        editor.onDidChangeModelContent(e => {
+          if (applyingExternalValueRef.current) return;
+          onChangeRef.current?.(editor.getValue());
+          onChangeRawRef.current?.(e.changes);
+        }),
+        editor.onDidChangeCursorSelection(emitSelection),
+        editor.onDidChangeModel(() => {
+          emitSelection();
+          emitDiagnostics();
+        }),
+        monacoEditor.editor.onDidChangeMarkers((uris: readonly monacoEditor.Uri[]) => {
+          const activeModel = editor.getModel();
+          if (!activeModel) return;
+          if (uris.some((uri: monacoEditor.Uri) => uri.toString() === activeModel.uri.toString())) emitDiagnostics();
+        }),
+      ];
+
+      emitSelection();
+      setTimeout(emitDiagnostics, 0);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('[IdeEditor] Monaco editor failed to start:', error);
+      setEditorError(message);
+    }
+
+    return () => {
+      disposablesRef.current.forEach(disposable => disposable.dispose());
+      disposablesRef.current = [];
+      const editor = editorRef.current;
+      const model = modelRef.current;
+      editorRef.current = null;
+      modelRef.current = null;
+      try {
+        editor?.dispose();
+      } finally {
+        disposeIdeModel(model);
+        onDiagnosticsChangeRef.current?.([]);
       }
-      onSelectionChange?.(model.getValueInRange(selection));
     };
-    const emitDiagnostics = () => {
-      const model = editor.getModel();
-      if (!model) {
-        onDiagnosticsChange?.([]);
-        return;
-      }
-      const markers: monacoEditor.editor.IMarker[] = monaco.editor.getModelMarkers({ resource: model.uri });
-      onDiagnosticsChange?.(markers.map((marker) => ({
-        message: marker.message,
-        severity: markerSeverityLabel(marker.severity),
-        line: marker.startLineNumber,
-        column: marker.startColumn,
-        source: marker.source,
-        code: typeof marker.code === 'string' ? marker.code : marker.code?.value,
-      })));
-    };
-
-    // Ctrl+S / Cmd+S → save
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => onSave?.());
-
-    // Cursor position → status bar
-    editor.onDidChangeCursorPosition(e => {
-      onCursorChange?.(e.position.lineNumber, e.position.column);
-    });
-
-    // Character-level change events for CRDT bridge
-    editor.onDidChangeModelContent(e => {
-      onChangeRaw?.(e.changes);
-    });
-
-    const selectionDisposable = editor.onDidChangeCursorSelection(emitSelection);
-    const markerDisposable = monaco.editor.onDidChangeMarkers((uris: readonly monacoEditor.Uri[]) => {
-      const model = editor.getModel();
-      if (!model) return;
-      if (uris.some((uri: monacoEditor.Uri) => uri.toString() === model.uri.toString())) emitDiagnostics();
-    });
-    editor.onDidDispose(() => {
-      selectionDisposable.dispose();
-      markerDisposable.dispose();
-    });
-    emitSelection();
-    setTimeout(emitDiagnostics, 0);
-  };
+  }, [retryToken]); // Monaco is created once per editor mount/retry; file changes swap models below.
 
   // Keep editor value in sync when parent switches files
   useEffect(() => {
     const ed = editorRef.current;
     if (!ed) return;
-    if (ed.getValue() !== value) {
-      ed.setValue(value);
-      ed.setScrollPosition({ scrollTop: 0, scrollLeft: 0 });
+    try {
+      const previousModel = modelRef.current;
+      const nextModel = getOrCreateModel(filename, value, language);
+      if (nextModel.getValue() !== value) {
+        applyingExternalValueRef.current = true;
+        nextModel.setValue(value);
+        applyingExternalValueRef.current = false;
+      }
+      if (previousModel !== nextModel) {
+        applyingExternalValueRef.current = true;
+        ed.setModel(nextModel);
+        applyingExternalValueRef.current = false;
+        disposeIdeModel(previousModel);
+        modelRef.current = nextModel;
+        ed.setScrollPosition({ scrollTop: 0, scrollLeft: 0 });
+      }
+    } catch (error) {
+      applyingExternalValueRef.current = false;
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('[IdeEditor] Monaco model switch failed:', error);
+      setEditorError(message);
     }
-  }, [filename]); // only on file switch, not every keystroke
+  }, [filename, language]); // only on file switch, not every keystroke
+
+  useEffect(() => {
+    const ed = editorRef.current;
+    if (!ed || ed.getValue() === value) return;
+    try {
+      applyingExternalValueRef.current = true;
+      ed.setValue(value);
+    } finally {
+      applyingExternalValueRef.current = false;
+    }
+  }, [value]);
+
+  useEffect(() => {
+    editorRef.current?.updateOptions({ readOnly });
+  }, [readOnly]);
+
+  if (editorError) {
+    return (
+      <div
+        style={{
+          display: 'flex',
+          height: '100%',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 24,
+          background: 'var(--bg-surface)',
+          color: 'var(--text-muted)',
+        }}
+      >
+        <div style={{ maxWidth: 520, textAlign: 'center' }}>
+          <h3 style={{ margin: '0 0 8px', color: 'var(--text-primary)' }}>Editor needs a reset</h3>
+          <p style={{ margin: '0 0 16px', lineHeight: 1.5 }}>
+            Monaco released its previous editor service before this file finished opening.
+          </p>
+          <code style={{ display: 'block', marginBottom: 16, color: 'var(--error-color)', whiteSpace: 'pre-wrap' }}>
+            {editorError}
+          </code>
+          <button
+            type="button"
+            onClick={() => {
+              setEditorError(null);
+              setRetryToken(token => token + 1);
+            }}
+            style={{
+              border: '1px solid var(--color-border-active)',
+              borderRadius: 8,
+              background: 'var(--color-accent)',
+              color: '#fff',
+              cursor: 'pointer',
+              fontWeight: 700,
+              padding: '8px 14px',
+            }}
+          >
+            Retry editor
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <Editor
-      height="100%"
-      language={language}
-      defaultValue={value}
-      theme="vs-dark"
-      options={{
-        readOnly,
-        fontSize: 13,
-        fontFamily: "'Cascadia Code', 'Fira Code', Consolas, 'Courier New', monospace",
-        fontLigatures: true,
-        minimap: { enabled: true, scale: 1 },
-        scrollBeyondLastLine: false,
-        wordWrap: 'off',
-        lineNumbers: 'on',
-        folding: true,
-        bracketPairColorization: { enabled: true },
-        renderLineHighlight: 'line',
-        smoothScrolling: true,
-        cursorSmoothCaretAnimation: 'on',
-        padding: { top: 8, bottom: 8 },
-        scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
-        automaticLayout: true,
-        tabSize: 2,
-        insertSpaces: true,
-        renderWhitespace: 'selection',
-        guides: { bracketPairs: true, indentation: true },
-        codeLens: true,
-        colorDecorators: true,
-        contextmenu: true,
-        find: { addExtraSpaceOnTop: false, autoFindInSelection: 'multiline' },
-        formatOnPaste: true,
-        formatOnType: true,
-        inlayHints: { enabled: 'on' },
-        lightbulb: { enabled: monacoEditor.editor.ShowLightbulbIconMode.On },
-        links: true,
-        multiCursorModifier: 'alt',
-        parameterHints: { enabled: true, cycle: true },
-        quickSuggestions: { other: true, comments: true, strings: true },
-        renderValidationDecorations: 'on',
-        selectionClipboard: true,
-        snippetSuggestions: 'inline',
-        stickyScroll: { enabled: true },
-        suggest: {
-          preview: true,
-          showDeprecated: true,
-          showInlineDetails: true,
-          showStatusBar: true,
-        },
-        suggestOnTriggerCharacters: true,
-      }}
-      onChange={v => onChange?.(v ?? '')}
-      onMount={handleMount}
-    />
+    <div ref={containerRef} style={{ height: '100%', width: '100%' }} />
   );
 }

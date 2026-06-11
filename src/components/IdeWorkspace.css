@@ -910,8 +910,9 @@
 .ide-conductor-file-row {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
   padding: 1px 5px 1px 6px;
+  min-height: 30px;
   transition: background 0.1s;
 }
 
@@ -942,24 +943,50 @@
 }
 
 .ide-conductor-file-remove-btn {
-  background: none;
-  border: none;
-  color: var(--color-text-dim, #4b5066);
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(148, 163, 184, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: var(--color-text-secondary, #a8afc7);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 600;
   cursor: pointer;
-  padding: 2px 5px;
-  border-radius: 3px;
+  padding: 3px 6px;
+  border-radius: 5px;
   flex-shrink: 0;
-  opacity: 0.5;
   line-height: 1;
-  transition: opacity 0.1s, color 0.1s;
-}
-
-.ide-conductor-file-row:hover .ide-conductor-file-remove-btn {
-  opacity: 1;
+  transition: background 0.1s, border-color 0.1s, color 0.1s;
 }
 
 .ide-conductor-file-remove-btn:hover {
+  background: rgba(148, 163, 184, 0.16);
+  border-color: rgba(148, 163, 184, 0.45);
+  color: var(--color-text-primary, #f8fafc);
+}
+
+.ide-conductor-file-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(248, 113, 113, 0.08);
+  border: 1px solid rgba(248, 113, 113, 0.25);
+  color: #fca5a5;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  line-height: 1;
+  transition: background 0.1s, border-color 0.1s, color 0.1s;
+}
+
+.ide-conductor-file-delete-btn:hover {
+  background: rgba(248, 113, 113, 0.18);
+  border-color: rgba(248, 113, 113, 0.55);
   color: var(--color-error, #f87171);
 }
 

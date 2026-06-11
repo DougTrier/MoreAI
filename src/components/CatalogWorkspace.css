@@ -648,3 +648,10 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+.catalog-gguf-panel {
+  height: calc(100vh - 160px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}

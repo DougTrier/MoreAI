@@ -54,9 +54,20 @@
     },
     "music": {
       "release_artifact": "python_music_env.zip",
-      "status": "isolated-not-yet-bundled",
-      "reason": "ACE-Step 0.2.0 pins transformers 4.50.0.",
-      "required_imports": ["acestep", "torch", "torchaudio", "transformers"]
+      "status": "supported",
+      "reason": "ACE-Step is bundled in an isolated music runtime because it pins transformers 4.50.0.",
+      "required_imports": [
+        "acestep.pipeline_ace_step",
+        "torch",
+        "torchaudio",
+        "transformers",
+        "soundfile",
+        "lameenc",
+        "pyloudnorm",
+        "scipy",
+        "fastapi",
+        "uvicorn"
+      ]
     },
     "voice-xtts": {
       "release_artifact": "python_voice_env.zip",
@@ -84,4 +95,3 @@
     }
   }
 }
-

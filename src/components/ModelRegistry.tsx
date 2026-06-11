@@ -21,7 +21,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import type { ModelRecord, ConnectionTestResult, ProviderType } from '../types/models';
 import { PROVIDER_LABELS } from '../types/models';
 import type { ModelTrustConfig } from '../types/governance';

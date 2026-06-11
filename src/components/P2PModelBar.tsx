@@ -6,7 +6,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import { useTranslation } from '../i18n';
 import EasySwarmLocalButton from './EasySwarmLocalButton';
 import FullSwarmButton from './FullSwarmButton';

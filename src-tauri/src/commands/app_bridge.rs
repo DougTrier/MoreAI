@@ -63,7 +63,9 @@ pub struct AppBridgeStatus {
 /// Check if Claude Code CLI (`claude`) is in PATH or known location
 pub fn detect_claude_cli() -> Option<String> {
     // First try PATH lookup
-    if let Ok(output) = std::process::Command::new("where").arg("claude").output() {
+    let mut where_cmd = std::process::Command::new("where");
+    crate::commands::process_utils::hide_window(&mut where_cmd);
+    if let Ok(output) = where_cmd.arg("claude").output() {
         if output.status.success() {
             let path = String::from_utf8_lossy(&output.stdout)
                 .lines()
@@ -95,11 +97,9 @@ pub fn detect_cursor() -> Option<String> {
         return Some(exe);
     }
     // Try PATH
-    if std::process::Command::new("cursor")
-        .arg("--version")
-        .output()
-        .is_ok()
-    {
+    let mut cursor_cmd = std::process::Command::new("cursor");
+    crate::commands::process_utils::hide_window(&mut cursor_cmd);
+    if cursor_cmd.arg("--version").output().is_ok() {
         return Some("cursor (PATH)".to_string());
     }
     None
@@ -127,8 +127,9 @@ pub fn detect_antigravity_lsp() -> Option<String> {
 
 /// Check if Microsoft Copilot is installed as an AppX package
 pub fn detect_copilot_appx() -> bool {
-    // Check for Microsoft.Copilot package via PowerShell
-    std::process::Command::new("powershell")
+    let mut ps_cmd = std::process::Command::new("powershell");
+    crate::commands::process_utils::hide_window(&mut ps_cmd);
+    ps_cmd
         .args([
             "-NoProfile",
             "-Command",
@@ -304,9 +305,11 @@ async fn query_claude_cli(system_prompt: &str, user_input: &str) -> Result<Strin
     );
 
     // Run with 20-second timeout (CLI may need to init a session)
+    let mut claude_cmd = Command::new(&claude_path);
+    #[cfg(windows)] { claude_cmd.creation_flags(0x0800_0000); }
     let output_result = timeout(
         Duration::from_secs(20),
-        Command::new(&claude_path)
+        claude_cmd
             .arg("--print")
             .arg(&full_prompt)
             .kill_on_drop(true)

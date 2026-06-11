@@ -8,7 +8,7 @@
  * Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
  */
 import { useEffect, useState } from 'react';
-import { listen, emit } from '@tauri-apps/api/event';
+import { listen, emit } from '../lib/tauriEvents';
 import { useTranslation } from '../i18n';
 import './BrowserApprovalModal.css';
 

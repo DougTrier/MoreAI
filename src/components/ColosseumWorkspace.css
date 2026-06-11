@@ -1380,27 +1380,39 @@
   inset: 0;
   background: rgba(0, 0, 0, 0.7);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  z-index: 1000;
+  padding: clamp(10px, 2dvh, 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  z-index: 2147483700;
+  box-sizing: border-box;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 
 .col-modal {
   background: #161b2c;
   border: 1px solid #2d3f5a;
   border-radius: 10px;
-  padding: 24px;
-  width: 520px;
-  max-width: 90vw;
+  padding: clamp(14px, 2.4dvh, 24px);
+  width: min(560px, calc(100vw - 20px));
+  max-width: 100%;
+  max-height: calc(100dvh - clamp(20px, 4dvh, 48px));
+  overflow: auto;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: clamp(10px, 1.8dvh, 16px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
 }
 
 .col-modal__header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
 }
 
 .col-modal__title {
@@ -1420,7 +1432,7 @@
 .col-modal__field {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: clamp(6px, 1.2dvh, 8px);
 }
 
 .col-modal__label {
@@ -1444,7 +1456,7 @@
 /* Match type cards */
 .col-match-type-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
   gap: 8px;
 }
 
@@ -1452,7 +1464,7 @@
   background: #0d1117;
   border: 1px solid #1e2d4a;
   border-radius: 8px;
-  padding: 14px;
+  padding: clamp(10px, 1.6dvh, 14px);
   text-align: center;
   cursor: pointer;
   transition: border-color 0.15s, background 0.15s;
@@ -1490,6 +1502,8 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex-shrink: 0;
+  padding-top: 4px;
 }
 
 .col-modal__note {
@@ -1518,6 +1532,27 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 520px), (max-height: 640px) {
+  .col-modal-overlay {
+    padding: 8px;
+  }
+
+  .col-modal {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    border-radius: 8px;
+  }
+
+  .col-match-type-grid {
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  }
+
+  .col-match-type-card__icon {
+    font-size: 20px;
+  }
 }
 
 /* ── Left sidebar Live Matches section ───────────────────────────────────── */
@@ -1814,9 +1849,9 @@
 
 /* Wider match viewer modal — scrollable so it never bleeds past the viewport */
 .col-modal--match-viewer {
-  width: 760px;
-  max-width: 95vw;
-  max-height: 88vh;
+  width: min(760px, calc(100vw - 20px));
+  max-width: 100%;
+  max-height: calc(100dvh - clamp(20px, 4dvh, 48px));
   overflow-y: auto;
 }
 
@@ -1824,7 +1859,7 @@
    is taller than the viewport (e.g. long turn logs during agent sessions). */
 .col-modal-overlay--viewer {
   align-items: flex-start;
-  padding: 24px 0;
+  padding: clamp(10px, 2dvh, 24px);
   overflow-y: auto;
 }
 
@@ -2205,7 +2240,7 @@
   border-radius: 8px;
   padding: 10px;
   margin-bottom: 10px;
-  max-height: 140px;
+  max-height: min(10dvh, 112px);
   overflow-y: auto;
 }
 
@@ -3165,10 +3200,11 @@
   background: #161b2c;
   border: 1px solid #1e2d4a;
   border-radius: 12px;
-  width: 520px;
-  max-width: 96vw;
-  max-height: 90vh;
+  width: min(560px, calc(100vw - 20px));
+  max-width: 100%;
+  max-height: calc(100dvh - clamp(20px, 4dvh, 48px));
   overflow-y: auto;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
@@ -5276,6 +5312,13 @@
 /* ── Outer wrapper ─────────────────────────────────────────────────────────── */
 .col-bj-prem2 {
   background: #050505;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -5284,7 +5327,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 18px;
+  padding: clamp(6px, 0.8dvh, 8px) clamp(12px, 1.2vw, 18px);
   background: rgba(0,0,0,0.85);
   border-bottom: 1px solid rgba(200,152,26,0.3);
   flex-shrink: 0;
@@ -5320,14 +5363,19 @@
 
 /* ── Felt table — fills remaining space ────────────────────────────────────── */
 .bj2-felt {
-  flex: 1;
+  --bj-table-scale: 1;
+  --bj-card-scale: 1.5;
+  flex: 1 1 0;
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  overflow: visible;   /* allow pos-mode buttons to sit outside normal flow */
+  width: 100%;
+  max-height: min(78dvh, calc(100vw * 0.8003));
+  overflow: hidden;
   min-height: 0;
+  isolation: isolate;
 }
 
 /* Background image — the premium More AI casino table */
@@ -5338,7 +5386,7 @@
   background-color: #050505;                          /* fill bars beside the image */
   background-image: url('/games/blackjack-table.png');
   background-size: contain;
-  background-position: center center;
+  background-position: center top;
   background-repeat: no-repeat;
   z-index: 0;
   pointer-events: none;  /* never intercept clicks meant for buttons */
@@ -5436,6 +5484,8 @@
   -webkit-user-select: none;
   touch-action: none;
   -webkit-app-region: no-drag;
+  transform: scale(var(--bj-card-scale, 1.5));
+  transform-origin: top left;
 }
 .bj2-card-drag-wrapper:active { cursor: grabbing; }
 
@@ -5456,6 +5506,8 @@
   border-radius: 8px;
   padding: 6px 14px 8px;
   backdrop-filter: blur(4px);
+  transform: scale(var(--bj-table-scale, 1));
+  transform-origin: top left;
 }
 .bj2-score-float:active { cursor: grabbing; }
 .bj2-score-float__label {
@@ -5511,6 +5563,8 @@
   text-align: center;
   white-space: nowrap;
   pointer-events: auto;
+  transform: scale(var(--bj-table-scale, 1));
+  transform-origin: top left;
 }
 .bj2-player-label-float:active { cursor: grabbing; }
 
@@ -5521,17 +5575,23 @@
   align-items: center;
   justify-content: center;
   pointer-events: none;
+  position: relative;
+  z-index: 46;
 }
 
 .bj2-outcome {
-  font-size: 26px;
+  max-width: min(520px, 72%);
+  font-size: clamp(19px, 1.45vw, 28px);
   font-weight: 900;
-  padding: 12px 32px;
+  padding: 14px 34px;
   border-radius: 12px;
   letter-spacing: 1.5px;
   text-align: center;
   pointer-events: none;
   text-shadow: 0 2px 6px rgba(0,0,0,0.7);
+  background: rgba(3, 7, 18, 0.86);
+  backdrop-filter: blur(8px);
+  white-space: normal;
 }
 .bj2-outcome--player_win, .bj2-outcome--player_blackjack {
   background: rgba(34,197,94,0.18);
@@ -5552,16 +5612,20 @@
   background: rgba(107,114,128,0.12); color: #9ca3af; border: 1px solid #374151;
 }
 .bj2-outcome--session_complete {
-  background: rgba(200,152,26,0.15);
-  color: #ffd700;
-  border: 1px solid rgba(200,152,26,0.5);
+  min-width: min(440px, 80%);
+  background:
+    linear-gradient(180deg, rgba(24, 18, 7, 0.96), rgba(3, 7, 18, 0.94));
+  color: #fff7d6;
+  border: 1px solid rgba(250, 204, 21, 0.72);
   box-shadow:
-    0 0 28px rgba(200,152,26,0.4),
-    0 0 60px rgba(200,152,26,0.15);
-  font-size: 20px;
+    0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+    0 20px 60px rgba(0, 0, 0, 0.52),
+    0 0 36px rgba(250, 204, 21, 0.22);
+  font-size: clamp(18px, 1.35vw, 24px);
   text-align: center;
   line-height: 1.5;
-  padding: 14px 36px;
+  padding: 18px 40px;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.88);
 }
 
 .bj2-phase-label {
@@ -5587,7 +5651,7 @@
 /* Invisible spacer fills the action row height in agent/auto mode so player    */
 /* cards stay at the same vertical position as in human mode.                   */
 .bj2-action-spacer {
-  height: 100px;
+  height: clamp(54px, calc(100px * var(--bj-table-scale, 1)), 100px);
   flex-shrink: 0;
 }
 
@@ -5626,6 +5690,7 @@
 
 /* Base round button */
 .bj2-round-btn {
+  --bj-button-lift: 0px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -5635,10 +5700,12 @@
   padding: 0;
   cursor: pointer;
   outline: none;
+  transform: translateY(var(--bj-button-lift)) scale(var(--bj-table-scale, 1));
+  transform-origin: top left;
   transition: transform 0.1s ease;
 }
-.bj2-round-btn:hover:not(.bj2-round-btn--disabled) { transform: translateY(-3px); }
-.bj2-round-btn:active:not(.bj2-round-btn--disabled) { transform: scale(0.93) translateY(0); }
+.bj2-round-btn:hover:not(.bj2-round-btn--disabled) { --bj-button-lift: -3px; }
+.bj2-round-btn:active:not(.bj2-round-btn--disabled) { transform: translateY(0) scale(calc(var(--bj-table-scale, 1) * 0.93)); }
 /* No parent opacity — that kills the glow. Disabled = cursor change + children dimmed. */
 .bj2-round-btn--disabled { cursor: not-allowed; }
 
@@ -5869,7 +5936,6 @@
 .mai-card {
   width: 76px;
   height: 110px;
-  zoom: 1.5;              /* scales to 114×165 — all internals (SVG, fonts, borders) scale with it */
   border-radius: 8px;
   display: flex;
   flex-direction: column;
@@ -6025,7 +6091,10 @@
 .col-bj-bottom {
   display: flex;
   flex-direction: column;
-  padding: 8px 16px 4px;
+  flex: 0 0 auto;
+  max-height: min(18dvh, 170px);
+  overflow: hidden;
+  padding: clamp(4px, 0.7dvh, 8px) 16px 4px;
   gap: 4px;
 }
 
@@ -6033,10 +6102,24 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px;
+  padding: clamp(6px, 0.8dvh, 10px) 16px;
   border-top: 1px solid #1e293b;
   flex-shrink: 0;
   flex-wrap: wrap;
+}
+
+@media (max-height: 820px) {
+  .bj2-header__sub {
+    display: none;
+  }
+
+  .bj2-felt {
+    max-height: min(74dvh, calc(100vw * 0.8003));
+  }
+
+  .bj-turn-log {
+    max-height: 72px;
+  }
 }
 
 /* Legacy selectors still referenced elsewhere — keep as no-ops */

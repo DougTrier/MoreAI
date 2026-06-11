@@ -23,7 +23,7 @@
 import { useState, useRef, useCallback, useEffect, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import { useTranslation } from '../i18n';
 import theBeeImg from '../assets/TheBeeBot.png';
 import VoiceControlCenter from './VoiceControlCenter';
@@ -185,6 +185,26 @@ interface VoiceExchange {
   brainName: string;
   brainIcon: string;
   ts: number;
+}
+
+type BeeReminderKind = 'timer' | 'alarm';
+type BeeReminderStatus = 'active' | 'ringing';
+
+interface BeeReminder {
+  id: string;
+  kind: BeeReminderKind;
+  label: string;
+  fireAt: number;
+  createdAt: number;
+  status: BeeReminderStatus;
+}
+
+interface ParsedBeeReminderIntent {
+  action: 'set' | 'cancel' | 'status';
+  kind: BeeReminderKind | 'any';
+  fireAt?: number;
+  seconds?: number;
+  label?: string;
 }
 
 interface HistoryRow {
@@ -359,6 +379,442 @@ function isDugBeeWakeOnly(text: string): boolean {
   const interfaceName = DUGBEE_INTERFACE_NAME_PATTERN;
   return new RegExp(`^(?:(?:hey|hi|hello|ok|okay)[\\s,;:.-]+)?${interfaceName}[\\s,;:.-]*$`, 'i')
     .test(text.trim());
+}
+
+function getDugBeeAppIdentityResponse(input: string): string | null {
+  const text = stripDugBeeAddress(input)
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const asksAppName =
+    /\bwhat(?:\s+is|\s+s)?\s+(?:the\s+)?name\s+of\s+(?:this|the)\s+(?:app|application|program|software)\b/.test(text) ||
+    /\bwhat\s+(?:app|application|program|software)\s+(?:is\s+this|am\s+i\s+using)\b/.test(text) ||
+    /\bwhat\s+is\s+this\s+(?:app|application|program|software)\s+called\b/.test(text) ||
+    /\bwho\s+made\s+(?:this|the)\s+(?:app|application|program|software)\b/.test(text);
+  if (!asksAppName) return null;
+  return 'This application is More AI by Trier OS. DugBee is the voice and assistant layer inside it.';
+}
+
+interface BeeMathAnswer {
+  expression: string;
+  value: number;
+  response: string;
+}
+
+type BeeMathToken =
+  | { type: 'number'; value: number }
+  | { type: 'operator'; value: '+' | '-' | '*' | '/' | '^' }
+  | { type: 'paren'; value: '(' | ')' }
+  | { type: 'identifier'; value: 'sqrt' };
+
+function normalizeBeeMathExpression(input: string): string | null {
+  const text = stripDugBeeAddress(input)
+    .toLowerCase()
+    .replace(/[?]/g, '')
+    .replace(/,/g, '')
+    .replace(/\b(?:please|can you|could you|tell me|answer|math)\b/g, ' ')
+    .replace(/\b(?:what is|what's|whats|calculate|compute|solve|evaluate)\b/g, ' ')
+    .replace(/\b(?:equals|equal to|is equal to)\b/g, ' ')
+    .replace(/\bto the power of\b/g, '^')
+    .replace(/\bmultiplied by\b/g, '*')
+    .replace(/\btimes\b/g, '*')
+    .replace(/\bdivided by\b/g, '/')
+    .replace(/\bover\b/g, '/')
+    .replace(/\bplus\b/g, '+')
+    .replace(/\bminus\b/g, '-')
+    .replace(/\bsquare root of\s+(-?\d+(?:\.\d+)?)/g, 'sqrt($1)')
+    .replace(/\bsqrt of\s+(-?\d+(?:\.\d+)?)/g, 'sqrt($1)')
+    .replace(/\bsquared\b/g, '^2')
+    .replace(/\bcubed\b/g, '^3')
+    .replace(/(\d+(?:\.\d+)?)\s*percent\s+of\s+(\d+(?:\.\d+)?)/g, '($1/100)*$2')
+    .replace(/(\d+(?:\.\d+)?)\s*%\s*of\s*(\d+(?:\.\d+)?)/g, '($1/100)*$2')
+    .replace(/(\d+(?:\.\d+)?)\s*%/g, '($1/100)')
+    .replace(/(\d+(?:\.\d+)?)\s*[x×]\s*(\d)/g, '$1*$2')
+    .replace(/[−]/g, '-')
+    .replace(/[÷]/g, '/')
+    .replace(/[×]/g, '*')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!text) return null;
+  const hasMathSignal =
+    /[+\-*/^()]/.test(text) ||
+    /\bsqrt\b/.test(text) ||
+    /\b\d+(?:\.\d+)?\s*[x]\s*\d/.test(stripDugBeeAddress(input).toLowerCase()) ||
+    /\b(?:plus|minus|times|divided|percent|squared|cubed)\b/i.test(input);
+  if (!hasMathSignal || !/\d/.test(text)) return null;
+  if (/[^0-9+\-*/^().\s sqrt]/.test(text)) return null;
+  return text;
+}
+
+function tokenizeBeeMath(expression: string): BeeMathToken[] | null {
+  const tokens: BeeMathToken[] = [];
+  let i = 0;
+  while (i < expression.length) {
+    const ch = expression[i];
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (/[0-9.]/.test(ch)) {
+      const match = expression.slice(i).match(/^\d+(?:\.\d+)?|^\.\d+/);
+      if (!match) return null;
+      const value = Number(match[0]);
+      if (!Number.isFinite(value)) return null;
+      tokens.push({ type: 'number', value });
+      i += match[0].length;
+      continue;
+    }
+    if ('+-*/^'.includes(ch)) {
+      tokens.push({ type: 'operator', value: ch as '+' | '-' | '*' | '/' | '^' });
+      i += 1;
+      continue;
+    }
+    if (ch === '(' || ch === ')') {
+      tokens.push({ type: 'paren', value: ch });
+      i += 1;
+      continue;
+    }
+    if (expression.slice(i).startsWith('sqrt')) {
+      tokens.push({ type: 'identifier', value: 'sqrt' });
+      i += 4;
+      continue;
+    }
+    return null;
+  }
+  return tokens.length ? tokens : null;
+}
+
+function evaluateBeeMathTokens(tokens: BeeMathToken[]): number | null {
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  const parsePrimary = (): number | null => {
+    const token = consume();
+    if (!token) return null;
+    if (token.type === 'number') return token.value;
+    if (token.type === 'identifier' && token.value === 'sqrt') {
+      const next = peek();
+      let value: number | null = null;
+      if (next?.type === 'paren' && next.value === '(') {
+        consume();
+        value = parseExpression();
+        const close = consume();
+        if (!close || close.type !== 'paren' || close.value !== ')') return null;
+      } else {
+        value = parsePrimary();
+      }
+      return value !== null && value >= 0 ? Math.sqrt(value) : null;
+    }
+    if (token.type === 'paren' && token.value === '(') {
+      const value = parseExpression();
+      const close = consume();
+      if (!close || close.type !== 'paren' || close.value !== ')') return null;
+      return value;
+    }
+    return null;
+  };
+
+  const parseUnary = (): number | null => {
+    const token = peek();
+    if (token?.type === 'operator' && (token.value === '+' || token.value === '-')) {
+      consume();
+      const value = parseUnary();
+      if (value === null) return null;
+      return token.value === '-' ? -value : value;
+    }
+    return parsePrimary();
+  };
+
+  const parsePower = (): number | null => {
+    let left = parseUnary();
+    if (left === null) return null;
+    const token = peek();
+    if (token?.type === 'operator' && token.value === '^') {
+      consume();
+      const right = parsePower();
+      if (right === null) return null;
+      left = Math.pow(left, right);
+    }
+    return Number.isFinite(left) ? left : null;
+  };
+
+  const parseTerm = (): number | null => {
+    let left = parsePower();
+    if (left === null) return null;
+    while (pos < tokens.length) {
+      const token = peek();
+      if (token?.type !== 'operator' || (token.value !== '*' && token.value !== '/')) break;
+      consume();
+      const right = parsePower();
+      if (right === null) return null;
+      left = token.value === '*' ? left * right : left / right;
+      if (!Number.isFinite(left)) return null;
+    }
+    return left;
+  };
+
+  function parseExpression(): number | null {
+    let left = parseTerm();
+    if (left === null) return null;
+    while (pos < tokens.length) {
+      const token = peek();
+      if (token?.type !== 'operator' || (token.value !== '+' && token.value !== '-')) break;
+      consume();
+      const right = parseTerm();
+      if (right === null) return null;
+      left = token.value === '+' ? left + right : left - right;
+      if (!Number.isFinite(left)) return null;
+    }
+    return left;
+  }
+
+  const result = parseExpression();
+  return result !== null && pos === tokens.length ? result : null;
+}
+
+function formatBeeMathNumber(value: number): string {
+  if (Number.isInteger(value)) return String(value);
+  return String(Number(value.toFixed(10)));
+}
+
+function getDugBeeMathResponse(input: string): BeeMathAnswer | null {
+  const expression = normalizeBeeMathExpression(input);
+  if (!expression) return null;
+  const tokens = tokenizeBeeMath(expression);
+  if (!tokens) return null;
+  const value = evaluateBeeMathTokens(tokens);
+  if (value === null) return null;
+  const prettyExpression = expression
+    .replace(/\*/g, ' x ')
+    .replace(/\//g, ' / ')
+    .replace(/\^/g, ' ^ ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const prettyValue = formatBeeMathNumber(value);
+  return {
+    expression: prettyExpression,
+    value,
+    response: `${prettyExpression} = ${prettyValue}.`,
+  };
+}
+
+function parseBeeDurationSeconds(input: string): number | null {
+  const text = input.toLowerCase();
+  const unitSeconds: Record<string, number> = {
+    h: 3600,
+    hr: 3600,
+    hrs: 3600,
+    hour: 3600,
+    hours: 3600,
+    m: 60,
+    min: 60,
+    mins: 60,
+    minute: 60,
+    minutes: 60,
+    s: 1,
+    sec: 1,
+    secs: 1,
+    second: 1,
+    seconds: 1,
+  };
+  let total = 0;
+  let matched = false;
+  const unitPattern = /(\d+(?:\.\d+)?)\s*(hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)\b/g;
+  for (const match of text.matchAll(unitPattern)) {
+    const value = Number(match[1]);
+    const unit = match[2];
+    if (!Number.isFinite(value)) continue;
+    total += value * unitSeconds[unit];
+    matched = true;
+  }
+  if (matched && total > 0) return Math.max(1, Math.round(total));
+
+  const colon = text.match(/\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b/);
+  if (colon && /\b(?:timer|countdown|count\s+down)\b/.test(text)) {
+    const first = Number(colon[1]);
+    const second = Number(colon[2]);
+    const third = colon[3] ? Number(colon[3]) : 0;
+    if ([first, second, third].every(Number.isFinite)) {
+      return colon[3] ? (first * 3600) + (second * 60) + third : (first * 60) + second;
+    }
+  }
+  return null;
+}
+
+function parseBeeAlarmClockTime(input: string, nowMs = Date.now()): number | null {
+  const text = input.toLowerCase().replace(/\./g, '');
+  const match =
+    text.match(/\b(?:at|for)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/) ??
+    text.match(/\b(\d{1,2})(?::(\d{2}))\s*(am|pm)\b/);
+  if (!match) return null;
+  let hour = Number(match[1]);
+  const minute = match[2] ? Number(match[2]) : 0;
+  const ampm = match[3];
+  if (!Number.isFinite(hour) || !Number.isFinite(minute) || hour > 23 || minute > 59) return null;
+  if (ampm === 'pm' && hour < 12) hour += 12;
+  if (ampm === 'am' && hour === 12) hour = 0;
+  if (!ampm && hour > 23) return null;
+
+  const now = new Date(nowMs);
+  const target = new Date(nowMs);
+  target.setHours(hour, minute, 0, 0);
+  if (/\btomorrow\b/.test(text)) target.setDate(target.getDate() + 1);
+  if (target.getTime() <= now.getTime() + 15_000) target.setDate(target.getDate() + 1);
+  return target.getTime();
+}
+
+function buildBeeReminderLabel(kind: BeeReminderKind, input: string): string {
+  const cleaned = stripDugBeeAddress(input)
+    .replace(/\b(?:please\s+)?(?:set|start|create|make|add|run|begin)\s+(?:a|an|the)?\s*/i, '')
+    .replace(/\b(?:timer|countdown|count\s+down|alarm|wake\s+me(?:\s+up)?|wakeup|remind\s+me)\b/i, '')
+    .replace(/\b(?:for|in|at)\b\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned.length < 3) return kind === 'timer' ? 'Timer' : 'Alarm';
+  return cleaned.slice(0, 42);
+}
+
+function classifyBeeReminderIntent(input: string, nowMs = Date.now()): ParsedBeeReminderIntent | null {
+  const cleaned = stripDugBeeAddress(input);
+  const text = cleaned.toLowerCase();
+  const mentionsTimer = /\b(?:timer|timers|countdown|count\s+down)\b/.test(text);
+  const mentionsAlarm = /\b(?:alarm|alarms|wake\s+me(?:\s+up)?|wakeup|wake\s+up)\b/.test(text);
+  const mentionsReminder = /\bremind\s+me\b/.test(text);
+  const mentionsAnyReminder = mentionsTimer || mentionsAlarm || mentionsReminder || /\btime\s+left\b/.test(text);
+  if (!mentionsAnyReminder) return null;
+
+  const kind: BeeReminderKind | 'any' = mentionsTimer && !mentionsAlarm ? 'timer'
+    : mentionsAlarm && !mentionsTimer ? 'alarm'
+    : 'any';
+
+  if (/\b(?:cancel|clear|stop|dismiss|delete|remove|turn\s+off|shut\s+off)\b/.test(text)) {
+    return { action: 'cancel', kind };
+  }
+
+  if (
+    /\b(?:status|show|list|active|running|pending)\b/.test(text) ||
+    /\b(?:what|which|how\s+much|how\s+long)\b.*\b(?:left|remaining|timer|alarm|timers|alarms)\b/.test(text) ||
+    /\btime\s+left\b/.test(text)
+  ) {
+    return { action: 'status', kind };
+  }
+
+  if (!/\b(?:set|start|create|make|add|run|begin|wake|remind)\b/.test(text)) return null;
+
+  const durationSeconds = parseBeeDurationSeconds(text);
+  if (mentionsTimer || (mentionsReminder && durationSeconds !== null)) {
+    return {
+      action: 'set',
+      kind: 'timer',
+      seconds: durationSeconds ?? undefined,
+      fireAt: durationSeconds ? nowMs + durationSeconds * 1000 : undefined,
+      label: buildBeeReminderLabel('timer', cleaned),
+    };
+  }
+
+  if (mentionsAlarm || mentionsReminder) {
+    const durationFireAt = durationSeconds ? nowMs + durationSeconds * 1000 : null;
+    const clockFireAt = durationFireAt ?? parseBeeAlarmClockTime(text, nowMs);
+    return {
+      action: 'set',
+      kind: 'alarm',
+      seconds: durationSeconds ?? undefined,
+      fireAt: clockFireAt ?? undefined,
+      label: buildBeeReminderLabel('alarm', cleaned),
+    };
+  }
+
+  return null;
+}
+
+function formatBeeDuration(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  if (hours > 0) return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+function formatBeeReminderClock(fireAt: number): string {
+  return new Date(fireAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function formatBeeReminderDisplay(reminder: BeeReminder, nowMs: number): string {
+  if (reminder.status === 'ringing') return 'Now';
+  if (reminder.kind === 'timer') return formatBeeDuration(reminder.fireAt - nowMs);
+  return formatBeeReminderClock(reminder.fireAt);
+}
+
+function buildBeeReminderSetResponse(reminder: BeeReminder, nowMs: number): string {
+  if (reminder.kind === 'timer') {
+    return `Timer set for ${formatBeeDuration(reminder.fireAt - nowMs)}. I will show it here and play the timer tone when it is done.`;
+  }
+  return `Alarm set for ${formatBeeReminderClock(reminder.fireAt)}. I will show it here and play the wake-up alarm when it fires.`;
+}
+
+function buildBeeReminderStatusResponse(reminders: BeeReminder[], nowMs: number): string {
+  const active = reminders
+    .filter(reminder => reminder.status === 'active' || reminder.status === 'ringing')
+    .sort((a, b) => a.fireAt - b.fireAt);
+  if (!active.length) return 'No active timers or alarms.';
+  return active.slice(0, 4).map(reminder => {
+    const label = reminder.kind === 'timer' ? 'Timer' : 'Alarm';
+    const status = reminder.status === 'ringing'
+      ? 'ringing now'
+      : reminder.kind === 'timer'
+        ? `${formatBeeDuration(reminder.fireAt - nowMs)} left`
+        : `set for ${formatBeeReminderClock(reminder.fireAt)}`;
+    return `${label}: ${status}`;
+  }).join('. ');
+}
+
+function createBeeReminderId(kind: BeeReminderKind): string {
+  try { return crypto.randomUUID(); } catch { return `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`; }
+}
+
+function playBeeReminderSound(kind: BeeReminderKind): void {
+  try {
+    const win = window as typeof window & { webkitAudioContext?: typeof AudioContext };
+    const AudioContextCtor = window.AudioContext ?? win.webkitAudioContext;
+    if (!AudioContextCtor) return;
+    const ctx = new AudioContextCtor();
+    const master = ctx.createGain();
+    master.connect(ctx.destination);
+    master.gain.setValueAtTime(kind === 'alarm' ? 0.18 : 0.14, ctx.currentTime);
+    const tones = kind === 'alarm'
+      ? [
+          [880, 0.00, 0.22], [660, 0.28, 0.22],
+          [880, 0.58, 0.22], [660, 0.86, 0.22],
+          [1046, 1.18, 0.24], [784, 1.50, 0.24],
+          [1046, 1.84, 0.28], [784, 2.18, 0.28],
+        ]
+      : [
+          [659, 0.00, 0.16], [880, 0.20, 0.16],
+          [1175, 0.44, 0.22],
+        ];
+    let endAt = 0;
+    for (const [frequency, offset, duration] of tones) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = ctx.currentTime + offset;
+      const stop = start + duration;
+      osc.type = kind === 'alarm' ? 'square' : 'sine';
+      osc.frequency.setValueAtTime(frequency, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.8, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, stop);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(start);
+      osc.stop(stop + 0.02);
+      endAt = Math.max(endAt, offset + duration);
+    }
+    window.setTimeout(() => { ctx.close().catch(() => {}); }, Math.ceil((endAt + 0.5) * 1000));
+  } catch { /* AudioContext may be unavailable or blocked until user gesture. */ }
 }
 
 function getActiveAppTabForCoe(): string {
@@ -902,6 +1358,50 @@ function isLikelyMisheardWorkspaceNav(input: string): boolean {
   return wordCount <= 5 && hasInternalNavWord && (hasNavCommand || mentionsTabSurface || looksLikeAiTab);
 }
 
+function normalizeDugBeeVoiceTranscript(text: string): string {
+  return text
+    .replace(/[’‘]/g, "'")
+    .replace(/\b(?:dug\s*bee|doug\s*bee|duck\s*bee|dog\s*bee|dogbee|bug\s*bee|dub\s*bee|dugby|dougby)\b/gi, 'DugBee')
+    .replace(/\b(?:more\s+(?:a\s*i|ai|eye)|moreai)\b/gi, 'More AI')
+    .replace(/\b(?:c\s*o\s*e|co\s*e)\b/gi, 'COE')
+    .replace(/\btalk\s+(?:two|too|2)\b/gi, 'Talk To')
+    .replace(/\b(?:tryer|trier)\s+o\s*s\b/gi, 'Trier OS')
+    .replace(/\bopen\s+router\b/gi, 'OpenRouter')
+    .replace(/\bbit\s*net\b/gi, 'BitNet')
+    .replace(/\b(?:collosseum|colliseum|coliseum|kolosseum)\b/gi, 'Colosseum')
+    .replace(/\b(?:a\s*i|ai)\s+columns?\b/gi, 'AI Colosseum')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scoreSpeechAlternative(transcript: string, confidence: number): number {
+  const normalized = normalizeQuickNav(transcript);
+  let score = Number.isFinite(confidence) ? confidence : 0;
+  if (resolveQuickNav(transcript)) score += 0.35;
+  if (isLikelyMisheardWorkspaceNav(transcript)) score += 0.25;
+  if (/\b(?:dugbee|more ai|coe|talk to|timer|alarm|math|calculate|open|show|go|take|switch)\b/i.test(normalizeDugBeeVoiceTranscript(transcript))) {
+    score += 0.12;
+  }
+  if (normalized.length >= 3) score += Math.min(0.08, normalized.length / 500);
+  return score;
+}
+
+function getBestSpeechRecognitionText(result: SpeechRecognitionResult): string {
+  let bestText = '';
+  let bestScore = Number.NEGATIVE_INFINITY;
+  for (let index = 0; index < result.length; index += 1) {
+    const alternative = result[index];
+    const transcript = alternative?.transcript?.trim() ?? '';
+    if (!transcript) continue;
+    const score = scoreSpeechAlternative(transcript, alternative.confidence ?? 0);
+    if (score > bestScore) {
+      bestText = transcript;
+      bestScore = score;
+    }
+  }
+  return normalizeDugBeeVoiceTranscript(bestText);
+}
+
 const DUGBEE_SESSION_INTRO_KEY = 'more_ai_dugbee_intro_spoken_session';
 const DUGBEE_SESSION_UNKNOWN_KEY = 'more_ai_dugbee_unknown_spoken_session';
 const DUGBEE_SESSION_UNKNOWN_ROTATION_KEY = 'more_ai_dugbee_unknown_clarification_index';
@@ -1155,6 +1655,8 @@ export default function BeeStrip() {
   const [responseText, setResponseText] = useState('');
   const [intentLabel, setIntentLabel]   = useState('');
   const [inputValue, setInputValue]     = useState('');
+  const [beeReminders, setBeeReminders] = useState<BeeReminder[]>([]);
+  const [reminderNow, setReminderNow] = useState(() => Date.now());
   const [isMuted, setIsMuted] = useState<boolean>(() => {
     try { return localStorage.getItem('bee_muted') === 'true'; } catch { return false; }
   });
@@ -1244,6 +1746,7 @@ export default function BeeStrip() {
   const liveContextCacheRef = useRef<Map<string, { expiresAt: number; answer: CoeLiveContextAnswer }>>(new Map());
   const recentIntentsRef = useRef<CoeSessionIntentSummary[]>([]);
   const recentIntentSessionRef = useRef<string | null>(null);
+  const ringingReminderIdsRef = useRef<Set<string>>(new Set());
   const voiceConversationStateRef = useRef<CoeVoiceConversationState>('idle');
   const coeSpeechModeRef = useRef<CoeSpeechMode>(coeSpeechMode);
   const lastVoiceDocumentTaskRef = useRef<LastVoiceDocumentTask | null>(null);
@@ -1637,9 +2140,16 @@ export default function BeeStrip() {
     const startedAt = ctx.currentTime;
     const stopAt = startedAt + durationMs / 1000;
     const master = ctx.createGain();
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.setValueAtTime(-24, startedAt);
+    compressor.knee.setValueAtTime(24, startedAt);
+    compressor.ratio.setValueAtTime(4, startedAt);
+    compressor.attack.setValueAtTime(0.003, startedAt);
+    compressor.release.setValueAtTime(0.18, startedAt);
     master.gain.setValueAtTime(0.0001, startedAt);
-    master.gain.exponentialRampToValueAtTime(0.15, startedAt + 0.04);
-    master.connect(ctx.destination);
+    master.gain.exponentialRampToValueAtTime(0.32, startedAt + 0.04);
+    master.connect(compressor);
+    compressor.connect(ctx.destination);
 
     const scheduleTone = (type: OscillatorType, freq: number, start: number, length: number, level: number) => {
       const osc = ctx.createOscillator();
@@ -1655,13 +2165,54 @@ export default function BeeStrip() {
       osc.stop(Math.min(stopAt + 0.02, start + length + 0.03));
     };
 
+    const scheduleKick = (start: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(135, start);
+      osc.frequency.exponentialRampToValueAtTime(48, start + 0.14);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.72, start + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.18);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(start);
+      osc.stop(start + 0.2);
+    };
+
+    const scheduleNoise = (start: number, length: number, level: number, cutoff: number) => {
+      const samples = Math.max(1, Math.floor(ctx.sampleRate * length));
+      const buffer = ctx.createBuffer(1, samples, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < samples; i += 1) {
+        const decay = 1 - i / samples;
+        data[i] = (Math.random() * 2 - 1) * decay;
+      }
+      const source = ctx.createBufferSource();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      source.buffer = buffer;
+      filter.type = 'highpass';
+      filter.frequency.setValueAtTime(cutoff, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(level, start + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+      source.connect(filter);
+      filter.connect(gain);
+      gain.connect(master);
+      source.start(start);
+      source.stop(start + length + 0.01);
+    };
+
     const bass = [55, 55, 82.41, 73.42, 65.41, 65.41, 98, 82.41];
     const lead = [440, 523.25, 659.25, 783.99, 659.25, 587.33, 523.25, 392];
     for (let beat = 0; beat < durationMs / 250; beat += 1) {
       const t = startedAt + beat * 0.25;
-      scheduleTone('square', bass[beat % bass.length], t, 0.16, beat % 2 === 0 ? 0.11 : 0.075);
-      if (beat % 2 === 0) scheduleTone('sawtooth', lead[(beat / 2) % lead.length], t + 0.055, 0.11, 0.035);
-      scheduleTone('triangle', beat % 2 === 0 ? 6200 : 4800, t + 0.12, 0.045, 0.018);
+      if (beat % 4 === 0) scheduleKick(t);
+      if (beat % 4 === 2) scheduleNoise(t + 0.01, 0.11, 0.19, 1800);
+      scheduleTone('square', bass[beat % bass.length], t, 0.18, beat % 2 === 0 ? 0.18 : 0.12);
+      if (beat % 2 === 0) scheduleTone('sawtooth', lead[(beat / 2) % lead.length], t + 0.055, 0.13, 0.07);
+      scheduleNoise(t + 0.12, 0.04, beat % 2 === 0 ? 0.08 : 0.06, 5200);
     }
 
     void ctx.resume().catch(() => {});
@@ -1838,13 +2389,13 @@ export default function BeeStrip() {
     if (visual.type === 'dance') {
       setBeeMotion('dance');
       clearMotionTimer();
-      playDiscoSynth(7000);
+      playDiscoSynth(9000);
       beeMotionTimerRef.current = window.setTimeout(() => {
         setBeeMotion('normal');
         setBeeState(prev => prev === 'happy' ? 'idle' : prev);
         stopDiscoSynth();
         beeMotionTimerRef.current = null;
-      }, 7000);
+      }, 9000);
     }
   }, [playDiscoSynth, stopDiscoSynth]);
 
@@ -2538,6 +3089,38 @@ export default function BeeStrip() {
   // callbacks in startPTT never go stale.
   useEffect(() => { speakRef.current = speak; }, [speak]);
 
+  useEffect(() => {
+    const timer = window.setInterval(() => setReminderNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const cancelBeeReminder = useCallback((id: string) => {
+    setBeeReminders(prev => prev.filter(reminder => reminder.id !== id));
+    ringingReminderIdsRef.current.delete(id);
+  }, []);
+
+  useEffect(() => {
+    const due = beeReminders.filter(reminder => reminder.status === 'active' && reminder.fireAt <= reminderNow);
+    if (!due.length) return;
+
+    setBeeReminders(prev => prev.map(reminder =>
+      due.some(item => item.id === reminder.id) ? { ...reminder, status: 'ringing' } : reminder
+    ));
+
+    for (const reminder of due) {
+      if (ringingReminderIdsRef.current.has(reminder.id)) continue;
+      ringingReminderIdsRef.current.add(reminder.id);
+      playBeeReminderSound(reminder.kind);
+      const response = reminder.kind === 'alarm'
+        ? `Alarm: ${reminder.label}.`
+        : `Timer done: ${reminder.label}.`;
+      setBeeState('alert');
+      setIntentLabel(`dugbee:${reminder.kind}`);
+      setResponseText(response);
+      if (!isMuted) void speakRef.current(response, { allowBargeIn: false });
+    }
+  }, [beeReminders, reminderNow, isMuted]);
+
   const markCoeFirstText = useCallback(() => {
     const active = coeLatencyTurnRef.current;
     if (!active) return;
@@ -2930,17 +3513,9 @@ export default function BeeStrip() {
     let unlisten: (() => void) | null = null;
     listen<{ message: string }>('bee:alarm_fired', (e) => {
       setBeeState('alert');
-      // Play a short chime using the Web Audio API
-      try {
-        const ctx = new AudioContext();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain); gain.connect(ctx.destination);
-        osc.type = 'sine'; osc.frequency.setValueAtTime(880, ctx.currentTime);
-        gain.gain.setValueAtTime(0.4, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 1.2);
-        osc.start(); osc.stop(ctx.currentTime + 1.2);
-      } catch { /* AudioContext unavailable */ }
+      playBeeReminderSound('alarm');
+      setIntentLabel('dugbee:alarm');
+      setResponseText(e.payload.message);
       speakRef.current(e.payload.message);
     }).then(fn => { unlisten = fn; });
     return () => { unlisten?.(); };
@@ -3016,6 +3591,42 @@ export default function BeeStrip() {
       recentIntents: recentIntentsRef.current.slice(0, 3),
     } : null;
 
+    const answerLocalDugBeeSkill = async (
+      response: string,
+      intent: string,
+      responseSource: string,
+      state: BeeState = 'speaking',
+      speechText = response,
+      latencyStatus: 'ok' | 'failed' = 'ok',
+    ) => {
+      setBeeState(state);
+      setIntentLabel(intent);
+      setResponseText(response);
+      markCoeFirstText();
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'user',
+        inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
+        intent: null, intentConfidence: null, latencyMs: null,
+      }).catch(() => {});
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: cleanedTrimmed, responseText: response, responseSource,
+        intent, intentConfidence: 1.0, latencyMs: 0,
+      }).catch(() => {});
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', response);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'app',
+        tool: 'app.surface_awareness',
+        source: 'coe_awareness',
+        label: intent,
+        tab: coeTab,
+      }));
+      if (!isMuted && coeSpeakReplies && speechText.trim()) await speak(speechText, { allowBargeIn: false });
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn(latencyStatus);
+    };
+
     if (options.source === 'voice' && isDugBeeWakeOnly(trimmed)) {
       conversationModeRef.current = true;
       setConversationMode(true);
@@ -3026,6 +3637,82 @@ export default function BeeStrip() {
       setBeeState('idle');
       voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'mic_started');
       return;
+    }
+
+    const appIdentityResponse = getDugBeeAppIdentityResponse(cleanedTrimmed);
+    if (appIdentityResponse) {
+      await answerLocalDugBeeSkill(appIdentityResponse, 'app:identity', 'dugbee_app_identity');
+      return;
+    }
+
+    const mathAnswer = getDugBeeMathResponse(cleanedTrimmed);
+    if (mathAnswer) {
+      await answerLocalDugBeeSkill(mathAnswer.response, 'dugbee:math', 'dugbee_math');
+      return;
+    }
+
+    const reminderIntent = classifyBeeReminderIntent(cleanedTrimmed);
+    if (reminderIntent) {
+      const nowMs = Date.now();
+      if (reminderIntent.action === 'status') {
+        await answerLocalDugBeeSkill(
+          buildBeeReminderStatusResponse(beeReminders, nowMs),
+          'dugbee:reminder-status',
+          'dugbee_reminder',
+        );
+        return;
+      }
+
+      if (reminderIntent.action === 'cancel') {
+        const cancelKind = reminderIntent.kind;
+        const matching = beeReminders.filter(reminder =>
+          cancelKind === 'any' || reminder.kind === cancelKind
+        );
+        setBeeReminders(prev => prev.filter(reminder =>
+          !(cancelKind === 'any' || reminder.kind === cancelKind)
+        ));
+        for (const reminder of matching) ringingReminderIdsRef.current.delete(reminder.id);
+        const noun = cancelKind === 'timer' ? 'timer'
+          : cancelKind === 'alarm' ? 'alarm'
+          : 'timer or alarm';
+        const pluralNoun = cancelKind === 'timer' ? 'timers'
+          : cancelKind === 'alarm' ? 'alarms'
+          : 'timers or alarms';
+        const response = matching.length > 0
+          ? `Cancelled ${matching.length} ${matching.length === 1 ? noun : pluralNoun}.`
+          : `No active ${pluralNoun} to cancel.`;
+        await answerLocalDugBeeSkill(response, `dugbee:${cancelKind}-cancel`, 'dugbee_reminder');
+        return;
+      }
+
+      if (reminderIntent.action === 'set' && reminderIntent.kind !== 'any') {
+        if (!reminderIntent.fireAt) {
+          const response = reminderIntent.kind === 'timer'
+            ? 'Tell me how long the timer should run, like "set a timer for 10 minutes."'
+            : 'Tell me when the alarm should fire, like "set an alarm for 6:30 AM" or "set an alarm in 20 minutes."';
+          await answerLocalDugBeeSkill(response, `dugbee:${reminderIntent.kind}`, 'dugbee_reminder', 'alert', response, 'failed');
+          return;
+        }
+
+        const reminder: BeeReminder = {
+          id: createBeeReminderId(reminderIntent.kind),
+          kind: reminderIntent.kind,
+          label: reminderIntent.label ?? (reminderIntent.kind === 'timer' ? 'Timer' : 'Alarm'),
+          fireAt: reminderIntent.fireAt,
+          createdAt: nowMs,
+          status: 'active',
+        };
+        setReminderNow(nowMs);
+        setBeeReminders(prev => [...prev.filter(item => item.status !== 'ringing'), reminder]
+          .sort((a, b) => a.fireAt - b.fireAt)
+          .slice(0, 6));
+        await answerLocalDugBeeSkill(
+          buildBeeReminderSetResponse(reminder, nowMs),
+          `dugbee:${reminder.kind}`,
+          'dugbee_reminder',
+        );
+        return;
+      }
     }
 
     const personalityIntent: DugBeePersonalityIntent | null = classifyDugBeePersonalityIntent(cleanedTrimmed, {
@@ -3854,7 +4541,9 @@ export default function BeeStrip() {
     const effectiveBrainId = (() => {
       try { return localStorage.getItem('bee_talk_to_active') ?? 'dugbee_local'; } catch { return 'dugbee_local'; }
     })();
-    if (effectiveBrainId !== 'dugbee_local') {
+    // COE-active turns stay in the DugBee/COE brain lane below instead of the Chat bridge.
+    const shouldRouteModelTurnToChat = effectiveBrainId !== 'dugbee_local' && !isCoeTurn;
+    if (shouldRouteModelTurnToChat) {
       const userChatText = stripDugBeeAddress(activeText);
       const chatText = bargeInCorrectionText ?? userChatText;
       rememberIntent(inferSessionIntentFromText(userChatText, coeTab));
@@ -3995,7 +4684,7 @@ export default function BeeStrip() {
       finishCoeLatencyTurn('failed');
       setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 3000);
     }
-  }, [applyDugBeeVisualAction, beeState, finishCoeLatencyTurn, isMuted, markCoeFirstText, markTtsStartupStatus, speak]);
+  }, [applyDugBeeVisualAction, beeReminders, beeState, finishCoeLatencyTurn, isMuted, markCoeFirstText, markTtsStartupStatus, speak]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') { handleSubmit(inputValue); setInputValue(''); }
@@ -4347,11 +5036,13 @@ export default function BeeStrip() {
     const rec = new SR();
     rec.lang = 'en-US';
     rec.continuous = false;
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
+    rec.interimResults = true;
+    rec.maxAlternatives = 5;
 
     // Local flag: this session ended because of no-speech (should restart, not stop).
     let noSpeechRestart = false;
+    let handledFinalResult = false;
+    let latestInterimText = '';
 
     rec.onstart = () => {
       voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'mic_started');
@@ -4363,7 +5054,25 @@ export default function BeeStrip() {
     rec.onresult = (event: SpeechRecognitionEvent) => {
       silenceStartRef.current = null;       // user spoke — reset silence tracking
       unansweredAgentTurnsRef.current = 0;  // user responded — reset session counter
-      const text = event.results[0]?.[0]?.transcript?.trim() ?? '';
+      const finalParts: string[] = [];
+      let interimText = '';
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const result = event.results[index];
+        const bestText = getBestSpeechRecognitionText(result);
+        if (!bestText) continue;
+        if (result.isFinal) finalParts.push(bestText);
+        else interimText = bestText;
+      }
+      if (interimText) {
+        latestInterimText = interimText;
+        setInputValue(interimText);
+        setIntentLabel('voice:hearing');
+      }
+      const text = normalizeDugBeeVoiceTranscript(finalParts.join(' ') || '');
+      if (!text || handledFinalResult) return;
+      handledFinalResult = true;
+      latestInterimText = '';
+      setInputValue('');
       const guardActive = Date.now() < voiceOutputGuardUntilRef.current
         || beeStateRef.current === 'speaking'
         || voiceConversationStateRef.current === 'speaking';
@@ -4428,6 +5137,17 @@ export default function BeeStrip() {
       isListeningRef.current = false;
       setIsListening(false);
       setBeeState(prev => prev === 'listening' ? 'idle' : prev);
+      if (!handledFinalResult && latestInterimText && !noSpeechRestart) {
+        const fallbackText = normalizeDugBeeVoiceTranscript(latestInterimText);
+        latestInterimText = '';
+        setInputValue('');
+        if (fallbackText && !isLikelyDugBeeEcho(fallbackText, currentSpokenTextRef.current)) {
+          handledFinalResult = true;
+          voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'speech_final');
+          handleSubmit(fallbackText, { source: 'voice' });
+          if (conversationModeRef.current) convPendingRef.current = true;
+        }
+      }
       // Restart immediately if we got a no-speech (user is thinking — keep mic hot)
       if (noSpeechRestart && silenceStartRef.current !== null) {
         noSpeechRestart = false;
@@ -4644,6 +5364,15 @@ export default function BeeStrip() {
     !responseText && effectiveState !== 'muted' && effectiveState !== 'thinking' ? 'bee-response--idle' : '',
     effectiveState === 'alert' ? 'bee-response--alert' : '',
   ].filter(Boolean).join(' ');
+  const activeBeeReminders = beeReminders
+    .filter(reminder => reminder.status === 'active' || reminder.status === 'ringing')
+    .sort((a, b) => {
+      if (a.status === 'ringing' && b.status !== 'ringing') return -1;
+      if (b.status === 'ringing' && a.status !== 'ringing') return 1;
+      return a.fireAt - b.fireAt;
+    });
+  const visibleBeeReminders = activeBeeReminders.slice(0, 3);
+  const hiddenBeeReminderCount = Math.max(0, activeBeeReminders.length - visibleBeeReminders.length);
   const ttsStatusLabel =
     ttsStartupStatus === 'ready' ? 'Voice: ready' :
     ttsStartupStatus === 'fallback' ? 'Voice: fallback' :
@@ -4715,6 +5444,40 @@ export default function BeeStrip() {
 
       {/* ── Response text — fills the strip ── */}
       <div className="bee-content">
+        {visibleBeeReminders.length > 0 && (
+          <div className="bee-reminder-stack" aria-label="DugBee timers and alarms">
+            {visibleBeeReminders.map(reminder => (
+              <div
+                key={reminder.id}
+                className={`bee-reminder-card bee-reminder-card--${reminder.kind} bee-reminder-card--${reminder.status}`}
+              >
+                <span className="bee-reminder-kind">
+                  {reminder.kind === 'alarm' ? 'ALARM' : 'TIMER'}
+                </span>
+                <span className="bee-reminder-body">
+                  <span className="bee-reminder-label">{reminder.label}</span>
+                  <span className="bee-reminder-time">{formatBeeReminderDisplay(reminder, reminderNow)}</span>
+                </span>
+                <button
+                  type="button"
+                  className="bee-reminder-cancel"
+                  title={`Cancel ${reminder.kind}`}
+                  aria-label={`Cancel ${reminder.kind}`}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    cancelBeeReminder(reminder.id);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            {hiddenBeeReminderCount > 0 && (
+              <span className="bee-reminder-more">+{hiddenBeeReminderCount}</span>
+            )}
+          </div>
+        )}
         {effectiveState === 'thinking' ? (
           <div className="bee-thinking-row">
             <span className="bee-thinking-label">{t('bee.thinking', 'Thinking')}</span>

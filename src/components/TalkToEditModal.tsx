@@ -9,7 +9,7 @@
 
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import type { ModelRecord, ProviderType } from '../types/models';
 import {
   MODEL_USE_CASE_OPTIONS,

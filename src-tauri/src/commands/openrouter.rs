@@ -578,8 +578,8 @@ pub async fn clear_openrouter_key(
          WHERE endpoint_url LIKE '%openrouter.ai%'
            AND source_class = 'online_api'",
     )
-        .execute(&*state.pool)
-        .await;
+    .execute(&*state.pool)
+    .await;
     let _ = app.emit("models:updated", ());
     let _ = app.emit("swarms:updated", ());
 

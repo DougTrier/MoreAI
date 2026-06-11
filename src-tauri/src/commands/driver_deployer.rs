@@ -192,7 +192,9 @@ pub async fn compile_driver(
         std::fs::File::create(&stderr_log).map_err(|e| format!("Cannot create build log: {e}"))?;
 
     // Spawn `cargo build --release`
-    let child = std::process::Command::new(&cargo)
+    let mut cargo_cmd = std::process::Command::new(&cargo);
+    crate::commands::process_utils::hide_window(&mut cargo_cmd);
+    let child = cargo_cmd
         .args(["build", "--release"])
         .current_dir(&build_dir)
         .stdout(std::process::Stdio::null())

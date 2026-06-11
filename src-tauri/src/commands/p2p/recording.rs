@@ -540,7 +540,9 @@ async fn probe_video_duration(file_path: &str) -> Option<i64> {
         return probe_duration_via_ffmpeg_stderr(&find_ffmpeg()?, file_path).await;
     };
 
-    let out = tokio::process::Command::new(&probe_exe)
+    let mut command = tokio::process::Command::new(&probe_exe);
+    crate::commands::process_utils::hide_window_tokio(&mut command);
+    let out = command
         .args(&args)
         .output()
         .await
@@ -554,7 +556,9 @@ async fn probe_duration_via_ffmpeg_stderr(
     ffmpeg: &std::path::Path,
     file_path: &str,
 ) -> Option<i64> {
-    let out = tokio::process::Command::new(ffmpeg)
+    let mut command = tokio::process::Command::new(ffmpeg);
+    crate::commands::process_utils::hide_window_tokio(&mut command);
+    let out = command
         .args(["-i", file_path])
         .output()
         .await
@@ -634,7 +638,9 @@ fn find_ffmpeg() -> Option<std::path::PathBuf> {
         }
     }
     // 2. System PATH
-    if std::process::Command::new("ffmpeg")
+    let mut command = std::process::Command::new("ffmpeg");
+    crate::commands::process_utils::hide_window(&mut command);
+    if command
         .arg("-version")
         .output()
         .map(|o| o.status.success())
@@ -656,10 +662,23 @@ fn find_ffmpeg() -> Option<std::path::PathBuf> {
     None
 }
 
-// ── FFmpeg auto-download (BtbN static GPL build, ~40 MB) ─────────────────────
+// ── FFmpeg auto-download (BtbN release discovery with Gyan fallback) ──────────
 
 const FFMPEG_ZIP_URL: &str =
-    "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
+    "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+const FFMPEG_RELEASE_API: &str =
+    "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest";
+
+#[derive(Deserialize)]
+struct GithubRelease {
+    assets: Vec<GithubReleaseAsset>,
+}
+
+#[derive(Deserialize)]
+struct GithubReleaseAsset {
+    name: String,
+    browser_download_url: String,
+}
 
 fn emit_ffmpeg(app: &AppHandle, msg: impl Into<String>) {
     let _ = app.emit(
@@ -679,19 +698,24 @@ async fn download_ffmpeg(app: &AppHandle) -> Result<(), String> {
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(600))
-        .user_agent("Mozilla/5.0")
+        .user_agent("MoreAI-FFmpeg-Setup/1.0")
         .build()
         .map_err(|e| e.to_string())?;
 
     // GitHub redirects to CDN — follow redirects
+    let ffmpeg_zip_url = resolve_ffmpeg_download_url(&client).await;
     let resp = client
-        .get(FFMPEG_ZIP_URL)
+        .get(&ffmpeg_zip_url)
         .send()
         .await
         .map_err(|e| format!("FFmpeg download failed: {e}"))?;
 
     if !resp.status().is_success() {
-        return Err(format!("FFmpeg download HTTP {}", resp.status()));
+        return Err(format!(
+            "FFmpeg download HTTP {} from {}",
+            resp.status(),
+            ffmpeg_zip_url
+        ));
     }
 
     let total = resp.content_length().unwrap_or(0);
@@ -732,6 +756,7 @@ async fn download_ffmpeg(app: &AppHandle) -> Result<(), String> {
         let f = std::fs::File::open(&zip_path_c).map_err(|e| format!("Cannot open zip: {e}"))?;
         let mut archive = zip::ZipArchive::new(f).map_err(|e| format!("Zip open failed: {e}"))?;
 
+        let mut extracted_ffmpeg = false;
         for i in 0..archive.len() {
             let mut entry = archive
                 .by_index(i)
@@ -751,6 +776,12 @@ async fn download_ffmpeg(app: &AppHandle) -> Result<(), String> {
             let mut out = std::fs::File::create(&dest)
                 .map_err(|e| format!("Cannot create {}: {e}", dest.display()))?;
             std::io::copy(&mut entry, &mut out).map_err(|e| format!("Extract error: {e}"))?;
+            if is_ffmpeg {
+                extracted_ffmpeg = true;
+            }
+        }
+        if !extracted_ffmpeg {
+            return Err("FFmpeg archive did not contain bin/ffmpeg.exe.".to_string());
         }
         Ok::<(), String>(())
     })
@@ -762,6 +793,58 @@ async fn download_ffmpeg(app: &AppHandle) -> Result<(), String> {
 
     emit_ffmpeg(app, "FFmpeg ready ✓");
     Ok(())
+}
+
+async fn resolve_ffmpeg_download_url(client: &reqwest::Client) -> String {
+    let response = match client
+        .get(FFMPEG_RELEASE_API)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+    {
+        Ok(response) if response.status().is_success() => response,
+        _ => return FFMPEG_ZIP_URL.to_string(),
+    };
+
+    let Ok(release) = response.json::<GithubRelease>().await else {
+        return FFMPEG_ZIP_URL.to_string();
+    };
+
+    choose_ffmpeg_asset(&release.assets)
+        .map(|asset| asset.browser_download_url.clone())
+        .unwrap_or_else(|| FFMPEG_ZIP_URL.to_string())
+}
+
+fn choose_ffmpeg_asset(assets: &[GithubReleaseAsset]) -> Option<&GithubReleaseAsset> {
+    assets
+        .iter()
+        .filter(|asset| {
+            let name = asset.name.to_ascii_lowercase();
+            name.ends_with(".zip")
+                && name.contains("win64")
+                && name.contains("gpl")
+                && !name.contains("shared")
+        })
+        .max_by_key(|asset| {
+            let name = asset.name.to_ascii_lowercase();
+            let mut score = 0;
+            if name.contains("master") {
+                score += 4;
+            }
+            if name.contains("latest") {
+                score += 2;
+            }
+            if name.ends_with("-gpl.zip") {
+                score += 1;
+            }
+            score
+        })
+        .or_else(|| {
+            assets.iter().find(|asset| {
+                let name = asset.name.to_ascii_lowercase();
+                name.ends_with(".zip") && name.contains("win64") && name.contains("gpl")
+            })
+        })
 }
 
 /// Ensure FFmpeg is available, downloading it if needed.
@@ -815,7 +898,9 @@ async fn run_ffmpeg_with_progress(
 ) -> Result<(), String> {
     use tokio::io::AsyncBufReadExt;
 
-    let mut child = tokio::process::Command::new(&ffmpeg)
+    let mut command = tokio::process::Command::new(&ffmpeg);
+    crate::commands::process_utils::hide_window_tokio(&mut command);
+    let mut child = command
         .args(&args)
         .stderr(std::process::Stdio::piped())
         .spawn()

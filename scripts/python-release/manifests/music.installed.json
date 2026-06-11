@@ -1,0 +1,2265 @@
+{
+  "environment": "music",
+  "import_failures": [],
+  "packages": [
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=88476fd881ca8aab94ffa78b7b6c632a782ab3ba1cd19c9bd423abc4fb4cd28d",
+          "hashes": {
+            "sha256": "88476fd881ca8aab94ffa78b7b6c632a782ab3ba1cd19c9bd423abc4fb4cd28d"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/absl_py-2.4.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "121f156e84e29de7b5ae3d7e5037818f0fca8a270a0712418ba1f4cc1d52ab48",
+      "name": "absl-py",
+      "record_sha256": "d128be88be6f10ef5110efb66cd4cce02ba2c9b9f74bb140e1a0fc1913b18a19",
+      "version": "2.4.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=1aee717d3d3735ad6d09710a7c26990ee4652b79b4e93df46551551b5227c2aa",
+          "hashes": {
+            "sha256": "1aee717d3d3735ad6d09710a7c26990ee4652b79b4e93df46551551b5227c2aa"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/accelerate-1.6.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "cd3e400d01d965e2d3e2a12218c3521b8713ee10a7429970cac843c9e0f264da",
+      "name": "accelerate",
+      "record_sha256": "d3f9d79989012a03ffe81be1b1a71a49311dfa9505d01c12d1d8037625316b24",
+      "version": "1.6.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=d1a98094966caa88bea708e320eeb818fbaf4e649e203da85e24a9e5453f184f",
+          "hashes": {
+            "sha256": "d1a98094966caa88bea708e320eeb818fbaf4e649e203da85e24a9e5453f184f"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/ace_step-0.2.0.zip"
+      },
+      "metadata_sha256": "89a7db3cb55a4afd4f702f41d11551fa5fa57f761a44febc94e51813190c80f2",
+      "name": "ace_step",
+      "record_sha256": "0b8d63ebe474d624ed8bc5ab6e4ab24f3d6ee6cbad3fcfb8f4a0fb0dbe06e5ed",
+      "version": "0.2.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=4708045e2d7a6c6bdf8aafa8ed39649eaf926a4543b54560659129e3365953c4",
+          "hashes": {
+            "sha256": "4708045e2d7a6c6bdf8aafa8ed39649eaf926a4543b54560659129e3365953c4"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/aiohappyeyeballs-2.6.2-py3-none-any.whl"
+      },
+      "metadata_sha256": "72ab36558f13c04d9eff8aaa9d6e34f528b7b2ebe3f9a33ef1d0a2586d809e09",
+      "name": "aiohappyeyeballs",
+      "record_sha256": "b8ec20c8962d437b713b0b2d7db911b914f76c17880dc9b4b90e3acc0bf805ed",
+      "version": "2.6.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=03ab4530fdcb3a543a122ba4b65ac9919da9fe9f78a03d328a6e38ff962f7aa5",
+          "hashes": {
+            "sha256": "03ab4530fdcb3a543a122ba4b65ac9919da9fe9f78a03d328a6e38ff962f7aa5"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/aiohttp-3.14.1-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "c91b3ebb31f7155d16dd3ef1628858fdf8201128a01e307061fe22e43d083fc0",
+      "name": "aiohttp",
+      "record_sha256": "fda8e9d9b9d1b93397e7d38a97f0564ca2c6c7d124ed6f6ff19637edd6cc9224",
+      "version": "3.14.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e",
+          "hashes": {
+            "sha256": "053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/aiosignal-1.4.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "09247ef1da8bc696728d47130e702e4307f6f7d101d6c485bff9f3a71ce7008d",
+      "name": "aiosignal",
+      "record_sha256": "534f57ccdaa8b49de03baa8a2a6d99960b090a490ccc43b312b14405e4570e20",
+      "version": "1.4.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=571ac1dc6991c450b25a9c2d84a3705e2ae7a53467b5d111c24fa8baabbed320",
+          "hashes": {
+            "sha256": "571ac1dc6991c450b25a9c2d84a3705e2ae7a53467b5d111c24fa8baabbed320"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/annotated_doc-0.0.4-py3-none-any.whl"
+      },
+      "metadata_sha256": "22b9b9289b9adf7758daa28a02327e3a129a5415487f01467a3fdd49edd9d535",
+      "name": "annotated-doc",
+      "record_sha256": "17b3a2a52ab7c98c14e84105ecfdea7005f4fbf0e6f02415a6dc2583e9d70d0c",
+      "version": "0.0.4"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=1f02e8b43a8fbbc3f3e0d4f0f4bfc8131bcb4eebe8849b8e5c773f3a1c582a53",
+          "hashes": {
+            "sha256": "1f02e8b43a8fbbc3f3e0d4f0f4bfc8131bcb4eebe8849b8e5c773f3a1c582a53"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/annotated_types-0.7.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "ee5b6ac64b09274c026051813484025939564067801f485115d9cadc207cf791",
+      "name": "annotated-types",
+      "record_sha256": "7ccd4474fd87e75d0c84a3a37be510893f9d2182ac3d6b0a1282ce8c1b040f59",
+      "version": "0.7.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=08b310f9e24a9594186fd75b4f73f4a4152069e3853f1ed8bfbf58369f4ad708",
+          "hashes": {
+            "sha256": "08b310f9e24a9594186fd75b4f73f4a4152069e3853f1ed8bfbf58369f4ad708"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/anyio-4.13.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "1741187e23e5993470989376264b4dc4983518d9e5d301e1cce5a6cfba45be33",
+      "name": "anyio",
+      "record_sha256": "4f7f5b5cf11a45d417c964bc64586adf4d66a842a3e27585a1ba882238a40ce0",
+      "version": "4.13.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309",
+          "hashes": {
+            "sha256": "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/attrs-26.1.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "4cd40e690f23bf37cbcad34efd6758e062df1df07c86833f7e3ce95bf1fa38cc",
+      "name": "attrs",
+      "record_sha256": "65192e83dc61db4bc137408e7be481ccf272d180a5ed5322123a8a23aca085aa",
+      "version": "26.1.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=b30d1df6c5d3de5dcef0fb0e256f6ea17bdcf5f979408df0297d8a408e2971b4",
+          "hashes": {
+            "sha256": "b30d1df6c5d3de5dcef0fb0e256f6ea17bdcf5f979408df0297d8a408e2971b4"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/audioread-3.1.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "fb8bd8b902ba9ba56d0f9b11caf031819b12fd5d1c59815e3776598d291f6846",
+      "name": "audioread",
+      "record_sha256": "0218cee2ffe62367f12bd1bacb23cda226284b301894e4aed84d972c64f51475",
+      "version": "3.1.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=27f82b8633030f8d095d2b412dffa7eb6dbc8ee43813139909a20012e54422ea",
+          "hashes": {
+            "sha256": "27f82b8633030f8d095d2b412dffa7eb6dbc8ee43813139909a20012e54422ea"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/blis-1.3.3-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "1ad74ef0e621dbc000d04f52f356d47aff265f912274be4aa6d1c2f5a55995dd",
+      "name": "blis",
+      "record_sha256": "66735d943dc9603d163f8aa3aa2d066bb958ba099ea1cbfd927946548c7f52bd",
+      "version": "1.3.3"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=022426c9e99fd65d9475dce5c195526f04bb8be8907607e27e747893f6ee3e24",
+          "hashes": {
+            "sha256": "022426c9e99fd65d9475dce5c195526f04bb8be8907607e27e747893f6ee3e24"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/brotli-1.2.0-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "74bcce6f21c042efe5b1ddfb1cf73670307f21d785680d5f7838c792226f91d1",
+      "name": "brotli",
+      "record_sha256": "03cb0384693a23b9dc9c8a3868b4b15412d0899399b9abaea9847b91bda6ef40",
+      "version": "1.2.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=58c2de0020aa90f4a2da7dfad161bf7b3b054c86a5f09fcedc0b2b740c109a9f",
+          "hashes": {
+            "sha256": "58c2de0020aa90f4a2da7dfad161bf7b3b054c86a5f09fcedc0b2b740c109a9f"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/catalogue-2.0.10-py3-none-any.whl"
+      },
+      "metadata_sha256": "570324cbd96a88587fd07f0cc7c29e0bc3c92b6d097d32e09775f8fcdd6576d2",
+      "name": "catalogue",
+      "record_sha256": "4ef374a8208eb584e2c907f2177ea7277f6a5c79c8d488b2eff59ac486e3c201",
+      "version": "2.0.10"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=3c52e209ba0a4ad7aebe60436a4ab349c39e1e602e8c134221e546902ad25897",
+          "hashes": {
+            "sha256": "3c52e209ba0a4ad7aebe60436a4ab349c39e1e602e8c134221e546902ad25897"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/certifi-2026.5.20-py3-none-any.whl"
+      },
+      "metadata_sha256": "1c38826bc95f7744c69501689e00e3a1a2c93a158988937ce32ef4ed5c1df0f6",
+      "name": "certifi",
+      "record_sha256": "4c0f52c8e6c4ea805ee5165ecfbc73e83e5442d135b63ea8b9eed1cb2f7bb497",
+      "version": "2026.5.20"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=66f011380d0e49ed280c789fbd08ff0d40968ee7b665575489afa95c98196ab5",
+          "hashes": {
+            "sha256": "66f011380d0e49ed280c789fbd08ff0d40968ee7b665575489afa95c98196ab5"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/cffi-2.0.0-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "6444fa102f91029ef6f6d5b5a3860997ad71f6caead0ed00fed678377322dee7",
+      "name": "cffi",
+      "record_sha256": "b693b4cdaa80eadd97d05e6b08d56e8d92a08a3884aacaa4ce66899ea0ce28a9",
+      "version": "2.0.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=8e385e4267ab76874ae30db04c627faaaf0b509e1ccc11a95b3fc3e83f855c00",
+          "hashes": {
+            "sha256": "8e385e4267ab76874ae30db04c627faaaf0b509e1ccc11a95b3fc3e83f855c00"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/charset_normalizer-3.4.7-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "d2596460949144948a802232d3d952c5ed2c24657548159f46f3528ca5f9fabb",
+      "name": "charset-normalizer",
+      "record_sha256": "8889fac80c049edf3f8a146175b6912a9d51042a0ec939a2762b4dfc4c806861",
+      "version": "3.4.7"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=482be17c6991b8c19c5429a1e995d9b0efdbb63172824c41f99965dc0ade8ec2",
+          "hashes": {
+            "sha256": "482be17c6991b8c19c5429a1e995d9b0efdbb63172824c41f99965dc0ade8ec2"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/click-8.4.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "b9600b73b63e2318e3df96a5dc1daa36cc9793ed2d7f9efc62022c2f555b9fdf",
+      "name": "click",
+      "record_sha256": "199f326c36e164d91aec9ee4d040eab153d89c6b6f34f75de7221b87865fd1f8",
+      "version": "8.4.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=b1c51e2d2ec7dc4fed6538991f4aea849d6cf11a7e6b9069f86e461aa1f9b5b4",
+          "hashes": {
+            "sha256": "b1c51e2d2ec7dc4fed6538991f4aea849d6cf11a7e6b9069f86e461aa1f9b5b4"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/cloudpathlib-0.24.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "9d662ea44a30515c79ea6dbd8f0acff9635652113dc894a24324c9cc833a1f02",
+      "name": "cloudpathlib",
+      "record_sha256": "362077086218bd4759a9f8b20d8d0f5037f8631b8fe9ec7b7212073d73489316",
+      "version": "0.24.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6",
+          "hashes": {
+            "sha256": "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/colorama-0.4.6-py2.py3-none-any.whl"
+      },
+      "metadata_sha256": "7baed29eb50c3b29bdb33ff84e3177bf1bc05784f7685ecdcaa4471c7dd810cc",
+      "name": "colorama",
+      "record_sha256": "73dbf290e25f6d61d9aa34fc6af5d0bf0219efcdc99d3d33916ecb7f91b875b4",
+      "version": "0.4.6"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=e29d3c3f8eac06b3f77eb9dfb4bf2fc6bcc9622a98ca00a698e3d019c6430b14",
+          "hashes": {
+            "sha256": "e29d3c3f8eac06b3f77eb9dfb4bf2fc6bcc9622a98ca00a698e3d019c6430b14"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/confection-0.1.5-py3-none-any.whl"
+      },
+      "metadata_sha256": "13820084fcc28cddb6a59089945dac7f3c34d817c4de47219da661bfe1ffba53",
+      "name": "confection",
+      "record_sha256": "df6faa0d799c5b0aee390ab0952df80a1564a1a3bcd7c2519b1afbf4820a55c0",
+      "version": "0.1.5"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=3519428f6be58431c56581f1694ba8e50626f2dd550af225f82fb5f5814d2a42",
+          "hashes": {
+            "sha256": "3519428f6be58431c56581f1694ba8e50626f2dd550af225f82fb5f5814d2a42"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/contourpy-1.3.3-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "c43cef86baef09cff9c77975e578fa8cca0c9454df40dc176938b499a63de54a",
+      "name": "contourpy",
+      "record_sha256": "c5beb4bafd477f0e7814006bf3cf5004e40d2c1347641b0d5fe99c1d699ff4cb",
+      "version": "1.3.3"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=183eef14b2587c5f2058208e1df50112105fe68c14d0fa938f7ccd283e255232",
+          "hashes": {
+            "sha256": "183eef14b2587c5f2058208e1df50112105fe68c14d0fa938f7ccd283e255232"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/cutlet-0.5.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "304f16f15943430a402b20e670722cb7944654ef64a0c111df1fb8962084cd68",
+      "name": "cutlet",
+      "record_sha256": "c03d041ce5baf039c13ceb78297d11bfb44f3cfc4a8ec02a5674f3c1f5b81712",
+      "version": "0.5.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30",
+          "hashes": {
+            "sha256": "85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/cycler-0.12.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "23289e19b76f1e01394227696e6af2b6cd1ce79e89731209bf9195148b18ed36",
+      "name": "cycler",
+      "record_sha256": "da8a85c3b6693f4007367f67e4ad3506f6c80098bb8e53bb86c158f03e2a7dcc",
+      "version": "0.12.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=ce821e6ba59148ed17c4567113b8683a6a0be9c9ac86f14e969919121efb61a5",
+          "hashes": {
+            "sha256": "ce821e6ba59148ed17c4567113b8683a6a0be9c9ac86f14e969919121efb61a5"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/cymem-2.0.13-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "d95d8dca20d9811e3c761b074d8f3754eb05445fe896a48f19a4bfb1ed119095",
+      "name": "cymem",
+      "record_sha256": "798537ec5a22a6f1829a3b2e09a00d1dd6443f62d2ef0730889971d53312e956",
+      "version": "2.0.13"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=b91cf257bd64132fa9d953dd4768ab6d63205597301f132a74271cfcce8b5dd3",
+          "hashes": {
+            "sha256": "b91cf257bd64132fa9d953dd4768ab6d63205597301f132a74271cfcce8b5dd3"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/datasets-3.4.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "36d0eda98b24103bdaf215d6bd1397293a63d65b53e26665c51ad3755ed09e8e",
+      "name": "datasets",
+      "record_sha256": "772343674dcfb6e3518b286b19bcbb74602fe98f39472f3755a5e1a111a5e864",
+      "version": "3.4.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=f47fe6fdbd2edd623ecfe36875d37aba411624e2670dd395dddae1358689bb3c",
+          "hashes": {
+            "sha256": "f47fe6fdbd2edd623ecfe36875d37aba411624e2670dd395dddae1358689bb3c"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/decorator-5.3.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "2133792485403bbd739e1db5960228bedbcde6d00c0acc052b27f39dbae5b5c4",
+      "name": "decorator",
+      "record_sha256": "b42803cc30394a49c5b62e05fc3b6c2aa408acbbb016fba8679b93604aa0e537",
+      "version": "5.3.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=18e53f9e539096320470f62c6360a6fd5727ff28cffda566265316e13fcdb612",
+          "hashes": {
+            "sha256": "18e53f9e539096320470f62c6360a6fd5727ff28cffda566265316e13fcdb612"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/diffusers-0.38.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "40914752416695c832dafcb212201ba8bf59d3e65f7d3e93cd2ee44ff43151b4",
+      "name": "diffusers",
+      "record_sha256": "56c16c518e765c18718b8460ab4ea91f229b592c253781064ba1490fd7d1e71d",
+      "version": "0.38.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=c36ca9ffb54365bdd2f8eb3eff7d2a21237f8452b57ace88b1ac615b7e815bd7",
+          "hashes": {
+            "sha256": "c36ca9ffb54365bdd2f8eb3eff7d2a21237f8452b57ace88b1ac615b7e815bd7"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/dill-0.3.8-py3-none-any.whl"
+      },
+      "metadata_sha256": "531912b36714f09cab26c579912d1047d72b274ee1ad4252d91888310682e2cb",
+      "name": "dill",
+      "record_sha256": "1816c028cb3548e6e36a1696c15a36a162ab17392c5432499a61021e3ce15d0c",
+      "version": "0.3.8"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=49b3a825280bd66b3aa83585ef59c4a8c82f2c8a522dbe754a8bc8d08c85c491",
+          "hashes": {
+            "sha256": "49b3a825280bd66b3aa83585ef59c4a8c82f2c8a522dbe754a8bc8d08c85c491"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/docopt-0.6.2.tar.gz"
+      },
+      "metadata_sha256": "8fdc3d8e16b41dcbd4f5bae079b56abf0916501c9ddf2e980e6971b6b94c4ed5",
+      "name": "docopt",
+      "record_sha256": "71eec7e4271c1d2da2ce109a52aa5cf01d95d6bdb403fd260a99cecbe0843858",
+      "version": "0.6.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=a6e9d7eeada96c93a4d69cb03836b44fa34e2854accb7244a1ece36cd4781c3f",
+          "hashes": {
+            "sha256": "a6e9d7eeada96c93a4d69cb03836b44fa34e2854accb7244a1ece36cd4781c3f"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/fastapi-0.136.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "e2e9a1d58f484d775a3b0333e65dfc593ca39b7e1e1fd9573d2d5b18ea07beac",
+      "name": "fastapi",
+      "record_sha256": "341a88534d6b3d601fa005775d893f25f2cae290b2ac282d2a3c3baab264da22",
+      "version": "0.136.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=85199dfd706869641b72b2e8955d5416a4b2b7dc4b0e8e6d97b4cc1299a6983b",
+          "hashes": {
+            "sha256": "85199dfd706869641b72b2e8955d5416a4b2b7dc4b0e8e6d97b4cc1299a6983b"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/filelock-3.29.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "a77fc98e18651c6adc6b535bc687ed89e239694433b9860f0daccccd05817583",
+      "name": "filelock",
+      "record_sha256": "af2310b44b8bde9f573873131162692dfa7432717d054b1f1cf8849286c95d3b",
+      "version": "3.29.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=063e08bd17bd5a90127a14123de0d6a952dbc847695fd98b63c043d58057f90c",
+          "hashes": {
+            "sha256": "063e08bd17bd5a90127a14123de0d6a952dbc847695fd98b63c043d58057f90c"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/fonttools-4.63.0-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "4f5b717b2fac47775a2f22e2fc3930714979b038d20851daaf10d9032bea152d",
+      "name": "fonttools",
+      "record_sha256": "ae36f229bc89f023f9ce8fb308764fa80554ff9e283bb00effffc0bb8937a722",
+      "version": "4.63.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=ac913f8403b36a2c8610bbfd25b8013488533e71e62b4b4adce9c86c8cea905b",
+          "hashes": {
+            "sha256": "ac913f8403b36a2c8610bbfd25b8013488533e71e62b4b4adce9c86c8cea905b"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/frozenlist-1.8.0-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "4278aeb3d18f1f8b7e6af5b6771ba9a8f327012a42d64509f9d4087b55f71a94",
+      "name": "frozenlist",
+      "record_sha256": "b3346f9cd436b5d59034b44622720e46abccbea0a461aa16b6b25b52899c1128",
+      "version": "1.8.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=b520aed47ad9804237ff878b504267a3b0b441e97508bd6d2d8774e3db85cee2",
+          "hashes": {
+            "sha256": "b520aed47ad9804237ff878b504267a3b0b441e97508bd6d2d8774e3db85cee2"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/fsspec-2024.12.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "6d9452c4c553ee81ce5217894040ccb0284116e6f2d694e0f1651b9cb6004eb7",
+      "name": "fsspec",
+      "record_sha256": "d0401bf43c083ad28ebf5586e39fc816dc1456f1c85b32ce6e755470971710d6",
+      "version": "2024.12.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=5c5e04cb808f5cd46fc682469702f1e34f6199a264514e5c21b1e17ea4f8313f",
+          "hashes": {
+            "sha256": "5c5e04cb808f5cd46fc682469702f1e34f6199a264514e5c21b1e17ea4f8313f"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/fugashi-1.5.2-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "856ac593f891cc1187e379464626c2c8673d1f0e7ee071d66311400284dfafe2",
+      "name": "fugashi",
+      "record_sha256": "b7e49d96af048ca58417f76394ec7888f16ef0e37e5e905e0aa23c4a05752d43",
+      "version": "1.5.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=7e52c65bfbb7bd75ac1c28cb38f93b01e5f6a2ff013224e6213533451bfee517",
+          "hashes": {
+            "sha256": "7e52c65bfbb7bd75ac1c28cb38f93b01e5f6a2ff013224e6213533451bfee517"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/gradio-6.17.3-py3-none-any.whl"
+      },
+      "metadata_sha256": "a6e00b80a21b4211a20f93ff115893a5148ce054079c6eae753cd1da73765ca2",
+      "name": "gradio",
+      "record_sha256": "ecfaf25a0645439d1c7ab75358fc64f75470c7f9e36ab0f237e85d98b2c7addc",
+      "version": "6.17.3"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=d43e2179c29076292a76485ad7ed2e6eaa19d14ac58283bd7f5beabfe4ca958c",
+          "hashes": {
+            "sha256": "d43e2179c29076292a76485ad7ed2e6eaa19d14ac58283bd7f5beabfe4ca958c"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/gradio_client-2.5.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "ec77ccf7f94b8baa7be59fead53220ff0a42e899480f435ab813724d892869b1",
+      "name": "gradio_client",
+      "record_sha256": "29cc8d62ee4078f682b826e69d94e3cab1d8050eda0824b66fe2ff908e8cdbec",
+      "version": "2.5.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=7f7975bab18c729a257a8b1ae9dcd70b7cafb1720481beae47719af57c35fa64",
+          "hashes": {
+            "sha256": "7f7975bab18c729a257a8b1ae9dcd70b7cafb1720481beae47719af57c35fa64"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/groovy-0.1.2-py3-none-any.whl"
+      },
+      "metadata_sha256": "4e9483c0c0f3c969f94e12c4484521260387742132520c23d7c8d19e20a99534",
+      "name": "groovy",
+      "record_sha256": "18781298028a38fb89dbf1206022c7a951c82073d9d504254314c3b5c6cd2010",
+      "version": "0.1.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=5e925a70fe99fe5794f7beca0ea034c75f068afcc356d79047e73f99cdcca34c",
+          "hashes": {
+            "sha256": "5e925a70fe99fe5794f7beca0ea034c75f068afcc356d79047e73f99cdcca34c"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/grpcio-1.81.0-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "a6f1d51ac7abaafdb5cb69f00f26b4ade2ce96de90f9865042cb9fbf8f4c057e",
+      "name": "grpcio",
+      "record_sha256": "af1f7461b1132477766ab70f28ef92ceb4b1b8f8b1ab43f377d3a8da56afc7bd",
+      "version": "1.81.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+          "hashes": {
+            "sha256": "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/h11-0.16.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "28f326098ac09fcba79b8f180f96087c841fe2456215cb7b872a9c7d5cd19d64",
+      "name": "h11",
+      "record_sha256": "b5eea4e4b549ed24773ad61307701f58a40aeaec39e58e42969c1150f4bd1649",
+      "version": "0.16.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=7b8ba54b624ca3b17b2c9394b971cd595c4240a31cc0fc6bc1c3e971eca8c4d5",
+          "hashes": {
+            "sha256": "7b8ba54b624ca3b17b2c9394b971cd595c4240a31cc0fc6bc1c3e971eca8c4d5"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/hangul_romanize-0.1.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "a76715a73f7d7797b193e43bdd0bc0be15274717a21a101075c3836f8adcaea7",
+      "name": "hangul-romanize",
+      "record_sha256": "521d8a84c2cd97ba095c6b1018213202ff86779d858d6c5cbe215a27ef8f4b35",
+      "version": "0.1.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=76b8cb8be6abe62d74c1ad2d35b42f0629db89aa9e1a8d033cecfe7c856eeab3",
+          "hashes": {
+            "sha256": "76b8cb8be6abe62d74c1ad2d35b42f0629db89aa9e1a8d033cecfe7c856eeab3"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/hf_gradio-0.4.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "f3ae073ca654ea4a983162903f615d27c3c8880110a627f72097835950dd8263",
+      "name": "hf-gradio",
+      "record_sha256": "e80898fa8780e436962c63f6b3d302e56c57c1f20679f52cf488dd3c676733cd",
+      "version": "0.4.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55",
+          "hashes": {
+            "sha256": "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/httpcore-1.0.9-py3-none-any.whl"
+      },
+      "metadata_sha256": "fe2d4fda6199128978779e0cf27f3c045c531863fcdd987eacc74f3a18d41c21",
+      "name": "httpcore",
+      "record_sha256": "073c9c40790a43a8d96b4a6d3eac727e11adce2e17267afbd94f176eba82fe7b",
+      "version": "1.0.9"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
+          "hashes": {
+            "sha256": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/httpx-0.28.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "febb9b0f8f3e80d57c8199c304f35c4336e8581d1d18d7983c92766b82793b25",
+      "name": "httpx",
+      "record_sha256": "adc15711fcd2acd3e0c66ed08bdfb668efd93b526ecc9ce8423b6af8184decd5",
+      "version": "0.28.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=48f0c8eac16145dfce371e9d2d7772854a4f591bcb56c9cf548accf531d54270",
+          "hashes": {
+            "sha256": "48f0c8eac16145dfce371e9d2d7772854a4f591bcb56c9cf548accf531d54270"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/huggingface_hub-0.36.2-py3-none-any.whl"
+      },
+      "metadata_sha256": "4dc2b0a3fb27bcba8b091f98bccff4b94369d269c9768aeaecd0b99d970665d9",
+      "name": "huggingface_hub",
+      "record_sha256": "ee071468491bae8d1b72c519c4f65829064a1dbb7da0138b92b92c6c71aa714f",
+      "version": "0.36.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=7f952cbe720b688055e3f87de14f5c3e5fdaa8bc3928985c4077ca689de849a2",
+          "hashes": {
+            "sha256": "7f952cbe720b688055e3f87de14f5c3e5fdaa8bc3928985c4077ca689de849a2"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/idna-3.18-py3-none-any.whl"
+      },
+      "metadata_sha256": "46dfe6e5ac462d0f680ecd9abcf66e829b6a2334824b4d9e3979b31135caf281",
+      "name": "idna",
+      "record_sha256": "6fca45ff4eec8a2c9d508bf10e842317e1da715c9faba6c393fda166a735f0ca",
+      "version": "3.18"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=2d21d1cc5a017bd0559e36150c21c830ab1dc304dedd1b7ea85d20f45ef3edd7",
+          "hashes": {
+            "sha256": "2d21d1cc5a017bd0559e36150c21c830ab1dc304dedd1b7ea85d20f45ef3edd7"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/importlib_metadata-9.0.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "c49bc38e8c100c0ea3d0a865947a802c8bace444bc0d0f386141aa69d0429c7f",
+      "name": "importlib_metadata",
+      "record_sha256": "ea05dad9743e2735b1eb03fb6ca46d16bf21872ca37e2ea13b781b69cea9f5b9",
+      "version": "9.0.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=2914114fe761ca49fc7089e25e6ad4a400c26f262ffce84e13b176916b71610a",
+          "hashes": {
+            "sha256": "2914114fe761ca49fc7089e25e6ad4a400c26f262ffce84e13b176916b71610a"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/jaconv-0.5.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "244ada3017da08e08483d1543211c76e404b7dd578795844d5ef6d35f9b49993",
+      "name": "jaconv",
+      "record_sha256": "2fd93a9b553d96b87e7eb1b40f3500f5eef48a7b67f3dbd091ae98297c6ca490",
+      "version": "0.5.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
+          "hashes": {
+            "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/jinja2-3.1.6-py3-none-any.whl"
+      },
+      "metadata_sha256": "68c5548fb67c4132a13898d9b31ec50c6bea2abdd915d921f214355c3a6499c8",
+      "name": "Jinja2",
+      "record_sha256": "6ae69423674f382215ef15f108c1b4be272a777c49a3563265fa2db14f484d63",
+      "version": "3.1.6"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=5fc3c5039fc5ca8c0276333a188bbd59d6b7ab37fe6632daa76bc7f9ec18e713",
+          "hashes": {
+            "sha256": "5fc3c5039fc5ca8c0276333a188bbd59d6b7ab37fe6632daa76bc7f9ec18e713"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/joblib-1.5.3-py3-none-any.whl"
+      },
+      "metadata_sha256": "cee9c60896ae4e7a965a840fbde50d111d2f8018f61201d1ed2e9fc3dd4883e6",
+      "name": "joblib",
+      "record_sha256": "7bb8f29f56a910ab9159d42ad2e2fcad2a1ec7856cf1d0b3cff500b4c537de33",
+      "version": "1.5.3"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=beb7f344487cdcb9e1efe4b7a29681b74d34c08f0043a327a74da852a6749e7b",
+          "hashes": {
+            "sha256": "beb7f344487cdcb9e1efe4b7a29681b74d34c08f0043a327a74da852a6749e7b"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/kiwisolver-1.5.0-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "07a45d631281216f6e2acd5c3454f7c4a11e1ad09f011544269cee8977edf4b3",
+      "name": "kiwisolver",
+      "record_sha256": "792ad45abe69a1aeae7b19e79b4fcf7eb5a9f3118daca7a04d44aeb5c1c5fe54",
+      "version": "1.5.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=5f156ded111ef5e063bb9a6b0ed04bb9e16e199f035aa018bfc60294151c4f8c",
+          "hashes": {
+            "sha256": "5f156ded111ef5e063bb9a6b0ed04bb9e16e199f035aa018bfc60294151c4f8c"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/lameenc-1.8.2-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "170aff241241172e0c2ba590eb2dc66f81593896dfcb58fd49bb3edb8771a43a",
+      "name": "lameenc",
+      "record_sha256": "393480c56db6a9df95b48ed91a5a73f2d5f824bbafc470ee59a657bbc1330b10",
+      "version": "1.8.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=b6a9c25c603804e2d169165091d0cdb23934610524a21d226e4f463e8e958a72",
+          "hashes": {
+            "sha256": "b6a9c25c603804e2d169165091d0cdb23934610524a21d226e4f463e8e958a72"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/langcodes-3.5.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "c1e79a1eef9696524333265dabe4f15fc96d65c0fc71a358529e7ac7554e8af8",
+      "name": "langcodes",
+      "record_sha256": "ef02ceda17cdaea425a97062b5cf4d010c00692761d7468f884d9a2a72d236c2",
+      "version": "3.5.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=ab0ea149e9c554d4ffeeb21105ac60bed7f3b4fd69b1d2360a4add51b170b005",
+          "hashes": {
+            "sha256": "ab0ea149e9c554d4ffeeb21105ac60bed7f3b4fd69b1d2360a4add51b170b005"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/lazy_loader-0.5-py3-none-any.whl"
+      },
+      "metadata_sha256": "ab65c86264937d8ac080d5fc895db927ff2f964a07cb92f91768db155fc0c37c",
+      "name": "lazy-loader",
+      "record_sha256": "dca741be3225e3ca7fe887e7620b280ad545e4f59fda6e5c71183b3f14472d6b",
+      "version": "0.5"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=0b6415c4fd68bff4c29288abe67c6d80b587e0e1e2cfb0aad23e4559504a7fa1",
+          "hashes": {
+            "sha256": "0b6415c4fd68bff4c29288abe67c6d80b587e0e1e2cfb0aad23e4559504a7fa1"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/librosa-0.11.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "5aaba06be0f28ca1ca776f8884fc0945f752a38d7ddca249403644d6f685c6d3",
+      "name": "librosa",
+      "record_sha256": "0a724b78c778a46bb45ef2a14d3daefff025b0516db5fae0c6173c691f903d17",
+      "version": "0.11.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=6c55f1bee70084a1cbeaa41ada96e4b3a0fea5909e844dd335bd80f5a73c5f91",
+          "hashes": {
+            "sha256": "6c55f1bee70084a1cbeaa41ada96e4b3a0fea5909e844dd335bd80f5a73c5f91"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/lightning_utilities-0.15.3-py3-none-any.whl"
+      },
+      "metadata_sha256": "ac702eed93d1de9bc66702a71930d833bfe44b59d6a318025e752e28bbaf1e26",
+      "name": "lightning-utilities",
+      "record_sha256": "3ed8e0e5c5d075c08fd5122cb5fabf53c072e8097eb6076c81c831bda67ebbf8",
+      "version": "0.15.3"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=c37d6eb7aaabfa83ab9c2ff5b5cdb95a5e6830403937b2c588b7490724e05327",
+          "hashes": {
+            "sha256": "c37d6eb7aaabfa83ab9c2ff5b5cdb95a5e6830403937b2c588b7490724e05327"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/llvmlite-0.47.0-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "b84c0b0b0e0ffb3e3b2801bc798efbd4b6d1aba3c2fca86b15310361ab1b227d",
+      "name": "llvmlite",
+      "record_sha256": "f23e521c66aeaf90d3f8f80dfabb435f67aadde069f94d63856153b4fe521e72",
+      "version": "0.47.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=31a33c10c8e1e10422bfd431aeb5d351c7cf7fa671e3c4df004162264b28220c",
+          "hashes": {
+            "sha256": "31a33c10c8e1e10422bfd431aeb5d351c7cf7fa671e3c4df004162264b28220c"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/loguru-0.7.3-py3-none-any.whl"
+      },
+      "metadata_sha256": "3a371f8b089014fdaee055edc440d448242847926ad67613621af402f9975fd9",
+      "name": "loguru",
+      "record_sha256": "e037283a6cc7abc7414826a81ac84f18be75366d98802904d35b70ad0932c032",
+      "version": "0.7.3"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=e91464b71ae3ee7afd3017d9f358ef0baf158fd9a298db92f1d4761133824c36",
+          "hashes": {
+            "sha256": "e91464b71ae3ee7afd3017d9f358ef0baf158fd9a298db92f1d4761133824c36"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/markdown-3.10.2-py3-none-any.whl"
+      },
+      "metadata_sha256": "d3ea71b57cc1a86a6a15eae20a03e0f4f73cbdb41278d8d0b641462be3e28085",
+      "name": "Markdown",
+      "record_sha256": "707a448402555d8e0b2dc79e301673e4b90eb3257537d4ea06ebc95f8ba31979",
+      "version": "3.10.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=9f7ebbcd14fe59494226453aed97c1070d83f8d24b6fc3a3bcf9a38092641c4a",
+          "hashes": {
+            "sha256": "9f7ebbcd14fe59494226453aed97c1070d83f8d24b6fc3a3bcf9a38092641c4a"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/markdown_it_py-4.2.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "72c36ff516755443b1ecb61e17b2567a990230b49a504b0eb0c42d5f82448a9c",
+      "name": "markdown-it-py",
+      "record_sha256": "4bc7832ebe4362fa5e1f9dc08d678cb2109aaf86d16f0912fdd2e5d495b975a6",
+      "version": "4.2.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=de8a88e63464af587c950061a5e6a67d3632e36df62b986892331d4620a35c01",
+          "hashes": {
+            "sha256": "de8a88e63464af587c950061a5e6a67d3632e36df62b986892331d4620a35c01"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/markupsafe-3.0.3-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "f0ae5dbb09d50fb5f7632c3d53f0220995ef76019e5892e0a545740136a4e3cb",
+      "name": "MarkupSafe",
+      "record_sha256": "cfc3cf8cd1beab96131e329f385246a8d40267ab6072b4fa2751fad4ed33d895",
+      "version": "3.0.3"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=11b65088c6f3dae784bc72e8d039a2580186285f87448babb9ddb2ad0082993a",
+          "hashes": {
+            "sha256": "11b65088c6f3dae784bc72e8d039a2580186285f87448babb9ddb2ad0082993a"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/matplotlib-3.10.1-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "9215a0d63794d5a50666253ebf9a953157e090abd2c4399f94677500b15283ba",
+      "name": "matplotlib",
+      "record_sha256": "2619f60198e8a53442dacd00885c2fb7ed979257215aaafada47e1bae206f664",
+      "version": "3.10.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8",
+          "hashes": {
+            "sha256": "84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/mdurl-0.1.2-py3-none-any.whl"
+      },
+      "metadata_sha256": "b53b29d48f499367053fda3c81e7ce27d2558380ebbf83e66023b02eb7ddd25d",
+      "name": "mdurl",
+      "record_sha256": "91c4747629dfd39cd812e95b4db0ebd27a9a0297626cf9aca1d16872db3380db",
+      "version": "0.1.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=ea2f75e93425f0bcfaef68c189845ec9a212d37a4997ffa35353ef7e5c57ca9a",
+          "hashes": {
+            "sha256": "ea2f75e93425f0bcfaef68c189845ec9a212d37a4997ffa35353ef7e5c57ca9a"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/mojimoji-0.0.13-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "0c30e7a959e7b55dc9716a24659f7e3293ee10c96da86bcb3d4788dc66ff7ae1",
+      "name": "mojimoji",
+      "record_sha256": "fecfecaaf5157dcb9962026fdd9865ff3a031ff250caf1d30c415e60edd3e738",
+      "version": "0.0.13"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c",
+          "hashes": {
+            "sha256": "a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/mpmath-1.3.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "44b66ea444b9c0d19ae94815d356bf047ae6b680c19268b5c265687cd6a81406",
+      "name": "mpmath",
+      "record_sha256": "170cd18074e636e4a6c5ebe6c0b525786b432e7d5b12c0b5635a6da7fa55ee5c",
+      "version": "1.3.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=d198d275222dc54244bf3327eb8cbe00307d220241d9cec4d306d49a44e85f68",
+          "hashes": {
+            "sha256": "d198d275222dc54244bf3327eb8cbe00307d220241d9cec4d306d49a44e85f68"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/msgpack-1.1.2-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "033b0262cdc2b16fc8866adcd132921112a73340b86511e3d286ddea167b1164",
+      "name": "msgpack",
+      "record_sha256": "c85c2784b5c35504e8658582b880c7d67143d0d6f3cf0851e06c661b6f84abfd",
+      "version": "1.1.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=bdbf9f3b332abd0cdb306e7c2113818ab1e922dc84b8f8fd06ec89ed2a19ab8b",
+          "hashes": {
+            "sha256": "bdbf9f3b332abd0cdb306e7c2113818ab1e922dc84b8f8fd06ec89ed2a19ab8b"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/multidict-6.7.1-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "3f52a21e43b0e57d05741fe479250f17864aafcb723c940e5aba5ebbdb25295e",
+      "name": "multidict",
+      "record_sha256": "f6e24a2a60bcd8465c5902bc64be103f08c26c632d985e752ef0cb0a35495f14",
+      "version": "6.7.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=af4cabb0dac72abfb1e794fa7855c325fd2b55a10a44628a3c1ad3311c04127a",
+          "hashes": {
+            "sha256": "af4cabb0dac72abfb1e794fa7855c325fd2b55a10a44628a3c1ad3311c04127a"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/multiprocess-0.70.16-py311-none-any.whl"
+      },
+      "metadata_sha256": "4afd9e1f60a38f28d561aaf24caa8791b25397195503e49b9b3882824049790d",
+      "name": "multiprocess",
+      "record_sha256": "656ed98557175ae1a66ca6fe9310a5f6358fb5d070aec5cc4ed72b4feeac4223",
+      "version": "0.70.16"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=e43a69496342ce530bdd670264cb7c8f45490b296e4764c837ce577e3c7ebd53",
+          "hashes": {
+            "sha256": "e43a69496342ce530bdd670264cb7c8f45490b296e4764c837ce577e3c7ebd53"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/murmurhash-1.0.15-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "a67a8fe681bb943350c9358b5acbfe9f0ee6146e4371dc3b005897b1361cbad6",
+      "name": "murmurhash",
+      "record_sha256": "7bf3aca765b9be2ad52708807b9cd3240cecef2d65fb1de1bf0983e5dc48fcc8",
+      "version": "1.0.15"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=60567d774edf77db53906f89d9fbd164e66e56d66d388e1e6990f17ac33cfb53",
+          "hashes": {
+            "sha256": "60567d774edf77db53906f89d9fbd164e66e56d66d388e1e6990f17ac33cfb53"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/narwhals-2.22.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "9fd1ea680516563446572230e93ff162e3545d3ff00b32955b44e5b8085e13ec",
+      "name": "narwhals",
+      "record_sha256": "f5261a6645607d7dd9aa8a1e03e70e61c305bb5a098fc8071447894e44156f84",
+      "version": "2.22.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=d47fbf302e7d9cbbb9e2555a0d267983d2aa476bac30e90dfbe5669bd57f3762",
+          "hashes": {
+            "sha256": "d47fbf302e7d9cbbb9e2555a0d267983d2aa476bac30e90dfbe5669bd57f3762"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/networkx-3.6.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "aca5d94a97d1f70f301d033addb635f6e66be8973a00aba4127637eed2ef316a",
+      "name": "networkx",
+      "record_sha256": "6006b6c718ebbd52ad6d8d23a6e675f8554d0536fb96fb62e5cb6b3f35d95dc5",
+      "version": "3.6.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=1c8e5b00142fc2966fd8d685001e36c4a9911e070d1b120e1beb721fa1edb33d",
+          "hashes": {
+            "sha256": "1c8e5b00142fc2966fd8d685001e36c4a9911e070d1b120e1beb721fa1edb33d"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/num2words-0.5.14-py3-none-any.whl"
+      },
+      "metadata_sha256": "7b5b9217db18274db0fdb75c1e7dee83c61be4f408be4d9d796a2253d55786df",
+      "name": "num2words",
+      "record_sha256": "2aff4422dc672a094d6802a9988952e1665b2f3cd13aaf96669ee18cbc9fbf50",
+      "version": "0.5.14"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=df40a5028a975b9ea66f6a2a3f7abbdbd541a863070e34ed367aff21141248e4",
+          "hashes": {
+            "sha256": "df40a5028a975b9ea66f6a2a3f7abbdbd541a863070e34ed367aff21141248e4"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/numba-0.65.1-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "d92735b6eb20b1d0d83efefa71820c959efac1df9eaad0018fdbb6684ba59835",
+      "name": "numba",
+      "record_sha256": "d78b29c8c876529775f5eadbef2e08546a35228f5fc700202acd9f740f2ec03f",
+      "version": "0.65.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=1e254a00cdf42b1e4d5b3d68d33af63268d41340d8885df2ab6470f2e1500147",
+          "hashes": {
+            "sha256": "1e254a00cdf42b1e4d5b3d68d33af63268d41340d8885df2ab6470f2e1500147"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/numpy-2.4.6-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "b082c52ccbe3b880bae177c35171b52ed6c947f3ad71e3762f2723f60a411de0",
+      "name": "numpy",
+      "record_sha256": "252ed7295a2c056976af9e2adce0a6cac4f565fe81de6943355e80d0ac8eb390",
+      "version": "2.4.6"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=57ea77fb70a448ce87d18fca050193202a3da5e54598f6501ca5476fb66cfe02",
+          "hashes": {
+            "sha256": "57ea77fb70a448ce87d18fca050193202a3da5e54598f6501ca5476fb66cfe02"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/orjson-3.11.9-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "53e38db257f6b17af9193bb1130f99d9d108420dc83dc134720563104c46bab0",
+      "name": "orjson",
+      "record_sha256": "d3fbe9b558e4e0aae4a82769db71b2dfe3daef51b3b63556e8ddff89c2fa6b5b",
+      "version": "3.11.9"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "4f9cbcd7933415a4793f7767c98a2b6a512c823fc81c87337815705f230ecabf",
+      "name": "packaging",
+      "record_sha256": "60fc3a9468e229b9c144c7f8a513bacc59406a3bd573370b3a228699bf8bd579",
+      "version": "26.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=6674ab18ad8c57802867264b00e15e7bb904700cdd9046e3b2fa1fce237439ea",
+          "hashes": {
+            "sha256": "6674ab18ad8c57802867264b00e15e7bb904700cdd9046e3b2fa1fce237439ea"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pandas-3.0.3-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "be337b6c2e9b006aaaea77696d7023378664f610f45062c74ffa467d4a69095d",
+      "name": "pandas",
+      "record_sha256": "7f4682abe55aed9c36d1f76984b7e532e925b628a21c7712473e36feb6a19854",
+      "version": "3.0.3"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=2113f72a81621b5913ef28f9022204c742df111890c5f49d812716a4a301e356",
+          "hashes": {
+            "sha256": "2113f72a81621b5913ef28f9022204c742df111890c5f49d812716a4a301e356"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/peft-0.19.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "1f658b5ee840d285bdb7a0a10167f57009ad4da9118c2fbac3c223117d5c7c48",
+      "name": "peft",
+      "record_sha256": "809b124241564cd9a37e5473be336977585cc420afc9f32173e5466c1879bbae",
+      "version": "0.19.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=6e6b2a0c538fc200b38ff9eb6628228b77908c319a005815f2dde585a0664b60",
+          "hashes": {
+            "sha256": "6e6b2a0c538fc200b38ff9eb6628228b77908c319a005815f2dde585a0664b60"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pillow-12.2.0-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "500a4dcf2154f5291661ea4a9025898081d536c3026d506c648c31b68a7a66cc",
+      "name": "pillow",
+      "record_sha256": "15bfa3f644cf7f0c3d323e19ea12ed7ded18411a70c0387ee53daada84555096",
+      "version": "12.2.0"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "17832de47b5dc23e46253ba16462520036f28d9a27d5c30157784952ca4e69b2",
+      "name": "pip",
+      "record_sha256": "f9a29ac6c206a71a96275971c4b4fc356cdf9992839ba2ebbab64cd15685877f",
+      "version": "26.1.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=fb516cdb12eb0d857d0cd85a7c57cea4d060bee4578d6cf5a14dfdf8cbf8784a",
+          "hashes": {
+            "sha256": "fb516cdb12eb0d857d0cd85a7c57cea4d060bee4578d6cf5a14dfdf8cbf8784a"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/platformdirs-4.10.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "c4ee18f5b6d2b38512a30c289200b1463f298a8261c8fa63f2584ea97e93cf78",
+      "name": "platformdirs",
+      "record_sha256": "aae6d9d5f4dad5e2880e0d8f7f68952fe1dc62c55beffff23dee1660699e9d77",
+      "version": "4.10.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=f265597baa9f760d25ceb29d0beb8186c243d6607b0f60b83ecf14078dbc703b",
+          "hashes": {
+            "sha256": "f265597baa9f760d25ceb29d0beb8186c243d6607b0f60b83ecf14078dbc703b"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pooch-1.9.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "7a67b1fba8575748276b1abee0db0d0c7d673d1f4f8f404699e949f1359da962",
+      "name": "pooch",
+      "record_sha256": "540659277f8c1ab80c7ea2d169ba0fee33f48f3d91d47ce6ab24aef959f19977",
+      "version": "1.9.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=de87fbabb0f37c3c92d4dd9b94fc82ab73cdab4247cdfbd57ab3926caa983919",
+          "hashes": {
+            "sha256": "de87fbabb0f37c3c92d4dd9b94fc82ab73cdab4247cdfbd57ab3926caa983919"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/preshed-3.0.13-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "bf912a8ecbd6aba53c2694c07a5660daadab3d53c8a316ad32dfa41181443496",
+      "name": "preshed",
+      "record_sha256": "331bf38781537d854ef9e14ba46e8bedd3b68805abdc26cdb91a8b18917fd8b2",
+      "version": "3.0.13"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=44e488ef40dbb452700b2b1f8188934121f6648f52c295055662d2191959ff82",
+          "hashes": {
+            "sha256": "44e488ef40dbb452700b2b1f8188934121f6648f52c295055662d2191959ff82"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/propcache-0.5.2-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "7c761f2a24b03f88e3d8c6823fcab75a35ed9887ce232a080694efa603f37f08",
+      "name": "propcache",
+      "record_sha256": "5790353387de023ae7bd2eb0cb1537c2d9db770fa5acb9657e507528af7da5ab",
+      "version": "0.5.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=f05bcadf9a2a6b8dda047007075135fb7d08c73d9177aabc067e1be46881a201",
+          "hashes": {
+            "sha256": "f05bcadf9a2a6b8dda047007075135fb7d08c73d9177aabc067e1be46881a201"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/protobuf-7.35.0-cp310-abi3-win_amd64.whl"
+      },
+      "metadata_sha256": "2953f6d4f80aa453359d9bb51987ae747c0ab0c20c9c24ea84d9a6cff82a0c32",
+      "name": "protobuf",
+      "record_sha256": "be297be94d032d5d1aa7fbe96747051037d4c245022a4d21cc58780462e1654e",
+      "version": "7.35.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988",
+          "hashes": {
+            "sha256": "eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/psutil-7.2.2-cp37-abi3-win_amd64.whl"
+      },
+      "metadata_sha256": "a263a40220d921d9cb963fc636d34f817aa2eb72c2696e3e3465d088cdb1976b",
+      "name": "psutil",
+      "record_sha256": "be9ffc7e393bac283d291fe6d903bc27e1b5bcad79fa165e614d55c07d74374d",
+      "version": "7.2.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=38f022eec31cf9a2bf6f142acb2a9b350fd7d0d5ae7762b1392c6d3567401fd3",
+          "hashes": {
+            "sha256": "38f022eec31cf9a2bf6f142acb2a9b350fd7d0d5ae7762b1392c6d3567401fd3"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/py3langid-0.3.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "309ff3c500d3c00993513a4c92a89bb4dfe75222f11fa7845fa98c1d9548178b",
+      "name": "py3langid",
+      "record_sha256": "3ab7bc465bc870da2b047f9195ece196183420b621cf73ef6594b8be634e180f",
+      "version": "0.3.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=35405aecb474e683fb36af650618fd5340ee5471fc65a21b36076a18bbc6c981",
+          "hashes": {
+            "sha256": "35405aecb474e683fb36af650618fd5340ee5471fc65a21b36076a18bbc6c981"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pyarrow-24.0.0-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "c006cc50875d58fc9454198ea054ee79a834b6d3b7067161bc5306b337d4647f",
+      "name": "pyarrow",
+      "record_sha256": "66d00a3a2a6dd7ae894a8b378a1098fe72bbf904006ad4446b8339fabeb0b485",
+      "version": "24.0.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992",
+          "hashes": {
+            "sha256": "b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pycparser-3.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "f547a60b0ab54cc2f242213d1f87960ad80df7dd5dfeb98d17a444d48bfb6b93",
+      "name": "pycparser",
+      "record_sha256": "32706481263c1ef01a4a2944b9e6c2fc81983d6ebe3613d9c31398762fb9600f",
+      "version": "3.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=45a282cde31d808236fd7ea9d919b128653c8b38b393d1c4ab335c62924d9aba",
+          "hashes": {
+            "sha256": "45a282cde31d808236fd7ea9d919b128653c8b38b393d1c4ab335c62924d9aba"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pydantic-2.13.4-py3-none-any.whl"
+      },
+      "metadata_sha256": "d1e56c3412492512fb6b59a9dfc25ab7af2a8204585cd7bca000513023133394",
+      "name": "pydantic",
+      "record_sha256": "0eca13de9943fe46ed4bc65dc9432cd3f8ee049fbb036372875089a2306d8a3c",
+      "version": "2.13.4"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=6f2eeda33a839975441c86a4119e1383c50b47faf0cbb5176985565c6bb02c33",
+          "hashes": {
+            "sha256": "6f2eeda33a839975441c86a4119e1383c50b47faf0cbb5176985565c6bb02c33"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pydantic_core-2.46.4-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "e2d0298dfb8712190ad250722e11a46a4391e71d687d5c7667c09e935cadc63b",
+      "name": "pydantic_core",
+      "record_sha256": "8995698c7b6f6d5cfc5adbee4c104589b7addb93341eb5791e5ef224f9bc9ff9",
+      "version": "2.46.4"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=65617e33033874b59d87db603aa1ed450633288aefead953b30bded59cb599a6",
+          "hashes": {
+            "sha256": "65617e33033874b59d87db603aa1ed450633288aefead953b30bded59cb599a6"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pydub-0.25.1-py2.py3-none-any.whl"
+      },
+      "metadata_sha256": "7f433cfd956d6e2628508f5e8d721e274dc9a3d03935b8bed15d5b56ab398989",
+      "name": "pydub",
+      "record_sha256": "ab1ff603680c7241cf6d42d486db4f6906993ee9bd7195afe683517b7b86c5a5",
+      "version": "0.25.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=81a9e26dd42fd28a23a2d169d86d7ac03b46e2f8b59ed4698fb4785f946d0176",
+          "hashes": {
+            "sha256": "81a9e26dd42fd28a23a2d169d86d7ac03b46e2f8b59ed4698fb4785f946d0176"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pygments-2.20.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "e0528f51b30427fae94723662ba622f8d8db2a4d8d3f1365698d67a52450a845",
+      "name": "Pygments",
+      "record_sha256": "e6dff7de441f7d39e547f8d510540b21e4af050d066c4e7167614c4bced4041f",
+      "version": "2.20.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=9bb69afb904f59d007a7f9ba3d75d16fb8aeef35c44d6df822a9f192d69cf13f",
+          "hashes": {
+            "sha256": "9bb69afb904f59d007a7f9ba3d75d16fb8aeef35c44d6df822a9f192d69cf13f"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pyloudnorm-0.2.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "403211cc9961454871bf8fa2650db26678e69bbffe765fb332b8ae79a80c006b",
+      "name": "pyloudnorm",
+      "record_sha256": "535db00c63ae5b6c52b2efb5d7246f372dd3910f6d909b2b4347c1b56cabdaa1",
+      "version": "0.2.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=850ba148bd908d7e2411587e247a1e4f0327839c40e2e5e6d05a007ecc69911d",
+          "hashes": {
+            "sha256": "850ba148bd908d7e2411587e247a1e4f0327839c40e2e5e6d05a007ecc69911d"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pyparsing-3.3.2-py3-none-any.whl"
+      },
+      "metadata_sha256": "3311a8b949d70f71a2b9788a9327f11d9d5a6a8012d6c046ca254ad2de877f45",
+      "name": "pyparsing",
+      "record_sha256": "916e0fa0deb08599b558803f0a4e8af1bc2e4f1c88bd34f50b1ac9f5945be372",
+      "version": "3.3.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=a906768919da3c31771f2c5e0e5a759214dc38d0087e15e6ff67649e03df8097",
+          "hashes": {
+            "sha256": "a906768919da3c31771f2c5e0e5a759214dc38d0087e15e6ff67649e03df8097"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pypinyin-0.53.0-py2.py3-none-any.whl"
+      },
+      "metadata_sha256": "674bf6633309793139c5b5c504787741ee17c1d75412b4f86466808a55527451",
+      "name": "pypinyin",
+      "record_sha256": "488576fdb42f6b65c3ab641791fa1b37b4bc62514f8ccc3655e1c6d89fe3e6f0",
+      "version": "0.53.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427",
+          "hashes": {
+            "sha256": "a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/python_dateutil-2.9.0.post0-py2.py3-none-any.whl"
+      },
+      "metadata_sha256": "a9d436da322be808332f98d88325998e87cb693a678a9969feb4cfad729a6e93",
+      "name": "python-dateutil",
+      "record_sha256": "42fb70e17989a5fc58457ca9e8002b749a23536c240f9bd8f18bd7a7d726e632",
+      "version": "2.9.0.post0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=ff6d3f776f16878c894e52e107296ffc890e913c611b1a4ec6c44e2821fe2e23",
+          "hashes": {
+            "sha256": "ff6d3f776f16878c894e52e107296ffc890e913c611b1a4ec6c44e2821fe2e23"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/python_multipart-0.0.32-py3-none-any.whl"
+      },
+      "metadata_sha256": "e9d399d7dea5eddf0e4d24b5c24687a82e7e50bf2c2b30f8f8a06a64d887dd86",
+      "name": "python-multipart",
+      "record_sha256": "24cc8de258b1f7ce9685af8fe07849e8629b7b7fafb86608e9abf3701909f13d",
+      "version": "0.0.32"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=0bfbbd3ad80281d3062f5d8029a759093bd969ff8162e7c1fe2918552b269f9e",
+          "hashes": {
+            "sha256": "0bfbbd3ad80281d3062f5d8029a759093bd969ff8162e7c1fe2918552b269f9e"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pytorch_lightning-2.5.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "e2d8c007783c4af1df08c652a17018cec036da00e4fba7851df3c83827e8f48d",
+      "name": "pytorch-lightning",
+      "record_sha256": "20f07f03d4df233a680c33db01d4b498a837df2a33631aaab31be0704628c3cd",
+      "version": "2.5.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=04156e608bee23d3792fd45c94ae47fae1036688e75032eea2e3bf0323d1f126",
+          "hashes": {
+            "sha256": "04156e608bee23d3792fd45c94ae47fae1036688e75032eea2e3bf0323d1f126"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pytz-2026.2-py2.py3-none-any.whl"
+      },
+      "metadata_sha256": "56b1e4933e430bf524cc2cc6621bcd64cda12947ed22978d0ee241cd7f02f588",
+      "name": "pytz",
+      "record_sha256": "29873da294c28ad01752f5f80e9218d796bccd17c2db85d9c2b72c3065f71527",
+      "version": "2026.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=9f3bfb4965eb874431221a3ff3fdcddc7e74e3b07799e0e84ca4a0f867d449bf",
+          "hashes": {
+            "sha256": "9f3bfb4965eb874431221a3ff3fdcddc7e74e3b07799e0e84ca4a0f867d449bf"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/pyyaml-6.0.3-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "847a701020334386852b6e07bad1053cb0ce3da9ee1846e7e9d02b24e8bb3f8d",
+      "name": "PyYAML",
+      "record_sha256": "abc94d23ab544a8279095cc94e57905cfc0c6ad63193973edd4e78d0f5a61db2",
+      "version": "6.0.3"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=246de9d60aa3f8538b519834dd95cbf276ea263d6a7bd5a3666dc3fa0230505b",
+          "hashes": {
+            "sha256": "246de9d60aa3f8538b519834dd95cbf276ea263d6a7bd5a3666dc3fa0230505b"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/regex-2026.5.9-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "cc296906a6fc8697ecaba2004c7e753afce37b40334e937b6d0c8252f503e8ad",
+      "name": "regex",
+      "record_sha256": "8331b90bcfabf058c3f2e69b9b4673139bb42c747ae80b9985c407bccb1e4b5c",
+      "version": "2026.5.9"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0",
+          "hashes": {
+            "sha256": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/requests-2.34.2-py3-none-any.whl"
+      },
+      "metadata_sha256": "8c384ba3e979480faae2859d3c5e6c1276dd2c3616e322e124d52c8cfc556f27",
+      "name": "requests",
+      "record_sha256": "80cdcf4f15ad3786422e41cde9edd2790e8885b900ab9560777f965e58dd87c4",
+      "version": "2.34.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb",
+          "hashes": {
+            "sha256": "33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/rich-15.0.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "fad34fc603fac4481bf81f8dd629492fc302c0ec31909c86644751512afb2e3b",
+      "name": "rich",
+      "record_sha256": "35009fb8d3176978772ec98e278a28cab99b3bb1dce036fb1f061ac00d55df52",
+      "version": "15.0.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=c4f4a162db6993464d7ca3d7cc4af0ffc6515a606dfd220b9f82c6945d869cde",
+          "hashes": {
+            "sha256": "c4f4a162db6993464d7ca3d7cc4af0ffc6515a606dfd220b9f82c6945d869cde"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/safehttpx-0.1.7-py3-none-any.whl"
+      },
+      "metadata_sha256": "5be3880c8660a8d390e6ed5c22360612f338d05cb25020e2f6ca1218a7e4f449",
+      "name": "safehttpx",
+      "record_sha256": "b51b47ce3d173a90d6fe6ebce611b1af88a47caeaff5639b1a2b11fd4f4d94c4",
+      "version": "0.1.7"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=d6532e381c492f5a6b4e82706b232f003e9e697b77d6c2eb7e806d11b578d00b",
+          "hashes": {
+            "sha256": "d6532e381c492f5a6b4e82706b232f003e9e697b77d6c2eb7e806d11b578d00b"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/safetensors-0.8.0rc0-cp310-abi3-win_amd64.whl"
+      },
+      "metadata_sha256": "1cd6d19ab5e56e429bef7d3ceb658e16fa6a7dea8f7e08b5f61e73f0792e6dac",
+      "name": "safetensors",
+      "record_sha256": "27690d8c656de4dc6c9b40ceab2af781417ac22e7c3eb9121e5895caada559bb",
+      "version": "0.8.0rc0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=5dc1818c77575d149e25fce9ef82dd7b7263ae372f03494158668ad632a69759",
+          "hashes": {
+            "sha256": "5dc1818c77575d149e25fce9ef82dd7b7263ae372f03494158668ad632a69759"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/scikit_learn-1.9.0-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "ee61a579f42d3edabe3e483db483475e33fffec04d7f3e69c539527bd93eaca6",
+      "name": "scikit-learn",
+      "record_sha256": "58b5d738888e222267bb4a74689118a659c8d3b463529518bff7e07bb785fb20",
+      "version": "1.9.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=d30e57c72013c2a4fe441c2fcb8e77b14e152ad48b5464858e07e2ad9fbfceff",
+          "hashes": {
+            "sha256": "d30e57c72013c2a4fe441c2fcb8e77b14e152ad48b5464858e07e2ad9fbfceff"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/scipy-1.17.1-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "3a61ac02d145c9ca53f53d3f6f58d09017727a317731d0af02909730d4403e32",
+      "name": "scipy",
+      "record_sha256": "0274d5119adbff82be448830efe6e491e4fb06c2a61d34251eb4dc6444dea3ef",
+      "version": "1.17.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=de78a3b8e0feda74cabc54aab2da702113e33ac9d9eb9d2389bcf1f58b7d9177",
+          "hashes": {
+            "sha256": "de78a3b8e0feda74cabc54aab2da702113e33ac9d9eb9d2389bcf1f58b7d9177"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/semantic_version-2.10.0-py2.py3-none-any.whl"
+      },
+      "metadata_sha256": "7414d469a569046b6a246bfb1f105aab1b7abfdc32a95253f15432ea30159aa6",
+      "name": "semantic-version",
+      "record_sha256": "e1c3b581407e65942e10c37604189c0f0260dde59633eea1104188b15a0ac6c8",
+      "version": "2.10.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=fdd925d5c5d9f62e4b74b30d6dd7828ce236fd6ed998a08d81de62ce5a6310d6",
+          "hashes": {
+            "sha256": "fdd925d5c5d9f62e4b74b30d6dd7828ce236fd6ed998a08d81de62ce5a6310d6"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/setuptools-81.0.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "e3ca2edbff500ebe5ba650aa6d8f10249fb4ceae266029b160ce7058ef40df15",
+      "name": "setuptools",
+      "record_sha256": "0d8984d05640aa5b4606b502dc94f1c871af42d3641965af71aa1b1f47cb9d76",
+      "version": "81.0.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=7ecfff8f2fd72616f7481040475a65b2bf8af90a56c89140852d1120324e8686",
+          "hashes": {
+            "sha256": "7ecfff8f2fd72616f7481040475a65b2bf8af90a56c89140852d1120324e8686"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/shellingham-1.5.4-py2.py3-none-any.whl"
+      },
+      "metadata_sha256": "183d80220a37493262795739dd357cc5bb3f49bd390cc9198d5180e5451a07fa",
+      "name": "shellingham",
+      "record_sha256": "1e4f3a0b6cf380777fd70cf02ae31cb8a44698e8d8b71d367d2a002aebcbb255",
+      "version": "1.5.4"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274",
+          "hashes": {
+            "sha256": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/six-1.17.0-py2.py3-none-any.whl"
+      },
+      "metadata_sha256": "562042078c2752549f6d8a7c86dbc5dd708088a7be6d80672ec7b07100b72468",
+      "name": "six",
+      "record_sha256": "1d971c92f5d416e45a2f032d168497782e728775222e19650036446e9a0facfb",
+      "version": "1.17.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=b4de6aebef023aca91cc9fb372052e1343ba3f152de215bd22391a663e3ddd21",
+          "hashes": {
+            "sha256": "b4de6aebef023aca91cc9fb372052e1343ba3f152de215bd22391a663e3ddd21"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/smart_open-7.6.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "2b8ad850e635180e09deaf136b1ac4e7c627b3131a03b5b8b0957fc0947462e0",
+      "name": "smart_open",
+      "record_sha256": "ca80632d357bf7b46dae42bc0daecb0f20bdc19ab2efd7153ea987e50593ede4",
+      "version": "7.6.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=1e70a05a0626524a69e9f0f4dd2ec174b4e9567f4d8b6c11d38b5c289be36ee9",
+          "hashes": {
+            "sha256": "1e70a05a0626524a69e9f0f4dd2ec174b4e9567f4d8b6c11d38b5c289be36ee9"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/soundfile-0.13.1-py2.py3-none-win_amd64.whl"
+      },
+      "metadata_sha256": "0e4254c32f48852e0789e265aee10208a9bb778113ae8c5420d680393b7d32a1",
+      "name": "soundfile",
+      "record_sha256": "bf61f341e383ebcd5c5768771097cc43dab583b9e77512f654de01e50cde93b5",
+      "version": "0.13.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=ae30c48ac795378cf23ba3c7c640b8ff794af714ac388b9fd6b31a40b39e6e86",
+          "hashes": {
+            "sha256": "ae30c48ac795378cf23ba3c7c640b8ff794af714ac388b9fd6b31a40b39e6e86"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/soxr-1.1.0-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "4e2130ae330b85d863346ac935888e66d6816d8e934b6f4416614e8d22a4dc2e",
+      "name": "soxr",
+      "record_sha256": "109800fb796740a0b88a73ac159883ee8abe492424308d9cb5c3500e59303c87",
+      "version": "1.1.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=5837d60329d2da90008ccb24e65b03fb53d6729918ed6fda9d15868d36961c00",
+          "hashes": {
+            "sha256": "5837d60329d2da90008ccb24e65b03fb53d6729918ed6fda9d15868d36961c00"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/spacy-3.8.4-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "e833664ae66caa7363ec005f1febf33d111c1467040464cac51d0955c563691f",
+      "name": "spacy",
+      "record_sha256": "71a78a8b26971cce3393d04148028342c996039ff4fd7e89686f85ef434601a4",
+      "version": "3.8.4"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=476e3bd0d05f8c339ed60f40986c07387c0a71479245d6d0f4298dbd52cda55f",
+          "hashes": {
+            "sha256": "476e3bd0d05f8c339ed60f40986c07387c0a71479245d6d0f4298dbd52cda55f"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/spacy_legacy-3.0.12-py2.py3-none-any.whl"
+      },
+      "metadata_sha256": "d7d8fd88b4c1a701001877c575575049a22449481344d7e798b2637a2555dfd2",
+      "name": "spacy-legacy",
+      "record_sha256": "fd423dd5d78e9d360ba3ac0cf3b043c288b7260b8c459d2b703ea86deb9e077d",
+      "version": "3.0.12"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=196284c9c446cc0cdb944005384270d775fdeaf4f494d8e269466cfa497ef645",
+          "hashes": {
+            "sha256": "196284c9c446cc0cdb944005384270d775fdeaf4f494d8e269466cfa497ef645"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/spacy_loggers-1.0.5-py3-none-any.whl"
+      },
+      "metadata_sha256": "18a091c9186a04bc9032859fd2ad3f853101ebe5aabff066391f0e584e692b73",
+      "name": "spacy-loggers",
+      "record_sha256": "7f35c3c2417d29091410b33a1698cb108730584028bde7dc062396aaf93fcc10",
+      "version": "1.0.5"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=f09b551f6c3e334652831ac68c770ee4284741ce0a3895bf1ccf2a1178d66cdd",
+          "hashes": {
+            "sha256": "f09b551f6c3e334652831ac68c770ee4284741ce0a3895bf1ccf2a1178d66cdd"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/srsly-2.5.3-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "1fe25c226ae4c81f87224d0ef38153909a7b0dd86a5233eb8a0a9452bd320543",
+      "name": "srsly",
+      "record_sha256": "8846702ffa504c11b500963ca74aa1280418b10af6cc010b5bf063e9ad748b96",
+      "version": "2.5.3"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=4de0082d08c8f6764a85a54cf1120d6939507a19905c7768acad2a9f875d2b89",
+          "hashes": {
+            "sha256": "4de0082d08c8f6764a85a54cf1120d6939507a19905c7768acad2a9f875d2b89"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/starlette-1.2.1-py3-none-any.whl"
+      },
+      "metadata_sha256": "795dfa4d6cbff9e21dd817da5757dd8a303d5883de8092512b72bcc723e3303e",
+      "name": "starlette",
+      "record_sha256": "b3ca28b3291eb100b182952dd8b83acdeaca7d5d835c8154b091443ff7bd8242",
+      "version": "1.2.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5",
+          "hashes": {
+            "sha256": "e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/sympy-1.14.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "b756c2fbfd5be05ac5bdb0ebca61f55618f30f633ed92d88a5687429313a7595",
+      "name": "sympy",
+      "record_sha256": "dcd215ec5f306eb5c4b70c56d8be46039bd8f435f01c234a5a0247913f56f69d",
+      "version": "1.14.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=9dc9f978cb84c0723acf9a345d96c184f0293d18f166bb8d59ee098e6cfaaba6",
+          "hashes": {
+            "sha256": "9dc9f978cb84c0723acf9a345d96c184f0293d18f166bb8d59ee098e6cfaaba6"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/tensorboard-2.20.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "965d3d732fbd7f3f4c674fc63f627d5888a61d721968ff206147c37604a745f2",
+      "name": "tensorboard",
+      "record_sha256": "9aeaa7ca9fc8e9cfcbab513ddde0c5a9bac1a6b3df37b1bbd2ff970873da1a4e",
+      "version": "2.20.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=7e0610d205889588983836ec05dc098e80f97b7e7bbff7e994ebb78f578d0ddb",
+          "hashes": {
+            "sha256": "7e0610d205889588983836ec05dc098e80f97b7e7bbff7e994ebb78f578d0ddb"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/tensorboard_data_server-0.7.2-py3-none-any.whl"
+      },
+      "metadata_sha256": "6b38aea33eeccd55a2644d9b7eb6c61d574a496188f4ac498e68e6230b1b9096",
+      "name": "tensorboard-data-server",
+      "record_sha256": "d95d1817d2cf12b203f63af7331f2b57a55b74b8377c580c18ccc19d9af377a8",
+      "version": "0.7.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=c10b891d00af306537cb8b58a039b2ba41571f0da06f433a41c4ca8d6abe1373",
+          "hashes": {
+            "sha256": "c10b891d00af306537cb8b58a039b2ba41571f0da06f433a41c4ca8d6abe1373"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/tensorboardx-2.6.5-py3-none-any.whl"
+      },
+      "metadata_sha256": "be1f7761acab1fcdafe06830ae02534bb6c7c75873865189106c4b6823a4bd29",
+      "name": "tensorboardX",
+      "record_sha256": "64e584d00083eaf053e12181f9a4fe778b42a6b90e647e76bb1a15f37f9dcb6f",
+      "version": "2.6.5"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=977a99b65bc5182a7bfd4164b026224d120ea19de6ccce835bf7066517fb8368",
+          "hashes": {
+            "sha256": "977a99b65bc5182a7bfd4164b026224d120ea19de6ccce835bf7066517fb8368"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/thinc-8.3.11-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "9730c7501f1ad851e321df0cd2aaad32265b57e7a5d23658757caac0ceaafc37",
+      "name": "thinc",
+      "record_sha256": "86d9e7391e63f4146d28493f8ccfd7024acc709844d7cc7572b45cd7352ee3cc",
+      "version": "8.3.11"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=43a0b8fd5a2928500110039e43a5eed8480b918967083ea48dc3ab9f13c4a7fb",
+          "hashes": {
+            "sha256": "43a0b8fd5a2928500110039e43a5eed8480b918967083ea48dc3ab9f13c4a7fb"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/threadpoolctl-3.6.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "a45df8d07ea1883d772183a501d7d526076aa70dfcfddb276a2cbdc04def5341",
+      "name": "threadpoolctl",
+      "record_sha256": "abb0ea58f61cc8abecc882773a5dc87dce457bca332f5315a6854b695d51ba7f",
+      "version": "3.6.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=475d807a5c3eb72c59ad9b5fcdb254f6e17f53dfcbb9903233b0dfa9c943b597",
+          "hashes": {
+            "sha256": "475d807a5c3eb72c59ad9b5fcdb254f6e17f53dfcbb9903233b0dfa9c943b597"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/tokenizers-0.21.4-cp39-abi3-win_amd64.whl"
+      },
+      "metadata_sha256": "ce3ba043e5263c19b034386688782dd8a6c103f951c26e407e0e1aff0a629ef1",
+      "name": "tokenizers",
+      "record_sha256": "295bf4f8960b509589061d8c8f2c103be5bbee3c88fe564a14f1e25d72e45ddb",
+      "version": "0.21.4"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=592064ed85b40fa213469f81ac584f67a4f2992509a7c3ea2d632208623a3680",
+          "hashes": {
+            "sha256": "592064ed85b40fa213469f81ac584f67a4f2992509a7c3ea2d632208623a3680"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/tomlkit-0.14.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "2404b6a8b042bad3dbd0e0d5c0009fffc351fc718cf77bc1d908b4ead77565b9",
+      "name": "tomlkit",
+      "record_sha256": "797d3e04d3d891bb6bba5aa9230f1de341b3dae53d0bb3030d9fe01e47ad7e1a",
+      "version": "0.14.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=51a221769d4a316f4b47a786c12e67c3f4807db8ed13c7b8817ebe73786acbbc",
+          "hashes": {
+            "sha256": "51a221769d4a316f4b47a786c12e67c3f4807db8ed13c7b8817ebe73786acbbc"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/torch-2.11.0%2Bcpu-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "a77b077de61280929305c7cd45b1b12b48d13e890a8c162854de228e9738b58e",
+      "name": "torch",
+      "record_sha256": "d4cbbf4367422ce60d4c84a0de35c62ffb0ad0b6fd92d491e86bea2d0f4844ad",
+      "version": "2.11.0+cpu"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=abbff04127caf6e16e3a7c3e1ca2739b68899e14926d7cbec4bd8b40f72375d5",
+          "hashes": {
+            "sha256": "abbff04127caf6e16e3a7c3e1ca2739b68899e14926d7cbec4bd8b40f72375d5"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/torchaudio-2.11.0%2Bcpu-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "d2565a39e0f867efcdc3794aedd8e54ecef3ba3cc5914069b025585e7c47b082",
+      "name": "torchaudio",
+      "record_sha256": "7a81c27dbcf51dd63d7a34c0a134fe2b3664e1e28021b5eb60322c8841ab078e",
+      "version": "2.11.0+cpu"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=bfdcbff3dd1d96b3374bb2496eb39f23c4b28b8a845b6a18c313688e0d2d9ca1",
+          "hashes": {
+            "sha256": "bfdcbff3dd1d96b3374bb2496eb39f23c4b28b8a845b6a18c313688e0d2d9ca1"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/torchmetrics-1.9.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "e9a6b10f6e5cabee5150afc30ed70fdd14e556b1b856979a3341d2cba21baadd",
+      "name": "torchmetrics",
+      "record_sha256": "a5ab7f9edfe85002562638204fec9bb068da419ca165a5e40067ae819765f8e1",
+      "version": "1.9.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=f0c80af8e2807d52f3d480d9828d550f097ad55589f28aab4d65471b3d636359",
+          "hashes": {
+            "sha256": "f0c80af8e2807d52f3d480d9828d550f097ad55589f28aab4d65471b3d636359"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/torchvision-0.26.0%2Bcpu-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "68a7c4a0a066f8c9d30135a071f17d4f09988e437f91b9614562500c21a0c0d2",
+      "name": "torchvision",
+      "record_sha256": "8419d7a196f8e417e12a0990a59913bbb0e000c557d9180aa95b7f7d2fbc32c9",
+      "version": "0.26.0+cpu"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=d4240441fb5353290b87d6a85968c9decc131a99b8c7faa28269d829de669ede",
+          "hashes": {
+            "sha256": "d4240441fb5353290b87d6a85968c9decc131a99b8c7faa28269d829de669ede"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/tqdm-4.68.2-py3-none-any.whl"
+      },
+      "metadata_sha256": "a3e62d6633e26f4ed5dcb87c641e486c0f291830a0443c52110a01a37a756f4a",
+      "name": "tqdm",
+      "record_sha256": "4baa080dcf613e2ea5d8726d665a7300904eb3ed278ffc91bd0643b2c9d423ae",
+      "version": "4.68.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=d75465d523a28bcfef0028c671f682edee29418ab9a5a15cf8a05171e7c54cb7",
+          "hashes": {
+            "sha256": "d75465d523a28bcfef0028c671f682edee29418ab9a5a15cf8a05171e7c54cb7"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/transformers-4.50.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "41c8827f87b8d2dc0f736b8bdb17b9e6eac46d7bbe5155eb2258e8c45492c074",
+      "name": "transformers",
+      "record_sha256": "d16047d45a792a2306d7798369f3dea27e4707ca8bc754897baa49db629d9248",
+      "version": "4.50.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=5c87cfbc5d34491c5346ebf49c23e18d56ccb863268d3a8d592b26087c2f5e58",
+          "hashes": {
+            "sha256": "5c87cfbc5d34491c5346ebf49c23e18d56ccb863268d3a8d592b26087c2f5e58"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/typer-0.26.7-py3-none-any.whl"
+      },
+      "metadata_sha256": "b2f51c27676b7a0a37af89fe5b43737d3b77f9284f3c4d0cdf60111dc6abac8f",
+      "name": "typer",
+      "record_sha256": "c6019141c1a7f3e277930934223f51e3a30ef429791cf242f2c5d3ce45905690",
+      "version": "0.26.7"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=d5d7ee1ee2834d5020c7c616ed5e0d0f29b9a4b1dd283bdebae198ec09778d0e",
+          "hashes": {
+            "sha256": "d5d7ee1ee2834d5020c7c616ed5e0d0f29b9a4b1dd283bdebae198ec09778d0e"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/typer_slim-0.24.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "d81899ba7b49ef949ddbb85ef6c3b0807d40853d869a2c87d7ab43c26a9f1f9b",
+      "name": "typer-slim",
+      "record_sha256": "9089104dc10bb27ada3fff6a3fa4c441e70767a9bd399c79cfca3c87c5c596f0",
+      "version": "0.24.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=4ed1cacbdc298c220f1bd249ed5287caa16f34d44ef4e9c3d0cbad5b521545e7",
+          "hashes": {
+            "sha256": "4ed1cacbdc298c220f1bd249ed5287caa16f34d44ef4e9c3d0cbad5b521545e7"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/typing_inspection-0.4.2-py3-none-any.whl"
+      },
+      "metadata_sha256": "61096cd0bfe3c7040b6f98c22b02d190fe01936d0ff7616c5134fed02891953a",
+      "name": "typing-inspection",
+      "record_sha256": "ef3599c63a3cfff90cfe87e0866c8e997b621f147326ce5769e639df62b32971",
+      "version": "0.4.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=f0fa19c6845758ab08074a0cfa8b7aecb71c999ca73d62883bc25cc018c4e548",
+          "hashes": {
+            "sha256": "f0fa19c6845758ab08074a0cfa8b7aecb71c999ca73d62883bc25cc018c4e548"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/typing_extensions-4.15.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "c138378fe8f18934ac99de060535c53ec6c13aeed65e94c32641da7ee3192a72",
+      "name": "typing_extensions",
+      "record_sha256": "2d3c9911ec9f9743e2cbe5d7df6f96faa2f988fb62a044e418234ff32fc37309",
+      "version": "4.15.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=bbe9af844f658da81a5f95019480da3a89415801f6cc966806612cc7169bffe7",
+          "hashes": {
+            "sha256": "bbe9af844f658da81a5f95019480da3a89415801f6cc966806612cc7169bffe7"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/tzdata-2026.2-py2.py3-none-any.whl"
+      },
+      "metadata_sha256": "1f197d996db42bf40a79d3578084963f6204506dfee9809af81586dbb9607061",
+      "name": "tzdata",
+      "record_sha256": "05e0ff18a98a8cb4de60272e64dcd4559345d201f11033453409a8d75f822e95",
+      "version": "2026.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=db9d4572d9fdd4d00a97949d4b0741ec480ee05a7e7e2e32f547500dae27b245",
+          "hashes": {
+            "sha256": "db9d4572d9fdd4d00a97949d4b0741ec480ee05a7e7e2e32f547500dae27b245"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/unidic-lite-1.0.8.tar.gz"
+      },
+      "metadata_sha256": "bce05d6f160a89d6cf7848dc04bb91429f3b1a7166a8dead0880cd87b42046da",
+      "name": "unidic-lite",
+      "record_sha256": "7fa6000639d8da4af056158ce03f6fac6c831cd2a9e40a8820377958b0be2163",
+      "version": "1.0.8"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=9fb4c81ebbb1ce9531cce37674bbc6f1360472bc18ca9a553ede278ef7276897",
+          "hashes": {
+            "sha256": "9fb4c81ebbb1ce9531cce37674bbc6f1360472bc18ca9a553ede278ef7276897"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/urllib3-2.7.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "66147856d30bbb6bed01c6ce3326d0f48d84ed5f286ac177633a1486b82eace5",
+      "name": "urllib3",
+      "record_sha256": "d8b1778dfa1c98766fb267c70ce92a8ae3a3aa4bc6810c8136b5c34c87f1c78f",
+      "version": "2.7.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=bbebbcbed972d162afca128605223022bedd345b7bc7855ce66deb31487a9048",
+          "hashes": {
+            "sha256": "bbebbcbed972d162afca128605223022bedd345b7bc7855ce66deb31487a9048"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/uvicorn-0.46.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "fcb34026216a0feebfaef791adab4b8c1e78c9fc35bc42d8d3856e54565dc6c4",
+      "name": "uvicorn",
+      "record_sha256": "3ad226e8fa1f09a446ddf8f451fc962db1c9a39b4fb2fb515cb84c43de7b7963",
+      "version": "0.46.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=f76e16e8f7e79f8c4c8be49b4024ac725713ab10cd7f19350ad18a8e3f71728c",
+          "hashes": {
+            "sha256": "f76e16e8f7e79f8c4c8be49b4024ac725713ab10cd7f19350ad18a8e3f71728c"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/wasabi-1.1.3-py3-none-any.whl"
+      },
+      "metadata_sha256": "428dba3283ea8a4059eff38495ac22d58f9c29b7c9ff12df3e796c209a96d069",
+      "name": "wasabi",
+      "record_sha256": "07e84bdf86831e9fce755290df9fa5cafe63709f0726fd1f80780f7cdea536ae",
+      "version": "1.1.3"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=08f65b5d0dbded4879e08a64882de9b9514753d9eaa4c4e2a576e33666ac12cf",
+          "hashes": {
+            "sha256": "08f65b5d0dbded4879e08a64882de9b9514753d9eaa4c4e2a576e33666ac12cf"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/weasel-0.4.3-py3-none-any.whl"
+      },
+      "metadata_sha256": "5cfc0763b1b50ceb3e4065e7edfbbd71d85d80084a4e53a52197c74ef3f0bfb3",
+      "name": "weasel",
+      "record_sha256": "3fc8deb9e955f456d189a997e8cd695e46d077cade40e4d7537c623838515eb0",
+      "version": "0.4.3"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=63a77fb8892bf28ebc3178683445222aa500e48ebad5ec77b0ad80f8726b1f50",
+          "hashes": {
+            "sha256": "63a77fb8892bf28ebc3178683445222aa500e48ebad5ec77b0ad80f8726b1f50"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/werkzeug-3.1.8-py3-none-any.whl"
+      },
+      "metadata_sha256": "f57d29864fb04c6cbf2b4e844c108d62331f4621fd163cbced288f90dfd6d392",
+      "name": "Werkzeug",
+      "record_sha256": "c063699bd2e22651c940e4de98426b0f97d2064c9ef0924fbdeadd1977201382",
+      "version": "3.1.8"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "d6e8cbbfa21513ed46be4027e61784b131b12c5cafacbde6913ce5ad01767643",
+      "name": "wheel",
+      "record_sha256": "d649d592fe732064718f9473d6d2b6e9b190f6c8b7b928fc08fb2570346737ee",
+      "version": "0.47.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=95d644c4e708aba81dc3704a116d8cbc974d70b3bdb8be1d150e36be6e9d1390",
+          "hashes": {
+            "sha256": "95d644c4e708aba81dc3704a116d8cbc974d70b3bdb8be1d150e36be6e9d1390"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/win32_setctime-1.2.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "7783ade002f8b2e6cbb04d97213fad766d2b84e17e5868fbf7c8c5b25b2e1509",
+      "name": "win32_setctime",
+      "record_sha256": "0a4eb07a21e68628b16b4f59d3c5ccf4f39380b6a9fff95e56247146c2ebc831",
+      "version": "1.2.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=9c210a6994b21aa9b29e81c8d11560e8fdab54c117e9cff37870d0a27bde1343",
+          "hashes": {
+            "sha256": "9c210a6994b21aa9b29e81c8d11560e8fdab54c117e9cff37870d0a27bde1343"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/wrapt-2.2.1-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "db6a357104247a04005a7b079a92b64f104b01d43d4f76eafb59480d5f3a6553",
+      "name": "wrapt",
+      "record_sha256": "e689d7ebfdcf7b8ee2ea1073f243f86b9ba039347cdb6cc6320aec76fcc08981",
+      "version": "2.2.1"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=a7f25baec4c5d851d40718d6fae52285b31683093d4ff5207e63ab306ccf14a5",
+          "hashes": {
+            "sha256": "a7f25baec4c5d851d40718d6fae52285b31683093d4ff5207e63ab306ccf14a5"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/xxhash-3.7.0-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "5c020cd37021499e6b6edc76e13f28dfc8d5cd389f2e0d1529d94882ff3cf758",
+      "name": "xxhash",
+      "record_sha256": "bfd4a54530654174034b87d36ecfe8457c6e12ac83613a4f6b17079ab0ad8fda",
+      "version": "3.7.0"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=f8fdbcff8b2c7c9284e60c196f693588598ddcee31e11c18e14949ce44519d45",
+          "hashes": {
+            "sha256": "f8fdbcff8b2c7c9284e60c196f693588598ddcee31e11c18e14949ce44519d45"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/yarl-1.24.2-cp311-cp311-win_amd64.whl"
+      },
+      "metadata_sha256": "1b5a14d27064a164b475918fd163cfec1a77ce700aae2214b0caf51011def53a",
+      "name": "yarl",
+      "record_sha256": "cd09023628541729a87baca29dd7b4bca727d9efaaa6420dd4b8d69d737e5bce",
+      "version": "1.24.2"
+    },
+    {
+      "direct_url": {
+        "archive_info": {
+          "hash": "sha256=25ad4e16390cd314347dd8f1de67a2ac538ae658ed4ab9db16029c07c188e97f",
+          "hashes": {
+            "sha256": "25ad4e16390cd314347dd8f1de67a2ac538ae658ed4ab9db16029c07c188e97f"
+          }
+        },
+        "url": "file:///G:/More%20AI%20by%20Trier%20OS/.build-cache/python-wheelhouses/music/zipp-4.1.0-py3-none-any.whl"
+      },
+      "metadata_sha256": "a08698d0dd509325853fea0c5f7bbeff5046f16cf1666fcf0e03d0a6094c89d7",
+      "name": "zipp",
+      "record_sha256": "6f59f4aca1ce97c1c552e493a77291d89826e2c2ca6c7d9197d509afa4a54d59",
+      "version": "4.1.0"
+    }
+  ],
+  "packages_sha256": "010181502b99a51539416ab53afc7fd442f694c6efc1b0621e1b3802d457ef6d",
+  "python_version": "3.11.9",
+  "schema_version": 1
+}

@@ -534,6 +534,7 @@ body {
 .coe-command-bar__top {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   min-height: 16px;
   color: var(--color-text-secondary);
@@ -563,6 +564,101 @@ body {
   background: rgba(99, 102, 241, 0.08);
   color: #c4b5fd;
   font-weight: 700;
+}
+
+.coe-command-bar__brain {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 210px;
+  max-width: 270px;
+  padding: 1px 4px 1px 6px;
+}
+
+.coe-command-bar__brain-label {
+  flex: 0 0 auto;
+  color: #e0e7ff;
+}
+
+.coe-command-bar__brain-select {
+  min-width: 0;
+  height: 18px;
+  border: 1px solid rgba(99, 102, 241, 0.26);
+  border-radius: 999px;
+  background: rgba(10, 14, 30, 0.86);
+  color: #dbeafe;
+  font-size: 10px;
+  font-weight: 800;
+  outline: none;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.coe-command-bar__brain-select {
+  flex: 1 1 112px;
+}
+
+.coe-command-bar__mode,
+.coe-command-bar__brain-select {
+  color-scheme: dark;
+}
+
+.coe-command-bar__mode option,
+.coe-command-bar__brain-select option,
+.coe-command-bar__brain-select optgroup {
+  background: #111827;
+  color: #e5e7eb;
+}
+
+.coe-command-bar__mode option:checked,
+.coe-command-bar__brain-select option:checked {
+  background: #312e81;
+  color: #ffffff;
+}
+
+.coe-command-bar__mode option:disabled,
+.coe-command-bar__brain-select option:disabled {
+  color: #7c8196;
+}
+
+.coe-command-bar__brain-current {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #dbeafe;
+}
+
+.coe-command-bar__brain-select:disabled {
+  cursor: not-allowed;
+  color: var(--color-text-dim);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+@media (max-width: 1400px) {
+  .coe-command-bar__context {
+    flex: 0 1 78px;
+    max-width: 78px;
+  }
+
+  .coe-command-bar__voice,
+  .coe-command-bar__mode-chip,
+  .coe-command-bar__shortcut,
+  .coe-command-bar__history {
+    display: none;
+  }
+
+  .coe-command-bar__brain {
+    flex: 1 1 206px;
+    max-width: 236px;
+  }
+
+  .coe-command-bar__speak {
+    max-width: 28px;
+    padding-inline: 5px;
+    font-size: 0;
+    gap: 0;
+  }
 }
 
 .coe-command-bar__speak {
@@ -1228,6 +1324,15 @@ body {
   border-color: rgba(249, 168, 212, 0.75);
   color: #fce7f3;
   box-shadow: 0 0 12px rgba(236, 72, 153, 0.18);
+}
+
+.camera-status {
+  align-self: center;
+  max-width: 180px;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  line-height: 1.15;
+  white-space: normal;
 }
 
 /* ── Zombie Port Alert Button ── */

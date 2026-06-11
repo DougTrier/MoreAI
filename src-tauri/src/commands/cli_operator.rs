@@ -513,7 +513,9 @@ async fn dispatch_operator_target(
         "@more-ai/ide" => {
             match cmd.command.as_str() {
                 "cargo_check" => {
-                    let output = tokio::process::Command::new("cargo")
+                    let mut cargo_check = tokio::process::Command::new("cargo");
+                    crate::commands::process_utils::hide_window_tokio(&mut cargo_check);
+                    let output = cargo_check
                         .arg("check")
                         .output()
                         .await

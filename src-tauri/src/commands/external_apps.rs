@@ -548,7 +548,9 @@ fn to_json_vec(v: &[String]) -> String {
 }
 
 fn normalize_auth_type(value: Option<String>) -> String {
-    let normalized = value.unwrap_or_else(|| "none".to_string()).to_ascii_lowercase();
+    let normalized = value
+        .unwrap_or_else(|| "none".to_string())
+        .to_ascii_lowercase();
     match normalized.as_str() {
         "bearer" | "x_api_key" | "basic" | "none" => normalized,
         _ => "none".to_string(),
@@ -556,10 +558,16 @@ fn normalize_auth_type(value: Option<String>) -> String {
 }
 
 fn normalize_test_path(value: Option<String>) -> String {
-    let trimmed = value.unwrap_or_else(|| "/health".to_string()).trim().to_string();
+    let trimmed = value
+        .unwrap_or_else(|| "/health".to_string())
+        .trim()
+        .to_string();
     if trimmed.is_empty() {
         "/health".to_string()
-    } else if trimmed.starts_with('/') || trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    } else if trimmed.starts_with('/')
+        || trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+    {
         trimmed
     } else {
         format!("/{trimmed}")
@@ -647,7 +655,8 @@ fn desktop_ai_bridge_capabilities() -> Vec<CapabilityDef> {
         },
         CapabilityDef {
             capability_id: "ask".to_string(),
-            description: "Ask the application through its configured API endpoint when available.".to_string(),
+            description: "Ask the application through its configured API endpoint when available."
+                .to_string(),
         },
         CapabilityDef {
             capability_id: "summarize".to_string(),
@@ -657,10 +666,16 @@ fn desktop_ai_bridge_capabilities() -> Vec<CapabilityDef> {
 }
 
 fn desktop_ai_allowed_actions() -> Vec<String> {
-    ["open_app", "handoff_prompt", "import_response", "ask", "summarize"]
-        .into_iter()
-        .map(String::from)
-        .collect()
+    [
+        "open_app",
+        "handoff_prompt",
+        "import_response",
+        "ask",
+        "summarize",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect()
 }
 
 fn desktop_ai_blocked_actions() -> Vec<String> {
@@ -734,7 +749,11 @@ fn desktop_ai_common_paths(app_id: &str) -> Vec<PathBuf> {
         }
         "lm_studio_desktop" => {
             if let Some(base) = &local {
-                paths.push(base.join("Programs").join("LM Studio").join("LM Studio.exe"));
+                paths.push(
+                    base.join("Programs")
+                        .join("LM Studio")
+                        .join("LM Studio.exe"),
+                );
                 paths.push(base.join("LM-Studio").join("LM Studio.exe"));
             }
         }
@@ -859,7 +878,10 @@ async fn detect_desktop_ai_apps_for_pool(
             .find(|candidate| scanned_app_matches_spec(candidate, &spec))
         {
             is_detected = true;
-            launch_target = app.exe_path.clone().or_else(|| app.install_location.clone());
+            launch_target = app
+                .exe_path
+                .clone()
+                .or_else(|| app.install_location.clone());
             install_path = app.install_location.clone();
             source = "installed app registry".to_string();
         }
@@ -896,9 +918,11 @@ async fn detect_desktop_ai_apps_for_pool(
     }
 
     detected.sort_by(|a, b| {
-        b.detected
-            .cmp(&a.detected)
-            .then(a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
+        b.detected.cmp(&a.detected).then(
+            a.display_name
+                .to_lowercase()
+                .cmp(&b.display_name.to_lowercase()),
+        )
     });
     Ok(detected)
 }
@@ -1230,7 +1254,9 @@ pub async fn test_external_app_connection(
         let api_key = if key_ref.trim().is_empty() {
             String::new()
         } else {
-            crate::key_store::retrieve_key(&key_ref).await.unwrap_or_default()
+            crate::key_store::retrieve_key(&key_ref)
+                .await
+                .unwrap_or_default()
         };
         if api_key.trim().is_empty() {
             let message = format!("No API key is stored for key reference '{}'.", key_ref);
@@ -1266,9 +1292,17 @@ pub async fn test_external_app_connection(
         Ok(resp) => {
             let code = resp.status();
             if code.is_success() {
-                ("success".to_string(), Some(code.as_u16()), format!("Connected to {url} with HTTP {}.", code.as_u16()))
+                (
+                    "success".to_string(),
+                    Some(code.as_u16()),
+                    format!("Connected to {url} with HTTP {}.", code.as_u16()),
+                )
             } else {
-                ("failed".to_string(), Some(code.as_u16()), format!("Reached {url}, but it returned HTTP {}.", code.as_u16()))
+                (
+                    "failed".to_string(),
+                    Some(code.as_u16()),
+                    format!("Reached {url}, but it returned HTTP {}.", code.as_u16()),
+                )
             }
         }
         Err(err) => (
@@ -1292,7 +1326,11 @@ pub async fn test_external_app_connection(
 
     let execution_id = Uuid::new_v4().to_string();
     let caps = to_json_vec(&["connection_test".to_string()]);
-    let error = if status == "success" { None } else { Some(message.clone()) };
+    let error = if status == "success" {
+        None
+    } else {
+        Some(message.clone())
+    };
     sqlx::query(
         "INSERT INTO app_executions
            (id, app_id, capability_ids, script_text, output_path, status, error, executed_at)
@@ -1378,8 +1416,7 @@ pub async fn query_external_app_data(
     if recent_calls >= rate_limit_per_min.max(1) {
         return Err(format!(
             "{} has reached its configured rate limit of {} calls per minute.",
-            app_name,
-            rate_limit_per_min
+            app_name, rate_limit_per_min
         ));
     }
 

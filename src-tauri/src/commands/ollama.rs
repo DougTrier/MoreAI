@@ -142,10 +142,7 @@ pub async fn pull_ollama_model(app: tauri::AppHandle, model_name: String) -> Res
 
 #[tauri::command]
 pub async fn cancel_ollama_pull(model_name: String) -> Result<(), String> {
-    OLLAMA_PULL_CANCEL_REQUESTS
-        .lock()
-        .await
-        .insert(model_name);
+    OLLAMA_PULL_CANCEL_REQUESTS.lock().await.insert(model_name);
     Ok(())
 }
 
@@ -566,6 +563,7 @@ pub async fn chat_ollama_model(
             "model": model_name,
             "prompt": prompt,
             "stream": true,
+            "keep_alive": "30m",
         }))
         .send()
         .await
@@ -580,7 +578,11 @@ pub async fn chat_ollama_model(
     let mut full = String::new();
 
     while let Some(chunk) = byte_stream.next().await {
-        let chunk = chunk.map_err(|e| format!("Stream error: {e}"))?;
+        // Bug 1 fix: on decode error treat as end-of-stream rather than hard failure.
+        let chunk = match chunk {
+            Ok(c) => c,
+            Err(_) => break,
+        };
         buf.push_str(&String::from_utf8_lossy(&chunk));
 
         while let Some(pos) = buf.find('\n') {
@@ -910,10 +912,15 @@ Read-Host "Press Enter to close"
 #[tauri::command]
 pub fn open_external_url(url: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    std::process::Command::new("cmd")
-        .args(["/C", "start", "", &url])
-        .spawn()
-        .map_err(|e| format!("Failed to open URL: {e}"))?;
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to open URL: {e}"))?;
+    }
     #[cfg(target_os = "macos")]
     std::process::Command::new("open")
         .arg(&url)

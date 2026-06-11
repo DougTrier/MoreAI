@@ -22,10 +22,10 @@ fn extraction_lock() -> &'static Mutex<()> {
 /// Locate python_env.zip in the Tauri resource directory.
 /// In production, Tauri copies it there. In dev, fall back to the compile-time
 /// src-tauri/resources/ directory via CARGO_MANIFEST_DIR.
-fn find_python_env_zip(app: &tauri::AppHandle) -> Option<PathBuf> {
+fn find_python_env_zip_named(app: &tauri::AppHandle, zip_name: &str) -> Option<PathBuf> {
     // 1. Production / installed path
     if let Ok(res) = app.path().resource_dir() {
-        let p = res.join("python_env.zip");
+        let p = res.join(zip_name);
         if p.exists() {
             return Some(p);
         }
@@ -35,7 +35,7 @@ fn find_python_env_zip(app: &tauri::AppHandle) -> Option<PathBuf> {
     {
         let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("resources")
-            .join("python_env.zip");
+            .join(zip_name);
         if p.exists() {
             return Some(p);
         }
@@ -167,27 +167,36 @@ fn extract_python_env(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
 
 /// Return the bundled python.exe, extracting python_env.zip on first use.
 /// Preferred over system Python for all sidecars (Task 7.2 runtime wiring).
-pub fn get_bundled_python_sync(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+fn get_bundled_python_env_sync(
+    app: &tauri::AppHandle,
+    zip_name: &str,
+    app_data_dir_name: &str,
+    build_hint: &str,
+) -> Result<PathBuf, String> {
     let data = app
         .path()
         .app_data_dir()
         .map_err(|e| format!("Cannot resolve app data dir: {e}"))?;
-    let embed_dir = data.join("python_embed");
+    let embed_dir = data.join(app_data_dir_name);
     let py_exe = embed_dir.join("python.exe");
 
-    if let Some(zip) = find_python_env_zip(app) {
+    if let Some(zip) = find_python_env_zip_named(app, zip_name) {
         extract_python_env(&zip, &embed_dir)?;
     } else if !py_exe.exists() {
-        return Err("python_env.zip not found in app resources. \
-             Run scripts/build-release.ps1 to produce the release bundle."
-            .to_string());
+        return Err(format!(
+            "{zip_name} not found in app resources. Run scripts/build-release.ps1 {build_hint} to produce the release bundle."
+        ));
     }
 
     if py_exe.exists() {
         Ok(py_exe)
     } else {
-        Err("python_env.zip extracted but python.exe not found inside it.".to_string())
+        Err(format!("{zip_name} extracted but python.exe not found inside it."))
     }
+}
+
+pub fn get_bundled_python_sync(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    get_bundled_python_env_sync(app, "python_env.zip", "python_embed", "")
 }
 
 pub async fn get_bundled_python(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -197,9 +206,27 @@ pub async fn get_bundled_python(app: &tauri::AppHandle) -> Result<PathBuf, Strin
         .map_err(|e| format!("Extraction task panicked: {e}"))?
 }
 
+pub fn get_music_python_sync(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    get_bundled_python_env_sync(
+        app,
+        "python_music_env.zip",
+        "python_music_embed",
+        "after resolving the music wheelhouse",
+    )
+}
+
+pub async fn get_music_python(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || get_music_python_sync(&app))
+        .await
+        .map_err(|e| format!("Music Python extraction task panicked: {e}"))?
+}
+
 fn find_system_python() -> Option<PathBuf> {
     for cmd in ["python3", "python", "py"] {
-        if std::process::Command::new(cmd)
+        let mut py_probe = std::process::Command::new(cmd);
+        crate::commands::process_utils::hide_window(&mut py_probe);
+        if py_probe
             .arg("--version")
             .output()
             .map(|o| o.status.success())
@@ -247,7 +274,9 @@ pub async fn require_python_imports(
     }
     let imports_json = serde_json::to_string(imports)
         .map_err(|e| format!("Cannot encode required Python imports: {e}"))?;
-    let output = tokio::process::Command::new(py)
+    let mut py_cmd = tokio::process::Command::new(py);
+    crate::commands::process_utils::hide_window_tokio(&mut py_cmd);
+    let output = py_cmd
         .args([
             "-c",
             r#"
