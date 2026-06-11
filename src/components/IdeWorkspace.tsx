@@ -1903,6 +1903,23 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
   useEffect(() => { modelsRef.current = allModels; }, [allModels]);
 
+  // Pre-warm newly selected local Ollama models so they load while the user types.
+  const prevIdeLocalIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const prev = prevIdeLocalIdsRef.current;
+    selectedLocalIdeIds.forEach(id => {
+      if (prev.has(id)) return;
+      const model = allModels.find(m => m.id === id);
+      if (!model) return;
+      if (model.provider_type === 'ollama' || model.source_class === 'local_llm') {
+        if (model.model_name) {
+          invoke('prewarm_ollama_model', { modelName: model.model_name }).catch(() => {});
+        }
+      }
+    });
+    prevIdeLocalIdsRef.current = new Set(selectedLocalIdeIds);
+  }, [selectedLocalIdeIds, allModels]);
+
   // ── Persistence: save model selections to localStorage ──
   useEffect(() => {
     localStorage.setItem('ide_local_model_ids', JSON.stringify([...selectedLocalIdeIds]));

@@ -582,6 +582,15 @@ export default function MusicWorkspace({ isActive = true, initialGpus }: { isAct
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [selectedOllamaModel, setSelectedOllamaModel] = useState('');
 
+  // Pre-warm the selected Ollama lyrics model when it changes.
+  const prevLyricsModelRef = useRef('');
+  useEffect(() => {
+    if (selectedOllamaModel && selectedOllamaModel !== prevLyricsModelRef.current) {
+      invoke('prewarm_ollama_model', { modelName: selectedOllamaModel }).catch(() => {});
+    }
+    prevLyricsModelRef.current = selectedOllamaModel;
+  }, [selectedOllamaModel]);
+
   const handleLoadEngine = async (modelId?: string): Promise<boolean> => {
     const id = modelId ?? serviceConfig.modelId;
     setEngineStatus('loading');

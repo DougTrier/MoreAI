@@ -420,6 +420,22 @@ export const P2PCollaborateWorkspace: React.FC = () => {
     return () => clearTimeout(timer);
   }, [connecting, connected, peerFound, wanNatStatus]);
 
+  // Pre-warm newly selected local Ollama models so they load while the user types.
+  const prevP2PModelsRef = useRef<ModelRecord[]>([]);
+  useEffect(() => {
+    const prevIds = new Set(prevP2PModelsRef.current.map(m => m.id));
+    selectedModels.forEach(model => {
+      if (prevIds.has(model.id)) return;
+      if (model.provider_type === 'ollama' || model.source_class === 'local_llm') {
+        if (model.model_name) {
+          invoke('prewarm_ollama_model', { modelName: model.model_name }).catch(() => {});
+        }
+      }
+    });
+    prevP2PModelsRef.current = selectedModels;
+  }, [selectedModels]);
+
+
   const generateInvite = async () => {
     try {
       setConnecting(false);
