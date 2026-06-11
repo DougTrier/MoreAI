@@ -307,6 +307,24 @@ export default function SwarmModeWorkspace() {
 
   useEffect(() => { loadModels(); loadRuns(); }, [loadModels, loadRuns]);
 
+  // Pre-warm Ollama models assigned to branches so they load during the planning
+  // window rather than when the user clicks Run.
+  const prevBranchModelsRef = useRef<Record<string, string>>({});
+  useEffect(() => {
+    const prev = prevBranchModelsRef.current;
+    Object.values(branchModels).forEach(modelId => {
+      if (Object.values(prev).includes(modelId)) return;
+      const model = models.find(m => m.id === modelId);
+      if (!model) return;
+      if (model.provider_type === 'ollama' || model.source_class === 'local_llm') {
+        if (model.model_name) {
+          invoke('prewarm_ollama_model', { modelName: model.model_name }).catch(() => {});
+        }
+      }
+    });
+    prevBranchModelsRef.current = branchModels;
+  }, [branchModels, models]);
+
   useEffect(() => {
     const unlistenModels = listen('models:updated', loadModels);
     return () => {
