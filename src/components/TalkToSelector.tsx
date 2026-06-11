@@ -32,6 +32,7 @@ import {
   readCoeStartupBrainId,
   readCoeStartupBrainMode as readDefaultCoeBrainMode,
 } from '../lib/coeStartupWelcomeContract';
+import { COE_PREWARM_EVENT, isLocalCoeBrain } from '../lib/coeLatencyContract';
 import './TalkToSelector.css';
 
 interface TalkToEntry {
@@ -422,6 +423,15 @@ export default function TalkToSelector() {
     if (entry.id !== 'dugbee_local') {
       window.dispatchEvent(new CustomEvent('bee:add-to-chat', {
         detail: { talkToId: entry.id, group: entry.group, label: entry.label },
+      }));
+    }
+
+    // Pre-warm local brains regardless of online/offline status.
+    // If Ollama is running but the model isn't in VRAM yet, this front-loads
+    // the load time to selection rather than first voice input.
+    if (isLocalCoeBrain(entry.id)) {
+      window.dispatchEvent(new CustomEvent(COE_PREWARM_EVENT, {
+        detail: { brainId: entry.id, brainLabel: entry.label, requestedAt: Date.now(), source: 'talk_to_select' },
       }));
     }
 

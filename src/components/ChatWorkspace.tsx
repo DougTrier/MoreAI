@@ -80,6 +80,7 @@ import EasySwarmLocalButton from './EasySwarmLocalButton';
 import FullSwarmButton from './FullSwarmButton';
 import theBeeImg from '../assets/TheBee.png';
 import { COE_PANIC_STOP_EVENT } from '../lib/coePermissionModeContract';
+import { COE_PREWARM_EVENT } from '../lib/coeLatencyContract';
 import {
   COE_AGENT_INTERRUPT_EVENT,
   shouldInterruptTarget,
@@ -1677,6 +1678,21 @@ export default function ChatWorkspace({
       return next;
     });
   }, [models, spokespersonModelId]);
+
+  // Pre-warm the COE brain when the spokesperson changes to a local model.
+  // This covers the case where the user sets a spokesperson via the chat model bar
+  // rather than through TalkToSelector.
+  useEffect(() => {
+    if (!spokespersonModelId) return;
+    const spoke = models.find(m => m.id === spokespersonModelId);
+    if (!spoke) return;
+    if (spoke.provider_type === 'ollama' || spoke.source_class === 'local_llm') {
+      const brainId = `ollama_${(spoke.model_name ?? '').replace(/:/g, '_')}`;
+      window.dispatchEvent(new CustomEvent(COE_PREWARM_EVENT, {
+        detail: { brainId, brainLabel: spoke.display_name, requestedAt: Date.now(), source: 'spokesperson_select' },
+      }));
+    }
+  }, [spokespersonModelId, models]);
 
   const loadModels = useCallback(async () => {
     try {
