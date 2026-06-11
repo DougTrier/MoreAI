@@ -1090,6 +1090,57 @@ pub fn stop_bitnet_server(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Background watchdog — polls /health every 30s.
+/// If the engine crashes and the user didn't explicitly stop it, auto-restarts
+/// with the same model and port it was last running on.
+pub fn start_bitnet_watchdog(app: AppHandle) {
+    tokio::spawn(async move {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .expect("valid reqwest client config");
+
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+
+            if USER_STOPPED.load(Ordering::Relaxed) {
+                continue;
+            }
+            if ENGINE_PID.load(Ordering::SeqCst) == 0 {
+                continue;
+            }
+
+            let port = actual_port();
+            let ok = client
+                .get(&format!("http://127.0.0.1:{port}/health"))
+                .send()
+                .await
+                .map(|r| r.status().is_success())
+                .unwrap_or(false);
+
+            if !ok {
+                emit_log(&app, "[BitNet Watchdog] Engine unresponsive — auto-recovering…");
+                let _ = app.emit("bitnet:recovering", ());
+                ENGINE_PID.store(0, Ordering::SeqCst);
+                let model = model_lock()
+                    .read()
+                    .unwrap_or_else(|e| {
+                        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+                        e.into_inner()
+                    })
+                    .clone();
+                let local_name = model.and_then(|p| {
+                    std::path::Path::new(&p)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .map(String::from)
+                });
+                let _ = start_bitnet_server(app.clone(), local_name, None).await;
+            }
+        }
+    });
+}
+
 /// Enforce correct routing for every GGUF in the local BitNet models directory.
 /// Called on startup. Any model file that physically exists in
 /// `~/.more_ai/models/bitnet/` MUST route through llama.cpp (port 11435).
