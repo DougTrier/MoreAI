@@ -7,7 +7,9 @@ use crate::AppState;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
+#[cfg(debug_assertions)]
+use tauri::Emitter;
 use tokio::sync::Mutex;
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -24,7 +26,7 @@ pub struct CursorPayload {
 
 #[tauri::command]
 pub async fn broadcast_cursor_position(
-    app: AppHandle,
+    #[allow(unused_variables)] app: AppHandle,
     state: State<'_, AppState>,
     ts: State<'_, Arc<Mutex<TransportState>>>,
     x: f64,

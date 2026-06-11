@@ -222,6 +222,7 @@ pub async fn get_music_python(app: &tauri::AppHandle) -> Result<PathBuf, String>
         .map_err(|e| format!("Music Python extraction task panicked: {e}"))?
 }
 
+#[cfg(debug_assertions)]
 fn find_system_python() -> Option<PathBuf> {
     for cmd in ["python3", "python", "py"] {
         let mut py_probe = std::process::Command::new(cmd);

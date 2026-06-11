@@ -39,6 +39,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::adapters::openai_adapter::OpenAIAdapter;
+#[cfg(debug_assertions)]
 use crate::adapters::test_adapter::TestAdapter;
 use crate::adapters::{AdapterEvent, ModelAdapter, StreamDonePayload, StreamErrorPayload};
 use crate::key_store::retrieve_key;
