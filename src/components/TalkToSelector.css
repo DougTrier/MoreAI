@@ -241,6 +241,27 @@
   animation: ttsLivePulse 0.9s ease-in-out infinite;
 }
 
+/* Unload / release button — shown next to "● live" on local Ollama models */
+.tts-release-btn {
+  display: inline-block;
+  font-size: 0.55rem;
+  font-weight: 600;
+  border-radius: 3px;
+  padding: 1px 5px;
+  background: rgba(239,68,68,0.12);
+  color: #fca5a5;
+  border: 1px solid rgba(239,68,68,0.3);
+  cursor: pointer;
+  white-space: nowrap;
+  margin-left: 2px;
+  line-height: 1.4;
+  transition: background 0.15s;
+}
+.tts-release-btn:hover {
+  background: rgba(239,68,68,0.28);
+  color: #fecaca;
+}
+
 /* Recommended + active badges */
 .tts-badge {
   font-size: 0.60rem; font-weight: 700;

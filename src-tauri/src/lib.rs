@@ -904,6 +904,7 @@ pub fn run() {
             commands::ollama_server::restart_ollama_service,
             commands::ollama_server::download_and_install_ollama,
             commands::ollama_server::prewarm_ollama_model,
+            commands::ollama_server::release_ollama_model,
             commands::port_manager::check_all_ports,
             commands::port_manager::kill_port,
             commands::port_manager::force_kill_managed_port,

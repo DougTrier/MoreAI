@@ -3371,13 +3371,13 @@ export default function BeeStrip() {
       try {
         const alive = await invoke<boolean>('dugbee_ping_brain', { brainId });
         if (!alive) {
+          // Server is not running at all — start it (BitNet engine or Ollama serve).
           await invoke('dugbee_start_local_brain', { brainId });
-        } else if (brainId.startsWith('ollama_')) {
-          // Ollama is running but the specific model may not be loaded in VRAM yet.
-          // Fire a background prewarm so the first voice query doesn't pay the load cost.
-          const modelName = brainId.slice('ollama_'.length).replace(/_/g, ':');
-          invoke('prewarm_ollama_model', { modelName }).catch(() => {});
         }
+        // Do NOT prewarm Ollama COE brain models into VRAM here.
+        // Voice queries are infrequent; holding the brain model loaded with a 30m
+        // keep_alive blocks Chat/IDE from getting VRAM and causes the slow-response
+        // problem. The model loads on-demand when the first voice query fires.
         recordCoeLatencyMetric({
           turnId,
           name: 'model_startup',

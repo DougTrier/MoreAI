@@ -478,6 +478,33 @@ pub async fn prewarm_ollama_model(model_name: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Immediately unload an Ollama model from VRAM/RAM by sending keep_alive:0.
+/// Returns immediately after the request is sent (background).
+/// Used by the Talk To selector "Release" button so voice brain models
+/// don't sit in VRAM while Chat/IDE are trying to use it.
+#[tauri::command]
+pub async fn release_ollama_model(model_name: String) -> Result<(), String> {
+    tokio::spawn(async move {
+        let Ok(client) = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+        else {
+            return;
+        };
+        let _ = client
+            .post(&format!("{OLLAMA_BASE}/api/generate"))
+            .json(&serde_json::json!({
+                "model": model_name,
+                "prompt": "",
+                "stream": false,
+                "keep_alive": 0
+            }))
+            .send()
+            .await;
+    });
+    Ok(())
+}
+
 // ── start_ollama_watchdog ─────────────────────────────────────────────────────
 // Background task started at app launch. Every 30s it pings /api/tags.
 // Auto-recovers if unresponsive, whether Ollama was started by the app or externally.

@@ -32,7 +32,6 @@ import {
   readCoeStartupBrainId,
   readCoeStartupBrainMode as readDefaultCoeBrainMode,
 } from '../lib/coeStartupWelcomeContract';
-import { COE_PREWARM_EVENT, isLocalCoeBrain } from '../lib/coeLatencyContract';
 import './TalkToSelector.css';
 
 interface TalkToEntry {
@@ -246,6 +245,7 @@ export default function TalkToSelector() {
   const [sessionState, setSessionState] = useState<BrainState | null>(null);
   // ID of the local brain currently being started (shows amber "Starting…" badge)
   const [startingId, setStartingId] = useState<string | null>(null);
+  const [releasingId, setReleasingId] = useState<string | null>(null);
 
   const [selectedApiModelIds, setSelectedApiModelIds] = useState<Set<string>>(loadApiModelIds);
   const [catalogModels, setCatalogModels] = useState<ModelRecord[]>([]);
@@ -426,14 +426,10 @@ export default function TalkToSelector() {
       }));
     }
 
-    // Pre-warm local brains regardless of online/offline status.
-    // If Ollama is running but the model isn't in VRAM yet, this front-loads
-    // the load time to selection rather than first voice input.
-    if (isLocalCoeBrain(entry.id)) {
-      window.dispatchEvent(new CustomEvent(COE_PREWARM_EVENT, {
-        detail: { brainId: entry.id, brainLabel: entry.label, requestedAt: Date.now(), source: 'talk_to_select' },
-      }));
-    }
+    // NOTE: We intentionally do NOT prewarm Ollama COE brain models here.
+    // Eagerly loading the voice brain into VRAM causes VRAM contention with Chat/IDE
+    // models, producing the slow-response problem we were trying to fix. Voice queries
+    // are infrequent enough that loading on-demand is the right trade-off.
 
     // Auto-start local brain if its server isn't running yet
     if (entry.group === 'local' && entry.offline) {
@@ -532,6 +528,23 @@ export default function TalkToSelector() {
     if (coeBrainId) writeStorage(COE_BRAIN_ID_KEY, coeBrainId);
     else removeStorage(COE_BRAIN_ID_KEY);
   }, [coeBrainId]);
+
+  // Release an Ollama model from VRAM. If it was the active brain, switch back to DugBee Local.
+  const releaseLocalModel = useCallback(async (e: TalkToEntry, event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (!e.id.startsWith('ollama_')) return;
+    const modelName = e.id.slice('ollama_'.length).replace(/_/g, ':');
+    setReleasingId(e.id);
+    try {
+      await invoke('release_ollama_model', { modelName });
+      if (active === e.id && dugbeeEntry) {
+        await select(dugbeeEntry);
+      }
+      const refreshed = await invoke<TalkToEntry[]>('dugbee_get_talk_to_list');
+      setList(refreshed);
+    } catch { /* best-effort */ }
+    setReleasingId(null);
+  }, [active, dugbeeEntry, select]);
 
   useEffect(() => {
     const applyBrainConfig = (detail: CoeBrainConfigChangeDetail) => {
@@ -830,11 +843,22 @@ export default function TalkToSelector() {
                 <CostBadge costClass={e.cost_class} inline />
                 {startingId === e.id
                   ? <span className="tts-starting-badge">⏳ starting…</span>
-                  : e.offline
-                    ? <span className="tts-offline-badge">✕ offline</span>
-                    : <span className="tts-live-badge">● live</span>
+                  : releasingId === e.id
+                    ? <span className="tts-starting-badge">releasing…</span>
+                    : e.offline
+                      ? <span className="tts-offline-badge">✕ offline</span>
+                      : <span className="tts-live-badge">● live</span>
                 }
                 {e.recommended && <span className="tts-badge">★ Best fit</span>}
+                {!e.offline && !e.id.startsWith('bitnet') && releasingId !== e.id && startingId !== e.id && (
+                  <button
+                    className="tts-release-btn"
+                    onClick={(ev) => releaseLocalModel(e, ev)}
+                    title="Release from memory — unloads this model from VRAM"
+                  >
+                    unload
+                  </button>
+                )}
               </span>
               {e.id === active && <span className="tts-check">✓</span>}
             </button>
