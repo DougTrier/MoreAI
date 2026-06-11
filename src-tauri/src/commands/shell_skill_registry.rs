@@ -392,11 +392,12 @@ async fn collect_output(
 #[cfg(target_os = "windows")]
 async fn terminate_process_tree(pid: u32) {
     let pid = pid.to_string();
+    let mut taskkill_cmd = Command::new("taskkill");
+    crate::commands::process_utils::hide_window_tokio(&mut taskkill_cmd);
+    taskkill_cmd.args(["/PID", &pid, "/T", "/F"]);
     let _ = tokio::time::timeout(
         Duration::from_secs(5),
-        Command::new("taskkill")
-            .args(["/PID", &pid, "/T", "/F"])
-            .output(),
+        taskkill_cmd.output(),
     )
     .await;
 }
@@ -408,7 +409,9 @@ async fn run_shell_command(
     command: &str,
     max_duration: Duration,
 ) -> Result<ShellCommandOutput, String> {
-    let mut child = Command::new("cmd")
+    let mut cmd_builder = Command::new("cmd");
+    crate::commands::process_utils::hide_window_tokio(&mut cmd_builder);
+    let mut child = cmd_builder
         .args(["/C", command])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

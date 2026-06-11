@@ -196,7 +196,12 @@ pub async fn export_offline_installer(
         .chain(plan.dependencies.iter())
         .filter(|i| i.included)
         .map(|i| i.size_bytes)
-        .chain(plan.models.iter().filter(|m| m.included).map(|m| m.size_bytes))
+        .chain(
+            plan.models
+                .iter()
+                .filter(|m| m.included)
+                .map(|m| m.size_bytes),
+        )
         .sum();
 
     let mut license_notes: BTreeSet<String> = BTreeSet::new();
@@ -275,7 +280,11 @@ async fn build_export_plan(
             "No local model payloads were found for this export. The installer can still include runtimes, but offline AI features need at least one local model.".to_string(),
         );
     }
-    if runtimes.iter().chain(dependencies.iter()).any(|i| !i.included) {
+    if runtimes
+        .iter()
+        .chain(dependencies.iter())
+        .any(|i| !i.included)
+    {
         warnings.push(
             "Some optional runtime assets were not found on this machine. They are listed in the manifest plan with a repair reason instead of being silently skipped.".to_string(),
         );
@@ -356,7 +365,10 @@ fn runtime_items(app: &AppHandle, request: &OfflineExportRequest) -> Vec<Offline
 fn dependency_items(app: &AppHandle) -> Vec<OfflineExportItem> {
     let mut out = Vec::new();
     let manifest_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let repo_root = manifest_root.parent().map(Path::to_path_buf).unwrap_or(manifest_root.clone());
+    let repo_root = manifest_root
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or(manifest_root.clone());
 
     push_dependency(
         &mut out,
@@ -446,7 +458,16 @@ fn push_if_requested(
     if !requested.is_empty() && !requested.contains(id) {
         return;
     }
-    push_item(out, id, label, kind, source, license, missing_reason, "payload/runtimes");
+    push_item(
+        out,
+        id,
+        label,
+        kind,
+        source,
+        license,
+        missing_reason,
+        "payload/runtimes",
+    );
 }
 
 fn push_dependency(
@@ -458,7 +479,16 @@ fn push_dependency(
     license: Option<String>,
     missing_reason: &str,
 ) {
-    push_item(out, id, label, kind, source, license, missing_reason, "payload/dependencies");
+    push_item(
+        out,
+        id,
+        label,
+        kind,
+        source,
+        license,
+        missing_reason,
+        "payload/dependencies",
+    );
 }
 
 fn push_item(
@@ -488,7 +518,11 @@ fn push_item(
         license,
         size_bytes,
         included: source.is_some(),
-        reason: if source.is_some() { None } else { Some(missing_reason.to_string()) },
+        reason: if source.is_some() {
+            None
+        } else {
+            Some(missing_reason.to_string())
+        },
     });
 }
 
@@ -544,8 +578,13 @@ async fn model_items(
             continue;
         }
 
-        let (source_path, size_bytes, included, reason, dest_path) =
-            resolve_model_payload(&provider, &source_class, &model_name, &ollama_root, &ollama_sizes);
+        let (source_path, size_bytes, included, reason, dest_path) = resolve_model_payload(
+            &provider,
+            &source_class,
+            &model_name,
+            &ollama_root,
+            &ollama_sizes,
+        );
         let (capabilities, input_modalities, output_modalities) =
             model_modalities(&source_class, supports_vision != 0);
 
@@ -617,7 +656,9 @@ fn resolve_model_payload(
                 None,
                 Some(format!(
                     "payload/models/llama_cpp/{}",
-                    path.file_name().and_then(|n| n.to_str()).unwrap_or("model.gguf")
+                    path.file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("model.gguf")
                 )),
             );
         }
@@ -645,7 +686,10 @@ fn add_unregistered_bitnet_models(
         if path.extension().and_then(|s| s.to_str()) != Some("gguf") {
             continue;
         }
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("local-gguf");
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("local-gguf");
         let key = format!("llama_cpp::{stem}");
         if !seen.insert(key) {
             continue;
@@ -673,7 +717,11 @@ fn add_unregistered_bitnet_models(
     }
 }
 
-fn add_hf_asset_folders(app: &AppHandle, out: &mut Vec<OfflineExportModelItem>, seen: &mut HashSet<String>) {
+fn add_hf_asset_folders(
+    app: &AppHandle,
+    out: &mut Vec<OfflineExportModelItem>,
+    seen: &mut HashSet<String>,
+) {
     let Ok(data_dir) = app.path().app_data_dir() else {
         return;
     };
@@ -686,7 +734,10 @@ fn add_hf_asset_folders(app: &AppHandle, out: &mut Vec<OfflineExportModelItem>, 
         if !path.is_dir() {
             continue;
         }
-        let folder = path.file_name().and_then(|s| s.to_str()).unwrap_or("hf_model");
+        let folder = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("hf_model");
         let key = format!("hf::{folder}");
         if !seen.insert(key) {
             continue;
@@ -731,7 +782,12 @@ fn copy_model_payload(
     let Some(dest) = model.dest_path.as_ref() else {
         return Ok(0);
     };
-    copy_payload_path(Path::new(source), &output_dir.join(dest), output_dir, integrity_files)
+    copy_payload_path(
+        Path::new(source),
+        &output_dir.join(dest),
+        output_dir,
+        integrity_files,
+    )
 }
 
 fn copy_ollama_model_payload(
@@ -751,10 +807,18 @@ fn copy_ollama_model_payload(
         integrity_files,
     )?;
 
-    let raw = fs::read_to_string(manifest_path)
-        .map_err(|e| format!("Cannot read Ollama manifest {}: {e}", manifest_path.display()))?;
-    let parsed: OllamaManifestFile = serde_json::from_str(&raw)
-        .map_err(|e| format!("Cannot parse Ollama manifest {}: {e}", manifest_path.display()))?;
+    let raw = fs::read_to_string(manifest_path).map_err(|e| {
+        format!(
+            "Cannot read Ollama manifest {}: {e}",
+            manifest_path.display()
+        )
+    })?;
+    let parsed: OllamaManifestFile = serde_json::from_str(&raw).map_err(|e| {
+        format!(
+            "Cannot parse Ollama manifest {}: {e}",
+            manifest_path.display()
+        )
+    })?;
 
     let digests = parsed
         .config
@@ -795,10 +859,16 @@ fn copy_payload_path(
 ) -> Result<usize, String> {
     if source.is_file() {
         if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
         }
-        fs::copy(source, dest)
-            .map_err(|e| format!("Cannot copy {} to {}: {e}", source.display(), dest.display()))?;
+        fs::copy(source, dest).map_err(|e| {
+            format!(
+                "Cannot copy {} to {}: {e}",
+                source.display(),
+                dest.display()
+            )
+        })?;
         let (size_bytes, sha256) = hash_file(dest)?;
         integrity_files.push(OfflineIntegrityFile {
             path: relative_export_path(export_root, dest),
@@ -815,7 +885,8 @@ fn copy_payload_path(
                 continue;
             }
             let rel = entry.path().strip_prefix(source).unwrap_or(entry.path());
-            copied += copy_payload_path(entry.path(), &dest.join(rel), export_root, integrity_files)?;
+            copied +=
+                copy_payload_path(entry.path(), &dest.join(rel), export_root, integrity_files)?;
         }
         return Ok(copied);
     }
@@ -824,7 +895,8 @@ fn copy_payload_path(
 }
 
 fn hash_file(path: &Path) -> Result<(u64, String), String> {
-    let mut file = fs::File::open(path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+    let mut file =
+        fs::File::open(path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
     let mut hasher = Sha256::new();
     let mut total = 0u64;
     let mut buf = [0u8; 64 * 1024];
@@ -859,7 +931,10 @@ fn runtime_for_provider(provider: &str) -> String {
     }
 }
 
-fn model_modalities(source_class: &str, supports_vision: bool) -> (Vec<String>, Vec<String>, Vec<String>) {
+fn model_modalities(
+    source_class: &str,
+    supports_vision: bool,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
     if source_class.contains("image") {
         return (
             vec!["image_generation".to_string()],
@@ -959,7 +1034,12 @@ fn find_path_on_env(file_name: &str) -> Option<PathBuf> {
 }
 
 fn find_ollama_exe() -> Option<PathBuf> {
-    find_path_on_env(if cfg!(windows) { "ollama.exe" } else { "ollama" }).or_else(|| {
+    find_path_on_env(if cfg!(windows) {
+        "ollama.exe"
+    } else {
+        "ollama"
+    })
+    .or_else(|| {
         #[cfg(target_os = "windows")]
         {
             let local = std::env::var_os("LOCALAPPDATA")
@@ -990,7 +1070,11 @@ fn find_ollama_exe() -> Option<PathBuf> {
 }
 
 fn find_bitnet_engine(app: &AppHandle) -> Option<PathBuf> {
-    find_resource_path(app, "bitnet_engine").or_else(|| dirs::home_dir().map(|h| h.join(".more_ai").join("bitnet_engine")).filter(|p| p.exists()))
+    find_resource_path(app, "bitnet_engine").or_else(|| {
+        dirs::home_dir()
+            .map(|h| h.join(".more_ai").join("bitnet_engine"))
+            .filter(|p| p.exists())
+    })
 }
 
 fn find_comfyui_dir() -> Option<PathBuf> {
@@ -1026,14 +1110,13 @@ fn find_gguf_model(model_name: &str) -> Option<PathBuf> {
         return Some(exact_stem);
     }
     fs::read_dir(dir).ok().and_then(|entries| {
-        entries
-            .flatten()
-            .map(|e| e.path())
-            .find(|p| p.extension().and_then(|s| s.to_str()) == Some("gguf")
+        entries.flatten().map(|e| e.path()).find(|p| {
+            p.extension().and_then(|s| s.to_str()) == Some("gguf")
                 && p.file_stem()
                     .and_then(|s| s.to_str())
                     .map(|s| s.eq_ignore_ascii_case(stem))
-                    .unwrap_or(false))
+                    .unwrap_or(false)
+        })
     })
 }
 
@@ -1067,13 +1150,14 @@ fn ollama_manifest_payload_size(models_root: &Path, manifest_path: &Path) -> u64
         .unwrap_or_default()
         .iter()
         .map(|l| {
-            l.size.or_else(|| {
-                l.digest.as_ref().map(|digest| {
-                    let blob = models_root.join("blobs").join(digest.replace(':', "-"));
-                    path_size_bytes(&blob)
+            l.size
+                .or_else(|| {
+                    l.digest.as_ref().map(|digest| {
+                        let blob = models_root.join("blobs").join(digest.replace(':', "-"));
+                        path_size_bytes(&blob)
+                    })
                 })
-            })
-            .unwrap_or(0)
+                .unwrap_or(0)
         })
         .sum();
     manifest_size + config_size + layer_size

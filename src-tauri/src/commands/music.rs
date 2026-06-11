@@ -431,7 +431,20 @@ pub fn delete_lora(app: tauri::AppHandle, filename: String) -> Result<(), String
 // ── Python discovery ──────────────────────────────────────────────────────────
 
 async fn get_python(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    crate::commands::python_sidecar::get_preferred_python(app).await
+    match crate::commands::python_sidecar::get_music_python(app).await {
+        Ok(python) => Ok(python),
+        Err(music_runtime_error) => {
+            #[cfg(debug_assertions)]
+            {
+                let _ = &music_runtime_error;
+                return crate::commands::python_sidecar::get_preferred_python(app).await;
+            }
+            #[cfg(not(debug_assertions))]
+            {
+                Err(music_runtime_error)
+            }
+        }
+    }
 }
 
 // download_embedded_python removed — runtime Python download replaced by bundled python_env.zip (Task 7.2)

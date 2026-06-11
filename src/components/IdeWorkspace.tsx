@@ -14,10 +14,11 @@ import React, { useState, useEffect, useRef, useCallback, useLayoutEffect, useMe
 import { createPortal } from 'react-dom';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { parseQuant, quantClass, isBitNet } from '../utils/quantUtils';
-import { listen } from '@tauri-apps/api/event';
+import { listen as tauriListen } from '../lib/tauriEvents';
 import { open, save as dialogSave } from '@tauri-apps/plugin-dialog';
 import type { ModelRecord } from '../types/models';
 import ModelRouteBadge from './ModelRouteBadge';
+import { Trash2, X as XIcon } from 'lucide-react';
 import { filterSelectableModels, getModelRouteInfo } from '../lib/modelUtils';
 import { useBrain } from '../lib/brainContext';
 import ErrorBanner, { parseTrierError } from './ErrorBanner';
@@ -59,6 +60,20 @@ import FullSwarmButton from './FullSwarmButton';
 import { badgePrefix } from '../lib/roleBadges';
 import theBeeImg from '../assets/TheBee.png';
 import beeSwarmUrl from '../assets/bee_swarm.wav';
+
+type TauriEventPayload<T> = { payload: T };
+
+function canListenToTauriEvents(): boolean {
+  const host = globalThis as typeof globalThis & {
+    __TAURI_INTERNALS__?: { transformCallback?: unknown };
+  };
+  return typeof host.__TAURI_INTERNALS__?.transformCallback === 'function';
+}
+
+function listen<T = unknown>(event: string, handler: (event: TauriEventPayload<T>) => void): Promise<() => void> {
+  if (!canListenToTauriEvents()) return Promise.resolve(() => {});
+  return tauriListen<T>(event, handler as any);
+}
 
 interface ContextFile {
   name: string;
@@ -2394,9 +2409,35 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     }
   };
 
-  const handleConductorFileRemove = (path: string) => {
-    setConductorFiles(prev => prev.filter(f => f.path !== path));
-  };
+  const clearActiveConductorFile = useCallback((path: string) => {
+    if (activeFile?.path !== path) return;
+    setActiveFile(null);
+    setFileContent('');
+    editedContentRef.current = '';
+    setIsDirty(false);
+    setFileError(null);
+  }, [activeFile?.path]);
+
+  const handleConductorFileRemove = useCallback((file: ConductorFile) => {
+    setConductorFiles(prev => prev.filter(f => f.path !== file.path));
+    clearActiveConductorFile(file.path);
+  }, [clearActiveConductorFile]);
+
+  const handleConductorFileDelete = useCallback(async (file: ConductorFile) => {
+    const confirmed = window.confirm(
+      `${t('idews.conductorFileDeleteConfirm', 'Delete this Conductor file from disk?')}\n\n` +
+      `${file.name}\n${file.path}\n\n` +
+      t('idews.conductorFileDeleteWarning', 'This removes it from Conductor Files and deletes the saved document. This cannot be undone.'),
+    );
+    if (!confirmed) return;
+    try {
+      await invoke('delete_conductor_file', { targetPath: file.path });
+      setConductorFiles(prev => prev.filter(f => f.path !== file.path));
+      clearActiveConductorFile(file.path);
+    } catch (e: any) {
+      alert(`${t('idews.conductorFileDeleteFailed', 'Delete failed. Remove it from Conductor Files instead if you only want to stop injecting it.')}\n\n${String(e)}`);
+    }
+  }, [clearActiveConductorFile, t]);
 
   // Whether current pills differ from the loaded swarm snapshot
   const swarmModified = activeSwarmId !== null && (() => {
@@ -2912,6 +2953,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     const twinSection = digitalTwinBlock ? `\n\n${digitalTwinBlock}\n` : '';
 
     return `You are an expert software developer running inside More AI by Trier OS — a local-first AI desktop application. You are in the IDE (Write Code) tab. If asked what application you are in, the answer is "More AI by Trier OS".
+Identity boundary: you are the selected coding model or IDE agent running inside More AI, not More AI itself. If asked to introduce yourself, identify as the selected model, provider, or coding role when known. Do not claim "I am More AI."
 
 WORKSPACE: ${workspacePath}
 FILE TREE:
@@ -6509,10 +6551,21 @@ Rules:
                       </button>
                       <button
                         className="ide-conductor-file-remove-btn"
-                        onClick={() => handleConductorFileRemove(f.path)}
-                        title="Remove from Conductor Files"
+                        onClick={() => handleConductorFileRemove(f)}
+                        title={t('idews.conductorFileRemoveTitle', 'Remove from Conductor Files')}
+                        aria-label={`${t('idews.conductorFileRemoveTitle', 'Remove from Conductor Files')}: ${f.name}`}
                       >
-                        ✕
+                        <XIcon size={13} aria-hidden="true" />
+                        <span>{t('idews.conductorFileRemove', 'Remove')}</span>
+                      </button>
+                      <button
+                        className="ide-conductor-file-delete-btn"
+                        onClick={() => void handleConductorFileDelete(f)}
+                        title={t('idews.conductorFileDeleteTitle', 'Delete saved Conductor file from disk')}
+                        aria-label={`${t('idews.conductorFileDeleteTitle', 'Delete saved Conductor file from disk')}: ${f.name}`}
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                        <span>{t('idews.conductorFileDelete', 'Delete')}</span>
                       </button>
                     </div>
                   ))}

@@ -8,7 +8,8 @@
 #   2. Bootstraps pip into the embedded Python
 #   3. pip-installs ALL server dependencies (CPU torch variant)
 #   4. Zips to src-tauri/resources/python_env.zip
-#   5. Runs tauri build with python_env.zip injected via --config
+#   5. Verifies / refreshes optional managed runtimes
+#   6. Runs tauri build with release resources injected via --config
 #
 # The resulting MSI/EXE installer is self-contained:
 # users need no internet after install except to download AI model weights.
@@ -19,7 +20,9 @@
 
 param(
     [switch]$CleanPythonCache,
-    [switch]$PythonOnly
+    [switch]$PythonOnly,
+    [switch]$MusicOnly,
+    [switch]$UseExistingRuntimeZips
 )
 
 # Use Continue so native exe stderr does not throw in PS5.1
@@ -28,15 +31,21 @@ $ErrorActionPreference = "Continue"
 $Root              = Split-Path $PSScriptRoot -Parent
 $Cache             = "$Root\.build-cache"
 $PyEmbedDir        = "$Cache\python_embed"
+$MusicPyEmbedDir   = "$Cache\python_music_embed"
 $ResourceDir       = "$Root\src-tauri\resources"
 $ZipOut            = "$ResourceDir\python_env.zip"
+$MusicZipOut       = "$ResourceDir\python_music_env.zip"
 $PlaywrightBrowsersDir = "$Cache\playwright_browsers"
 $PlaywrightZipOut  = "$ResourceDir\playwright_browsers.zip"
 $PythonReleaseDir  = "$Root\scripts\python-release"
 $PythonRequirements = "$PythonReleaseDir\requirements\embedded.txt"
+$MusicRequirements = "$PythonReleaseDir\requirements\music.txt"
 $PythonWheelhouse  = "$Cache\python-wheelhouses\embedded"
+$MusicWheelhouse   = "$Cache\python-wheelhouses\music"
 $PythonWheelManifest = "$PythonReleaseDir\manifests\embedded.wheelhouse.json"
+$MusicWheelManifest = "$PythonReleaseDir\manifests\music.wheelhouse.json"
 $PythonInstalledManifest = "$PythonReleaseDir\manifests\embedded.installed.json"
+$MusicInstalledManifest = "$PythonReleaseDir\manifests\music.installed.json"
 $PythonManifestTool = "$PythonReleaseDir\generate-python-manifest.py"
 $PythonWheelVerifier = "$PythonReleaseDir\verify-wheelhouse.py"
 $PythonWorkloadMatrix = "$PythonReleaseDir\workload-matrix.json"
@@ -45,9 +54,17 @@ $PyVersion  = "3.11.9"
 $PyEmbedUrl = "https://www.python.org/ftp/python/$PyVersion/python-$PyVersion-embed-amd64.zip"
 $PyEmbedZip = "$Cache\python-embed.zip"
 $PyEmbedSha256 = "009D6BF7E3B2DDCA3D784FA09F90FE54336D5B60F0E0F305C37F400BF83CFD3B"
-$GetPipUrl  = "https://bootstrap.pypa.io/pip/3.11/get-pip.py"
 $GetPipFile = "$Cache\get-pip.py"
-$GetPipSha256 = "66904BCCB878E363DB6236EA900E6935E507DCB887E9F178F6212EDFE7F46A76"
+$GetPipCandidates = @(
+    @{
+        Url = "https://bootstrap.pypa.io/pip/3.11/get-pip.py"
+        Sha256 = "66904BCCB878E363DB6236EA900E6935E507DCB887E9F178F6212EDFE7F46A76"
+    },
+    @{
+        Url = "https://bootstrap.pypa.io/get-pip.py"
+        Sha256 = "A341E1A43E38001C551A1508A73FF23636A11970B61D901D9A1CAD2A18F57055"
+    }
+)
 
 function Assert-FileSha256 {
     param(
@@ -63,17 +80,122 @@ function Assert-FileSha256 {
     }
 }
 
+function Assert-FileSha256Any {
+    param(
+        [string]$Path,
+        [string[]]$Expected
+    )
+    if (-not (Test-Path $Path)) {
+        throw "Required file is missing: $Path"
+    }
+    $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToUpperInvariant()
+    $expectedUpper = $Expected | ForEach-Object { $_.ToUpperInvariant() }
+    if ($expectedUpper -notcontains $actual) {
+        throw "SHA-256 mismatch for $Path. Expected one of $($Expected -join ', ') but found $actual"
+    }
+}
+
+function Get-SizeMB {
+    param([string]$Path)
+    [math]::Round((Get-Item -LiteralPath $Path).Length / 1MB, 0)
+}
+
+function Enable-EmbeddedPythonSite {
+    param([string]$PythonDir)
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    Get-ChildItem -Path $PythonDir -Filter "*._pth" | ForEach-Object {
+        $content = Get-Content $_.FullName -Raw
+        $content = $content -replace "#import site", "import site"
+        [System.IO.File]::WriteAllText($_.FullName, $content, $utf8NoBom)
+    }
+}
+
+function Ensure-EmbeddedPip {
+    param([string]$PythonExe)
+    $pipTest = & $PythonExe -c "import pip; print('ok')" 2>$null
+    if ($pipTest -eq "ok") {
+        return
+    }
+
+    if (-not (Test-Path $GetPipFile)) {
+        $downloadedGetPip = $false
+        foreach ($candidate in $GetPipCandidates) {
+            $tmpGetPip = "$GetPipFile.tmp"
+            try {
+                Invoke-WebRequest -Uri $candidate.Url -OutFile $tmpGetPip -UseBasicParsing
+                Assert-FileSha256 $tmpGetPip $candidate.Sha256
+                Move-Item -LiteralPath $tmpGetPip -Destination $GetPipFile -Force
+                Write-Host "      Downloaded get-pip.py from $($candidate.Url)." -ForegroundColor Gray
+                $downloadedGetPip = $true
+                break
+            } catch {
+                Write-Host "      get-pip.py candidate failed ($($candidate.Url)): $_" -ForegroundColor Yellow
+                Remove-Item -LiteralPath $tmpGetPip -Force -ErrorAction SilentlyContinue
+            }
+        }
+        if (-not $downloadedGetPip) {
+            Write-Host "Unable to download a verified get-pip.py candidate." -ForegroundColor Red
+            exit 1
+        }
+    }
+    Assert-FileSha256Any $GetPipFile ($GetPipCandidates | ForEach-Object { $_.Sha256 })
+    & $PythonExe $GetPipFile --quiet
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "pip bootstrap failed for $PythonExe" -ForegroundColor Red
+        exit 1
+    }
+}
+
 New-Item -ItemType Directory -Force -Path $Cache | Out-Null
 New-Item -ItemType Directory -Force -Path $ResourceDir | Out-Null
+
+if ($CleanPythonCache -and $UseExistingRuntimeZips) {
+    Write-Host "CleanPythonCache cannot be used with UseExistingRuntimeZips." -ForegroundColor Red
+    exit 1
+}
 
 if ($CleanPythonCache -and (Test-Path $PyEmbedDir)) {
     Write-Host "[clean] Removing cached embedded Python..." -ForegroundColor Cyan
     Remove-Item -LiteralPath $PyEmbedDir -Recurse -Force
 }
+if ($CleanPythonCache -and (Test-Path $MusicPyEmbedDir)) {
+    Write-Host "[clean] Removing cached ACE-Step music Python..." -ForegroundColor Cyan
+    Remove-Item -LiteralPath $MusicPyEmbedDir -Recurse -Force
+}
+
+if ($UseExistingRuntimeZips -and $MusicOnly) {
+    Write-Host "MusicOnly cannot be used with UseExistingRuntimeZips." -ForegroundColor Red
+    exit 1
+}
+
+if ($UseExistingRuntimeZips) {
+    Write-Host "[1/6] Reusing existing runtime zips from src-tauri/resources..." -ForegroundColor Cyan
+    if (-not (Test-Path $ZipOut)) {
+        Write-Host "Missing python_env.zip: $ZipOut" -ForegroundColor Red
+        Write-Host "Run without -UseExistingRuntimeZips after resolving the reviewed wheelhouse." -ForegroundColor Yellow
+        exit 1
+    }
+    if (-not (Test-Path $MusicZipOut)) {
+        Write-Host "Missing ACE-Step music runtime: $MusicZipOut" -ForegroundColor Red
+        Write-Host "Run scripts/python-release/resolve-wheelhouse.ps1 -Environment music, review the manifest, then run scripts/build-release.ps1." -ForegroundColor Yellow
+        exit 1
+    }
+    Write-Host "      python_env.zip present ($(Get-SizeMB $ZipOut) MB)." -ForegroundColor Green
+    Write-Host "      python_music_env.zip present ($(Get-SizeMB $MusicZipOut) MB)." -ForegroundColor Green
+    if (Test-Path $PlaywrightZipOut) {
+        Write-Host "      playwright_browsers.zip present ($(Get-SizeMB $PlaywrightZipOut) MB)." -ForegroundColor Green
+    } else {
+        Write-Host "      WARNING: playwright_browsers.zip is missing; browser automation will require guided setup." -ForegroundColor Yellow
+    }
+    if ($PythonOnly) {
+        Write-Host "Runtime zip reuse check complete." -ForegroundColor Green
+        exit 0
+    }
+} else {
 
 # -- Step 1: Download Python embeddable --------------------------------------
 if (-not (Test-Path "$PyEmbedDir\python.exe")) {
-    Write-Host "[1/5] Downloading Python $PyVersion embeddable..." -ForegroundColor Cyan
+    Write-Host "[1/6] Downloading Python $PyVersion embeddable..." -ForegroundColor Cyan
     if (-not (Test-Path $PyEmbedZip)) {
         Invoke-WebRequest -Uri $PyEmbedUrl -OutFile $PyEmbedZip -UseBasicParsing
     }
@@ -84,15 +206,10 @@ if (-not (Test-Path "$PyEmbedDir\python.exe")) {
 
     # Patch ._pth to enable site-packages (required for pip to work)
     # Must write without BOM - PS5.1 -Encoding UTF8 adds BOM which breaks Python path init
-    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
-    Get-ChildItem -Path $PyEmbedDir -Filter "*._pth" | ForEach-Object {
-        $content = Get-Content $_.FullName -Raw
-        $content = $content -replace "#import site", "import site"
-        [System.IO.File]::WriteAllText($_.FullName, $content, $utf8NoBom)
-    }
+    Enable-EmbeddedPythonSite $PyEmbedDir
     Write-Host "      Python embeddable ready." -ForegroundColor Green
 } else {
-    Write-Host "[1/5] Python embeddable already cached." -ForegroundColor Green
+    Write-Host "[1/6] Python embeddable already cached." -ForegroundColor Green
 }
 
 $PyExe = "$PyEmbedDir\python.exe"
@@ -101,23 +218,16 @@ $PyExe = "$PyEmbedDir\python.exe"
 # Test by checking if pip is importable (avoids 2>&1 stderr issue in PS5.1)
 $pipTest = & $PyExe -c "import pip; print('ok')" 2>$null
 if ($pipTest -ne "ok") {
-    Write-Host "[2/5] Bootstrapping pip..." -ForegroundColor Cyan
-    if (-not (Test-Path $GetPipFile)) {
-        Invoke-WebRequest -Uri $GetPipUrl -OutFile $GetPipFile -UseBasicParsing
-    }
-    Assert-FileSha256 $GetPipFile $GetPipSha256
-    & $PyExe $GetPipFile --quiet
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "pip bootstrap failed" -ForegroundColor Red
-        exit 1
-    }
+    Write-Host "[2/6] Bootstrapping pip..." -ForegroundColor Cyan
+    Ensure-EmbeddedPip $PyExe
     Write-Host "      pip ready." -ForegroundColor Green
 } else {
-    Write-Host "[2/5] pip already present." -ForegroundColor Green
+    Write-Host "[2/6] pip already present." -ForegroundColor Green
 }
 
 # -- Step 3: Install reviewed embedded-runtime packages -----------------------
-Write-Host "[3/5] Verifying reviewed embedded Python wheelhouse..." -ForegroundColor Cyan
+if (-not $MusicOnly) {
+Write-Host "[3/6] Verifying reviewed embedded Python wheelhouse..." -ForegroundColor Cyan
 if (-not (Test-Path $PythonWheelManifest)) {
     Write-Host "Reviewed wheelhouse manifest is missing: $PythonWheelManifest" -ForegroundColor Red
     Write-Host "Run scripts/python-release/resolve-wheelhouse.ps1 -Environment embedded, review the manifest, and retry." -ForegroundColor Yellow
@@ -169,23 +279,113 @@ if ($playwrightOk -and (Test-Path $PlaywrightBrowsersDir)) {
 Write-Host "      All packages installed." -ForegroundColor Green
 
 # -- Step 4: Package python_embed into zip -----------------------------------
-Write-Host "[4/5] Packaging python_env.zip (may take several minutes)..." -ForegroundColor Cyan
+Write-Host "[4/6] Packaging python_env.zip (may take several minutes)..." -ForegroundColor Cyan
 if (Test-Path $ZipOut) { Remove-Item $ZipOut -Force }
 Compress-Archive -Path "$PyEmbedDir\*" -DestinationPath $ZipOut -CompressionLevel Optimal
 $SizeMB = [math]::Round((Get-Item $ZipOut).Length / 1MB, 0)
 Write-Host "      python_env.zip created ($SizeMB MB)" -ForegroundColor Green
+} else {
+    Write-Host "[3/6] MusicOnly selected; skipping shared python_env.zip rebuild." -ForegroundColor Cyan
+    if (-not (Test-Path $ZipOut)) {
+        Write-Host "      WARNING: shared python_env.zip is missing; final installer build will fail until it exists." -ForegroundColor Yellow
+    }
+}
 
-if ($PythonOnly) {
+# -- Step 5: Package isolated ACE-Step music runtime -------------------------
+Write-Host "[5/7] Packaging ACE-Step music runtime..." -ForegroundColor Cyan
+if (-not (Test-Path $MusicWheelManifest)) {
+    Write-Host "Reviewed music wheelhouse manifest is missing: $MusicWheelManifest" -ForegroundColor Red
+    Write-Host "Run scripts/python-release/resolve-wheelhouse.ps1 -Environment music, review the manifest, and retry." -ForegroundColor Yellow
+    exit 1
+}
+& $PyExe $PythonWheelVerifier --wheelhouse $MusicWheelhouse --manifest $MusicWheelManifest
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "ACE-Step music wheelhouse verification failed" -ForegroundColor Red; exit 1
+}
+
+if (-not (Test-Path "$MusicPyEmbedDir\python.exe")) {
+    Write-Host "      Creating isolated ACE-Step Python runtime..." -ForegroundColor Gray
+    New-Item -ItemType Directory -Force -Path $MusicPyEmbedDir | Out-Null
+    Expand-Archive -LiteralPath $PyEmbedZip -DestinationPath $MusicPyEmbedDir -Force
+    Enable-EmbeddedPythonSite $MusicPyEmbedDir
+}
+$MusicPyExe = "$MusicPyEmbedDir\python.exe"
+Ensure-EmbeddedPip $MusicPyExe
+
+Write-Host "      Installing ACE-Step packages from reviewed local wheelhouse..." -ForegroundColor Gray
+$musicArtifacts = Get-ChildItem -Path $MusicWheelhouse -File | Where-Object {
+    $_.Name -match '\.(whl|zip|tar\.gz)$'
+} | ForEach-Object { $_.FullName }
+if (-not $musicArtifacts -or $musicArtifacts.Count -eq 0) {
+    Write-Host "ACE-Step music wheelhouse has no installable artifacts: $MusicWheelhouse" -ForegroundColor Red
+    exit 1
+}
+& $MusicPyExe -m pip install --quiet --no-index --find-links $MusicWheelhouse $musicArtifacts
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Reviewed ACE-Step music package installation failed" -ForegroundColor Red; exit 1
+}
+& $MusicPyExe -m pip check
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "ACE-Step music dependency consistency check failed" -ForegroundColor Red; exit 1
+}
+& $MusicPyExe $PythonManifestTool --output $MusicInstalledManifest --matrix $PythonWorkloadMatrix --environment music
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "ACE-Step music import smoke test failed" -ForegroundColor Red; exit 1
+}
+
+if (Test-Path $MusicZipOut) { Remove-Item $MusicZipOut -Force }
+Compress-Archive -Path "$MusicPyEmbedDir\*" -DestinationPath $MusicZipOut -CompressionLevel Optimal
+$MusicSizeMB = [math]::Round((Get-Item $MusicZipOut).Length / 1MB, 0)
+Write-Host "      python_music_env.zip created ($MusicSizeMB MB)" -ForegroundColor Green
+
+if ($PythonOnly -or $MusicOnly) {
     Write-Host "Python-only release bundle complete." -ForegroundColor Green
     exit 0
 }
 
-# -- Step 5: Download BitNet engine binary (soft-fail) -----------------------
+}
+
+# -- Step 5b: Download FFmpeg binary (soft-fail) ------------------------------
+# FFmpeg is needed for recording, voice, music export, and media features.
+# Downloaded from gyan.dev GitHub releases and bundled as ffmpeg.exe.
+Write-Host "[5b/7] Downloading FFmpeg..." -ForegroundColor Cyan
+$FfmpegExe = "$ResourceDir\ffmpeg.exe"
+$FfmpegZip = "$Cache\ffmpeg.zip"
+
+if (Test-Path $FfmpegExe) {
+    $FfmpegMB = [math]::Round((Get-Item $FfmpegExe).Length / 1MB, 1)
+    Write-Host "[5b/7] FFmpeg already cached ($FfmpegMB MB)." -ForegroundColor Green
+} else {
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $FfmpegUrl = "https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-essentials_build.zip"
+        Write-Host "      Downloading FFmpeg 7.1.1 essentials..." -ForegroundColor Gray
+        Invoke-WebRequest -Uri $FfmpegUrl -OutFile $FfmpegZip -UseBasicParsing
+        $FfmpegArchive = [System.IO.Compression.ZipFile]::OpenRead($FfmpegZip)
+        $FfmpegEntry = $FfmpegArchive.Entries | Where-Object { $_.Name -eq "ffmpeg.exe" } | Select-Object -First 1
+        if ($FfmpegEntry) {
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($FfmpegEntry, $FfmpegExe, $true)
+        }
+        $FfmpegArchive.Dispose()
+        if (Test-Path $FfmpegZip) { Remove-Item $FfmpegZip -Force }
+        if (Test-Path $FfmpegExe) {
+            $FfmpegMB = [math]::Round((Get-Item $FfmpegExe).Length / 1MB, 1)
+            Write-Host "      ffmpeg.exe ready ($FfmpegMB MB)." -ForegroundColor Green
+        } else {
+            Write-Host "      WARNING: ffmpeg.exe not found in zip. Media features need guided setup." -ForegroundColor Yellow
+        }
+    } catch {
+        Write-Host "      WARNING: FFmpeg download failed: $_" -ForegroundColor Yellow
+        if (Test-Path $FfmpegZip) { Remove-Item $FfmpegZip -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+# -- Step 6: Download BitNet engine binary (soft-fail) -----------------------
 # The bitnet.cpp llama-server.exe is bundled into the installer so users
 # never need to download the engine separately after install.
 # If Microsoft has not yet published a pre-built Windows binary this step
 # warns and continues — users will download via the in-app button instead.
-Write-Host "[5/6] Downloading BitNet engine binary..." -ForegroundColor Cyan
+Write-Host "[6/7] Downloading BitNet engine binary..." -ForegroundColor Cyan
 $BitNetDir = "$ResourceDir\bitnet_engine"
 $BitNetExe = "$BitNetDir\llama-server.exe"
 $BitNetZip = "$Cache\bitnet_engine.zip"
@@ -264,28 +464,58 @@ if (-not (Test-Path $BitNetExe)) {
     if (Test-Path $BitNetZip) { Remove-Item $BitNetZip -Force }
 } else {
     $SizeMB = [math]::Round((Get-Item $BitNetExe).Length / 1MB, 1)
-    Write-Host "[5/6] BitNet engine already cached (${SizeMB} MB)." -ForegroundColor Green
+    Write-Host "[6/7] BitNet engine already cached (${SizeMB} MB)." -ForegroundColor Green
 }
 
-# -- Step 6: Run Tauri build with resources injected via --config ------------
+# -- Step 7: Run Tauri build with resources injected via --config ------------
 # tauri.conf.json does NOT reference python_env.zip or bitnet_engine (so dev
 # mode never needs them). Write config to a temp file — PS5.1 strips quotes
 # from inline JSON arguments.
-Write-Host "[6/6] Running tauri build (injecting bundled resources)..." -ForegroundColor Cyan
+Write-Host "[7/7] Running tauri build (injecting bundled resources)..." -ForegroundColor Cyan
 Set-Location $Root
 $TempConfig = "$env:TEMP\tauri-release-config.json"
 
 $hasBitNet     = Test-Path $BitNetExe
 $hasPlaywright = Test-Path $PlaywrightZipOut
 
-$resources = @{
-    "resources/python_env.zip"                = "python_env.zip"
-    "resources/model_registry.json"           = "model_registry.json"
-    "resources/model_manifest.fallback.json"  = "model_manifest.fallback.json"
-    "resources/dependency_manifest.json"      = "dependency_manifest.json"
+$resources = @{}
+
+function Add-BundleResource {
+    param(
+        [string]$Source,
+        [string]$Destination,
+        [bool]$Required
+    )
+    $sourcePath = Join-Path "$Root\src-tauri" $Source
+    if (Test-Path $sourcePath) {
+        $script:resources[$Source] = $Destination
+        return
+    }
+    if ($Required) {
+        Write-Host "Required release resource missing: $sourcePath" -ForegroundColor Red
+        exit 1
+    }
+    Write-Host "      Optional release resource not present: $Source" -ForegroundColor Yellow
 }
-if ($hasBitNet)     { $resources["resources/bitnet_engine"]          = "bitnet_engine" }
-if ($hasPlaywright) { $resources["resources/playwright_browsers.zip"] = "playwright_browsers.zip" }
+
+Add-BundleResource "resources/python_env.zip" "python_env.zip" $true
+Add-BundleResource "resources/python_music_env.zip" "python_music_env.zip" $true
+Add-BundleResource "resources/model_registry.json" "model_registry.json" $true
+Add-BundleResource "resources/model_manifest.fallback.json" "model_manifest.fallback.json" $true
+Add-BundleResource "resources/dependency_manifest.json" "dependency_manifest.json" $true
+Add-BundleResource "resources/bee_templates.json" "bee_templates.json" $true
+Add-BundleResource "resources/shell_skills.json" "shell_skills.json" $true
+if ($hasBitNet)     { Add-BundleResource "resources/bitnet_engine" "bitnet_engine" $false }
+if ($hasPlaywright) { Add-BundleResource "resources/playwright_browsers.zip" "playwright_browsers.zip" $false }
+Add-BundleResource "resources/MicrosoftEdgeWebView2RuntimeInstallerX64.exe" "MicrosoftEdgeWebView2RuntimeInstallerX64.exe" $false
+Add-BundleResource "resources/MicrosoftEdgeWebview2Setup.exe" "MicrosoftEdgeWebview2Setup.exe" $false
+Add-BundleResource "resources/ffmpeg" "ffmpeg" $false
+Add-BundleResource "resources/ffmpeg.exe" "ffmpeg.exe" $false
+
+Write-Host "      Release resources:" -ForegroundColor Gray
+$resources.Keys | Sort-Object | ForEach-Object {
+    Write-Host "        $_ -> $($resources[$_])" -ForegroundColor Gray
+}
 
 # Build JSON manually — PS5.1 ConvertTo-Json adds BOM and wraps values weirdly
 $resJson = ($resources.Keys | ForEach-Object { "`"$_`":`"$($resources[$_])`"" }) -join ","

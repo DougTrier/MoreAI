@@ -4,7 +4,7 @@ import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from '../i18n';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import globalSwarmImg from '../assets/GlobalSwarm.png';
 import './FullSwarmButton.css';
 
@@ -27,6 +27,15 @@ interface ModelHealthResult {
   model_id: string;
   healthy: boolean;
   error?: string;
+}
+
+type TauriEventPayload<T> = { payload: T };
+
+function canListenToTauriEvents(): boolean {
+  const host = globalThis as typeof globalThis & {
+    __TAURI_INTERNALS__?: { transformCallback?: unknown };
+  };
+  return typeof host.__TAURI_INTERNALS__?.transformCallback === 'function';
 }
 
 export default function FullSwarmButton({ workspaceContext, onActivated }: FullSwarmButtonProps) {
@@ -53,8 +62,14 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
 
   useEffect(() => {
     const unlisteners: (() => void)[] = [];
+    const addListener = <T,>(eventName: string, handler: (event: TauriEventPayload<T>) => void) => {
+      if (!canListenToTauriEvents()) return;
+      listen<T>(eventName, handler)
+        .then((unlisten: any) => unlisteners.push(unlisten))
+        .catch((err) => console.warn(`[FullSwarm] Failed to listen for ${eventName}`, err));
+    };
 
-    listen<ActiveConfig>('swarm:activated', (e) => {
+    addListener<ActiveConfig>('swarm:activated', (e) => {
       if (!isMyActivation.current) return;
       const conf = e.payload;
       setActiveConfig(conf);
@@ -75,14 +90,14 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
         setPendingBetterModels(pending);
       }
       onActivated?.(conf);
-    }).then((u: any) => unlisteners.push(u));
+    });
 
-    listen('swarm:downloads_complete', () => {
+    addListener('swarm:downloads_complete', () => {
       if (!isMyActivation.current) return;
       setIsActivating(false);
-    }).then((u: any) => unlisteners.push(u));
+    });
 
-    listen('swarm:stopped', () => {
+    addListener('swarm:stopped', () => {
       isMyActivation.current = false;
       setIsActive(false);
       setIsActivating(false);
@@ -90,41 +105,41 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
       setDownloadStatus('');
       setActiveTier(null);
       setPendingBetterModels([]);
-    }).then((u: any) => unlisteners.push(u));
+    });
 
-    listen('ollama:pull:queue:progress', (e: any) => {
+    addListener<any>('ollama:pull:queue:progress', (e) => {
       if (!isMyActivation.current) return;
       const p = e.payload;
       setDownloadStatus(t('download.queue.progress', 'Downloading {{current}} of {{total}} models')
         .replace('{{current}}', String(p.current))
         .replace('{{total}}', String(p.total)));
-    }).then((u: any) => unlisteners.push(u));
+    });
 
-    listen('ollama:pull:error', (e: any) => {
+    addListener<any>('ollama:pull:error', (e) => {
       if (!isMyActivation.current) return;
       alert(t('download.queue.failed', 'Download failed for {{model}}. Continuing with available models.').replace('{{model}}', e.payload.model) + '\n' + e.payload.error);
-    }).then((u: any) => unlisteners.push(u));
+    });
 
-    listen('ollama:pull:disk_insufficient', () => {
+    addListener('ollama:pull:disk_insufficient', () => {
       if (!isMyActivation.current) return;
       setIsActivating(false);
       setIsActive(false);
       setActiveConfig(null);
       setDownloadStatus(t('easyswarm.disklow', 'Insufficient disk space for required models.'));
-    }).then((u: any) => unlisteners.push(u));
+    });
 
-    listen('ollama:pull_progress', (e: any) => {
+    addListener<any>('ollama:pull_progress', (e) => {
       if (!isMyActivation.current) return;
       const p = e.payload;
       const text = t('easyswarm.download.progress', 'Downloading {{model}}... {{percent}}%')
         .replace('{{model}}', p.model.split(':')[0])
         .replace('{{percent}}', String(Math.round(p.percent || 0)));
       setDownloadStatus(text);
-    }).then((u: any) => unlisteners.push(u));
+    });
 
-    listen('swarm:lane:error', (e: any) => {
+    addListener<any>('swarm:lane:error', (e) => {
       alert(t('easyswarm.lane.error', 'One assistant encountered an issue. The rest continue.') + '\n' + e.payload);
-    }).then((u: any) => unlisteners.push(u));
+    });
 
     return () => { unlisteners.forEach(un => un()); };
   }, [t]);

@@ -20,7 +20,9 @@ pub fn get_git_status(repo_path: String) -> Result<GitStatus, String> {
     // Canonicalize to resolve symlinks and prevent path traversal outside the workspace
     let canonical = std::fs::canonicalize(&repo_path)
         .map_err(|_| format!("Path does not exist or is inaccessible: {}", repo_path))?;
-    let status_output = Command::new("git")
+    let mut git_status = Command::new("git");
+    crate::commands::process_utils::hide_window(&mut git_status);
+    let status_output = git_status
         .current_dir(&canonical)
         .arg("status")
         .arg("--porcelain")
@@ -36,7 +38,9 @@ pub fn get_git_status(repo_path: String) -> Result<GitStatus, String> {
         });
     }
 
-    let branch_output = Command::new("git")
+    let mut git_branch = Command::new("git");
+    crate::commands::process_utils::hide_window(&mut git_branch);
+    let branch_output = git_branch
         .current_dir(&canonical)
         .arg("branch")
         .arg("--show-current")
@@ -65,7 +69,9 @@ pub fn commit_ai_changes(
         .map_err(|_| format!("Path does not exist or is inaccessible: {}", repo_path))?;
     let full_message = format!("{}\n\n[AI Session: {}]", message, session_id);
 
-    let add_output = Command::new("git")
+    let mut git_add = Command::new("git");
+    crate::commands::process_utils::hide_window(&mut git_add);
+    let add_output = git_add
         .current_dir(&canonical)
         .arg("add")
         .arg(".")
@@ -76,7 +82,9 @@ pub fn commit_ai_changes(
         return Err("Failed to stage changes".to_string());
     }
 
-    let commit_output = Command::new("git")
+    let mut git_commit = Command::new("git");
+    crate::commands::process_utils::hide_window(&mut git_commit);
+    let commit_output = git_commit
         .current_dir(&canonical)
         .arg("commit")
         .arg("-m")
@@ -85,7 +93,9 @@ pub fn commit_ai_changes(
         .map_err(|e| e.to_string())?;
 
     if commit_output.status.success() {
-        let hash_output = Command::new("git")
+        let mut git_revparse = Command::new("git");
+        crate::commands::process_utils::hide_window(&mut git_revparse);
+        let hash_output = git_revparse
             .current_dir(&canonical)
             .arg("rev-parse")
             .arg("HEAD")

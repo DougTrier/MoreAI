@@ -60,7 +60,9 @@ pub async fn run_compile_loop(
 
     // 1. Run tsc
     if run_tsc {
-        let output = Command::new("npx")
+        let mut npx_cmd = Command::new("npx");
+        crate::commands::process_utils::hide_window_tokio(&mut npx_cmd);
+        let output = npx_cmd
             .arg("tsc")
             .arg("--noEmit")
             .output()
@@ -76,7 +78,9 @@ pub async fn run_compile_loop(
 
     // 2. Run cargo check
     if run_cargo {
-        let output = Command::new("cargo")
+        let mut cargo_cmd = Command::new("cargo");
+        crate::commands::process_utils::hide_window_tokio(&mut cargo_cmd);
+        let output = cargo_cmd
             .arg("check")
             .current_dir("src-tauri") // run in tauri dir
             .output()
@@ -91,7 +95,9 @@ pub async fn run_compile_loop(
 
     // 3. Run sqlx prepare check
     if run_sqlx {
-        let output = Command::new("cargo")
+        let mut sqlx_cmd = Command::new("cargo");
+        crate::commands::process_utils::hide_window_tokio(&mut sqlx_cmd);
+        let output = sqlx_cmd
             .arg("sqlx")
             .arg("prepare")
             .arg("--check")
@@ -108,7 +114,9 @@ pub async fn run_compile_loop(
 
     // 4. Run playwright
     if run_playwright {
-        let output = Command::new("npx")
+        let mut playwright_cmd = Command::new("npx");
+        crate::commands::process_utils::hide_window_tokio(&mut playwright_cmd);
+        let output = playwright_cmd
             .arg("playwright")
             .arg("test")
             .arg("--project=chromium")
@@ -127,7 +135,9 @@ pub async fn run_compile_loop(
     if !all_passed {
         // Get diff for changed files
         for f in &changed_files {
-            let diff_out = Command::new("git")
+            let mut git_diff = Command::new("git");
+            crate::commands::process_utils::hide_window_tokio(&mut git_diff);
+            let diff_out = git_diff
                 .arg("diff")
                 .arg("--")
                 .arg(f)

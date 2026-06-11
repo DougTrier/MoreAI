@@ -4,6 +4,7 @@
 // Arena dashboard, games catalog, agent capability cards, matches feed.
 
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
 import { registerCoeSurfaceAdapter } from '../lib/coeSurfaceContract';
@@ -550,20 +551,63 @@ const BJ_BTN_CONFIG: { action: string; label: string; cls: string }[] = [
 ];
 
 // ── Table image geometry — buttons scale with the window ─────────────────────
-// The felt background is CSS background-size: contain + center.  The rendered
-// image is inset from the arena edges when the container aspect ratio differs
-// from the native image ratio.  We store button positions as fractions (0–1)
-// of the image, then convert to arena pixels at render time so they remain
-// aligned with the printed circles after any window resize.
+// The felt background is CSS background-size: contain + center top.  The rendered
+// image is inset from the arena sides when the container aspect ratio differs
+// from the native image ratio.  We store positions as fractions (0–1) of the
+// image, then convert to arena pixels at render time so they remain aligned
+// with the printed table after any window resize.
 const IMG_NATIVE_W = 1402;
 const IMG_NATIVE_H = 1122;
+const BJ_CARD_BASE_W = 76;
+const BJ_CARD_BASE_H = 110;
+const BJ_CARD_NATIVE_SCALE = 1.5;
+const BJ_DEALER_CARD_MIN_YF = 0.17;
+const BJ_DEALER_CARD_DEFAULT = { xF: 0.36, yF: BJ_DEALER_CARD_MIN_YF };
+const BJ_PLAYER_CARD_DEFAULT = { xF: 0.36, yF: 0.52 };
 
 function getImageBounds(arenaW: number, arenaH: number) {
   if (!arenaW || !arenaH) return { x: 0, y: 0, w: arenaW || IMG_NATIVE_W, h: arenaH || IMG_NATIVE_H };
   const scale = Math.min(arenaW / IMG_NATIVE_W, arenaH / IMG_NATIVE_H);
   const w = IMG_NATIVE_W * scale;
   const h = IMG_NATIVE_H * scale;
-  return { x: (arenaW - w) / 2, y: (arenaH - h) / 2, w, h };
+  return { x: (arenaW - w) / 2, y: 0, w, h };
+}
+
+function clampNumber(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function getBlackjackTableScale(imageW: number) {
+  if (!imageW) return 1;
+  return clampNumber(imageW / IMG_NATIVE_W, 0.58, 1);
+}
+
+function getBlackjackCardScale(imageW: number) {
+  return BJ_CARD_NATIVE_SCALE * getBlackjackTableScale(imageW);
+}
+
+function getBlackjackCardStepF(imageW: number) {
+  if (!imageW) return 124 / IMG_NATIVE_W;
+  const cardScale = getBlackjackCardScale(imageW);
+  const gapPx = 10 * getBlackjackTableScale(imageW);
+  return ((BJ_CARD_BASE_W * cardScale) + gapPx) / imageW;
+}
+
+function clampBlackjackCardPosition(
+  pos: { xF: number; yF: number },
+  imageW: number,
+  imageH: number,
+  minYF = 0,
+) {
+  const cardScale = getBlackjackCardScale(imageW);
+  const cardWF = imageW > 0 ? (BJ_CARD_BASE_W * cardScale) / imageW : 0.09;
+  const cardHF = imageH > 0 ? (BJ_CARD_BASE_H * cardScale) / imageH : 0.15;
+  const maxXF = Math.max(0, 1 - cardWF);
+  const maxYF = Math.max(minYF, 1 - cardHF);
+  return {
+    xF: clampNumber(pos.xF, 0, maxXF),
+    yF: clampNumber(pos.yF, minYF, maxYF),
+  };
 }
 
 /** Default button positions as fractions of the image (0–1 on each axis).
@@ -702,15 +746,30 @@ function BlackjackMatchViewer({
     // NOT inside the state-setter callback where React may defer execution.
     const { w, h } = arenaSizeRef.current;
     const ib = getImageBounds(w, h);
-    // Card step = rendered width (76px × zoom:1.5 = 114px) + 10px gap = 124px
-    // as a fraction of the actual image width.  Fall back to native (1402px) if
-    // the arena hasn't been measured yet — the effect will re-fire when the next
-    // card arrives and by then the ref will be current.
-    const cardStepF = ib.w > 0 ? 124 / ib.w : 124 / 1402;
+    // Card step uses the same responsive card scale as the CSS, so new cards
+    // stay separated when the desktop window is resized smaller or larger.
+    const cardStepF = getBlackjackCardStepF(ib.w);
 
     setCardPositions(prev => {
       const next = { ...prev };
       let changed = false;
+
+      const applyCardBounds = (
+        key: string,
+        pos: { xF: number; yF: number },
+        minYF = 0,
+      ) => {
+        const clamped = clampBlackjackCardPosition(pos, ib.w, ib.h, minYF);
+        const current = next[key];
+        if (
+          !current ||
+          Math.abs(current.xF - clamped.xF) > 0.0001 ||
+          Math.abs(current.yF - clamped.yF) > 0.0001
+        ) {
+          next[key] = clamped;
+          changed = true;
+        }
+      };
 
       // Helper: find rightmost card among prefix of a hand, return its {xF, yF} or null
       const findRightmost = (prefix: string[]): { xF: number; yF: number } | null => {
@@ -726,10 +785,12 @@ function BlackjackMatchViewer({
         const k = `d${i}`;
         if (!(k in next)) {
           const anchor = findRightmost(Array.from({ length: i }, (_, j) => `d${j}`));
-          next[k] = anchor
+          const pos = anchor
             ? { xF: anchor.xF + cardStepF, yF: anchor.yF }
-            : { xF: 0.36, yF: 0.12 };
-          changed = true;
+            : BJ_DEALER_CARD_DEFAULT;
+          applyCardBounds(k, pos, BJ_DEALER_CARD_MIN_YF);
+        } else {
+          applyCardBounds(k, next[k], BJ_DEALER_CARD_MIN_YF);
         }
       });
 
@@ -737,16 +798,18 @@ function BlackjackMatchViewer({
         const k = `p${i}`;
         if (!(k in next)) {
           const anchor = findRightmost(Array.from({ length: i }, (_, j) => `p${j}`));
-          next[k] = anchor
+          const pos = anchor
             ? { xF: anchor.xF + cardStepF, yF: anchor.yF }
-            : { xF: 0.36, yF: 0.52 };
-          changed = true;
+            : BJ_PLAYER_CARD_DEFAULT;
+          applyCardBounds(k, pos);
+        } else {
+          applyCardBounds(k, next[k]);
         }
       });
 
       return changed ? next : prev;
     });
-  }, [matchState.dealer_hand.length, matchState.player_hand.length]);
+  }, [arenaSize.h, arenaSize.w, matchState.dealer_hand.length, matchState.player_hand.length]);
 
   // ── Unified drag refs — one for action buttons (pos-mode), one for cards ────
   const dragStateRef = useRef<{
@@ -914,7 +977,12 @@ function BlackjackMatchViewer({
   // Pre-compute image bounds once per render — used for all fraction→pixel conversions in JSX
   const ib = getImageBounds(arenaSize.w, arenaSize.h);
   // Card step for the one-frame fallback before the positions effect fires
-  const fallbackCardStepF = ib.w > 0 ? 124 / ib.w : 124 / 1402;
+  const fallbackCardStepF = getBlackjackCardStepF(ib.w);
+  const tableScale = getBlackjackTableScale(ib.w);
+  const feltStyle = {
+    '--bj-table-scale': tableScale.toFixed(3),
+    '--bj-card-scale': getBlackjackCardScale(ib.w).toFixed(3),
+  } as React.CSSProperties;
 
   return (
     <div className="col-viewer col-bj-prem2">
@@ -964,7 +1032,7 @@ function BlackjackMatchViewer({
       <BehaviorLearningStrip matchState={matchState} />
 
       {/* ── Premium felt table (background image + card overlays) ── */}
-      <div className="bj2-felt" ref={arenaRef}>
+      <div className="bj2-felt" ref={arenaRef} style={feltStyle}>
         {/* Felt background — the More AI casino table image */}
         <div className="bj2-felt-bg" />
 
@@ -1072,10 +1140,10 @@ function BlackjackMatchViewer({
           </span>
         </div>
 
-        {/* ── Floating dealer cards — 1.5× size, self-contained drag ── */}
+        {/* ── Floating dealer cards — responsive size, self-contained drag ── */}
         {matchState.dealer_hand.map((card, i) => {
           const k = `d${i}`;
-          const f = cardPositions[k] ?? { xF: 0.36 + i * fallbackCardStepF, yF: 0.12 };
+          const f = cardPositions[k] ?? { xF: BJ_DEALER_CARD_DEFAULT.xF + i * fallbackCardStepF, yF: BJ_DEALER_CARD_DEFAULT.yF };
           return (
             <div
               key={k}
@@ -1092,10 +1160,10 @@ function BlackjackMatchViewer({
           );
         })}
 
-        {/* ── Floating player cards — 1.5× size, self-contained drag ── */}
+        {/* ── Floating player cards — responsive size, self-contained drag ── */}
         {matchState.player_hand.map((card, i) => {
           const k = `p${i}`;
-          const f = cardPositions[k] ?? { xF: 0.36 + i * fallbackCardStepF, yF: 0.52 };
+          const f = cardPositions[k] ?? { xF: BJ_PLAYER_CARD_DEFAULT.xF + i * fallbackCardStepF, yF: BJ_PLAYER_CARD_DEFAULT.yF };
           return (
             <div
               key={k}
@@ -7371,18 +7439,19 @@ export default function ColosseumWorkspace() {
       </div>
 
       {/* New match dialog */}
-      {showNewMatch && (
+      {showNewMatch && typeof document !== 'undefined' && createPortal(
         <NewMatchModal
           games={games}
           initialGame={newMatchInitialGame}
           initialModelId={newMatchInitialModelId}
           onClose={() => { setShowNewMatch(false); setNewMatchInitialGame(undefined); setNewMatchInitialModelId(undefined); }}
           onMatchStarted={handleMatchStarted}
-        />
+        />,
+        document.body
       )}
 
       {/* Live match viewer — dispatches to game-specific viewer */}
-      {activeMatch && (
+      {activeMatch && typeof document !== 'undefined' && createPortal(
         <>
           {/* Phase I: Advisor panel — shown for human_human matches with advisor role */}
           {activeMatch.match_type === 'human_human' && activeMatch.agent_role === 'advisor' && (
@@ -7406,17 +7475,19 @@ export default function ColosseumWorkspace() {
             running={matchRunning}
             error={matchError}
           />
-        </>
+        </>,
+        document.body
       )}
 
       {/* Gauntlet modal — all-5-game calibration runner */}
-      {showGauntlet && gauntletModelId && (
+      {showGauntlet && gauntletModelId && typeof document !== 'undefined' && createPortal(
         <GauntletModal
           targetModelId={gauntletModelId}
           targetModelName={gauntletModelName}
           onClose={() => { setShowGauntlet(false); setGauntletModelId(''); setGauntletModelName(''); }}
           onComplete={loadAll}
-        />
+        />,
+        document.body
       )}
     </div>
   );

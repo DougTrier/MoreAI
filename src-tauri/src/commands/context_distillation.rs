@@ -222,6 +222,7 @@ async fn call_ollama_distill(
             "model": model,
             "prompt": prompt,
             "stream": true,
+            "keep_alive": "30m",
         }))
         .send()
         .await
@@ -236,7 +237,11 @@ async fn call_ollama_distill(
     let mut output = String::new();
 
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.ok()?;
+        // Bug 1 fix: on decode error treat as end-of-stream, return what we have so far.
+        let chunk = match chunk {
+            Ok(c) => c,
+            Err(_) => break,
+        };
         buf.push_str(&String::from_utf8_lossy(&chunk));
 
         while let Some(pos) = buf.find('\n') {

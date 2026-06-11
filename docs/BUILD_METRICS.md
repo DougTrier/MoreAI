@@ -6,7 +6,7 @@
 **Platform:** Tauri 2 (Rust + WebView2) + React 19 + TypeScript + SQLite  
 **Maintained by:** Doug Trier / Trier OS
 
-This snapshot was refreshed from the live repository, fresh `dist/assets` output from `npm run build`, `package.json`, `npm ls --depth=0`, `npm run e2e`, `node scripts\scan_ipc.cjs`, and direct tracked-source counts. Release installers were not regenerated during this documentation/code update.
+This snapshot was refreshed from the live repository, fresh `dist/assets` output from `npm run build`, `package.json`, `npm ls --depth=0`, `npm run e2e`, `node scripts\scan_ipc.cjs`, direct tracked-source counts, and the 2026-06-10 release packaging pass. The current release artifacts include the shared Python runtime, ACE-Step music runtime, Playwright browser archive when present, BitNet engine when present, and release manifest resources injected by `scripts\build-release.ps1`.
 
 ---
 
@@ -333,14 +333,23 @@ Phase 12 validation already completed before this documentation refresh:
 
 ## Release Installer Note
 
-The last archived release-output note remains v1.0.8:
+The current v1.0.8 installers were rebuilt on 2026-06-10 using `scripts\build-release.ps1 -UseExistingRuntimeZips` after refreshing the ACE-Step music runtime and applying the installed-machine hardening pass for Ollama readiness, FFmpeg download recovery, and hidden Windows child processes. This supersedes the older app-shell-size installer note.
 
-| Artifact | Last Archived Size | Path |
-|---|---:|---|
-| MSI installer | 1,039 MB | `src-tauri/target/release/bundle/msi/More AI by Trier OS_1.0.8_x64_en-US.msi` |
-| NSIS EXE installer | 1,023 MB | `src-tauri/target/release/bundle/nsis/More AI by Trier OS_1.0.8_x64-setup.exe` |
+Release installer output folder:
 
-Those installers were not rebuilt as part of the 2026-06-10 documentation refresh.
+```text
+G:\More AI by Trier OS\src-tauri\target\release\bundle
+```
+
+| Artifact | Current Size | SHA-256 | Path |
+|---|---:|---|---|
+| MSI installer | 1525.89 MB | `B875B0B81B1D775674F4ADC48120257769C646C7C632336101C689CDEFBE77FB` | `src-tauri/target/release/bundle/msi/More AI by Trier OS_1.0.8_x64_en-US.msi` |
+| NSIS EXE installer | 1504.90 MB | `7B480EAAEC8FCC7B0C664BE69D74A5ABD726E89382B569EFD7BED2DEBB5A312C` | `src-tauri/target/release/bundle/nsis/More AI by Trier OS_1.0.8_x64-setup.exe` |
+| ACE-Step music runtime | 570.05 MB | `0238AD8021A7472F895844468AEF106DC4330D60494D592D415BB1128C5DB6DD` | `src-tauri/resources/python_music_env.zip` |
+
+The ACE-Step runtime zip was inspected and contains `Lib\site-packages\acestep\pipeline_ace_step.py`. ACE-Step runtime packaging is separate from Ollama and Hugging Face model discovery; large ACE-Step model weights remain managed/on-demand unless a dedicated offline export includes them.
+
+Installer branding requirement: the EXE/MSI icon must use the More AI icon assets from `src-tauri/icons`, and installer UI branding must use the More AI artwork in `src-tauri/installer-assets`. See `docs/RELEASE_BUILD_PROCESS.md` for the repeatable build process, output locations, branding requirements, and rationale.
 
 ---
 
@@ -358,6 +367,13 @@ npm run build
 
 # Production Tauri release build on Windows
 .\scripts\build-release.ps1
+
+# Faster release rebuild when reviewed runtime zips already exist
+.\scripts\build-release.ps1 -UseExistingRuntimeZips
+
+# Refresh ACE-Step music runtime only
+.\scripts\python-release\resolve-wheelhouse.ps1 -Environment music
+.\scripts\build-release.ps1 -MusicOnly
 
 # Smoke E2E
 npm run e2e:smoke

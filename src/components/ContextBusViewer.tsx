@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import './ContextBusViewer.css';
 import { useTranslation } from '../i18n';
 

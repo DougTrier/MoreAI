@@ -1,8 +1,8 @@
 // Intentionally retained: dormant component pending future phase.
-// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright ï¿½ 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
- * DeprecationBanner.tsx — Phase 19D
+ * DeprecationBanner.tsx ï¿½ Phase 19D
  * ====================================
  * Surfaces a sticky banner when a model the user is currently using becomes
  * deprecated. Listens to `catalog:updated` Tauri events and queries
@@ -12,7 +12,7 @@
 
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { listen, type UnlistenFn } from '../../lib/tauriEvents';
 import './DeprecationBanner.css';
 import { useTranslation } from '../../i18n';
 

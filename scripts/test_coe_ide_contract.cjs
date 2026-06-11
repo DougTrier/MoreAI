@@ -171,10 +171,16 @@ assert.ok(ideWorkspaceSource.includes('isMissingImagePreviewCommand'), 'IDE imag
 assert.ok(ideWorkspaceSource.includes('falling back to asset preview until restart'), 'IDE image preview fallback must make stale backend behavior explicit');
 assert.ok(ideWorkspaceSource.includes('convertFileSrc(targetPath)'), 'IDE image preview must fall back to asset URLs when the running backend has not been restarted');
 assert.ok(ideWorkspaceSource.includes('Restart More AI so the IDE can use the new workspace-bounded image preview command'), 'Broken image fallback must tell the user how to recover');
+assert.ok(ideWorkspaceSource.includes('handleConductorFileDelete'), 'Conductor Files must expose a physical delete action');
+assert.ok(ideWorkspaceSource.includes('handleConductorFileRemove'), 'Conductor Files must expose a remove-from-injection action');
+assert.ok(ideWorkspaceSource.includes('ide-conductor-file-delete-btn'), 'Conductor Files delete action must be visible in the UI');
+assert.ok(ideWorkspaceSource.includes('ide-conductor-file-remove-btn'), 'Conductor Files remove action must be visible in the UI');
 assert.ok(fsCommandSource.includes('pub async fn read_workspace_image_data_url'), 'Backend must expose workspace-bounded image preview data URLs');
+assert.ok(fsCommandSource.includes('pub async fn delete_conductor_file'), 'Backend must expose a constrained Conductor file delete command');
 assert.ok(fsCommandSource.includes('MAX_IMAGE_PREVIEW_SIZE'), 'Image preview command must cap preview size');
 assert.ok(fsCommandSource.includes('image_mime_for_path'), 'Image preview command must validate image file extensions');
 assert.ok(tauriLibSource.includes('commands::fs::read_workspace_image_data_url'), 'Image preview command must be registered with Tauri');
+assert.ok(tauriLibSource.includes('commands::fs::delete_conductor_file'), 'Conductor file delete command must be registered with Tauri');
 assert.ok(ideWorkspaceSource.includes('zIndex: 2147483647'), 'IDE info/help modal must render above global app overlays');
 
 assert.equal(packageJson.scripts['test:coe-ide'], 'node scripts/test_coe_ide_contract.cjs');

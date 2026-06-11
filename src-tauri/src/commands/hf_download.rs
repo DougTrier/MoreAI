@@ -317,10 +317,7 @@ pub async fn download_bitnet_gguf(
 
 #[tauri::command]
 pub async fn cancel_bitnet_gguf_download(local_name: String) -> Result<(), String> {
-    BITNET_GGUF_CANCEL_REQUESTS
-        .lock()
-        .await
-        .insert(local_name);
+    BITNET_GGUF_CANCEL_REQUESTS.lock().await.insert(local_name);
     Ok(())
 }
 

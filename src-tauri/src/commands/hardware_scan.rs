@@ -135,7 +135,10 @@ fn latest_hardware_profile_from_row(row: sqlx::sqlite::SqliteRow) -> SystemProfi
     SystemProfile {
         id: row.try_get::<i64, _>("id").ok(),
         vram_total_mb: row.try_get::<i64, _>("vram_total_mb").unwrap_or(0).max(0) as u32,
-        vram_available_mb: row.try_get::<i64, _>("vram_available_mb").unwrap_or(0).max(0) as u32,
+        vram_available_mb: row
+            .try_get::<i64, _>("vram_available_mb")
+            .unwrap_or(0)
+            .max(0) as u32,
         ram_total_mb: row.try_get::<i64, _>("ram_total_mb").unwrap_or(0).max(0) as u32,
         cpu_cores: row.try_get::<i64, _>("cpu_cores").unwrap_or(0).max(0) as u32,
         disk_free_gb: row.try_get::<i64, _>("disk_free_gb").unwrap_or(0).max(0) as u32,
@@ -147,7 +150,10 @@ fn latest_hardware_profile_from_row(row: sqlx::sqlite::SqliteRow) -> SystemProfi
 
 fn infer_param_b(model_name: &str) -> Option<u32> {
     let lower = model_name.to_lowercase();
-    for marker in ["405b", "120b", "110b", "90b", "72b", "70b", "34b", "32b", "27b", "22b", "16b", "14b", "13b", "12b", "9b", "8b", "7b", "4b", "3b", "2b", "1b"] {
+    for marker in [
+        "405b", "120b", "110b", "90b", "72b", "70b", "34b", "32b", "27b", "22b", "16b", "14b",
+        "13b", "12b", "9b", "8b", "7b", "4b", "3b", "2b", "1b",
+    ] {
         if lower.contains(marker) {
             return marker.trim_end_matches('b').parse().ok();
         }
@@ -195,18 +201,36 @@ fn infer_model_requirements(req: &ModelHardwareFitRequest) -> (u32, u32, u32) {
             let estimated = ((params as f32) * 1024.0 * quant_factor).round() as u32;
             ram_mb = ram_mb.max(estimated + 2_048);
             disk_gb = disk_gb.max((estimated / 1024).max(2));
-            if !source.contains("local_llm") && (capability.contains("image") || source.contains("image")) {
+            if !source.contains("local_llm")
+                && (capability.contains("image") || source.contains("image"))
+            {
                 vram_mb = vram_mb.max(6_000);
             }
         }
     }
 
-    if capability.contains("image") || source.contains("local_image") || name.contains("sdxl") || name.contains("flux") {
+    if capability.contains("image")
+        || source.contains("local_image")
+        || name.contains("sdxl")
+        || name.contains("flux")
+    {
         ram_mb = ram_mb.max(12_000);
-        vram_mb = vram_mb.max(if name.contains("flux") || name.contains("xl") { 12_000 } else { 6_000 });
-        disk_gb = disk_gb.max(if name.contains("flux") || name.contains("xl") { 14 } else { 8 });
+        vram_mb = vram_mb.max(if name.contains("flux") || name.contains("xl") {
+            12_000
+        } else {
+            6_000
+        });
+        disk_gb = disk_gb.max(if name.contains("flux") || name.contains("xl") {
+            14
+        } else {
+            8
+        });
     }
-    if capability.contains("video") || source.contains("local_video") || name.contains("video") || name.contains("wan") {
+    if capability.contains("video")
+        || source.contains("local_video")
+        || name.contains("video")
+        || name.contains("wan")
+    {
         ram_mb = ram_mb.max(24_000);
         vram_mb = vram_mb.max(12_000);
         disk_gb = disk_gb.max(16);
@@ -236,13 +260,30 @@ fn hardware_note(profile: &SystemProfile) -> String {
 
 fn infer_gpu_vendor(name: &str) -> String {
     let lower = name.to_lowercase();
-    if lower.contains("nvidia") || lower.contains("geforce") || lower.contains("rtx") || lower.contains("quadro") {
+    if lower.contains("nvidia")
+        || lower.contains("geforce")
+        || lower.contains("rtx")
+        || lower.contains("quadro")
+    {
         "nvidia".into()
-    } else if lower.contains("amd") || lower.contains("radeon") || lower.contains("rx ") || lower.contains("firepro") {
+    } else if lower.contains("amd")
+        || lower.contains("radeon")
+        || lower.contains("rx ")
+        || lower.contains("firepro")
+    {
         "amd".into()
-    } else if lower.contains("intel") || lower.contains("arc") || lower.contains("iris") || lower.contains("uhd") {
+    } else if lower.contains("intel")
+        || lower.contains("arc")
+        || lower.contains("iris")
+        || lower.contains("uhd")
+    {
         "intel".into()
-    } else if lower.contains("apple") || lower.contains("m1") || lower.contains("m2") || lower.contains("m3") || lower.contains("m4") {
+    } else if lower.contains("apple")
+        || lower.contains("m1")
+        || lower.contains("m2")
+        || lower.contains("m3")
+        || lower.contains("m4")
+    {
         "apple".into()
     } else if lower.contains("qualcomm") || lower.contains("snapdragon") || lower.contains("npu") {
         "arm_ai".into()
@@ -292,7 +333,11 @@ fn build_shared_hardware_profile() -> SharedHardwareProfile {
     let os = std::env::consts::OS.to_string();
     let architecture = std::env::consts::ARCH.to_string();
     let gpu_name = gpu_name.unwrap_or_else(|| "CPU / integrated graphics".to_string());
-    let vendor = if has_gpu { infer_gpu_vendor(&gpu_name) } else { "none".into() };
+    let vendor = if has_gpu {
+        infer_gpu_vendor(&gpu_name)
+    } else {
+        "none".into()
+    };
     let acceleration = acceleration_for_vendor(&vendor);
     let mac_unified_memory = os == "macos" && architecture.contains("aarch64");
     let arm_ai_chip = architecture.contains("aarch64")
@@ -307,7 +352,11 @@ fn build_shared_hardware_profile() -> SharedHardwareProfile {
         supported_acceleration.push("arm_ai".into());
     }
     supported_acceleration = dedupe_strings(supported_acceleration);
-    let tier = capability_tier(ram_total_mb, vram_total_mb, !supported_acceleration.is_empty());
+    let tier = capability_tier(
+        ram_total_mb,
+        vram_total_mb,
+        !supported_acceleration.is_empty(),
+    );
     let gpus = if has_gpu {
         vec![SharedGpuProfile {
             name: gpu_name.clone(),
@@ -316,7 +365,11 @@ fn build_shared_hardware_profile() -> SharedHardwareProfile {
             vram_available_mb,
             is_dedicated: vram_total_mb >= 512 && vendor != "intel",
             acceleration,
-            detection_source: if vendor == "nvidia" { "nvidia-smi-or-wmi".into() } else { "wmi-or-system".into() },
+            detection_source: if vendor == "nvidia" {
+                "nvidia-smi-or-wmi".into()
+            } else {
+                "wmi-or-system".into()
+            },
         }]
     } else {
         Vec::new()
@@ -359,7 +412,11 @@ fn build_shared_hardware_profile() -> SharedHardwareProfile {
 fn score_fit(req: ModelHardwareFitRequest, profile: SystemProfile) -> ModelHardwareFitResult {
     let source = req.source_class.as_deref().unwrap_or("").to_lowercase();
     let provider = req.provider_type.as_deref().unwrap_or("").to_lowercase();
-    let hosted = source == "online_api" || provider == "openrouter" || provider == "openai" || provider == "anthropic" || provider == "google";
+    let hosted = source == "online_api"
+        || provider == "openrouter"
+        || provider == "openai"
+        || provider == "anthropic"
+        || provider == "google";
     let (required_ram_mb, required_vram_mb, required_disk_gb) = infer_model_requirements(&req);
     let usable_vram_mb = if profile.vram_available_mb > 0 {
         profile.vram_available_mb.saturating_sub(1_024)
@@ -446,7 +503,9 @@ fn parse_wmi_gpu_info(line: &str) -> Option<(u32, u32, bool, Option<String>)> {
 
 pub fn read_gpu_info() -> (u32, u32, bool, Option<String>) {
     // Try nvidia-smi for NVIDIA GPUs — most accurate VRAM reporting
-    if let Ok(out) = std::process::Command::new("nvidia-smi")
+    let mut nsmi = std::process::Command::new("nvidia-smi");
+    crate::commands::process_utils::hide_window(&mut nsmi);
+    if let Ok(out) = nsmi
         .args([
             "--query-gpu=name,memory.total,memory.free",
             "--format=csv,noheader,nounits",
@@ -473,26 +532,30 @@ pub fn read_gpu_info() -> (u32, u32, bool, Option<String>) {
     // This can under-report VRAM on some systems (WMI 4 GB cap) but is a
     // best-effort fallback.
     #[cfg(target_os = "windows")]
-    if let Ok(out) = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            "Get-CimInstance Win32_VideoController | \
-             Where-Object { $_.AdapterRAM -gt 0 } | \
-             Sort-Object AdapterRAM -Descending | \
-             Select-Object -First 1 | \
-             ForEach-Object { \"$($_.Name)|$($_.AdapterRAM)\" }",
-        ])
-        .output()
     {
-        if out.status.success() {
-            let text = String::from_utf8_lossy(&out.stdout);
-            let line = text.lines().next().unwrap_or("").trim().to_string();
-            if let Some(info) = parse_wmi_gpu_info(&line) {
-                return info;
+        let mut wmi = std::process::Command::new("powershell");
+        crate::commands::process_utils::hide_window(&mut wmi);
+        if let Ok(out) = wmi
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "Get-CimInstance Win32_VideoController | \
+                 Where-Object { $_.AdapterRAM -gt 0 } | \
+                 Sort-Object AdapterRAM -Descending | \
+                 Select-Object -First 1 | \
+                 ForEach-Object { \"$($_.Name)|$($_.AdapterRAM)\" }",
+            ])
+            .output()
+        {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let line = text.lines().next().unwrap_or("").trim().to_string();
+                if let Some(info) = parse_wmi_gpu_info(&line) {
+                    return info;
+                }
             }
         }
     }
@@ -727,7 +790,10 @@ mod tests {
         assert!(acceleration_for_vendor("intel").contains(&"openvino".to_string()));
         assert_eq!(infer_gpu_vendor("Apple M4 Max"), "apple");
         assert!(acceleration_for_vendor("apple").contains(&"metal".to_string()));
-        assert_eq!(infer_gpu_vendor("Qualcomm Snapdragon X Elite NPU"), "arm_ai");
+        assert_eq!(
+            infer_gpu_vendor("Qualcomm Snapdragon X Elite NPU"),
+            "arm_ai"
+        );
         assert!(acceleration_for_vendor("arm_ai").contains(&"npu".to_string()));
     }
 }

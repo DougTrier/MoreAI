@@ -1,7 +1,7 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
 import './TokenNegotiationModal.css';

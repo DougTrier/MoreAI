@@ -45,7 +45,7 @@ import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } fro
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { parseQuant, quantClass, isBitNet } from '../utils/quantUtils';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import { save as dialogSave } from '@tauri-apps/plugin-dialog';
 import { useBrain } from '../lib/brainContext';
 import { useTranslation } from '../i18n';
@@ -221,9 +221,12 @@ function stripDugBeeVoiceAddress(text: string): string {
   return cleaned || text.trim();
 }
 
+const MODEL_IDENTITY_BOUNDARY_PROMPT = `
+Identity boundary: you are not More AI itself. You are the selected AI model speaking inside More AI by Trier OS. If asked to introduce yourself or identify yourself, identify as the selected model, provider, participant, or role when known. It is correct to say you are running inside More AI by Trier OS. Do not claim "I am More AI" unless the user explicitly asks you to describe the application rather than the model.`;
+
 function buildChatSystemPrompt(isVoiceTrigger: boolean, turnMeta: BeeChatTurnMeta | null): string {
   const activeTab = turnMeta?.coe?.tab ?? 'chat';
-  const base = `You are a helpful AI assistant running inside More AI by Trier OS — a local-first AI desktop application installed on the user's computer. If asked what application you are in, the answer is "More AI by Trier OS".${buildUIAwarenessBlock(activeTab)}${buildCoeSurfaceContextBlock(activeTab)}`;
+  const base = `You are a helpful AI assistant running inside More AI by Trier OS — a local-first AI desktop application installed on the user's computer. If asked what application you are in, the answer is "More AI by Trier OS".${MODEL_IDENTITY_BOUNDARY_PROMPT}${buildUIAwarenessBlock(activeTab)}${buildCoeSurfaceContextBlock(activeTab)}`;
   if (!isVoiceTrigger) return base;
 
   const coeContext = turnMeta?.coe ? `

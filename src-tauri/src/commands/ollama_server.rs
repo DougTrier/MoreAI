@@ -28,7 +28,7 @@ const MAX_NUM_PARALLEL: u32 = 8;
 // Cleared only when the user clicks Start. Set again when the user clicks Stop.
 static USER_STOPPED: AtomicBool = AtomicBool::new(true);
 
-pub const OLLAMA_BASE: &str = "http://localhost:11434";
+pub const OLLAMA_BASE: &str = "http://127.0.0.1:11434";
 
 fn supported_num_parallel(requested: Option<u32>) -> u32 {
     requested
@@ -74,9 +74,12 @@ pub async fn start_ollama_server(
         format!("[More AI] Starting Ollama server (OLLAMA_NUM_PARALLEL={parallel})…"),
     );
 
-    let mut child = TokioCmd::new("ollama")
+    let mut command = TokioCmd::new("ollama");
+    crate::commands::process_utils::hide_window_tokio(&mut command);
+    let mut child = command
         .arg("serve")
         .env("OLLAMA_NUM_PARALLEL", parallel.to_string())
+        .env("OLLAMA_KEEP_ALIVE", "30m")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -139,7 +142,7 @@ pub async fn start_ollama_server(
         .build()
         .map_err(|e| e.to_string())?;
 
-    for _ in 0..10 {
+    for _ in 0..30 {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         if health_client
             .get(&format!("{OLLAMA_BASE}/api/tags"))
@@ -157,10 +160,26 @@ pub async fn start_ollama_server(
     // Process started but didn't respond within 10 s — might still be warming up.
     emit_log(
         &app,
-        "[More AI] Warning: Ollama started but did not respond within 10 s.",
+        "[More AI] Warning: Ollama started but did not become healthy within 30 s.",
     );
-    emit_status(&app, true);
-    Ok(())
+    emit_status(&app, false);
+    Err("Ollama started but did not become healthy within 30 seconds.".to_string())
+}
+
+/// Called from the window-close handler — kills Ollama only if this session started it.
+/// Does NOT sweep by name so externally-running Ollama instances are left alone.
+pub fn kill_ollama_on_exit() {
+    let pid = *SERVER_PID.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    });
+    if let Some(pid) = pid {
+        kill_pid(pid);
+        *SERVER_PID.lock().unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        }) = None;
+    }
 }
 
 #[tauri::command]
@@ -243,9 +262,12 @@ pub async fn ensure_ollama_running(app: &tauri::AppHandle) -> Result<(), String>
 
     let parallel = NUM_PARALLEL.load(Ordering::Relaxed);
 
-    let mut child = TokioCmd::new("ollama")
+    let mut command = TokioCmd::new("ollama");
+    crate::commands::process_utils::hide_window_tokio(&mut command);
+    let mut child = command
         .arg("serve")
         .env("OLLAMA_NUM_PARALLEL", parallel.to_string())
+        .env("OLLAMA_KEEP_ALIVE", "30m")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -296,13 +318,13 @@ pub async fn ensure_ollama_running(app: &tauri::AppHandle) -> Result<(), String>
         emit_status(&app_exit, false);
     });
 
-    // Poll health up to 15 s
+    // Poll health up to 30 s.
     let health = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(3))
         .build()
         .map_err(|e| e.to_string())?;
 
-    for _ in 0..15 {
+    for _ in 0..30 {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         if health
             .get(&format!("{OLLAMA_BASE}/api/tags"))
@@ -313,13 +335,48 @@ pub async fn ensure_ollama_running(app: &tauri::AppHandle) -> Result<(), String>
         {
             emit_log(app, "[More AI] Ollama ready.");
             emit_status(app, true);
+            // Bug 3 fix: fire a background warm-up request so the first loaded model
+            // is already in VRAM before the user sends a real prompt.
+            tokio::spawn(async {
+                let Ok(wc) = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(120))
+                    .build()
+                else {
+                    return;
+                };
+                // Ask /api/tags for the first available model and prime it.
+                let Ok(tags_resp) = wc.get(&format!("{OLLAMA_BASE}/api/tags")).send().await
+                else {
+                    return;
+                };
+                let Ok(tags) = tags_resp.json::<serde_json::Value>().await else {
+                    return;
+                };
+                let model = tags["models"]
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .and_then(|m| m["name"].as_str())
+                    .map(|s| s.to_string());
+                if let Some(model_name) = model {
+                    let _ = wc
+                        .post(&format!("{OLLAMA_BASE}/api/generate"))
+                        .json(&serde_json::json!({
+                            "model": model_name,
+                            "prompt": "",
+                            "stream": false,
+                            "keep_alive": "30m"
+                        }))
+                        .send()
+                        .await;
+                }
+            });
             return Ok(());
         }
     }
 
-    emit_log(app, "[More AI] Warning: Ollama auto-started but did not respond within 15 s — proceeding anyway.");
-    emit_status(app, true);
-    Ok(())
+    emit_log(app, "[More AI] Warning: Ollama auto-started but did not become healthy within 30 s.");
+    emit_status(app, false);
+    Err("Ollama auto-started but did not become healthy within 30 seconds.".to_string())
 }
 
 // ── Platform kill helpers ─────────────────────────────────────────────────────
@@ -327,9 +384,9 @@ pub async fn ensure_ollama_running(app: &tauri::AppHandle) -> Result<(), String>
 fn kill_pid(pid: u32) {
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
-            .output();
+        let mut command = std::process::Command::new("taskkill");
+        crate::commands::process_utils::hide_window(&mut command);
+        let _ = command.args(["/F", "/PID", &pid.to_string()]).output();
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -342,9 +399,9 @@ fn kill_pid(pid: u32) {
 fn kill_by_name() {
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/F", "/IM", "ollama.exe"])
-            .output();
+        let mut command = std::process::Command::new("taskkill");
+        crate::commands::process_utils::hide_window(&mut command);
+        let _ = command.args(["/F", "/IM", "ollama.exe"]).output();
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -372,9 +429,12 @@ pub async fn restart_ollama_service(app: tauri::AppHandle) -> Result<(), String>
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
 
     let parallel = NUM_PARALLEL.load(Ordering::Relaxed);
-    let child = TokioCmd::new("ollama")
+    let mut command = TokioCmd::new("ollama");
+    crate::commands::process_utils::hide_window_tokio(&mut command);
+    let child = command
         .arg("serve")
         .env("OLLAMA_NUM_PARALLEL", parallel.to_string())
+        .env("OLLAMA_KEEP_ALIVE", "30m")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -404,7 +464,7 @@ pub async fn restart_ollama_service(app: tauri::AppHandle) -> Result<(), String>
         .build()
         .map_err(|e| e.to_string())?;
 
-    for _ in 0..20 {
+    for _ in 0..30 {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         if client
             .get(&format!("{OLLAMA_BASE}/api/tags"))
@@ -420,7 +480,7 @@ pub async fn restart_ollama_service(app: tauri::AppHandle) -> Result<(), String>
         }
     }
 
-    Err("Ollama did not become healthy within 20 seconds".to_string())
+    Err("Ollama did not become healthy within 30 seconds".to_string())
 }
 
 // ── start_ollama_watchdog ─────────────────────────────────────────────────────
@@ -537,7 +597,9 @@ pub async fn download_and_install_ollama(app: tauri::AppHandle) -> Result<(), St
         // ── 2. Run silently ───────────────────────────────────────────────────
         emit_progress("Installing Ollama…", 87);
 
-        let status = std::process::Command::new(&tmp_path)
+        let mut install_cmd = std::process::Command::new(&tmp_path);
+        crate::commands::process_utils::hide_window(&mut install_cmd);
+        let status = install_cmd
             .args(["/SILENT", "/NORESTART"])
             .status()
             .map_err(|e| format!("Installer failed to launch: {e}"))?;

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef, type CSSProperties } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import SocialPanel from './SocialPanel';
 import ReasoningMemoryPanel from './ReasoningMemoryPanel';
 import SimulationPreferencesPanel from './SimulationPreferencesPanel';

@@ -66,7 +66,9 @@ pub struct RecommendedStack {
 fn get_cpu_info() -> (u32, String) {
     #[cfg(target_os = "windows")]
     {
-        let out = std::process::Command::new("powershell")
+        let mut cmd = std::process::Command::new("powershell");
+        super::process_utils::hide_window(&mut cmd);
+        let out = cmd
             .args([
                 "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
                 "-Command",
@@ -92,7 +94,9 @@ fn get_cpu_info() -> (u32, String) {
 fn get_ram_mb() -> (u64, u64) {
     #[cfg(target_os = "windows")]
     {
-        let out = std::process::Command::new("powershell")
+        let mut cmd = std::process::Command::new("powershell");
+        super::process_utils::hide_window(&mut cmd);
+        let out = cmd
             .args([
                 "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
                 "-Command",
@@ -124,7 +128,9 @@ fn get_disk_free_gb(path: &PathBuf) -> u64 {
     {
         let drive = path.to_string_lossy();
         let drive_letter = drive.chars().next().unwrap_or('C');
-        let out = std::process::Command::new("powershell")
+        let mut cmd = std::process::Command::new("powershell");
+        super::process_utils::hide_window(&mut cmd);
+        let out = cmd
             .args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -150,7 +156,9 @@ fn get_disk_free_gb(path: &PathBuf) -> u64 {
 
 fn get_best_gpu() -> (u64, Vec<GpuInfo>) {
     // Try nvidia-smi first (no 4 GB WMI cap)
-    if let Ok(out) = std::process::Command::new("nvidia-smi")
+    let mut nsmi = std::process::Command::new("nvidia-smi");
+    super::process_utils::hide_window(&mut nsmi);
+    if let Ok(out) = nsmi
         .args([
             "--query-gpu=name,memory.total",
             "--format=csv,noheader,nounits",
@@ -184,7 +192,9 @@ fn get_best_gpu() -> (u64, Vec<GpuInfo>) {
     }
 
     // WMI fallback
-    if let Ok(out) = std::process::Command::new("powershell")
+    let mut wmi = std::process::Command::new("powershell");
+    super::process_utils::hide_window(&mut wmi);
+    if let Ok(out) = wmi
         .args([
             "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
             "-Command",

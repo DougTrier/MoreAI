@@ -13,7 +13,7 @@
 
 import React, { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import { open } from '@tauri-apps/plugin-dialog';
 import { SchematicElement } from './SchematicCanvas';
 

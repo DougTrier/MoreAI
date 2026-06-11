@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import { buildAgentSpatialContext } from '../lib/uiMap';
 import { type ModelRecord } from '../types/models';
 import ModelSelect from './ModelSelect';

@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { canUseTauriInvoke, listen } from '../lib/tauriEvents';
 import { useTranslation } from '../i18n';
 import './OptimizationNotificationPanel.css';
 
@@ -31,6 +31,11 @@ export default function OptimizationNotificationPanel({ onBadgeCountChange }: Pr
   const btnRef = useRef<HTMLButtonElement>(null);
 
   const loadProposals = async () => {
+    if (!canUseTauriInvoke()) {
+      setProposals([]);
+      onBadgeCountChange(0);
+      return;
+    }
     try {
       const res = await invoke<OptimizationProposal[]>('get_pending_proposals');
       setProposals(res);
@@ -54,6 +59,7 @@ export default function OptimizationNotificationPanel({ onBadgeCountChange }: Pr
   }, []);
 
   const handleAction = async (id: string, action: 'accept' | 'decline' | 'try_once') => {
+    if (!canUseTauriInvoke()) return;
     try {
       await invoke('respond_to_proposal', { proposalId: id, action });
       setProposals(prev => prev.filter(p => p.id !== id));

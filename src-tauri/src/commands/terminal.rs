@@ -47,10 +47,9 @@ pub async fn execute_terminal_command(
         std::time::Duration::from_secs(30),
         task::spawn_blocking(move || {
             let output = if cfg!(target_os = "windows") {
-                std::process::Command::new("cmd")
-                    .args(["/C", &cmd])
-                    .current_dir(&wd)
-                    .output()
+                let mut c = std::process::Command::new("cmd");
+                crate::commands::process_utils::hide_window(&mut c);
+                c.args(["/C", &cmd]).current_dir(&wd).output()
             } else {
                 std::process::Command::new("sh")
                     .args(["-c", &cmd])

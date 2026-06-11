@@ -95,6 +95,19 @@
       "missing_user_message": "Bundle FFmpeg or install it on PATH before offline media features are considered complete."
     },
     {
+      "id": "ace_step_music_runtime",
+      "label": "ACE-Step Music Runtime",
+      "kind": "music_runtime",
+      "category": "music",
+      "bundled": true,
+      "managed": true,
+      "required_for": ["Music Studio", "ACE-Step local music generation", "video background music generation"],
+      "setup_action": "ensure_musicgen_server",
+      "repair_action": "restart_music_server",
+      "license_notes": "ACE-Step, PyTorch, and generated model/runtime dependencies carry their upstream licenses. Large ACE-Step model weights are managed separately from the base installer.",
+      "missing_user_message": "Bundle python_music_env.zip so ACE-Step music generation has its isolated runtime without requiring Hugging Face, Ollama, or terminal setup."
+    },
+    {
       "id": "playwright_browsers",
       "label": "Browser Automation Runtime",
       "kind": "browser_runtime",

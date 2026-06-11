@@ -703,6 +703,7 @@ pub fn run() {
             commands::fs::write_file_content,
             commands::fs::read_conductor_file,
             commands::fs::write_conductor_file,
+            commands::fs::delete_conductor_file,
             commands::fs::list_workspace_tree,
             commands::fs::save_text_file,
             commands::fs::save_binary_file,
@@ -855,6 +856,12 @@ pub fn run() {
             commands::hf_download::download_hf_model,
             commands::hf_download::download_bitnet_gguf,
             commands::hf_download::cancel_bitnet_gguf_download,
+            commands::gguf_manager::scan_local_gguf_files,
+            commands::gguf_manager::import_gguf_to_ollama,
+            commands::gguf_manager::search_hf_gguf_catalog,
+            commands::gguf_manager::list_gguf_files_for_repo,
+            commands::gguf_manager::download_and_import_gguf,
+            commands::gguf_manager::get_lmstudio_scan_paths,
             commands::ollama::pull_ollama_model,
             commands::ollama::cancel_ollama_pull,
             commands::ollama::pull_ollama_model_queue,
@@ -2586,10 +2593,15 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
                 // Cancel global shutdown token — all select!-based background loops will break.
                 crate::shutdown_token().cancel();
+                // Kill registered Python sidecars (music, voice, browser, etc.)
                 let killed = commands::port_manager::kill_all_app_ports();
                 if killed > 0 {
                     println!("[More AI] Window close: killed {killed} server process(es)");
                 }
+                // Kill BitNet engine if the app started it this session
+                commands::bitnet_server::kill_bitnet_on_exit();
+                // Kill Ollama only if the app started it this session (not a pre-existing instance)
+                commands::ollama_server::kill_ollama_on_exit();
             }
         })
         .run(tauri::generate_context!())

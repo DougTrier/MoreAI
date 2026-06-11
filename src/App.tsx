@@ -15,7 +15,7 @@
 import { Suspense, lazy, useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from './lib/tauriEvents';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import logo from './assets/logo.png';
 import AboutModal from './components/AboutModal';
@@ -62,6 +62,8 @@ import {
   buildCoeStartupWelcomeModel,
   choiceToStartupAction,
   COE_ACTIVE_STORAGE_KEY,
+  COE_BRAIN_ID_STORAGE_KEY,
+  COE_BRAIN_MODE_STORAGE_KEY,
   COE_STARTUP_DISMISSED_SESSION_KEY,
   COE_STARTUP_QUIET_MODE_KEY,
   COE_STARTUP_RECEPTION_BRAIN_ID,
@@ -160,6 +162,20 @@ interface CoeBrainStateDetail {
   notice: string;
 }
 
+interface CoeTalkToListEntry {
+  id: string;
+  label: string;
+  group: string;
+  available: boolean;
+  offline: boolean;
+  cost_class: string;
+}
+
+interface CoeBrainConfigChangeDetail {
+  mode?: CoeBrainMode;
+  brainId?: string;
+}
+
 interface FirstRunBootstrapStatus {
   completed: boolean;
   starter_required: boolean;
@@ -193,6 +209,19 @@ const COE_MODE_LABELS: Record<CoeMode, string> = {
   play: 'Play',
 };
 const COE_OFF_COMMAND_NOTICE = 'COE is off. Turn COE On to use the screen-aware command bar.';
+const COE_BRAIN_CONFIG_EVENT = 'coe:brain-config-changed';
+const COE_TALK_TO_LIST_EVENT = 'coe:talk-to-list-changed';
+const COE_TALK_TO_LIST_STORAGE_KEY = 'coe_talk_to_entries';
+const COE_INHERIT_OPTION_VALUE = '__coe_inherit__';
+const DUGBEE_BUILT_IN_COE_BRAIN_ID = 'dugbee_local';
+
+const COE_BRAIN_GROUP_LABELS: Record<string, string> = {
+  dugbee: 'Built-in',
+  local: 'Local',
+  cli: 'Bridge',
+  api: 'API',
+  catalog: 'Catalog',
+};
 
 // Tabs where Brain, instance count, and Local Server are contextually relevant.
 // On all other tabs these controls are hidden to reduce toolbar noise.
@@ -231,6 +260,44 @@ function writeAppStorage(key: string, value: string): void {
   try { localStorage.setItem(key, value); } catch { /* storage unavailable */ }
 }
 
+function readCoeTalkToEntries(): CoeTalkToListEntry[] {
+  const raw = readAppStorage(COE_TALK_TO_LIST_STORAGE_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((entry): entry is Partial<CoeTalkToListEntry> & { id: string; label: string } =>
+        typeof entry?.id === 'string' && typeof entry?.label === 'string',
+      )
+      .map(entry => ({
+        id: entry.id,
+        label: entry.label,
+        group: typeof entry.group === 'string' ? entry.group : 'api',
+        available: entry.available !== false,
+        offline: entry.offline === true,
+        cost_class: typeof entry.cost_class === 'string' ? entry.cost_class : 'metered',
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function isDugBeeBuiltInCoeBrain(brainId: string | null | undefined): boolean {
+  return (brainId ?? '').toLowerCase() === DUGBEE_BUILT_IN_COE_BRAIN_ID;
+}
+
+function formatCoeBrainOptionLabel(entry: CoeTalkToListEntry): string {
+  const group = COE_BRAIN_GROUP_LABELS[entry.group] ?? entry.group;
+  const suffix = entry.available ? '' : ' (unavailable)';
+  return `${group}: ${entry.label}${suffix}`;
+}
+
+function buildCoeReadyNotice(coeBrainState: CoeBrainStateDetail): string {
+  const prefix = coeBrainState.mode === 'inherit' ? 'COE follows Talk To' : 'Dedicated COE Brain ready';
+  return `${prefix}: ${coeBrainState.brainLabel}.`;
+}
+
 function AppInner() {
   const { uiContext, setUIContext } = useUIContext();
   const { t, lang, setLang, LANGUAGES } = useTranslation();
@@ -244,37 +311,37 @@ function AppInner() {
     {
       id: 'create', label: t('app.cat.create', 'Create'),
       tabs: [
-        { id: 'music',        label: t('app.tab.music', 'Music'),              sub: t('app.tab.musicSub', 'Music Studio'),            title: 'Generate AI music and audio using local or cloud models'                  },
-        { id: 'voice',        label: t('app.tab.voice', 'Voice'),              sub: t('app.tab.voiceSub', 'Voice Studio'),            title: 'Clone voices, generate speech, and manage voice profiles'                  },
-        { id: 'editor',       label: 'Video Editor',                           sub: 'Session Polish',                                 title: 'AI-assisted video editor for polishing and publishing recorded sessions' },
-        { id: 'piceditor',    label: 'Picture Editor',                         sub: 'Image Studio',                                   title: 'Simple image editor: crop, text, adjustments, resize, 50+ platform presets' },
-        { id: 'growth',       label: t('app.tab.growth', 'Grow Content'),      sub: t('app.tab.growthSub', 'Growth Engine'),          title: 'SEO pipelines, content repurposing, quality scoring, distribution packages' },
-        { id: 'doccreator',   label: 'Doc Creator',                            sub: 'Documents & Diagrams',                           title: 'AI-driven document and schematic creator with multi-profile PIN protection' },
-        { id: 'docextractor', label: t('app.tab.docextractor', 'Doc Extractor'), sub: t('app.tab.docextractorSub', 'Folder → Excel'), title: 'Extract structured data from documents into Excel spreadsheets'            },
+        { id: 'music',        label: t('app.tab.music', 'Music'),              sub: t('app.tab.musicSub', 'Music Studio'),            title: t('app.tab.musicTitle', 'Generate AI music and audio using local or cloud models') },
+        { id: 'voice',        label: t('app.tab.voice', 'Voice'),              sub: t('app.tab.voiceSub', 'Voice Studio'),            title: t('app.tab.voiceTitle', 'Clone voices, generate speech, and manage voice profiles') },
+        { id: 'editor',       label: t('app.tab.editor', 'Video Editor'),      sub: t('app.tab.editorSub', 'Session Polish'),         title: t('app.tab.editorTitle', 'AI-assisted video editor for polishing and publishing recorded sessions') },
+        { id: 'piceditor',    label: t('app.tab.piceditor', 'Picture Editor'), sub: t('app.tab.piceditorSub', 'Image Studio'),        title: t('app.tab.piceditorTitle', 'Simple image editor: crop, text, adjustments, resize, and platform presets') },
+        { id: 'growth',       label: t('app.tab.growth', 'Grow Content'),      sub: t('app.tab.growthSub', 'Growth Engine'),          title: t('app.tab.growthTitle', 'SEO pipelines, content repurposing, quality scoring, distribution packages') },
+        { id: 'doccreator',   label: t('app.tab.doccreator', 'Doc Creator'),   sub: t('app.tab.doccreatorSub', 'Documents & Diagrams'), title: t('app.tab.doccreatorTitle', 'AI-driven document and schematic creator with multi-profile PIN protection') },
+        { id: 'docextractor', label: t('app.tab.docextractor', 'Doc Extractor'), sub: t('app.tab.docextractorSub', 'Folder → Excel'), title: t('app.tab.docextractorTitle', 'Extract structured data from documents into Excel spreadsheets') },
       ],
     },
     {
       id: 'build', label: t('app.cat.build', 'Build'),
       tabs: [
-{ id: 'ide',        label: t('app.tab.ide', 'Write Code'),       sub: t('app.tab.ideSub', 'AI IDE'),                    title: 'AI-assisted code editor with file explorer, terminal, and multi-model coding assistant' },
-        { id: 'skills',     label: t('app.tab.skills', 'Build a Skill'), sub: t('app.tab.skillsSub', 'Skill Builder'),          title: 'Build, validate, compile, and run reusable AI Skill programs'             },
-{ id: 'orchestra',  label: t('app.tab.orchestra', 'Orchestra'),  sub: t('app.tab.orchestraSub', 'Sequential Roles'),   title: 'Four specialised agents — Researcher, Writer, Critic, Publisher — run sequentially, each building on the last' },
-        { id: 'swarm',      label: t('app.tab.swarm', 'Swarm Mode'),     sub: t('app.tab.swarmSub', '20+ Parallel'),           title: 'Decompose a goal into 2–20+ parallel agent branches; Conductor merges; Verifier scores' },
-        { id: 'scheduler',  label: t('app.tab.scheduler', 'Scheduler'),  sub: t('app.tab.schedulerSub', 'Calendar & Cron'),   title: 'Schedule workflows on a recurring cron expression; model-update policy, approval gates, circuit breaker' },
-        { id: 'multiapp',   label: t('app.tab.multiapp', 'Multi-App'),   sub: t('app.tab.multiappSub', 'Pipeline Engine'),    title: 'Chain internal workers and external apps into governed, SHA-256-hashed workflows (Phase 31)' },
-        { id: 'folderwatchers', label: 'Folder Watchers', sub: 'Automated Drops', title: 'Automated pipelines from local file system drops' },
-        { id: 'playbooks',     label: t('app.tab.playbooks', 'Playbooks'),       sub: t('app.tab.playbooksSub', 'YAML Smart Contracts'), title: 'Self-optimizing YAML playbooks — compile, analyze, and auto-parallelize execution plans (Phase 6)' },
+{ id: 'ide',        label: t('app.tab.ide', 'Write Code'),       sub: t('app.tab.ideSub', 'AI IDE'),                    title: t('app.tab.ideTitle', 'AI-assisted code editor with file explorer, terminal, and multi-model coding assistant') },
+        { id: 'skills',     label: t('app.tab.skills', 'Build a Skill'), sub: t('app.tab.skillsSub', 'Skill Builder'),          title: t('app.tab.skillsTitle', 'Build, validate, compile, and run reusable AI Skill programs') },
+{ id: 'orchestra',  label: t('app.tab.orchestra', 'Orchestra'),  sub: t('app.tab.orchestraSub', 'Sequential Roles'),   title: t('app.tab.orchestraTitle', 'Four specialised agents - Researcher, Writer, Critic, Publisher - run sequentially, each building on the last') },
+        { id: 'swarm',      label: t('app.tab.swarm', 'Swarm Mode'),     sub: t('app.tab.swarmSub', '20+ Parallel'),           title: t('app.tab.swarmTitle', 'Decompose a goal into parallel agent branches; Conductor merges; Verifier scores') },
+        { id: 'scheduler',  label: t('app.tab.scheduler', 'Scheduler'),  sub: t('app.tab.schedulerSub', 'Calendar & Cron'),   title: t('app.tab.schedulerTitle', 'Schedule workflows on a recurring cron expression with approval gates and circuit breakers') },
+        { id: 'multiapp',   label: t('app.tab.multiapp', 'Multi-App'),   sub: t('app.tab.multiappSub', 'Pipeline Engine'),    title: t('app.tab.multiappTitle', 'Chain internal workers and external apps into governed, hashed workflows') },
+        { id: 'folderwatchers', label: t('app.tab.folderwatchers', 'Folder Watchers'), sub: t('app.tab.folderwatchersSub', 'Automated Drops'), title: t('app.tab.folderwatchersTitle', 'Automated pipelines from local file system drops') },
+        { id: 'playbooks',     label: t('app.tab.playbooks', 'Playbooks'),       sub: t('app.tab.playbooksSub', 'YAML Smart Contracts'), title: t('app.tab.playbooksTitle', 'Self-optimizing YAML playbooks - compile, analyze, and auto-parallelize execution plans') },
       ],
     },
     // GROW category hidden — see _archive/Hidden Future Workspaces.md to restore
     {
       id: 'platform', label: t('app.cat.platform', 'Platform'),
       tabs: [
-        { id: 'agents',   label: t('app.tab.agents', 'Agents LLM/API'), sub: t('app.tab.agentsSub', 'Connections'),  title: 'Configure AI model connections, MCP tools, bridge nodes, and external apps' },
-        { id: 'catalog',  label: t('app.tab.catalog', 'Catalog'),       sub: t('app.tab.catalogSub', 'Model Index'), title: 'Unified curated catalog of all supported API models with pricing and capabilities' },
-        { id: 'settings', label: t('app.tab.settings', 'Settings'),     sub: '',                                     title: 'Manage API keys, local models, services, and application preferences'    },
-        { id: 'emailrep', label: t('app.tab.emailrep', 'Email Reputation'), sub: t('app.tab.emailrepSub', 'DMARC Monitor'), title: 'Local-first DMARC monitoring, domain reputation scoring, and email authentication analysis. Free and built in.' },
-        { id: 'manual',   label: t('app.tab.manual', 'Manual'),         sub: '',                                     title: 'User manual and documentation'                                           },
+        { id: 'agents',   label: t('app.tab.agents', 'Agents LLM/API'), sub: t('app.tab.agentsSub', 'Connections'),  title: t('app.tab.agentsTitle', 'Configure AI model connections, MCP tools, bridge nodes, and external apps') },
+        { id: 'catalog',  label: t('app.tab.catalog', 'Catalog'),       sub: t('app.tab.catalogSub', 'Model Index'), title: t('app.tab.catalogTitle', 'Unified curated catalog of all supported API models with pricing and capabilities') },
+        { id: 'settings', label: t('app.tab.settings', 'Settings'),     sub: '',                                     title: t('app.tab.settingsTitle', 'Manage API keys, local models, services, and application preferences') },
+        { id: 'emailrep', label: t('app.tab.emailrep', 'Email Reputation'), sub: t('app.tab.emailrepSub', 'DMARC Monitor'), title: t('app.tab.emailrepTitle', 'Local-first DMARC monitoring, domain reputation scoring, and email authentication analysis') },
+        { id: 'manual',   label: t('app.tab.manual', 'Manual'),         sub: '',                                     title: t('app.tab.manualTitle', 'User manual and documentation') },
       ],
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -312,6 +379,8 @@ function AppInner() {
   );
   const [aboutOpen, setAboutOpen] = useState(false);
   const [brainOpen, setBrainOpen] = useState(false);
+  const [cameraBusy, setCameraBusy] = useState(false);
+  const [cameraStatus, setCameraStatus] = useState('');
   // ── Global COE (Cognitive Operating Environment) toggle ──
   // Stored in localStorage so IdeWorkspace + any future consumer can read it.
   // A storage event broadcasts the change to all components on change.
@@ -328,6 +397,7 @@ function AppInner() {
   const [coeCommandText, setCoeCommandText] = useState('');
   const [coeCommandNotice, setCoeCommandNotice] = useState('');
   const [firstRunBootstrapNotice, setFirstRunBootstrapNotice] = useState('');
+  const [firstRunBootstrapStatus, setFirstRunBootstrapStatus] = useState<FirstRunBootstrapStatus | null>(null);
   const [coeLatencyMetrics, setCoeLatencyMetrics] = useState<CoeLatencyMetric[]>([]);
   const [coeFastPathNotice, setCoeFastPathNotice] = useState<CoeFastPathDecision | null>(null);
   const [coeLocalModelStarting, setCoeLocalModelStarting] = useState<CoeLocalModelStartingDetail | null>(null);
@@ -342,6 +412,7 @@ function AppInner() {
   const [coeSpeakReplies, setCoeSpeakReplies] = useState<boolean>(() => {
     try { return localStorage.getItem('coe_speak_replies') !== 'false'; } catch { return true; }
   });
+  const [coeTalkToEntries, setCoeTalkToEntries] = useState<CoeTalkToListEntry[]>(readCoeTalkToEntries);
   const [coeBrainState, setCoeBrainState] = useState<CoeBrainStateDetail>(() => {
     let brainLabel = COE_STARTUP_RECEPTION_BRAIN_LABEL;
     let notice = '';
@@ -386,6 +457,31 @@ function AppInner() {
     ].filter((part): part is string => Boolean(part));
     return parts.join(' | ');
   }, [coeLatencyMetrics]);
+  const coeBrainOptions = useMemo(() => {
+    const byId = new Map<string, CoeTalkToListEntry>();
+    for (const entry of coeTalkToEntries) byId.set(entry.id, entry);
+    if (coeBrainState.brainId && coeBrainState.brainLabel && !byId.has(coeBrainState.brainId)) {
+      byId.set(coeBrainState.brainId, {
+        id: coeBrainState.brainId,
+        label: coeBrainState.brainLabel,
+        group: isDugBeeBuiltInCoeBrain(coeBrainState.brainId) ? 'dugbee' : coeBrainState.brainId === COE_STARTUP_RECEPTION_BRAIN_ID ? 'local' : 'api',
+        available: !coeBrainState.unavailable,
+        offline: false,
+        cost_class: isDugBeeBuiltInCoeBrain(coeBrainState.brainId) ? 'free' : 'metered',
+      });
+    }
+    if (!byId.has(COE_STARTUP_RECEPTION_BRAIN_ID)) {
+      byId.set(COE_STARTUP_RECEPTION_BRAIN_ID, {
+        id: COE_STARTUP_RECEPTION_BRAIN_ID,
+        label: COE_STARTUP_RECEPTION_BRAIN_LABEL,
+        group: 'local',
+        available: true,
+        offline: false,
+        cost_class: 'free',
+      });
+    }
+    return [...byId.values()];
+  }, [coeBrainState.brainId, coeBrainState.brainLabel, coeBrainState.unavailable, coeTalkToEntries]);
 
   // Persist navigation state so the app survives a refresh
   useEffect(() => { try { localStorage.setItem('app_active_tab', activeTab); } catch {} }, [activeTab]);
@@ -419,11 +515,48 @@ function AppInner() {
   }, []);
 
   useEffect(() => {
+    const refreshEntries = (entries?: CoeTalkToListEntry[]) => {
+      if (Array.isArray(entries)) {
+        setCoeTalkToEntries(entries.filter(entry => entry?.id && entry?.label));
+        return;
+      }
+      setCoeTalkToEntries(readCoeTalkToEntries());
+    };
+    const onTalkToListChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ entries?: CoeTalkToListEntry[] }>).detail;
+      refreshEntries(detail?.entries);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === COE_TALK_TO_LIST_STORAGE_KEY) refreshEntries();
+    };
+    window.addEventListener(COE_TALK_TO_LIST_EVENT, onTalkToListChanged);
+    window.addEventListener('storage', onStorage);
+    refreshEntries();
+    return () => {
+      window.removeEventListener(COE_TALK_TO_LIST_EVENT, onTalkToListChanged);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  useEffect(() => {
     const onLatencyMetric = (event: Event) => {
       const detail = (event as CustomEvent<CoeLatencyMetric>).detail;
       if (!detail?.turnId || !detail.name) return;
       setCoeLatencyMetrics(prev => [detail, ...prev].slice(0, 8));
-      if (detail.name === 'model_startup') setCoeLocalModelStarting(null);
+      if (detail.name === 'model_startup') {
+        setCoeLocalModelStarting(null);
+        if (coeActive && detail.brainId === coeBrainState.brainId) {
+          const metricBrainState = {
+            ...coeBrainState,
+            brainLabel: detail.brainLabel || coeBrainState.brainLabel,
+          };
+          if (detail.status === 'ok') {
+            setCoeCommandNotice(buildCoeReadyNotice(metricBrainState));
+          } else if (detail.status === 'failed') {
+            setCoeCommandNotice(`COE Brain startup failed: ${metricBrainState.brainLabel}. Check the local runtime or choose another brain.`);
+          }
+        }
+      }
     };
     const onLocalModelStarting = (event: Event) => {
       const detail = (event as CustomEvent<CoeLocalModelStartingDetail>).detail;
@@ -435,7 +568,7 @@ function AppInner() {
       window.removeEventListener(COE_LATENCY_METRIC_EVENT, onLatencyMetric);
       window.removeEventListener(COE_LOCAL_MODEL_STARTING_EVENT, onLocalModelStarting);
     };
-  }, []);
+  }, [coeActive, coeBrainState]);
 
   useEffect(() => {
     if (!coeActive) {
@@ -445,14 +578,34 @@ function AppInner() {
       return;
     }
 
-    window.dispatchEvent(new CustomEvent(COE_PREWARM_EVENT, {
-      detail: {
+    if (coeBrainState.unavailable) {
+      setCoeLocalModelStarting(null);
+      setCoeCommandNotice(coeBrainState.notice || `Selected COE Brain is unavailable: ${coeBrainState.brainLabel}. Choose another brain.`);
+      return;
+    }
+
+    if (isDugBeeBuiltInCoeBrain(coeBrainState.brainId)) {
+      setCoeLocalModelStarting(null);
+      recordCoeLatencyMetric({
+        turnId: `coe-builtin-${Date.now()}`,
+        name: 'model_startup',
+        valueMs: 0,
+        at: Date.now(),
         brainId: coeBrainState.brainId,
         brainLabel: coeBrainState.brainLabel,
-        requestedAt: Date.now(),
-        source: 'coe-toggle',
-      },
-    }));
+        source: 'coe-built-in',
+        status: 'ok',
+      });
+      setCoeCommandNotice(`COE Brain ready: ${coeBrainState.brainLabel}. Built-in DugBee skills are active; choose a model brain for deeper reasoning.`);
+      return;
+    }
+
+    const prewarmDetail = {
+      brainId: coeBrainState.brainId,
+      brainLabel: coeBrainState.brainLabel,
+      requestedAt: Date.now(),
+      source: 'coe-toggle',
+    };
 
     if (isLocalCoeBrain(coeBrainState.brainId)) {
       setCoeLocalModelStarting({
@@ -460,11 +613,15 @@ function AppInner() {
         brainLabel: coeBrainState.brainLabel,
         startedAtMs: performanceNow(),
       });
-      setCoeCommandNotice(`Starting local model for COE: ${coeBrainState.brainLabel}.`);
+      setCoeCommandNotice(`Starting local COE Brain: ${coeBrainState.brainLabel}.`);
+      window.dispatchEvent(new CustomEvent(COE_PREWARM_EVENT, { detail: prewarmDetail }));
+      return;
     } else {
-      setCoeCommandNotice(`Pre-warming COE Brain: ${coeBrainState.brainLabel}.`);
+      window.dispatchEvent(new CustomEvent(COE_PREWARM_EVENT, { detail: prewarmDetail }));
+      setCoeLocalModelStarting(null);
+      setCoeCommandNotice(buildCoeReadyNotice(coeBrainState));
     }
-  }, [coeActive, coeBrainState.brainId, coeBrainState.brainLabel]);
+  }, [coeActive, coeBrainState.brainId, coeBrainState.brainLabel, coeBrainState.mode, coeBrainState.notice, coeBrainState.unavailable]);
 
   useEffect(() => {
     let cancelled = false;
@@ -575,6 +732,38 @@ function AppInner() {
     // Notify IdeWorkspace + any listener without prop drilling
     window.dispatchEvent(new StorageEvent('storage', { key: COE_ACTIVE_STORAGE_KEY, newValue: String(next) }));
     setCoeActiveRaw(next);
+  };
+  const updateCoeBrainMode = (mode: CoeBrainMode) => {
+    const nextBrainId = coeBrainState.brainId || COE_STARTUP_RECEPTION_BRAIN_ID;
+    writeAppStorage(COE_BRAIN_MODE_STORAGE_KEY, mode);
+    if (mode === 'dedicated') writeAppStorage(COE_BRAIN_ID_STORAGE_KEY, nextBrainId);
+    setCoeBrainState(prev => ({ ...prev, mode, brainId: mode === 'dedicated' ? nextBrainId : prev.brainId }));
+    window.dispatchEvent(new CustomEvent<CoeBrainConfigChangeDetail>(COE_BRAIN_CONFIG_EVENT, {
+      detail: { mode, brainId: mode === 'dedicated' ? nextBrainId : undefined },
+    }));
+  };
+  const updateCoeBrainId = (brainId: string) => {
+    const selected = coeBrainOptions.find(entry => entry.id === brainId);
+    writeAppStorage(COE_BRAIN_MODE_STORAGE_KEY, 'dedicated');
+    writeAppStorage(COE_BRAIN_ID_STORAGE_KEY, brainId);
+    setCoeBrainState(prev => ({
+      ...prev,
+      mode: 'dedicated',
+      brainId,
+      brainLabel: selected?.label ?? brainId,
+      unavailable: selected ? selected.available === false : prev.unavailable,
+      notice: '',
+    }));
+    window.dispatchEvent(new CustomEvent<CoeBrainConfigChangeDetail>(COE_BRAIN_CONFIG_EVENT, {
+      detail: { mode: 'dedicated', brainId },
+    }));
+  };
+  const updateCoeBrainSelection = (value: string) => {
+    if (value === COE_INHERIT_OPTION_VALUE) {
+      updateCoeBrainMode('inherit');
+      return;
+    }
+    updateCoeBrainId(value);
   };
   const submitCoeCommand = () => {
     const text = coeCommandText.trim();
@@ -939,13 +1128,14 @@ function AppInner() {
     invoke<FirstRunBootstrapStatus>('run_first_run_ai_bootstrap')
       .then(status => {
         if (cancelled) return;
+        setFirstRunBootstrapStatus(status);
         if (status.notice) {
           const visibleNotice = status.starter_required
             ? `${status.notice} ${status.starter_pack?.next_action ?? 'Open Settings > Local LLM to continue.'}`
             : status.notice;
           setFirstRunBootstrapNotice(visibleNotice);
           setCoeCommandNotice(status.starter_required
-            ? 'No usable local AI model was found. Settings > Local LLM has the Starter Pack setup.'
+            ? t('app.firstRunNoLocalModel', 'No usable local AI model was found. Settings > Local LLM has the Starter Pack setup.')
             : status.notice);
         }
         if (status.starter_required) {
@@ -975,6 +1165,22 @@ function AppInner() {
   }, []);
 
   const [ollamaRestarting, setOllamaRestarting] = useState(false);
+
+  const firstRunNoticeText = useMemo(() => {
+    if (!firstRunBootstrapStatus) return firstRunBootstrapNotice;
+    if (firstRunBootstrapStatus.starter_required) {
+      const nextAction = firstRunBootstrapStatus.starter_pack?.next_action
+        ? t('app.firstRunLocalNextAction', 'Open Settings > Local LLM to continue.')
+        : '';
+      return `${t('app.firstRunNoLocalModel', 'No usable local AI model was found. Settings > Local LLM has the Starter Pack setup.')}${nextAction ? ` ${nextAction}` : ''}`;
+    }
+    const count = firstRunBootstrapStatus.notice.match(/found\s+(\d+)\s+usable local AI model/i)?.[1] ?? '';
+    if (count) {
+      return t('app.firstRunLocalReady', 'More AI found {{count}} usable local AI model(s) and imported anything new. You are ready to use local AI.')
+        .replace('{{count}}', count);
+    }
+    return firstRunBootstrapStatus.notice || firstRunBootstrapNotice;
+  }, [firstRunBootstrapNotice, firstRunBootstrapStatus, t]);
 
   const handleToggleOllama = async () => {
     setOllamaToggling(true);
@@ -1030,7 +1236,7 @@ function AppInner() {
             <button
               className={`app-cat-pill${activeTab === 'chat' ? ' app-cat-pill--active' : ''}`}
               onClick={() => { setActiveTab('chat'); setExpandedCat(null); }}
-              title="Chat — send prompts to one or more AI models simultaneously"
+              title={t('app.chatTitle', 'Send prompts to one or more AI models simultaneously')}
             >
               {t('app.chat', 'Chat')}
             </button>
@@ -1044,7 +1250,7 @@ function AppInner() {
                 <button
                   className={`app-cat-pill${isActive ? ' app-cat-pill--active' : ''}${isOpen && !isActive ? ' app-cat-pill--open' : ''}`}
                   onClick={() => setExpandedCat(prev => prev === cat.id && !isActive ? null : cat.id)}
-                  title="Build — AI IDE, Skill Builder, Swarm, Scheduler, and automation workspaces"
+                  title={t('app.cat.buildTitle', 'Build - AI IDE, Skill Builder, Swarm, Scheduler, and automation workspaces')}
                 >
                   {cat.label}
                   <span className="app-cat-chevron">{isOpen ? '▴' : '▾'}</span>
@@ -1055,7 +1261,7 @@ function AppInner() {
             <button
               className={`app-cat-pill${activeTab === 'colosseum' ? ' app-cat-pill--active' : ''}`}
               onClick={() => { setActiveTab('colosseum'); setExpandedCat(null); }}
-              title="AI Colosseum — calibrate AI agents through competitive games and cognitive pressure testing"
+              title={t('app.tab.colosseumTitle', 'AI Colosseum - calibrate AI agents through competitive games and cognitive pressure testing')}
             >
               {t('app.tab.colosseum', 'AI Colosseum')}
             </button>
@@ -1063,7 +1269,7 @@ function AppInner() {
             <button
               className={`app-cat-pill${activeTab === 'webview' ? ' app-cat-pill--active' : ''}`}
               onClick={() => { setActiveTab('webview'); setExpandedCat(null); }}
-              title="AI WebView — shared browser where you and the AI co-navigate the web together"
+              title={t('app.tab.webviewTitle', 'AI WebView - shared browser where you and the AI co-navigate the web together')}
             >
               {t('app.tab.webview', 'AI WebView')}
             </button>
@@ -1071,7 +1277,7 @@ function AppInner() {
             <button
               className={`app-cat-pill${activeTab === 'p2p' ? ' app-cat-pill--active' : ''}`}
               onClick={() => { setActiveTab('p2p'); setExpandedCat(null); }}
-              title="Collaborate — real-time encrypted P2P session with human chat and shared agent chat"
+              title={t('app.tab.p2pTitle', 'Collaborate - real-time encrypted P2P session with human chat and shared agent chat')}
             >
               {t('app.tab.p2p', 'Collaborate')}
             </button>
@@ -1086,7 +1292,7 @@ function AppInner() {
                 <button
                   className={`app-cat-pill${isActive ? ' app-cat-pill--active' : ''}${isOpen && !isActive ? ' app-cat-pill--open' : ''}`}
                   onClick={() => setExpandedCat(prev => prev === cat.id && !isActive ? null : cat.id)}
-                  title="Create — Music Studio, Voice Studio, Video Editor, Doc Extractor, and Growth Engine"
+                  title={t('app.cat.createTitle', 'Create - Music Studio, Voice Studio, Video Editor, Doc Extractor, and Growth Engine')}
                 >
                   {cat.label}
                   <span className="app-cat-chevron">{isOpen ? '▴' : '▾'}</span>
@@ -1103,7 +1309,7 @@ function AppInner() {
                 <button
                   className={`app-cat-pill${isActive ? ' app-cat-pill--active' : ''}${isOpen && !isActive ? ' app-cat-pill--open' : ''}`}
                   onClick={() => setExpandedCat(prev => prev === cat.id && !isActive ? null : cat.id)}
-                  title="Platform — AI connections, model catalog, settings, and infrastructure"
+                  title={t('app.cat.platformTitle', 'Platform - AI connections, model catalog, settings, and infrastructure')}
                 >
                   {cat.label}
                   <span className="app-cat-chevron">{isOpen ? '▴' : '▾'}</span>
@@ -1118,11 +1324,11 @@ function AppInner() {
             const shownCat   = shownCatId ? filteredNAV_CATS.find(c => c.id === shownCatId) : null;
             const subTabs: NavTab[] = shownCat?.tabs ?? (
               activeTab === 'colosseum'
-                ? [{ id: 'colosseum', label: '🏛️ AI Colosseum', sub: 'Cognitive Arena', title: 'AI Colosseum — calibrate AI agents through competitive games and cognitive pressure testing' }] as NavTab[]
+                ? [{ id: 'colosseum', label: `🏛️ ${t('app.tab.colosseum', 'AI Colosseum')}`, sub: t('app.tab.colosseumSub', 'Cognitive Arena'), title: t('app.tab.colosseumTitle', 'AI Colosseum - calibrate AI agents through competitive games and cognitive pressure testing') }] as NavTab[]
                 : activeTab === 'p2p'
-                ? [{ id: 'p2p', label: t('app.tab.p2p', 'Collaborate'), sub: 'P2P Session', title: 'Collaborate — real-time encrypted P2P session with human chat and shared agent chat' }] as NavTab[]
+                ? [{ id: 'p2p', label: t('app.tab.p2p', 'Collaborate'), sub: t('app.tab.p2pSub', 'P2P Session'), title: t('app.tab.p2pTitle', 'Collaborate - real-time encrypted P2P session with human chat and shared agent chat') }] as NavTab[]
                 : activeTab === 'webview'
-                ? [{ id: 'webview', label: t('app.tab.webview', 'AI WebView'), sub: 'Shared Browser', title: 'AI WebView — shared browser where you and the AI co-navigate the web together' }] as NavTab[]
+                ? [{ id: 'webview', label: t('app.tab.webview', 'AI WebView'), sub: t('app.tab.webviewSub', 'Shared Browser'), title: t('app.tab.webviewTitle', 'AI WebView - shared browser where you and the AI co-navigate the web together') }] as NavTab[]
                 : [{ id: 'chat', label: t('app.chat', 'Chat'), sub: t('app.chatSub', 'Multi-Model AI'), title: t('app.chatTitle', 'Send prompts to one or more AI models simultaneously') }] as NavTab[]
             );
             return (
@@ -1160,13 +1366,29 @@ function AppInner() {
             <span className="coe-command-bar__context" data-testid="coe-context-chip">
               Context: {coeContextLabel}
             </span>
-            <span
+            <div
               className={`coe-command-bar__brain${coeBrainState.unavailable ? ' coe-command-bar__brain--warn' : ''}`}
               data-testid="coe-brain-chip"
               title={coeBrainState.mode === 'dedicated' ? 'Dedicated COE Brain' : 'COE follows the current Talk To model'}
             >
-              COE Brain: {coeBrainState.brainLabel}
-            </span>
+              <span className="coe-command-bar__brain-label">COE Brain</span>
+              <select
+                className="coe-command-bar__brain-select"
+                value={coeBrainState.mode === 'inherit' ? COE_INHERIT_OPTION_VALUE : (coeBrainState.brainId || COE_STARTUP_RECEPTION_BRAIN_ID)}
+                onChange={event => updateCoeBrainSelection(event.target.value)}
+                disabled={!coeActive}
+                aria-label="COE Brain selector"
+                data-testid="coe-brain-select-inline"
+                title={`Current COE Brain: ${coeBrainState.brainLabel}`}
+              >
+                <option value={COE_INHERIT_OPTION_VALUE}>Current Talk To: {coeBrainState.brainLabel}</option>
+                {coeBrainOptions.map(entry => (
+                  <option key={entry.id} value={entry.id} disabled={!entry.available}>
+                    {formatCoeBrainOptionLabel(entry)}
+                  </option>
+                ))}
+              </select>
+            </div>
             <span className="coe-command-bar__voice" data-testid="coe-voice-chip">
               DugBee Voice: active
             </span>
@@ -1388,9 +1610,9 @@ function AppInner() {
           <button
             className="btn-todays-brief"
             onClick={() => setActiveTab('briefing')}
-            title="Today's Brief — AI-generated summary of your app activity, pending runs, and daily context"
+            title={t('app.todaysBriefTitle', "Today's Brief - AI-generated summary of your app activity, pending runs, and daily context")}
           >
-            ☀ Today's Brief
+            {t('app.todaysBrief', "☀ Today's Brief")}
           </button>
           {uiContext === 'chat' && (
             <button
@@ -1405,7 +1627,7 @@ function AppInner() {
             <button
               className={`btn-workflow-prefs${workflowPrefsOpen ? ' btn-workflow-prefs--active' : ''}`}
               onClick={() => { setWorkflowPrefsOpen(v => !v); setBrainOpen(false); }}
-              title="Workflow Preferences — configure routing mode, intent, priority, and modules"
+              title={t('app.workflowPrefsTitle', 'Workflow Preferences - configure routing mode, intent, priority, and modules')}
             >
               {t('app.workflowPrefs', '⚙️ Workflow Prefs')}
             </button>
@@ -1414,36 +1636,57 @@ function AppInner() {
           {/* IMG-2-5: Global camera icon — between Record and Tell it what you want */}
           <button
             onClick={async () => {
+              if (cameraBusy) return;
+              setCameraBusy(true);
+              setCameraStatus(t('app.cameraBusy', 'Capturing...'));
               try {
+                const { save } = await import('@tauri-apps/plugin-dialog');
+                const savePath = await save({
+                  title: t('app.cameraSaveTitle', 'Save Screenshot'),
+                  defaultPath: 'screenshot.png',
+                  filters: [{ name: 'PNG', extensions: ['png'] }],
+                }) as string | null;
+                if (!savePath) {
+                  setCameraStatus('');
+                  return;
+                }
                 const { invoke } = await import('@tauri-apps/api/core');
                 const path = await invoke<string>('capture_app_window');
-                const { save } = await import('@tauri-apps/plugin-dialog');
-                const savePath = await save({ title:'Save Screenshot', defaultPath:'screenshot.png', filters:[{name:'PNG',extensions:['png']}] }) as string|null;
                 if (savePath) {
                   const { copyFile } = await import('@tauri-apps/plugin-fs');
                   await copyFile(path, savePath);
                 }
-              } catch (e) { console.error('Capture failed:', e); }
+                setCameraStatus(t('app.cameraSaved', 'Screenshot saved.'));
+                window.setTimeout(() => setCameraStatus(''), 2500);
+              } catch (e) {
+                console.error('Capture failed:', e);
+                setCameraStatus(t('app.cameraFailed', 'Camera capture failed. Try again after the window finishes loading.'));
+              } finally {
+                setCameraBusy(false);
+              }
             }}
-            title="Camera — capture the More AI window and save as PNG"
-            style={{ fontSize:'28px', background:'transparent', border:'1px solid var(--border-subtle)', color:'var(--text-primary)', padding:'2px 6px', borderRadius:6, cursor:'pointer', lineHeight:1, display:'inline-flex', alignItems:'center', justifyContent:'center', position:'relative', top:'-5px' }}
+            disabled={cameraBusy}
+            aria-label={t('app.cameraTitle', 'Camera - capture the More AI window and save as PNG')}
+            title={t('app.cameraTitle', 'Camera - capture the More AI window and save as PNG')}
+            style={{ fontSize:'28px', background:'transparent', border:'1px solid var(--border-subtle)', color:'var(--text-primary)', padding:'2px 6px', borderRadius:6, cursor: cameraBusy ? 'wait' : 'pointer', opacity: cameraBusy ? 0.72 : 1, lineHeight:1, display:'inline-flex', alignItems:'center', justifyContent:'center', position:'relative', top:'-5px' }}
           >
-            📷
+            {cameraBusy ? '...' : '📷'}
           </button>
+          {cameraStatus && <span className="camera-status" role="status">{cameraStatus}</span>}
           <UnifiedAgentBar onNavigate={tab => setActiveTab(tab as TabId)} />
           <button
             className="btn-about"
             onClick={() => setGoalScreenOpen(true)}
-            title="Home Screen — return to the launch screen to switch your workspace role and filter visible features"
+            title={t('app.homeScreenTitle', 'Home Screen - return to the launch screen to switch your workspace role and filter visible features')}
             style={{ fontSize: '0.78rem' }}
           >
-            🏠 Home Screen
+            🏠 {t('app.homeScreen', 'Home Screen')}
           </button>
           {MODEL_AWARE_TABS.has(activeTab) && (
             <button
               className={`btn-brain${brainOpen ? ' btn-brain--active' : ''}`}
               onClick={() => { setBrainOpen(v => !v); setWorkflowPrefsOpen(false); }}
-              title="Brain — open the Central Brain panel to orchestrate actions across all tabs and configure DugBee's active intelligence"
+              title={t('app.brainTitle', 'Brain - open the Central Brain panel to orchestrate actions across all tabs and configure DugBee active intelligence')}
             >
               {t('app.brain', '🧠 Brain')}
             </button>
@@ -1460,7 +1703,7 @@ function AppInner() {
           {/* Ollama status — only on tabs where local models are actually used */}
           {MODEL_AWARE_TABS.has(activeTab) && <div className="ollama-start-group">
             {!ollamaRunning && (
-              <div className="ollama-parallel-stepper" title="Concurrent model slots — number of Ollama requests that can run in parallel (OLLAMA_NUM_PARALLEL)">
+              <div className="ollama-parallel-stepper" title={t('app.ollamaParallelTitle', 'Concurrent model slots - number of Ollama requests that can run in parallel (OLLAMA_NUM_PARALLEL)')}>
                 <button
                   className="ollama-step-btn"
                   onClick={() => setOllamaNumParallel(n => Math.max(1, n - 1))}
@@ -1499,7 +1742,7 @@ function AppInner() {
                 className="btn-ollama-restart"
                 onClick={handleRestartOllama}
                 disabled={ollamaRestarting || ollamaToggling}
-                title="Kill and restart Ollama (clears stale state)"
+                title={t('app.ollamaRestartTitle', 'Kill and restart Ollama (clears stale state)')}
               >
                 {ollamaRestarting ? '↺…' : '↺'}
               </button>
@@ -1524,17 +1767,17 @@ function AppInner() {
             <button
               className="btn-support btn-support--coffee"
               onClick={() => openUrl("https://buymeacoffee.com/dougtrier")}
-              title="Buy Me a Coffee — support Doug Trier's continued development of More AI by Trier OS"
+              title={t('app.supportCoffeeTitle', 'Buy Me a Coffee - support Doug Trier continued development of More AI by Trier OS')}
             >
-              ☕ Buy Me a Coffee
+              ☕ {t('app.supportCoffee', 'Buy Me a Coffee')}
             </button>
             <button
               className="btn-support btn-support--github"
               onClick={() => openUrl("https://github.com/sponsors/DougTrier")}
-              title="GitHub Sponsors — sponsor More AI by Trier OS on GitHub to support development"
+              title={t('app.supportGithubTitle', 'GitHub Sponsors - sponsor More AI by Trier OS on GitHub to support development')}
             >
               <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true" style={{flexShrink:0}}><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
-              GitHub Sponsors
+              {t('app.supportGithub', 'GitHub Sponsors')}
             </button>
           </div>
           {/* Bottom: token meters spanning full width */}
@@ -1547,16 +1790,16 @@ function AppInner() {
               id="btn-about"
               className="btn-about"
               onClick={() => setAboutOpen(true)}
-              aria-label="About More AI by Trier OS"
-              title="About More AI by Trier OS — version info and credits"
+              aria-label={t('app.aboutAria', 'About More AI by Trier OS')}
+              title={t('app.aboutTitle', 'About More AI by Trier OS - version info and credits')}
             >
               {t('app.about', 'About')}
             </button>
             <button
               className="btn-about btn-lang-picker"
               onClick={cycleLang}
-              title={`${t('common.language', 'Language')}: ${LANGUAGES.find(l => l.code === lang)?.label ?? lang} — click to cycle`}
-              aria-label="Cycle language"
+              title={t('app.languageCycleTitle', 'Language: {{language}} - click to cycle').replace('{{language}}', LANGUAGES.find(l => l.code === lang)?.label ?? lang)}
+              aria-label={t('app.languageCycleAria', 'Cycle language')}
             >
               {LANGUAGES.find(l => l.code === lang)?.flag ?? '🌐'}{' '}
               <span style={{ fontSize: '0.75rem', opacity: 0.8 }}>{lang.toUpperCase()}</span>
@@ -1565,8 +1808,8 @@ function AppInner() {
               id="btn-manual"
               className="btn-about"
               onClick={() => setActiveTab('manual')}
-              aria-label="Manual"
-              title="Manual — open the full in-app documentation covering every feature"
+              aria-label={t('app.manual', 'Manual')}
+              title={t('app.manualTitleLong', 'Manual - open the full in-app documentation covering every feature')}
             >
               {t('app.manual', 'Manual')}
             </button>
@@ -1579,7 +1822,7 @@ function AppInner() {
       {/* ── Body ── */}
       {firstRunBootstrapNotice && (
         <div className="first-run-bootstrap-banner" role="status" data-testid="first-run-bootstrap-banner">
-          <span>{firstRunBootstrapNotice}</span>
+          <span>{firstRunNoticeText}</span>
           <button
             type="button"
             onClick={() => {
@@ -1587,13 +1830,16 @@ function AppInner() {
               setActiveTab('settings');
             }}
           >
-            Local LLM
+            {t('app.localLlm', 'Local LLM')}
           </button>
           <button
             type="button"
             className="first-run-bootstrap-banner__dismiss"
-            aria-label="Dismiss first-run AI setup notice"
-            onClick={() => setFirstRunBootstrapNotice('')}
+            aria-label={t('app.dismissFirstRunAria', 'Dismiss first-run AI setup notice')}
+            onClick={() => {
+              setFirstRunBootstrapNotice('');
+              setFirstRunBootstrapStatus(null);
+            }}
           >
             x
           </button>
@@ -1601,7 +1847,7 @@ function AppInner() {
       )}
 
       <div className="app-body">
-        <Suspense fallback={<div className="workspace-loading">Loading workspace...</div>}>
+        <Suspense fallback={<div className="workspace-loading">{t('app.loadingWorkspace', 'Loading workspace...')}</div>}>
         <div style={{ display: activeTab === 'journal' ? 'block' : 'none', width: '100%', height: '100%' }}>
           {isTabMounted('journal') && <ThinkingTimeline />}
         </div>

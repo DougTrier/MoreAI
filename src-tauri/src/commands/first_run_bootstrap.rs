@@ -188,7 +188,10 @@ pub async fn run_first_run_ai_bootstrap(
     }
     let registry = crate::commands::easy_swarm::load_model_registry(&app).ok();
     if registry.is_none() {
-        warnings.push("Bundled model registry was not available; using built-in starter defaults.".to_string());
+        warnings.push(
+            "Bundled model registry was not available; using built-in starter defaults."
+                .to_string(),
+        );
     }
 
     let starter_pack = build_starter_pack_plan(
@@ -338,7 +341,11 @@ fn parse_netstat_listening_ports(output: &str) -> HashMap<u16, u32> {
     let mut ports = HashMap::new();
     for line in output.lines() {
         let parts = line.split_whitespace().collect::<Vec<_>>();
-        if parts.len() < 5 || !parts.iter().any(|part| part.eq_ignore_ascii_case("LISTENING")) {
+        if parts.len() < 5
+            || !parts
+                .iter()
+                .any(|part| part.eq_ignore_ascii_case("LISTENING"))
+        {
             continue;
         }
         let local_addr = parts[1];
@@ -480,10 +487,7 @@ fn count_hf_cache_model_dirs(path: &Path) -> usize {
         .flat_map(|entries| entries.filter_map(Result::ok))
         .filter(|entry| {
             entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
-                && entry
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("models--")
+                && entry.file_name().to_string_lossy().starts_with("models--")
         })
         .count()
 }
@@ -539,8 +543,14 @@ fn is_model_weight_path(path: &Path) -> bool {
 fn comfyui_checkpoint_candidates_from_home(home: &Path) -> Vec<PathBuf> {
     vec![
         home.join("ComfyUI").join("models").join("checkpoints"),
-        home.join("Documents").join("ComfyUI").join("models").join("checkpoints"),
-        home.join("Desktop").join("ComfyUI").join("models").join("checkpoints"),
+        home.join("Documents")
+            .join("ComfyUI")
+            .join("models")
+            .join("checkpoints"),
+        home.join("Desktop")
+            .join("ComfyUI")
+            .join("models")
+            .join("checkpoints"),
     ]
 }
 
@@ -790,7 +800,8 @@ fn build_starter_pack_plan(
     let message = if required {
         "More AI is a multi-agent AI app, but we do not ship large AI models inside the installer. During setup we did not find any usable local models on this computer, so More AI should download a light starter model for Ollama and a CPU-safe llama.cpp / BitNet model so you have a working base. You can skip or cancel, but a local model or API key will be needed later for the best experience.".to_string()
     } else {
-        "More AI found usable local AI models, so Starter Pack downloads are not required.".to_string()
+        "More AI found usable local AI models, so Starter Pack downloads are not required."
+            .to_string()
     };
     let next_action = if required {
         "Open Settings > Local LLM and approve the Starter Pack downloads.".to_string()
@@ -811,30 +822,29 @@ fn choose_ollama_starter(
     hardware: &BootstrapHardwareProfile,
     installed: &[crate::commands::ollama::OllamaLocalModel],
 ) -> StarterRecommendation {
-    let (model_name, label, size_label, reason) = if hardware.ram_total_mb >= 24 * 1024
-        || hardware.vram_total_mb >= 8 * 1024
-    {
-        (
-            "llama3.1:8b",
-            "Llama 3.1 8B",
-            "~4.7 GB",
-            "Best happy-medium local chat starter for machines with enough memory.",
-        )
-    } else if hardware.ram_total_mb >= 12 * 1024 {
-        (
-            "llama3.2:3b",
-            "Llama 3.2 3B",
-            "~2.0 GB",
-            "Good small local chat starter that still feels useful.",
-        )
-    } else {
-        (
-            "gemma2:2b",
-            "Gemma 2 2B",
-            "~1.6 GB",
-            "Small CPU-friendly starter for low-memory systems.",
-        )
-    };
+    let (model_name, label, size_label, reason) =
+        if hardware.ram_total_mb >= 24 * 1024 || hardware.vram_total_mb >= 8 * 1024 {
+            (
+                "llama3.1:8b",
+                "Llama 3.1 8B",
+                "~4.7 GB",
+                "Best happy-medium local chat starter for machines with enough memory.",
+            )
+        } else if hardware.ram_total_mb >= 12 * 1024 {
+            (
+                "llama3.2:3b",
+                "Llama 3.2 3B",
+                "~2.0 GB",
+                "Good small local chat starter that still feels useful.",
+            )
+        } else {
+            (
+                "gemma2:2b",
+                "Gemma 2 2B",
+                "~1.6 GB",
+                "Small CPU-friendly starter for low-memory systems.",
+            )
+        };
 
     StarterRecommendation {
         runtime: "ollama".to_string(),

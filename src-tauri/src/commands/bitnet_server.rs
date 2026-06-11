@@ -1060,6 +1060,16 @@ pub async fn start_bitnet_server(
 }
 
 #[tauri::command]
+/// Called from the window-close handler — kills the engine PID without needing AppHandle.
+pub fn kill_bitnet_on_exit() {
+    let pid = ENGINE_PID.load(Ordering::SeqCst);
+    if pid != 0 {
+        kill_pid(pid);
+        ENGINE_PID.store(0, Ordering::SeqCst);
+    }
+}
+
+#[tauri::command]
 pub fn stop_bitnet_server(app: AppHandle) -> Result<(), String> {
     USER_STOPPED.store(true, Ordering::Relaxed);
     emit_log(&app, "[BitNet] Stopping engine…");
@@ -1251,9 +1261,9 @@ fn unblock_windows_exe(path: &std::path::Path) {
 fn kill_pid(pid: u32) {
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
-            .output();
+        let mut cmd = std::process::Command::new("taskkill");
+        crate::commands::process_utils::hide_window(&mut cmd);
+        let _ = cmd.args(["/F", "/PID", &pid.to_string()]).output();
     }
     #[cfg(not(target_os = "windows"))]
     {

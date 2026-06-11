@@ -115,7 +115,7 @@ export default function ModelSelect({
   // re-created every time the models list changes length.
   useEffect(() => {
     let unlisten: (() => void) | undefined;
-    import('@tauri-apps/api/event').then(({ listen }) => {
+    import('../lib/tauriEvents').then(({ listen }) => {
       listen<any[]>('p2p:peer_models_updated', event => {
         const pms: ModelRecord[] = event.payload.map(pm => ({
           id: `peer-${pm.model_id}`,

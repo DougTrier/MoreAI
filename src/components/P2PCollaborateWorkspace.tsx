@@ -19,7 +19,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import '../p2p-collaborate.css';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import { useTranslation } from '../i18n';
 import './P2PCollaborateWorkspace.css';
 import { P2PSharedDocumentEditor } from './P2PSharedDocumentEditor';

@@ -21,6 +21,8 @@ For this project, "compile the application" means more than producing the Tauri 
 - Required media tooling such as FFmpeg when music, video, voice, or image features depend on it.
 - First-run setup checks that repair missing runtime pieces without sending the user to random documentation.
 
+The operational release-build runbook is maintained in [RELEASE_BUILD_PROCESS.md](RELEASE_BUILD_PROCESS.md). Plain `npm run tauri build` is not considered a complete More AI release build unless the release resources are injected by the packaging script.
+
 ## User Experience Rule
 
 The user should not need to know what Ollama, ComfyUI, Hugging Face, Piper, FFmpeg, WebView2, CUDA, DirectML, Python, pip, cargo, npm, ports, environment variables, or model manifests are in order to use More AI. Advanced users may inspect and tune these pieces, but ordinary users should get guided buttons and plain-language status.

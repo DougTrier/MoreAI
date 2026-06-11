@@ -97,11 +97,12 @@ async fn collect_pipe_output(
 #[cfg(target_os = "windows")]
 async fn terminate_agent_process_tree(pid: u32) {
     let pid = pid.to_string();
+    let mut taskkill_cmd = tokio::process::Command::new("taskkill");
+    crate::commands::process_utils::hide_window_tokio(&mut taskkill_cmd);
+    taskkill_cmd.args(["/PID", &pid, "/T", "/F"]);
     let _ = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        tokio::process::Command::new("taskkill")
-            .args(["/PID", &pid, "/T", "/F"])
-            .output(),
+        taskkill_cmd.output(),
     )
     .await;
 }
@@ -165,6 +166,7 @@ async fn run_governed_command(
         command_process.args(["-c", command]);
         command_process
     };
+    crate::commands::process_utils::hide_window_tokio(&mut process);
     let mut child = process
         .current_dir(working_dir)
         .stdout(std::process::Stdio::piped())
@@ -3749,7 +3751,9 @@ async fn execute_tool(
 
         // ── git_status — what changed? ────────────────────────────────────
         "git_status" => {
-            let out = std::process::Command::new("git")
+            let mut git_cmd = std::process::Command::new("git");
+            crate::commands::process_utils::hide_window(&mut git_cmd);
+            let out = git_cmd
                 .args(["status", "--short", "--porcelain"])
                 .current_dir(workspace_path)
                 .output()
@@ -3773,7 +3777,9 @@ async fn execute_tool(
             let path_filter = tool_input["path"].as_str();
 
             // Stat summary first (always cheap)
-            let stat = std::process::Command::new("git")
+            let mut git_stat_cmd = std::process::Command::new("git");
+            crate::commands::process_utils::hide_window(&mut git_stat_cmd);
+            let stat = git_stat_cmd
                 .args(["diff", base, "--stat"])
                 .current_dir(workspace_path)
                 .output()
@@ -3786,7 +3792,9 @@ async fn execute_tool(
                 diff_args.push("--".to_string());
                 diff_args.push(p.to_string());
             }
-            let diff_out = std::process::Command::new("git")
+            let mut git_diff_cmd = std::process::Command::new("git");
+            crate::commands::process_utils::hide_window(&mut git_diff_cmd);
+            let diff_out = git_diff_cmd
                 .args(&diff_args)
                 .current_dir(workspace_path)
                 .output()
@@ -3919,7 +3927,9 @@ async fn execute_tool(
                 tokio::task::spawn_blocking(move || -> Result<(bool, String), String> {
                     let out = if kind == "rust" {
                         // --message-format short → compact one-line-per-error format
-                        std::process::Command::new("cargo")
+                        let mut cargo_cmd = std::process::Command::new("cargo");
+                        crate::commands::process_utils::hide_window(&mut cargo_cmd);
+                        cargo_cmd
                             .args(["check", "--message-format", "short"])
                             .current_dir(&rust_dir)
                             .output()
@@ -3935,7 +3945,9 @@ async fn execute_tool(
                         } else {
                             "npx"
                         };
-                        std::process::Command::new(npx)
+                        let mut npx_cmd = std::process::Command::new(npx);
+                        crate::commands::process_utils::hide_window(&mut npx_cmd);
+                        npx_cmd
                             .args(["tsc", "--noEmit", "--pretty", "false"])
                             .current_dir(&ws)
                             .output()
@@ -4686,12 +4698,17 @@ async fn execute_tool(
                 }
 
                 let ws = std::path::Path::new(workspace_path);
-                let output = tokio::process::Command::new(if cfg!(windows) { "cmd" } else { "sh" })
-                    .args(if cfg!(windows) {
-                        vec!["/C", &cmd]
-                    } else {
-                        vec!["-c", &cmd]
-                    })
+                let mut shell_cmd = if cfg!(windows) {
+                    let mut c = tokio::process::Command::new("cmd");
+                    c.args(["/C", &cmd]);
+                    c
+                } else {
+                    let mut c = tokio::process::Command::new("sh");
+                    c.args(["-c", &cmd]);
+                    c
+                };
+                crate::commands::process_utils::hide_window_tokio(&mut shell_cmd);
+                let output = shell_cmd
                     .current_dir(ws)
                     .output()
                     .await
@@ -6003,7 +6020,9 @@ mod governed_command_tests {
     #[cfg(target_os = "windows")]
     fn windows_process_exists(pid: u32) -> bool {
         let filter = format!("PID eq {pid}");
-        let output = std::process::Command::new("tasklist")
+        let mut tasklist_cmd = std::process::Command::new("tasklist");
+        crate::commands::process_utils::hide_window(&mut tasklist_cmd);
+        let output = tasklist_cmd
             .args(["/FI", &filter, "/NH"])
             .output()
             .expect("tasklist");

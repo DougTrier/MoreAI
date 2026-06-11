@@ -2,10 +2,12 @@
 
 import React, { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { useTranslation } from '../i18n';
 
 export const StreamingToolbar: React.FC = () => {
+  const { t } = useTranslation();
   const [streamStatus, setStreamStatus] = useState<'offline' | 'live'>('offline');
   const [platform, setPlatform] = useState<string | null>(null);
   const [duration, setDuration] = useState(0);
@@ -166,7 +168,7 @@ export const StreamingToolbar: React.FC = () => {
           <button
             onClick={toggleMic}
             style={{ marginLeft: 4, background: 'transparent', border: 'none', cursor: 'pointer', padding: 2, color: micMuted ? '#ef4444' : 'var(--color-text-primary)' }}
-            title={micMuted ? "Unmute Mic" : "Mute Mic"}
+            title={micMuted ? t('stream.unmuteMic', 'Unmute Mic') : t('stream.muteMic', 'Mute Mic')}
           >
             {micMuted ? '🔇' : '🎙️'}
           </button>
@@ -174,18 +176,18 @@ export const StreamingToolbar: React.FC = () => {
             onClick={handleStopStream}
             style={{ marginLeft: 8, padding: '2px 6px', fontSize: '11px', background: '#ef4444', color: '#fff', border: 'none', borderRadius: '3px', cursor: 'pointer' }}
           >
-            End Stream
+            {t('stream.endStream', 'End Stream')}
           </button>
         </div>
       ) : (
         <button
           onClick={handleOpenPicker}
           style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'rgba(34, 197, 94, 0.1)', color: '#22c55e', border: '1px solid rgba(34, 197, 94, 0.3)', padding: '4px 10px', borderRadius: '4px', fontSize: '12px', cursor: 'pointer' }}
-          title="Go Live — start a live RTMP stream to YouTube, Twitch, or another configured platform"
+          title={t('stream.goLiveTitle', 'Go Live - start a live RTMP stream to YouTube, Twitch, or another configured platform')}
         >
           <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e' }} />
-          Go Live
-        </button>
+              {t('stream.goLive', 'Go Live')}
+            </button>
       )}
 
       {recordingStatus === 'recording' ? (
@@ -197,34 +199,34 @@ export const StreamingToolbar: React.FC = () => {
             onClick={() => invoke('stop_recording')}
             style={{ marginLeft: 8, padding: '2px 6px', fontSize: '11px', background: '#ef4444', color: '#fff', border: 'none', borderRadius: '3px', cursor: 'pointer' }}
           >
-            Stop REC
+            {t('stream.stopRec', 'Stop REC')}
           </button>
         </div>
       ) : (
         <button
           onClick={handleStartRecording}
           style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'transparent', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.5)', padding: '4px 10px', borderRadius: '4px', fontSize: '12px', cursor: 'pointer' }}
-          title="Record — capture this session as a screen recording (MP4). Saved to your chosen location."
+          title={t('stream.recordTitle', 'Record - capture this session as a screen recording (MP4). Saved to your chosen location.')}
         >
           <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#ef4444' }} />
-          Record
+          {t('stream.record', 'Record')}
         </button>
       )}
 
       {lastRecordingPath && (
         <div style={{ position: 'fixed', bottom: '48px', right: '16px', background: 'var(--color-bg-elevated)', border: '1px solid var(--color-border)', borderRadius: '6px', padding: '8px 12px', fontSize: '11px', color: 'var(--color-text-secondary)', zIndex: 1001, maxWidth: '300px', wordBreak: 'break-all' }}>
-          Recording saved: {lastRecordingPath.split(/[\\/]/).pop()}
+          {t('stream.recordingSaved', 'Recording saved:')} {lastRecordingPath.split(/[\\/]/).pop()}
           <button onClick={() => setLastRecordingPath(null)} style={{ marginLeft: 8, background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--color-text-dim)', fontSize: '11px' }}>×</button>
         </div>
       )}
 
       {pickerOpen && (
         <div style={{ position: 'absolute', top: '50px', right: '100px', background: 'var(--color-bg-elevated)', border: '1px solid var(--color-border)', borderRadius: '6px', padding: '16px', zIndex: 1000, boxShadow: '0 4px 12px rgba(0,0,0,0.2)', width: '250px' }}>
-          <h4 style={{ margin: '0 0 12px 0', fontSize: '14px' }}>Start Stream</h4>
+          <h4 style={{ margin: '0 0 12px 0', fontSize: '14px' }}>{t('stream.startStream', 'Start Stream')}</h4>
           
           {availablePlatforms.length === 0 ? (
             <p style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginBottom: '12px' }}>
-              No platforms configured. Go to Settings {'>'} P2P to add a stream key.
+              {t('stream.noPlatforms', 'No platforms configured. Go to Settings > P2P to add a stream key.')}
             </p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
@@ -247,14 +249,14 @@ export const StreamingToolbar: React.FC = () => {
               onClick={() => setPickerOpen(false)}
               style={{ padding: '4px 8px', fontSize: '12px', background: 'transparent', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)', borderRadius: '4px', cursor: 'pointer' }}
             >
-              Cancel
+              {t('common.cancel', 'Cancel')}
             </button>
             <button 
               onClick={handleGoLive}
               disabled={!selectedPlatform || availablePlatforms.length === 0}
               style={{ padding: '4px 8px', fontSize: '12px', background: '#22c55e', border: 'none', color: '#fff', borderRadius: '4px', cursor: availablePlatforms.length === 0 ? 'not-allowed' : 'pointer', opacity: availablePlatforms.length === 0 ? 0.5 : 1 }}
             >
-              Go Live
+              {t('stream.goLive', 'Go Live')}
             </button>
           </div>
         </div>

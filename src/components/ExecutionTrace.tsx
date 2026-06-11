@@ -8,7 +8,7 @@
  */
 
 import { useState, useEffect, useRef } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '../lib/tauriEvents';
 import type { StreamChunkPayload, StreamDonePayload, StreamErrorPayload } from '../types/engine';
 import { useTranslation } from '../i18n';
 import './ExecutionTrace.css';
