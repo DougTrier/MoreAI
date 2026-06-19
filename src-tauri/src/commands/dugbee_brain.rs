@@ -211,7 +211,7 @@ pub enum LatencyClass {
 /// A discovered brain with all status metadata — returned to the UI
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrainAvailability {
-    /// Stable ID used to reference this brain (e.g. "bitnet", "ollama_llama3:8b")
+    /// Stable ID used to reference this brain (e.g. "bitnet", "ollama:llama3%3A8b")
     pub id: String,
     pub label: String,
     pub icon: String,
@@ -2392,6 +2392,78 @@ fn score_brain_entry(b: &BrainAvailability) -> i32 {
     score
 }
 
+const OLLAMA_BRAIN_ID_PREFIX: &str = "ollama:";
+const LEGACY_OLLAMA_BRAIN_ID_PREFIX: &str = "ollama_";
+
+fn encode_ollama_brain_id(model_name: &str) -> String {
+    let mut encoded = String::with_capacity(model_name.len());
+    for &byte in model_name.as_bytes() {
+        let keep = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~');
+        if keep {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    format!("{OLLAMA_BRAIN_ID_PREFIX}{encoded}")
+}
+
+fn is_ollama_brain_id(id: &str) -> bool {
+    id.starts_with(OLLAMA_BRAIN_ID_PREFIX) || id.starts_with(LEGACY_OLLAMA_BRAIN_ID_PREFIX)
+}
+
+fn decode_percent_component(encoded: &str) -> Option<String> {
+    let bytes = encoded.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = (bytes[i + 1] as char).to_digit(16)?;
+            let lo = (bytes[i + 2] as char).to_digit(16)?;
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn decode_ollama_brain_id(id: &str) -> Option<String> {
+    if let Some(encoded) = id.strip_prefix(OLLAMA_BRAIN_ID_PREFIX) {
+        return decode_percent_component(encoded);
+    }
+    id.strip_prefix(LEGACY_OLLAMA_BRAIN_ID_PREFIX)
+        .map(|legacy| legacy.replace('_', ":"))
+}
+
+#[cfg(test)]
+mod ollama_brain_id_tests {
+    use super::{decode_ollama_brain_id, encode_ollama_brain_id, is_ollama_brain_id};
+
+    #[test]
+    fn ollama_brain_id_round_trips_colons_and_underscores() {
+        let model = "my_model:latest";
+        let id = encode_ollama_brain_id(model);
+        assert_eq!(id, "ollama:my_model%3Alatest");
+        assert!(is_ollama_brain_id(&id));
+        assert_eq!(decode_ollama_brain_id(&id).as_deref(), Some(model));
+    }
+
+    #[test]
+    fn legacy_ollama_brain_ids_still_decode_for_saved_settings() {
+        assert!(is_ollama_brain_id("ollama_llama3_8b"));
+        assert_eq!(
+            decode_ollama_brain_id("ollama_llama3_8b").as_deref(),
+            Some("llama3:8b")
+        );
+    }
+}
+
 /// Estimate capability score for an Ollama model from its name
 fn ollama_model_capability(name: &str) -> u8 {
     let lower = name.to_lowercase();
@@ -2479,7 +2551,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
                     let cap = ollama_model_capability(&name);
                     let label = format!("Ollama — {name}");
                     brains.push(BrainAvailability {
-                        id: format!("ollama_{}", name.replace(':', "_")),
+                        id: encode_ollama_brain_id(&name),
                         label,
                         icon: "🦙".to_string(),
                         available: true,
@@ -2755,7 +2827,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
         let best_id: Option<String> = {
             let ollama_ids: Vec<(String, u8)> = brains
                 .iter()
-                .filter(|b| b.escalation_class == "local" && b.id.starts_with("ollama_"))
+                .filter(|b| b.escalation_class == "local" && is_ollama_brain_id(&b.id))
                 .map(|b| (b.id.clone(), b.capability_score))
                 .collect();
 
@@ -2765,7 +2837,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
                 ollama_ids
                     .iter()
                     .filter(|(id, _)| {
-                        let raw = id.trim_start_matches("ollama_").replace('_', ":");
+                        let raw = decode_ollama_brain_id(id).unwrap_or_else(|| id.clone());
                         let size = size_map.get(&raw).copied().unwrap_or(0);
                         size == 0 || size <= headroom
                     })
@@ -2922,7 +2994,7 @@ pub async fn dugbee_ping_brain(brain_id: String) -> bool {
                 .map(|r| r.status().is_success())
                 .unwrap_or(false)
         }
-        id if id.starts_with("ollama_") => client
+        id if is_ollama_brain_id(id) => client
             .get("http://127.0.0.1:11434/api/tags")
             .send()
             .await
@@ -2945,10 +3017,10 @@ pub async fn dugbee_start_local_brain(
             // Reuse the existing BitNet server command — idempotent if already running
             crate::commands::bitnet_server::start_bitnet_server(app, None, None).await
         }
-        id if id.starts_with("ollama_") => {
+        id if is_ollama_brain_id(id) => {
             // Ollama manages its own process; if the model appeared in /api/tags it's
             // already loaded.  Nothing to start here — just acknowledge.
-            let model = id.strip_prefix("ollama_").unwrap_or(id).replace('_', ":");
+            let model = decode_ollama_brain_id(id).unwrap_or_else(|| id.to_string());
             // Warm up: fire a no-op generate so Ollama loads the weights
             let client = reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(60))
@@ -2981,8 +3053,8 @@ fn friendly_label(id: &str, label: &str) -> String {
         "groq_api" => "Groq · Llama 3.3".to_string(),
         "mistral_api" => "Mistral Large".to_string(),
         "xai_api" => "Grok (xAI)".to_string(),
-        id if id.starts_with("ollama_") => {
-            let model = id.strip_prefix("ollama_").unwrap_or(id).replace('_', ":");
+        id if is_ollama_brain_id(id) => {
+            let model = decode_ollama_brain_id(id).unwrap_or_else(|| id.to_string());
             format!("Ollama · {model}")
         }
         _ => label.to_string(),

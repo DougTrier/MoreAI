@@ -107,6 +107,17 @@ impl KernelCancelRegistry {
         }
     }
 
+    /// Signal cancellation for every currently registered execution session.
+    /// Used by the UI Hard Stop so nested Conductor workers, recursive
+    /// subagents, and approval waits all observe the same emergency stop.
+    pub async fn cancel_all(&self) -> usize {
+        let map = self.flags.lock().await;
+        for flag in map.values() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        map.len()
+    }
+
     /// Check if a session has been cancelled.
     pub async fn is_cancelled(&self, session_id: &str) -> bool {
         let map = self.flags.lock().await;
@@ -259,6 +270,13 @@ pub async fn kernel_cancel_session(
 }
 
 #[tauri::command]
+pub async fn kernel_cancel_all_sessions(
+    registry: tauri::State<'_, KernelCancelRegistry>,
+) -> Result<usize, String> {
+    Ok(registry.cancel_all().await)
+}
+
+#[tauri::command]
 pub async fn kernel_session_is_cancelled(
     registry: tauri::State<'_, KernelCancelRegistry>,
     session_id: String,
@@ -280,6 +298,19 @@ mod tests {
         registry.cancel("shared-session").await;
         assert!(ide_flag.load(Ordering::Relaxed));
         assert!(orchestration_flag.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn kernel_registry_can_cancel_every_active_session() {
+        let registry = KernelCancelRegistry::new();
+        let first = registry.register("first-session").await;
+        let second = registry.register("second-session").await;
+
+        let cancelled = registry.cancel_all().await;
+
+        assert_eq!(cancelled, 2);
+        assert!(first.load(Ordering::Relaxed));
+        assert!(second.load(Ordering::Relaxed));
     }
 
     #[tokio::test]

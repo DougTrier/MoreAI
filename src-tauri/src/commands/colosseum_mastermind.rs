@@ -6,7 +6,7 @@ use rand::seq::SliceRandom;
 use rand::thread_rng;
 use serde::{Deserialize, Serialize};
 
-use crate::score_store::get_score_pool;
+use crate::score_store::try_get_score_pool;
 
 pub const COLORS: &[&str] = &["R", "G", "B", "Y", "W", "P"]; // Red Green Blue Yellow White Purple
 pub const CODE_LENGTH: usize = 4;
@@ -227,7 +227,7 @@ pub fn is_complete(state: &MastermindState) -> bool {
 // ─── Persistence ──────────────────────────────────────────────────────────────
 
 pub async fn load_state(match_id: &str) -> Result<MastermindState, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let row = sqlx::query("SELECT state_json FROM colosseum_match_states WHERE match_id = ?")
         .bind(match_id)
         .fetch_one(pool)
@@ -238,7 +238,7 @@ pub async fn load_state(match_id: &str) -> Result<MastermindState, String> {
 }
 
 pub async fn save_state(match_id: &str, state: &MastermindState) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let now = Utc::now().to_rfc3339();
     let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
     sqlx::query(

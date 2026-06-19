@@ -29,7 +29,24 @@ export function listen<T = unknown>(
   handler: (event: TauriEvent<T>) => void
 ): Promise<UnlistenFn> {
   if (!canUseTauriEvents()) return Promise.resolve(() => {});
-  return tauriListen<T>(event, handler as any);
+  return tauriListen<T>(event, handler as any)
+    .then((unlisten) => () => {
+      try {
+        const result = (unlisten as unknown as () => unknown)();
+        const maybePromise = result as { catch?: (onRejected: (error: unknown) => void) => unknown } | undefined;
+        if (maybePromise && typeof maybePromise.catch === 'function') {
+          maybePromise.catch((error) => {
+            console.warn(`[tauriEvents] listener cleanup failed for ${event}`, error);
+          });
+        }
+      } catch (error) {
+        console.warn(`[tauriEvents] listener cleanup failed for ${event}`, error);
+      }
+    })
+    .catch((error) => {
+      console.warn(`[tauriEvents] listener registration failed for ${event}`, error);
+      return () => {};
+    });
 }
 
 export function emit<T = unknown>(event: string, payload?: T): Promise<void> {

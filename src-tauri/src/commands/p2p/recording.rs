@@ -542,11 +542,7 @@ async fn probe_video_duration(file_path: &str) -> Option<i64> {
 
     let mut command = tokio::process::Command::new(&probe_exe);
     crate::commands::process_utils::hide_window_tokio(&mut command);
-    let out = command
-        .args(&args)
-        .output()
-        .await
-        .ok()?;
+    let out = command.args(&args).output().await.ok()?;
 
     let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
     s.parse::<f64>().ok().map(|f| f as i64)
@@ -558,11 +554,7 @@ async fn probe_duration_via_ffmpeg_stderr(
 ) -> Option<i64> {
     let mut command = tokio::process::Command::new(ffmpeg);
     crate::commands::process_utils::hide_window_tokio(&mut command);
-    let out = command
-        .args(["-i", file_path])
-        .output()
-        .await
-        .ok()?;
+    let out = command.args(["-i", file_path]).output().await.ok()?;
     let stderr = String::from_utf8_lossy(&out.stderr);
     for line in stderr.lines() {
         if line.contains("Duration:") {
@@ -664,10 +656,8 @@ fn find_ffmpeg() -> Option<std::path::PathBuf> {
 
 // ── FFmpeg auto-download (BtbN release discovery with Gyan fallback) ──────────
 
-const FFMPEG_ZIP_URL: &str =
-    "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
-const FFMPEG_RELEASE_API: &str =
-    "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest";
+const FFMPEG_ZIP_URL: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+const FFMPEG_RELEASE_API: &str = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest";
 
 #[derive(Deserialize)]
 struct GithubRelease {

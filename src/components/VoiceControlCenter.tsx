@@ -18,6 +18,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { beeTtsJsonHeaders } from '../lib/beeTtsAuth';
 import beeVoiceContract from '../lib/beeVoiceContract.json';
+import { decodeOllamaTalkToId, isOllamaTalkToId } from '../lib/talkToModelIdentity';
 import {
   COE_SPEECH_MODE_LABELS,
   COE_SPEECH_MODES,
@@ -620,9 +621,9 @@ export default function VoiceControlCenter({
       brain = { type: 'None' };
     } else if (brainId === 'bitnet') {
       brain = { type: 'BitNet', model: 'phi4-mini-1bit' };
-    } else if (brainId.startsWith('ollama_')) {
+    } else if (isOllamaTalkToId(brainId)) {
       // Discovered Ollama model — extract model name from id
-      const model = brainId.replace('ollama_', '').replace(/_/g, ':');
+      const model = decodeOllamaTalkToId(brainId) ?? brainId;
       brain = { type: 'Ollama', model };
     } else if (brainId === 'anthropic_api' || brainId === 'claude') {
       brain = { type: 'Anthropic', model: 'claude-sonnet-4-6' };

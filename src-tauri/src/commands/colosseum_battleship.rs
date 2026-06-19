@@ -7,7 +7,7 @@ use rand::{thread_rng, Rng};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-use crate::score_store::get_score_pool;
+use crate::score_store::try_get_score_pool;
 
 pub const GRID_SIZE: usize = 10;
 
@@ -385,7 +385,7 @@ pub fn legal_actions(state: &BattleshipState) -> Vec<String> {
 // ─── Persistence ──────────────────────────────────────────────────────────────
 
 pub async fn load_state(match_id: &str) -> Result<BattleshipState, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let row = sqlx::query("SELECT state_json FROM colosseum_match_states WHERE match_id = ?")
         .bind(match_id)
         .fetch_one(pool)
@@ -396,7 +396,7 @@ pub async fn load_state(match_id: &str) -> Result<BattleshipState, String> {
 }
 
 pub async fn save_state(match_id: &str, state: &BattleshipState) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let now = Utc::now().to_rfc3339();
     let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
     sqlx::query(

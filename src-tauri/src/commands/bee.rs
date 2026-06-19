@@ -1901,6 +1901,8 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     }
 
     // ── 13-A-3: NOAA weather alerts ───────────────────────────────────────────
+    // Route through live_context so manual/background DugBee alerts share one
+    // provider, timeout, geocoder, and response shape.
     if contains_any(
         &lower,
         &[
@@ -1923,11 +1925,59 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
         let loc = dugbee_skills::get_user_location().await;
         match loc {
             Some(ul) if ul.lat != 0.0 || ul.lon != 0.0 => {
-                match dugbee_skills::get_weather_alerts(ul.lat, ul.lon).await {
-                    Ok(msg)  => return Some(skill_response(msg, "alerts", "⚠️")),
-                    Err(err) => return Some(skill_response(
-                        format!("Couldn't check weather alerts — {err}"), "alerts", "⚠️"
-                    )),
+                let input = crate::commands::live_context::WeatherAlertsLookupInput {
+                    tool: "weather.alerts".to_string(),
+                    query_text: lower.clone(),
+                    location_label: Some(format!("{}, {}", ul.city, ul.region)),
+                    location_confidence: Some("ip_approximate".to_string()),
+                    city: Some(ul.city),
+                    state: Some(ul.region),
+                    country: Some(ul.country),
+                    zip: ul.zip,
+                    timezone: Some(ul.timezone),
+                    lat: Some(ul.lat),
+                    lon: Some(ul.lon),
+                };
+                match crate::commands::live_context::lookup_weather_alerts_live_context(input).await
+                {
+                    Ok(result) if result.status == "ok" && !result.alerts.is_empty() => {
+                        let top = &result.alerts[0];
+                        return Some(skill_response(
+                            format!(
+                                "{} active weather alert for {}: {}. {}",
+                                result.alerts.len(),
+                                result.location_label,
+                                top.event,
+                                if top.headline.is_empty() { &top.severity } else { &top.headline }
+                            ),
+                            "alerts",
+                            "⚠️",
+                        ));
+                    }
+                    Ok(result) if result.status == "no_alerts" => {
+                        return Some(skill_response(
+                            format!("No active weather alerts for {}.", result.location_label),
+                            "alerts",
+                            "⚠️",
+                        ))
+                    }
+                    Ok(result) => {
+                        return Some(skill_response(
+                            result.error.unwrap_or_else(|| {
+                                "I need a usable location before I can check weather alerts."
+                                    .to_string()
+                            }),
+                            "alerts",
+                            "⚠️",
+                        ))
+                    }
+                    Err(err) => {
+                        return Some(skill_response(
+                            format!("Couldn't check weather alerts — {err}"),
+                            "alerts",
+                            "⚠️",
+                        ))
+                    }
                 }
             }
             _ => return Some(skill_response(

@@ -6,7 +6,7 @@
 use rand::{thread_rng, Rng};
 use serde::{Deserialize, Serialize};
 
-use crate::score_store::get_score_pool;
+use crate::score_store::try_get_score_pool;
 
 // ─── Board data ────────────────────────────────────────────────────────────────
 
@@ -379,7 +379,7 @@ pub fn is_complete(s: &MonopolyState) -> bool {
 // ─── Persistence ──────────────────────────────────────────────────────────────
 
 pub async fn load_state(match_id: &str) -> Result<MonopolyState, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let row = sqlx::query_scalar::<_, String>(
         "SELECT state_json FROM colosseum_match_states WHERE match_id = ?",
     )
@@ -391,7 +391,7 @@ pub async fn load_state(match_id: &str) -> Result<MonopolyState, String> {
 }
 
 pub async fn save_state(match_id: &str, s: &MonopolyState) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let json = serde_json::to_string(s).map_err(|e| format!("serialize: {e}"))?;
     sqlx::query(
         "INSERT INTO colosseum_match_states (match_id, state_json, updated_at)

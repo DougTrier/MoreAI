@@ -4,6 +4,8 @@
 import React, { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../../i18n';
+import type { ModelRecord } from '../../types/models';
+import { filterSelectableModels } from '../../lib/modelUtils';
 import './SkillCompiler.css';
 
 interface SkillCompilationStatus {
@@ -28,9 +30,13 @@ export const SkillCompiler: React.FC = () => {
   const [status, setStatus] = useState<SkillCompilationStatus | null>(null);
 
   useEffect(() => {
-    invoke<Array<{ id: string; display_name: string; source_class: string; enabled: boolean }>>('list_models')
+    invoke<ModelRecord[]>('list_models')
       .then(all => {
-        const cloud = all.filter(m => m.enabled && m.source_class !== 'ollama' && m.source_class !== 'local');
+        // Dormant Agent Builder teacher choices still represent real paid/local
+        // execution once enabled, so use the shared chat selector and then keep
+        // the teacher lane to online/API-capable rows only.
+        const cloud = filterSelectableModels(all, { purpose: 'chat' })
+          .filter(m => m.source_class === 'online_api');
         const options = cloud.map(m => ({ id: m.id, label: m.display_name }));
         setAvailableTeachers(options);
         if (options.length > 0) setTeacherModelId(options[0].id);
@@ -247,4 +253,3 @@ export const SkillCompiler: React.FC = () => {
     </div>
   );
 };
-

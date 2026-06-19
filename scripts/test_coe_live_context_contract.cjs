@@ -8,6 +8,8 @@ const root = path.resolve(__dirname, '..');
 const libRoot = path.join(root, 'src', 'lib');
 const sourcePath = path.join(libRoot, 'coeLiveContextContract.ts');
 const beeStripSource = fs.readFileSync(path.join(root, 'src', 'components', 'BeeStrip.tsx'), 'utf8');
+const beeCssSource = fs.readFileSync(path.join(root, 'src', 'components', 'BeeStrip.css'), 'utf8');
+const beeSource = fs.readFileSync(path.join(root, 'src-tauri', 'src', 'commands', 'bee.rs'), 'utf8');
 const rustSource = fs.readFileSync(path.join(root, 'src-tauri', 'src', 'commands', 'live_context.rs'), 'utf8');
 const rustGeocodeSource = fs.readFileSync(path.join(root, 'src-tauri', 'src', 'commands', 'location_geocode.rs'), 'utf8');
 const rustModSource = fs.readFileSync(path.join(root, 'src-tauri', 'src', 'commands', 'mod.rs'), 'utf8');
@@ -89,6 +91,23 @@ assert.equal(classifyLiveContextRequest("What's it like outside?").tool, 'weathe
 assert.equal(classifyLiveContextRequest("What's the weather tomorrow?").tool, 'weather.forecast');
 assert.equal(classifyLiveContextRequest("What's the 10 day outlook?").forecastDays, 10);
 assert.equal(classifyLiveContextRequest('Is it going to rain?').tool, 'weather.precipitation_risk');
+assert.equal(classifyLiveContextRequest('Is it going to rain?').weatherPhenomenon, 'rain');
+assert.equal(classifyLiveContextRequest('Is it going to snow?').weatherPhenomenon, 'snow');
+assert.equal(classifyLiveContextRequest('Any hail tonight?').weatherPhenomenon, 'hail');
+assert.equal(classifyLiveContextRequest('Will there be lightning?').weatherPhenomenon, 'lightning');
+assert.equal(classifyLiveContextRequest('Is it going to be windy?').weatherPhenomenon, 'wind');
+assert.equal(classifyLiveContextRequest('Is there a tornado coming?').weatherPhenomenon, 'tornado');
+assert.equal(classifyLiveContextRequest('Any flood advisories?').tool, 'weather.alerts');
+assert.equal(classifyLiveContextRequest('Any flood advisories?').weatherPhenomenon, 'flood');
+assert.equal(classifyLiveContextRequest('Any flood advisories?').weatherAlertKind, 'advisory');
+assert.equal(classifyLiveContextRequest('Is there a winter storm warning?').tool, 'weather.alerts');
+assert.equal(classifyLiveContextRequest('Is there a winter storm warning?').weatherPhenomenon, 'winter_storm');
+assert.equal(classifyLiveContextRequest('Is there a winter storm warning?').weatherAlertKind, 'warning');
+assert.equal(classifyLiveContextRequest('Severe thunderstorm watch near me').tool, 'weather.alerts');
+assert.equal(classifyLiveContextRequest('Severe thunderstorm watch near me').weatherPhenomenon, 'severe_thunderstorm');
+assert.equal(classifyLiveContextRequest('Severe thunderstorm watch near me').weatherAlertKind, 'watch');
+assert.equal(classifyLiveContextRequest('Any severe weather outlook?').tool, 'weather.alerts');
+assert.equal(classifyLiveContextRequest('Any severe weather outlook?').weatherAlertKind, 'outlook');
 assert.equal(classifyLiveContextRequest('Do I need a jacket?').tool, 'weather.jacket_judgment');
 assert.equal(classifyLiveContextRequest('What are some important news topics for today?').tool, 'news.topics_today');
 assert.equal(classifyLiveContextRequest('What events are happening near me?').tool, 'news.local_events');
@@ -104,6 +123,13 @@ assert.equal(classifyLiveContextRequest('Tomorrow?', {
   locationRef: 'Geneseo, NY',
   resolvedAt: '2026-06-07T12:00:00.000Z',
 }).tool, 'weather.forecast');
+assert.equal(classifyLiveContextRequest('Tomorrow?', {
+  topic: 'weather',
+  tool: 'weather.precipitation_risk',
+  locationRef: 'Geneseo, NY',
+  resolvedAt: '2026-06-07T12:00:00.000Z',
+  weatherPhenomenon: 'snow',
+}).weatherPhenomenon, 'snow', 'Weather phenomenon follow-up should stay specific');
 assert.equal(classifyLiveContextRequest('Tomorrow?'), null, 'Standalone carryover should require a recent weather intent');
 assert.equal(classifyLiveContextRequest('Where did that come from?', {
   topic: 'weather',
@@ -209,11 +235,55 @@ assert.ok(debugAnswer.response.includes('Generated:'));
 
 const tomorrowAnswer = composeWeatherLiveContextAnswer(classifyLiveContextRequest("What's the weather tomorrow?"), weatherResult, savedLocation);
 assert.ok(tomorrowAnswer.response.includes('Tomorrow'));
-assert.ok(tomorrowAnswer.response.includes('Rain chance is 65%'));
+assert.ok(tomorrowAnswer.response.includes('Precipitation chance is 65%'));
 
 const rainAnswer = composeWeatherLiveContextAnswer(classifyLiveContextRequest('Is it going to rain?'), weatherResult, savedLocation);
 assert.ok(rainAnswer.response.includes('peak chance'));
 assert.ok(!rainAnswer.response.includes('Open-Meteo'));
+
+const snowAnswer = composeWeatherLiveContextAnswer(classifyLiveContextRequest('Is it going to snow?'), weatherResult, savedLocation);
+assert.ok(snowAnswer.response.includes('I do not see snow'), 'Rainy forecast must not be answered as snow');
+assert.ok(snowAnswer.response.includes('rather than snow'), 'Snow answer should distinguish rain from snow');
+
+const snowyResult = {
+  ...weatherResult,
+  daily: [
+    { date: '2026-06-07', highF: 30, lowF: 22, weatherCode: 71, precipitationProbabilityMax: 70, precipitationInches: 0.3 },
+  ],
+  hourly: [
+    { time: '2026-06-07T13:00', precipitationProbability: 65, precipitationInches: 0.1, weatherCode: 71 },
+  ],
+};
+const snowPositiveAnswer = composeWeatherLiveContextAnswer(classifyLiveContextRequest('Is it going to snow?'), snowyResult, savedLocation);
+assert.ok(snowPositiveAnswer.response.includes('Yes, snow shows up'), 'Snow codes should produce a snow-specific yes');
+const rainAgainstSnowAnswer = composeWeatherLiveContextAnswer(classifyLiveContextRequest('Is it going to rain?'), snowyResult, savedLocation);
+assert.ok(rainAgainstSnowAnswer.response.includes('rather than rain'), 'Snowy precipitation must not be answered as rain');
+
+const hailResult = {
+  ...weatherResult,
+  daily: [
+    { date: '2026-06-07', highF: 78, lowF: 62, weatherCode: 96, precipitationProbabilityMax: 80, precipitationInches: 0.6 },
+  ],
+  hourly: [
+    { time: '2026-06-07T19:00', precipitationProbability: 75, precipitationInches: 0.3, weatherCode: 96 },
+  ],
+};
+const hailAnswer = composeWeatherLiveContextAnswer(classifyLiveContextRequest('Any hail tonight?'), hailResult, savedLocation);
+assert.ok(hailAnswer.response.includes('Hail shows up'), 'Hail codes should produce a hail-specific warning');
+
+const lightningAnswer = composeWeatherLiveContextAnswer(classifyLiveContextRequest('Will there be lightning?'), {
+  ...hailResult,
+  daily: [{ ...hailResult.daily[0], weatherCode: 95 }],
+  hourly: [{ ...hailResult.hourly[0], weatherCode: 95 }],
+}, savedLocation);
+assert.ok(lightningAnswer.response.includes('lightning or thunderstorms'), 'Lightning should map to thunderstorm forecast codes');
+
+const windAnswer = composeWeatherLiveContextAnswer(classifyLiveContextRequest('Is it windy?'), weatherResult, savedLocation);
+assert.ok(windAnswer.response.includes('breezy'), 'Wind questions should answer from wind speed, not precipitation');
+
+const tornadoAnswer = composeWeatherLiveContextAnswer(classifyLiveContextRequest('Is there a tornado coming?'), weatherResult, savedLocation);
+assert.ok(tornadoAnswer.response.includes('should not answer yes or no to tornado risk'), 'Tornado risk should not be guessed from a normal forecast feed');
+assert.ok(tornadoAnswer.response.includes('National Weather Service'), 'Tornado risk should point at NWS alerts');
 
 const tenDayResult = { ...weatherResult, daily: Array.from({ length: 10 }, (_, i) => ({
   date: `2026-06-${String(7 + i).padStart(2, '0')}`,
@@ -302,13 +372,30 @@ assert.equal(applyCoeSpeechPolicy(newsAnswer.response).blocked, false);
 
 assert.ok(beeStripSource.includes('classifyLiveContextRequest'), 'BeeStrip must intercept weather/news/events/sports requests');
 assert.ok(beeStripSource.includes('lookup_weather_live_context'), 'BeeStrip must call the Rust weather tool');
+assert.ok(beeStripSource.includes('lookup_weather_alerts_live_context'), 'BeeStrip must call the Rust NWS weather alerts tool');
 assert.ok(beeStripSource.includes('lookup_sports_live_context'), 'BeeStrip must call the Rust sports tool');
 assert.ok(beeStripSource.includes('liveContextCacheRef'), 'BeeStrip must maintain a low-latency live-context cache');
 assert.ok(beeStripSource.includes('inferWeatherResponseMode'), 'BeeStrip must keep source/debug metadata behind explicit response modes');
 assert.ok(beeStripSource.includes("responseSource: 'live_context'"), 'BeeStrip must log live context responses deterministically');
+assert.ok(beeStripSource.includes("responseSource: 'weather_alerts_nws'"), 'BeeStrip must log NWS alert responses deterministically');
+assert.ok(beeStripSource.includes('DUGBEE_WEATHER_ALERT_CHECK_MS'), 'DugBee must monitor saved-location weather alerts on a bounded interval');
+assert.ok(beeStripSource.includes('weatherAlertCheckInFlightRef'), 'Background weather alert checks must use an in-flight guard');
+assert.ok(beeStripSource.includes('window.setTimeout(check, 4500)'), 'Background weather alert checks must start after shell/TTS startup has time to settle');
+assert.ok(beeStripSource.includes('window.setInterval(check, DUGBEE_WEATHER_ALERT_CHECK_MS)'), 'Background weather alert checks must run on the bounded interval, not in a startup loop');
+assert.ok(beeStripSource.includes('bee-weather-alert-overlay'), 'Weather alerts must render a native top-layer popup');
+assert.ok(beeCssSource.includes('.bee-weather-alert-overlay'), 'Weather alert overlay styles missing');
+assert.ok(beeCssSource.includes('z-index: 2147483647'), 'Weather alert overlay must sit in the top visual layer');
+assert.ok(beeCssSource.includes('.bee-weather-alert-action--primary'), 'Weather alert popup must include a visible NWS details action');
+assert.ok(beeCssSource.includes('@media (max-width: 560px)'), 'Weather alert popup must have a small-window layout');
+assert.ok(beeCssSource.includes('pointer-events: auto'), 'Weather alert card/actions must remain clickable above the overlay');
+assert.ok(beeStripSource.includes('get_location_profile'), 'Weather alerts must use the saved app location profile');
 assert.ok(beeStripSource.includes('toRecentLiveIntents(recentIntentsRef.current)'), 'BeeStrip must route live context through the Phase 14D session intent trail');
+assert.ok(beeSource.includes('lookup_weather_alerts_live_context'), 'Legacy DugBee weather alert branch must route through the live-context NWS alert source of truth');
+assert.ok(!beeSource.includes('dugbee_skills::get_weather_alerts(ul.lat, ul.lon)'), 'Legacy DugBee weather alert branch must not call the old direct NWS helper');
 
 assert.ok(rustSource.includes('https://api.open-meteo.com/v1/forecast'), 'Rust weather command must use Open-Meteo forecast API');
+assert.ok(rustSource.includes('https://api.weather.gov/alerts/active?point={lat},{lon}'), 'Rust weather alert command must use National Weather Service active alerts by point');
+assert.ok(rustSource.includes('More AI by Trier OS weather-alerts'), 'NWS alert requests must send a More AI User-Agent');
 assert.ok(rustSource.includes('https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard'), 'Rust sports command must use ESPN scoreboard API');
 assert.ok(rustSource.includes('lookup_sports_live_context'), 'Rust sports command must be implemented');
 assert.ok(rustSource.includes('Duration::from_secs(8)'), 'Live context commands must use bounded timeouts');
@@ -319,6 +406,7 @@ assert.ok(rustSource.includes('input.lat'), 'Rust weather command must prefer co
 assert.ok(rustSource.includes('temperature_unit", "fahrenheit"'), 'Weather command must request Fahrenheit for US-friendly speech');
 assert.ok(rustModSource.includes('pub mod live_context'), 'Live context command module must be registered');
 assert.ok(rustLibSource.includes('commands::live_context::lookup_weather_live_context'), 'Live context command must be invokable');
+assert.ok(rustLibSource.includes('commands::live_context::lookup_weather_alerts_live_context'), 'Weather alerts live context command must be invokable');
 assert.ok(rustLibSource.includes('commands::live_context::lookup_sports_live_context'), 'Sports live context command must be invokable');
 assert.equal(packageJson.scripts['test:coe-live-context'], 'node scripts/test_coe_live_context_contract.cjs');
 

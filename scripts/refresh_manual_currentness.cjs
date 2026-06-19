@@ -632,6 +632,57 @@ const packs = {
   },
 };
 
+const languageSupportByLang = {
+  en: [
+    '<h3>Language support</h3>',
+    '<p>More AI currently wraps the application shell and this Manual in <strong>11 languages</strong>: English, Spanish, French, German, Portuguese, Chinese, Japanese, Korean, Arabic, Hindi, and Turkish. Use the header language button or Settings &gt; Language to switch. Product names such as Ollama, HuggingFace, LM Studio, OpenRouter, COE, and DugBee remain product names so setup instructions stay recognizable.</p>',
+  ].join(''),
+  es: [
+    '<h3>Compatibilidad de idiomas</h3>',
+    '<p>More AI muestra la interfaz de la aplicacion y este Manual en <strong>11 idiomas</strong>: ingles, espanol, frances, aleman, portugues, chino, japones, coreano, arabe, hindi y turco. Usa el boton de idioma del encabezado o Configuracion &gt; Idioma para cambiar. Los nombres de productos como Ollama, HuggingFace, LM Studio, OpenRouter, COE y DugBee se mantienen para que las instrucciones de configuracion sigan siendo reconocibles.</p>',
+  ].join(''),
+  fr: [
+    '<h3>Langues prises en charge</h3>',
+    '<p>More AI affiche maintenant l interface de l application et ce manuel en <strong>11 langues</strong> : anglais, espagnol, francais, allemand, portugais, chinois, japonais, coreen, arabe, hindi et turc. Utilisez le bouton de langue dans l en-tete ou Parametres &gt; Langue pour changer. Les noms de produits comme Ollama, HuggingFace, LM Studio, OpenRouter, COE et DugBee restent inchanges pour que les consignes de configuration restent reconnaissables.</p>',
+  ].join(''),
+  de: [
+    '<h3>Sprachunterstuetzung</h3>',
+    '<p>More AI stellt die App-Oberflaeche und dieses Handbuch derzeit in <strong>11 Sprachen</strong> bereit: Englisch, Spanisch, Franzoesisch, Deutsch, Portugiesisch, Chinesisch, Japanisch, Koreanisch, Arabisch, Hindi und Tuerkisch. Wechsle die Sprache ueber die Schaltflaeche im Header oder Einstellungen &gt; Sprache. Produktnamen wie Ollama, HuggingFace, LM Studio, OpenRouter, COE und DugBee bleiben unveraendert, damit Setup-Anweisungen wiedererkennbar bleiben.</p>',
+  ].join(''),
+  pt: [
+    '<h3>Suporte a idiomas</h3>',
+    '<p>More AI mostra a interface do aplicativo e este Manual em <strong>11 idiomas</strong>: ingles, espanhol, frances, alemao, portugues, chines, japones, coreano, arabe, hindi e turco. Use o botao de idioma no cabecalho ou Configuracoes &gt; Idioma para trocar. Nomes de produtos como Ollama, HuggingFace, LM Studio, OpenRouter, COE e DugBee permanecem iguais para que as instrucoes de configuracao continuem reconheciveis.</p>',
+  ].join(''),
+  zh: [
+    '<h3>语言支持</h3>',
+    '<p>More AI 当前将应用界面和本手册覆盖到 <strong>11 种语言</strong>：英语、西班牙语、法语、德语、葡萄牙语、中文、日语、韩语、阿拉伯语、印地语和土耳其语。请使用顶部语言按钮或“设置 &gt; 语言”进行切换。Ollama、HuggingFace、LM Studio、OpenRouter、COE 和 DugBee 等产品名称会保留原名，方便识别安装和配置说明。</p>',
+  ].join(''),
+  ja: [
+    '<h3>言語サポート</h3>',
+    '<p>More AI は現在、アプリの画面とこのマニュアルを <strong>11 言語</strong>で表示します。英語、スペイン語、フランス語、ドイツ語、ポルトガル語、中国語、日本語、韓国語、アラビア語、ヒンディー語、トルコ語に対応しています。ヘッダーの言語ボタン、または 設定 &gt; 言語 から切り替えます。Ollama、HuggingFace、LM Studio、OpenRouter、COE、DugBee などの製品名は、セットアップ手順を見つけやすくするため原名のまま表示します。</p>',
+  ].join(''),
+  ko: [
+    '<h3>언어 지원</h3>',
+    '<p>More AI는 현재 앱 화면과 이 매뉴얼을 <strong>11개 언어</strong>로 제공합니다: 영어, 스페인어, 프랑스어, 독일어, 포르투갈어, 중국어, 일본어, 한국어, 아랍어, 힌디어, 터키어. 상단 언어 버튼 또는 설정 &gt; 언어에서 변경할 수 있습니다. Ollama, HuggingFace, LM Studio, OpenRouter, COE, DugBee 같은 제품 이름은 설정 안내를 쉽게 알아볼 수 있도록 그대로 유지됩니다.</p>',
+  ].join(''),
+  ar: [
+    '<h3>دعم اللغات</h3>',
+    '<p>يعرض More AI واجهة التطبيق وهذا الدليل حاليا في <strong>11 لغة</strong>: الإنجليزية، الإسبانية، الفرنسية، الألمانية، البرتغالية، الصينية، اليابانية، الكورية، العربية، الهندية، والتركية. استخدم زر اللغة في الرأس أو الإعدادات &gt; اللغة للتبديل. تبقى أسماء المنتجات مثل Ollama و HuggingFace و LM Studio و OpenRouter و COE و DugBee كما هي حتى تبقى تعليمات الإعداد سهلة التعرف.</p>',
+  ].join(''),
+  hi: [
+    '<h3>भाषा समर्थन</h3>',
+    '<p>More AI अभी ऐप शेल और इस मैनुअल को <strong>11 भाषाओं</strong> में दिखाता है: अंग्रेजी, स्पेनिश, फ्रेंच, जर्मन, पुर्तगाली, चीनी, जापानी, कोरियाई, अरबी, हिंदी और तुर्की। भाषा बदलने के लिए हेडर का भाषा बटन या Settings &gt; Language उपयोग करें। Ollama, HuggingFace, LM Studio, OpenRouter, COE और DugBee जैसे उत्पाद नाम वैसे ही रखे जाते हैं ताकि सेटअप निर्देश पहचानने में आसान रहें।</p>',
+  ].join(''),
+  tr: [
+    '<h3>Dil destegi</h3>',
+    '<p>More AI uygulama kabugunu ve bu kilavuzu su anda <strong>11 dilde</strong> sunar: Ingilizce, Ispanyolca, Fransizca, Almanca, Portekizce, Cince, Japonca, Korece, Arapca, Hintce ve Turkce. Dili degistirmek icin ust basliktaki dil dugmesini veya Ayarlar &gt; Dil secenegini kullan. Ollama, HuggingFace, LM Studio, OpenRouter, COE ve DugBee gibi urun adlari, kurulum talimatlari kolay taninsin diye ayni kalir.</p>',
+  ].join(''),
+};
+
+function languageSupportFor(lang) {
+  return languageSupportByLang[lang] || languageSupportByLang.en;
+}
+
 function titleFor(localeJson, chapter) {
   return localeJson[chapter.titleKey] || chapter.defaultTitle;
 }
@@ -662,8 +713,337 @@ function localizedCoe(pack, title) {
   ].join('');
 }
 
+const manualTruthChapterIds = new Set([
+  'welcome',
+  'ai',
+  'local-models',
+  'online-models',
+  'downloader',
+  'hf-token',
+  'settings',
+  'provider-matrix',
+  'ollama-status',
+  'troubleshooting',
+  'music',
+]);
+
+const englishManualTruth = {
+  welcome: {
+    current: [
+      'More AI starts with a visible shell and first-run progress instead of a blank setup pause.',
+      'First-run scans existing Ollama models, LM Studio GGUF folders, Hugging Face cache assets, More AI managed folders, and local runtimes before offering downloads.',
+      'The base installer does not bundle large model weights. Starter Pack downloads require explicit user approval.',
+    ],
+    use: [
+      'Use the top navigation for Chat, Build, AI Colosseum, AI WebView, Collaborate, Create, and Platform surfaces.',
+      'Open Settings > Local LLM when the startup banner says no usable local model is available.',
+      'Use hosted/API models only after configuring an account-backed provider key or OpenRouter route.',
+    ],
+    verify: [
+      'A usable model or guided setup path is visible after startup.',
+      'No feature claims to be ready when its runtime is missing.',
+      'Release builds use real runtime/model commands; mock responses are test-only.',
+    ],
+  },
+  ai: {
+    current: [
+      'The AI Registry and Model Setup Center separate discovered assets from runnable models.',
+      'Chat-capable selectors use shared selectability rules so disabled, offline, deprecated, wrong-purpose, or reserved voice rows do not become normal Chat choices.',
+      'Free or account-backed API routes can remain visible when clearly labeled; automated tests still block live paid execution by default.',
+    ],
+    use: [
+      'Review model route, capability, cost, key status, and runtime health before enabling a model.',
+      'Use setup actions for missing keys, missing runtimes, or inventory-only assets instead of forcing a broken selection.',
+      'Refresh inventory after importing or repairing local models so selectors update without restarting the app.',
+    ],
+    verify: [
+      'Every runnable row has a real provider route or local runtime path.',
+      'Reserved DugBee/TTS rows stay out of normal Chat while serving the voice lane.',
+      'OpenRouter/direct duplicates show route and cost labels instead of hiding the distinction.',
+    ],
+  },
+  'local-models': {
+    current: [
+      'Ollama is managed external in this release: More AI can install, start, stop, repair, scan, and import it, but the installer must not claim Ollama is bundled.',
+      'llama.cpp / BitNet is the More AI-owned CPU-safe runtime when bitnet_engine\\llama-server.exe is present.',
+      'LM Studio folders and Hugging Face GGUF files can be discovered while those apps are not running; compatible GGUF imports should route through More AI\'s managed CPU-safe path when possible.',
+    ],
+    use: [
+      'Start with Settings > Local LLM to inspect runtime status and discovered local assets.',
+      'Import existing GGUF files or Ollama disk manifests before downloading anything new.',
+      'Choose the CPU-safe BitNet/llama.cpp starter on no-GPU or low-resource machines unless a better local runtime is already ready.',
+    ],
+    verify: [
+      'Inventory-only transformer weights do not appear as runnable Chat models.',
+      'Partial .incomplete downloads remain unsupported until resumed or re-downloaded.',
+      'Exact model names with underscores and colons survive Talk To, COE, Chat, and DugBee selection.',
+    ],
+  },
+  'online-models': {
+    current: [
+      'Online providers are supported through configured user accounts, direct API routes, OpenAI-compatible endpoints, and OpenRouter.',
+      'A no-local-model machine may use hosted/API models, but More AI should still offer a local Starter Pack path.',
+      'Paid-provider Swarm and Colosseum execution should require human awareness and must not run in default no-money automation.',
+    ],
+    use: [
+      'Configure provider keys before selecting provider rows that require an account.',
+      'Prefer OpenRouter or free/account-backed routes when local hardware cannot run the requested model.',
+      'Check cost and route labels before starting multi-model runs.',
+    ],
+    verify: [
+      'Missing API keys become setup actions or disabled rows.',
+      'Provider errors are shown as plain-language setup/runtime messages with diagnostics available separately.',
+      'No automated test profile sends live paid traffic without an explicit human opt-in.',
+    ],
+  },
+  downloader: {
+    current: [
+      'Model downloads are user-approved setup actions, not hidden installer side effects.',
+      'The downloader distinguishes chat models, BitNet/llama.cpp GGUF assets, image/audio/video assets, and inventory-only files.',
+      'Offline export is the path for a large installer that includes chosen runtimes and model weights.',
+    ],
+    use: [
+      'Scan first, import compatible existing assets, then download only what is still missing.',
+      'Review model size, hardware fit, license/gated status, and target workspace before downloading.',
+      'Use retry/resume guidance for canceled or partial downloads.',
+    ],
+    verify: [
+      'Downloaded assets register only in compatible selectors.',
+      'Large or hardware-mismatched models warn instead of silently failing later.',
+      'Offline packs list included runtimes, models, licenses, and expected size.',
+    ],
+  },
+  'hf-token': {
+    current: [
+      'Hugging Face tokens are needed only for gated or license-restricted downloads.',
+      'Existing Hugging Face cache folders are scanned without requiring the Hugging Face app or website to be open.',
+      'Only compatible local assets become runnable; generic transformer weights stay inventory-only until a supported runner is available.',
+    ],
+    use: [
+      'Add a token when a model requires gate approval or authenticated download.',
+      'Use local inventory to see which cached files are GGUF, image, audio, video, unsupported, or incomplete.',
+      'Import compatible GGUF into the More AI CPU-safe runtime instead of making the user run another desktop app.',
+    ],
+    verify: [
+      'Gated models explain the missing token or license step.',
+      'Partial downloads are clearly marked and not registered as runnable.',
+      'Token handling stays in protected backend/storage paths, not plain visible UI state.',
+    ],
+  },
+  settings: {
+    current: [
+      'Settings > Local LLM is the setup hub for model discovery, runtime dependency status, Starter Pack choices, and repair actions.',
+      'Runtime rows expose ownership truth: bundled More AI, managed external, guided external, host platform, or inventory-only.',
+      'The first-run wizard offers existing models, CPU-safe starter, full local Starter Pack, hosted/API setup, or skip for now.',
+    ],
+    use: [
+      'Use Refresh Status after installing or repairing a runtime.',
+      'Choose a setup intent first, then inspect advanced details only when needed.',
+      'Use diagnostics when a runtime reports missing, warning, warming, repairable, or unsupported.',
+    ],
+    verify: [
+      'Ollama is labeled managed external, not bundled.',
+      'BitNet/llama.cpp is labeled bundled More AI only when the engine binary is present.',
+      'Skip and Cancel explain that a local model or API key is needed for the best AI experience.',
+    ],
+  },
+  'provider-matrix': {
+    current: [
+      'The provider matrix compares local runtimes, direct API providers, OpenRouter routes, bridge routes, and peer routes by health, capability, cost, and account status.',
+      'Selectable provider rows must map to a real endpoint or a clear setup action.',
+      'LM Studio, vLLM, llama.cpp, and BitNet cannot silently fall back to the Ollama port.',
+    ],
+    use: [
+      'Check provider health before starting a long Chat, Swarm, Colosseum, or IDE run.',
+      'Use direct provider rows when you have a key and want the direct route; use OpenRouter when a single routed account is preferred.',
+      'Treat unavailable providers as setup tasks, not selectable execution models.',
+    ],
+    verify: [
+      'Blank local endpoints fail closed except for approved safe defaults such as Ollama, LM Studio, and vLLM.',
+      'Cost labels are visible for routes that can spend money.',
+      'No provider row hides the need for an account, key, runtime, or server.',
+    ],
+  },
+  'ollama-status': {
+    current: [
+      'The local server controls manage Ollama process state for the user, but Ollama remains an external managed runtime in this release.',
+      'Existing Ollama disk manifests can be imported even when the Ollama daemon is not running.',
+      'When inference is requested, More AI should start or repair the managed Ollama route instead of telling the user to hunt for a terminal command.',
+    ],
+    use: [
+      'Use Start Local Server, Stop Local Server, or Repair from the visible controls when Ollama status is stale.',
+      'Use Refresh after changing OLLAMA_MODELS or installing a new local model.',
+      'If Ollama is not the right path for the machine, use the BitNet/llama.cpp starter or hosted/API route.',
+    ],
+    verify: [
+      'Ollama model names import exactly, including underscores and colons.',
+      'A stopped Ollama app does not prevent disk inventory, but chat execution still needs a running managed route.',
+      'Other local providers never borrow the Ollama endpoint silently.',
+    ],
+  },
+  troubleshooting: {
+    current: [
+      'Troubleshooting should start with plain-language status and one repair action before showing logs or stack traces.',
+      'Startup issues should show visible progress phases and write diagnostics instead of leaving a blank window.',
+      'Installer issues are split by installer family: NSIS EXE is recommended; MSI remains blocked as an equal installer until visual and launch validation passes.',
+    ],
+    use: [
+      'Refresh UI for renderer glitches, then use Restart UI only when the page is stuck.',
+      'Use Local LLM repair for runtime/model problems and Diagnostics Export for support.',
+      'For installed-build issues, capture the installer type, launch path, display scaling, startup log, and first-run model state.',
+    ],
+    verify: [
+      'Critical UI faults offer Export Diagnostics and Restart UI.',
+      'Raw ports, stack traces, and Python paths stay behind details unless needed for support.',
+      'Release notes do not present the MSI as equal until clean-machine screenshots and launch logs prove it.',
+    ],
+  },
+  music: {
+    current: [
+      'Music Studio uses a separate ACE-Step Python runtime when python_music_env.zip is packaged or extracted.',
+      'ACE-Step is a music-generation runtime, not an Ollama, LM Studio, or Hugging Face chat model.',
+      'Large music model weights remain managed/on-demand unless a dedicated offline export includes them.',
+    ],
+    use: [
+      'Check Music runtime readiness before generating audio.',
+      'Use the guided setup path when ACE-Step or FFmpeg/media tools are missing.',
+      'Export generated media from the workspace after the runtime reports completion.',
+    ],
+    verify: [
+      'Music runtime failures do not register as broken Chat models.',
+      'FFmpeg/media dependency errors show a repair/download path.',
+      'Installer packaging includes the ACE-Step runtime zip when this release expects local music generation.',
+    ],
+  },
+};
+
+const localizedSetupTruth = {
+  en: {
+    headline: 'Current setup truth',
+    scan: 'More AI scans existing Ollama, LM Studio, Hugging Face, llama.cpp/BitNet, ComfyUI, and More AI model folders before downloading anything.',
+    ownership: 'Ollama is managed external; llama.cpp / BitNet is the More AI-owned CPU-safe path when the engine is packaged.',
+    consent: 'Large model downloads and paid/API routes require user setup or consent.',
+    noMock: 'Compiled EXE/MSI builds must use real commands and manifests. Mock model success is test-only.',
+  },
+  es: {
+    headline: 'Verdad actual de configuración',
+    scan: 'More AI analiza modelos existentes de Ollama, LM Studio, Hugging Face, llama.cpp/BitNet, ComfyUI y carpetas de More AI antes de descargar nada.',
+    ownership: 'Ollama es un runtime externo administrado; llama.cpp / BitNet es la ruta CPU segura propia de More AI cuando el motor está incluido.',
+    consent: 'Las descargas grandes de modelos y las rutas API/de pago requieren configuración o consentimiento del usuario.',
+    noMock: 'Los EXE/MSI compilados deben usar comandos y manifiestos reales. El éxito simulado de modelos es solo para pruebas.',
+  },
+  fr: {
+    headline: 'Vérité actuelle de configuration',
+    scan: 'More AI analyse les modèles existants Ollama, LM Studio, Hugging Face, llama.cpp/BitNet, ComfyUI et les dossiers More AI avant tout téléchargement.',
+    ownership: 'Ollama est un runtime externe géré; llama.cpp / BitNet est le chemin CPU sûr détenu par More AI quand le moteur est fourni.',
+    consent: 'Les gros téléchargements de modèles et les routes API/payantes exigent une configuration ou un accord utilisateur.',
+    noMock: 'Les builds EXE/MSI compilés doivent utiliser de vraies commandes et de vrais manifestes. Les succès simulés sont réservés aux tests.',
+  },
+  de: {
+    headline: 'Aktuelle Setup-Wahrheit',
+    scan: 'More AI scannt vorhandene Ollama-, LM Studio-, Hugging Face-, llama.cpp/BitNet-, ComfyUI- und More AI-Modellordner, bevor etwas geladen wird.',
+    ownership: 'Ollama ist ein verwalteter externer Runtime; llama.cpp / BitNet ist der CPU-sichere More AI-Pfad, wenn die Engine paketiert ist.',
+    consent: 'Grosse Modelldownloads und API-/Bezahlrouten brauchen Einrichtung oder Zustimmung des Benutzers.',
+    noMock: 'Kompilierte EXE/MSI-Builds muessen echte Befehle und Manifeste verwenden. Simulierter Modellerfolg ist nur fuer Tests.',
+  },
+  pt: {
+    headline: 'Verdade atual de configuração',
+    scan: 'More AI verifica modelos existentes de Ollama, LM Studio, Hugging Face, llama.cpp/BitNet, ComfyUI e pastas do More AI antes de baixar qualquer coisa.',
+    ownership: 'Ollama é um runtime externo gerenciado; llama.cpp / BitNet é o caminho seguro para CPU próprio do More AI quando o motor está empacotado.',
+    consent: 'Downloads grandes de modelos e rotas API/pagas exigem configuração ou consentimento do usuário.',
+    noMock: 'Builds EXE/MSI compilados devem usar comandos e manifestos reais. Sucesso simulado de modelo é apenas para testes.',
+  },
+  zh: {
+    headline: '当前设置事实',
+    scan: 'More AI 会先扫描已有的 Ollama、LM Studio、Hugging Face、llama.cpp/BitNet、ComfyUI 和 More AI 模型文件夹，然后才提供下载。',
+    ownership: 'Ollama 在此版本中是受 More AI 管理的外部运行时；打包引擎存在时，llama.cpp / BitNet 是 More AI 自有的 CPU 安全路径。',
+    consent: '大型模型下载以及付费/API 路由需要用户设置或明确同意。',
+    noMock: '编译后的 EXE/MSI 必须使用真实命令和真实清单。模拟模型成功只能用于测试。',
+  },
+  ja: {
+    headline: '現在のセットアップ事実',
+    scan: 'More AI はダウンロード前に、既存の Ollama、LM Studio、Hugging Face、llama.cpp/BitNet、ComfyUI、More AI のモデルフォルダーを確認します。',
+    ownership: 'Ollama は管理対象の外部ランタイムです。llama.cpp / BitNet はエンジン同梱時の More AI 所有のCPU安全パスです。',
+    consent: '大きなモデルのダウンロードや有料/APIルートには、ユーザーの設定または同意が必要です。',
+    noMock: 'コンパイル済み EXE/MSI は実コマンドと実マニフェストを使います。モデル成功のモックはテスト専用です。',
+  },
+  ko: {
+    headline: '현재 설정 사실',
+    scan: 'More AI는 다운로드 전에 기존 Ollama, LM Studio, Hugging Face, llama.cpp/BitNet, ComfyUI, More AI 모델 폴더를 먼저 스캔합니다.',
+    ownership: 'Ollama는 관리되는 외부 런타임입니다. llama.cpp / BitNet은 엔진이 포함된 경우 More AI가 소유한 CPU 안전 경로입니다.',
+    consent: '큰 모델 다운로드와 유료/API 경로는 사용자 설정 또는 동의가 필요합니다.',
+    noMock: '컴파일된 EXE/MSI는 실제 명령과 실제 매니페스트를 사용해야 합니다. 모델 성공 모의 처리는 테스트 전용입니다.',
+  },
+  ar: {
+    headline: 'حقيقة الإعداد الحالية',
+    scan: 'يفحص More AI نماذج Ollama و LM Studio و Hugging Face و llama.cpp/BitNet و ComfyUI ومجلدات More AI الموجودة قبل تنزيل أي شيء.',
+    ownership: 'Ollama وقت تشغيل خارجي مُدار؛ و llama.cpp / BitNet هو مسار More AI الآمن للمعالج عندما يكون المحرك مرفقا.',
+    consent: 'تنزيلات النماذج الكبيرة ومسارات API أو المدفوعة تحتاج إعدادا أو موافقة من المستخدم.',
+    noMock: 'يجب أن تستخدم حزم EXE/MSI المجمعة أوامر وملفات بيان حقيقية. نجاح النموذج الوهمي مخصص للاختبار فقط.',
+  },
+  hi: {
+    headline: 'वर्तमान सेटअप सच',
+    scan: 'More AI कुछ डाउनलोड करने से पहले मौजूदा Ollama, LM Studio, Hugging Face, llama.cpp/BitNet, ComfyUI और More AI मॉडल फ़ोल्डर स्कैन करता है।',
+    ownership: 'Ollama इस रिलीज में managed external runtime है; engine पैक होने पर llama.cpp / BitNet More AI का CPU-safe path है।',
+    consent: 'बड़े model downloads और paid/API routes के लिए user setup या consent चाहिए।',
+    noMock: 'Compiled EXE/MSI builds में real commands और manifests ही होने चाहिए। Mock model success केवल testing के लिए है।',
+  },
+  tr: {
+    headline: 'Güncel kurulum gerçeği',
+    scan: 'More AI indirme yapmadan önce mevcut Ollama, LM Studio, Hugging Face, llama.cpp/BitNet, ComfyUI ve More AI model klasörlerini tarar.',
+    ownership: 'Ollama yönetilen harici runtime olarak kalır; llama.cpp / BitNet motor paketliyse More AI sahipli CPU-güvenli yoldur.',
+    consent: 'Büyük model indirmeleri ve ücretli/API rotaları kullanıcı kurulumu veya onayı gerektirir.',
+    noMock: 'Derlenmiş EXE/MSI gerçek komutlar ve manifestler kullanmalıdır. Sahte model başarısı yalnızca test içindir.',
+  },
+};
+
+function listItems(items) {
+  return `<ul>${items.map(item => `<li>${item}</li>`).join('')}</ul>`;
+}
+
+function orderedItems(items) {
+  return `<ol>${items.map(item => `<li>${item}</li>`).join('')}</ol>`;
+}
+
+function englishSpecialBody(chapter, title) {
+  const details = englishManualTruth[chapter.id];
+  if (!details) return null;
+  const languageSupport = chapter.id === 'welcome' ? languageSupportFor('en') : '';
+  return [
+    `<p><strong>${escapeHtml(title)}</strong> ${englishPurpose[chapter.id] || 'covers this current More AI surface and setup path.'}</p>`,
+    '<h3>Current build reality</h3>',
+    listItems(details.current),
+    '<h3>How to use it</h3>',
+    orderedItems(details.use),
+    '<h3>What to verify</h3>',
+    listItems(details.verify),
+    languageSupport,
+    '<h3>Privacy, cost, and release integrity</h3>',
+    '<p>More AI is local-first. Local work stays on this machine unless you configure a provider, bridge, peer, web action, or external app. Release builds must use real runtime commands, real manifests, and real setup/import/download flows; mock model success belongs only in test fixtures.</p>',
+  ].join('');
+}
+
+function localizedSpecialBody(chapter, title, pack, lang) {
+  if (!manualTruthChapterIds.has(chapter.id)) return null;
+  const truth = localizedSetupTruth[lang] || localizedSetupTruth.en;
+  const languageSupport = chapter.id === 'welcome' ? languageSupportFor(lang) : '';
+  const open = chapter.hasOpen ? pack.use1 : pack.use2;
+  return [
+    `<p>${interpolate(pack.genericIntro, { title: escapeHtml(title) })}</p>`,
+    `<h3>${truth.headline}</h3>`,
+    `<ul><li>${truth.scan}</li><li>${truth.ownership}</li><li>${truth.consent}</li><li>${truth.noMock}</li></ul>`,
+    `<h3>${pack.use}</h3><ol><li>${open}</li><li>${pack.use3}</li><li>${pack.scenarioText}</li></ol>`,
+    `<h3>${pack.check}</h3><p>${pack.verify1}</p>`,
+    languageSupport,
+    `<h3>${pack.privacy}</h3><p>${pack.privacyText}</p>`,
+  ].join('');
+}
+
 function englishBody(chapter, title) {
   if (chapter.id === 'coe') return englishCoe();
+  const specialBody = englishSpecialBody(chapter, title);
+  if (specialBody) return specialBody;
+  const languageSupport = chapter.id === 'welcome' ? languageSupportFor('en') : '';
   const purpose = englishPurpose[chapter.id] || 'covers this current More AI surface, its visible controls, setup requirements, and recovery path.';
   const openText = chapter.hasOpen
     ? 'Use the Manual Open button or the matching top navigation item to jump to the live workspace.'
@@ -676,18 +1056,23 @@ function englishBody(chapter, title) {
     `<ol><li>${openText}</li><li>Use visible page controls as the source of truth; labels in this Manual intentionally match the current UI wherever possible.</li><li>If a feature depends on local services or configured providers, check <strong>Settings &gt; Local LLM</strong>, provider keys, and top status banners before starting.</li></ol>`,
     '<h3>What to verify</h3>',
     '<ul><li>The surface opens without a critical UI fault.</li><li>Primary buttons and status labels are visible and wrap in the selected language.</li><li>Generated work, files, external actions, and API calls happen only after the required setup and permissions are in place.</li></ul>',
+    languageSupport,
     '<h3>Privacy and recovery</h3>',
     '<p>More AI is local-first. Local model, document, and workspace data stay on this machine unless you explicitly configure an API provider, bridge, P2P peer, web action, or external app. If the surface is stuck, refresh the UI, restart the local server if needed, then use diagnostics/export logs for deeper troubleshooting.</p>',
   ].join('');
 }
 
-function localizedBody(chapter, title, pack) {
+function localizedBody(chapter, title, pack, lang) {
   if (chapter.id === 'coe') return localizedCoe(pack, title);
+  const specialBody = localizedSpecialBody(chapter, title, pack, lang);
+  if (specialBody) return specialBody;
   const open = chapter.hasOpen ? pack.use1 : pack.use2;
+  const languageSupport = chapter.id === 'welcome' ? languageSupportFor(lang) : '';
   return [
     `<p>${interpolate(pack.genericIntro, { title: escapeHtml(title) })}</p>`,
     `<h3>${pack.current}</h3><p>${pack.verify1}</p>`,
     `<h3>${pack.use}</h3><ol><li>${open}</li><li>${pack.use2}</li><li>${pack.use3}</li></ol>`,
+    languageSupport,
     `<h3>${pack.privacy}</h3><p>${pack.privacyText}</p>`,
     `<div class="manual-scenario"><div class="manual-scenario-title">${pack.scenario}</div><p>${pack.scenarioText}</p></div>`,
   ].join('');
@@ -707,7 +1092,7 @@ for (const lang of LANGS) {
     const title = titleFor(locale, chapter);
     manualBody[chapter.id] = lang === 'en'
       ? englishBody(chapter, title)
-      : localizedBody(chapter, title, pack);
+      : localizedBody(chapter, title, pack, lang);
   }
   writeJson(path.join(I18N_DIR, `manual_body_${lang}.json`), manualBody);
   console.log(`manual_body_${lang}.json refreshed: ${Object.keys(manualBody).length} visible sections`);

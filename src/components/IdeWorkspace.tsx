@@ -52,7 +52,7 @@ import {
 import IdeEditor, { detectLanguage } from './IdeEditor';
 import IdeModuleLoader, { type LoadedModule, type ModuleRuntimeProps } from './IdeModuleLoader';
 import './IdeWorkspace.css';
-import IdeOrchestraPanel from './IdeOrchestraPanel';
+import IdeOrchestraPanel, { type OrchestraLiveAssignment } from './IdeOrchestraPanel';
 import { useTranslation } from '../i18n';
 import EasySwarmLocalButton from './EasySwarmLocalButton';
 import { findLocalModelConflict, localConflictMessage } from '../lib/localModelConflict';
@@ -62,6 +62,106 @@ import theBeeImg from '../assets/TheBee.png';
 import beeSwarmUrl from '../assets/bee_swarm.wav';
 
 type TauriEventPayload<T> = { payload: T };
+type ConductorTier = 'budget' | 'balanced' | 'performance';
+type ConductorRoute = ReturnType<typeof getModelRouteInfo>['route'];
+
+const CONDUCTOR_WORKER_LIMIT = 5;
+const CONDUCTOR_MAX_OPENROUTER_WORKERS = 1;
+const CONDUCTOR_MIN_WORKERS_BY_TIER: Record<ConductorTier, number> = {
+  budget: 2,
+  balanced: 3,
+  performance: 4,
+};
+const CONDUCTOR_ROUTE_ORDER: Record<ConductorTier, ConductorRoute[]> = {
+  budget: ['local', 'direct', 'openrouter', 'peer'],
+  balanced: ['direct', 'local', 'openrouter', 'peer'],
+  performance: ['direct', 'openrouter', 'local', 'peer'],
+};
+
+function getConductorTargetWorkerCount(tier: ConductorTier, visibleSlots: number): number {
+  const desired = CONDUCTOR_MIN_WORKERS_BY_TIER[tier] ?? CONDUCTOR_MIN_WORKERS_BY_TIER.balanced;
+  const visibleLimit = Number.isFinite(visibleSlots) && visibleSlots > 0 ? visibleSlots : CONDUCTOR_WORKER_LIMIT;
+  return Math.max(1, Math.min(CONDUCTOR_WORKER_LIMIT, visibleLimit, desired));
+}
+
+function conductorProviderKey(model: ModelRecord): string {
+  const route = getModelRouteInfo(model).route;
+  return route === 'openrouter' ? 'openrouter' : `${route}:${model.provider_type ?? 'unknown'}`;
+}
+
+function getConductorProviderMix(models: ModelRecord[]) {
+  const counts: Record<ConductorRoute, number> = { local: 0, direct: 0, openrouter: 0, peer: 0 };
+  models.forEach(model => {
+    counts[getModelRouteInfo(model).route] += 1;
+  });
+  return counts;
+}
+
+function formatConductorProviderMix(models: ModelRecord[]): string {
+  const counts = getConductorProviderMix(models);
+  const parts = [
+    `${counts.local} local`,
+    `${counts.direct} direct API`,
+    `${counts.openrouter} OpenRouter`,
+    `${counts.peer} peer`,
+  ];
+  return `Provider mix: ${parts.join(' / ')}. OpenRouter is capped at ${CONDUCTOR_MAX_OPENROUTER_WORKERS} worker per Conductor run to avoid routed-account rate-limit bursts.`;
+}
+
+function getConductorOpenRouterOverloadMessage(models: ModelRecord[]): string | null {
+  const counts = getConductorProviderMix(models);
+  if (counts.openrouter <= CONDUCTOR_MAX_OPENROUTER_WORKERS) return null;
+  return `This Conductor team has ${counts.openrouter} OpenRouter workers. More AI limits Conductor to ${CONDUCTOR_MAX_OPENROUTER_WORKERS} OpenRouter worker per run so OpenRouter does not take the whole burst and rate-limit the session. Use Assign Team or replace extra OpenRouter workers with direct API or local models.`;
+}
+
+function createProviderBalancedConductorTeam(
+  sortedCandidates: ModelRecord[],
+  tier: ConductorTier,
+  maxWorkers = CONDUCTOR_WORKER_LIMIT,
+): ModelRecord[] {
+  const picked: ModelRecord[] = [];
+  const usedProviders = new Set<string>();
+  const routeCounts = getConductorProviderMix([]);
+  const routeOrder = CONDUCTOR_ROUTE_ORDER[tier] ?? CONDUCTOR_ROUTE_ORDER.balanced;
+
+  const canPick = (model: ModelRecord, requireProviderDiversity: boolean) => {
+    if (picked.some(p => p.id === model.id)) return false;
+    const route = getModelRouteInfo(model).route;
+    if (route === 'openrouter' && routeCounts.openrouter >= CONDUCTOR_MAX_OPENROUTER_WORKERS) {
+      return false;
+    }
+    if (requireProviderDiversity && usedProviders.has(conductorProviderKey(model))) {
+      return false;
+    }
+    return true;
+  };
+
+  const pick = (model: ModelRecord) => {
+    picked.push(model);
+    usedProviders.add(conductorProviderKey(model));
+    routeCounts[getModelRouteInfo(model).route] += 1;
+  };
+
+  for (const route of routeOrder) {
+    if (picked.length >= maxWorkers) break;
+    const next = sortedCandidates.find(model =>
+      getModelRouteInfo(model).route === route && canPick(model, true)
+    );
+    if (next) pick(next);
+  }
+
+  for (const model of sortedCandidates) {
+    if (picked.length >= maxWorkers) break;
+    if (canPick(model, true)) pick(model);
+  }
+
+  for (const model of sortedCandidates) {
+    if (picked.length >= maxWorkers) break;
+    if (canPick(model, false)) pick(model);
+  }
+
+  return picked;
+}
 
 function canListenToTauriEvents(): boolean {
   const host = globalThis as typeof globalThis & {
@@ -72,7 +172,24 @@ function canListenToTauriEvents(): boolean {
 
 function listen<T = unknown>(event: string, handler: (event: TauriEventPayload<T>) => void): Promise<() => void> {
   if (!canListenToTauriEvents()) return Promise.resolve(() => {});
-  return tauriListen<T>(event, handler as any);
+  return tauriListen<T>(event, handler as any)
+    .then((unlisten) => () => {
+      try {
+        const result = (unlisten as unknown as () => unknown)();
+        const maybePromise = result as { catch?: (onRejected: (error: unknown) => void) => unknown } | undefined;
+        if (maybePromise && typeof maybePromise.catch === 'function') {
+          maybePromise.catch((error) => {
+            console.warn(`[IdeWorkspace] listener cleanup failed for ${event}`, error);
+          });
+        }
+      } catch (error) {
+        console.warn(`[IdeWorkspace] listener cleanup failed for ${event}`, error);
+      }
+    })
+    .catch((error) => {
+      console.warn(`[IdeWorkspace] listener registration failed for ${event}`, error);
+      return () => {};
+    });
 }
 
 interface ContextFile {
@@ -850,11 +967,12 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [orchManualModelId, setOrchManualModelId] = useState<string>(
     () => localStorage.getItem('ide_orch_manual_model') ?? ''
   );
-  const [conductorTier, setConductorTier] = useState<'budget' | 'balanced' | 'performance'>(() => {
-    try { return (localStorage.getItem('ide_conductor_tier') ?? 'balanced') as 'budget' | 'balanced' | 'performance'; } catch { return 'balanced'; }
+  const [conductorTier, setConductorTier] = useState<ConductorTier>(() => {
+    try { return (localStorage.getItem('ide_conductor_tier') ?? 'balanced') as ConductorTier; } catch { return 'balanced'; }
   });
   const [conductorHardwareNote, setConductorHardwareNote] = useState<string>('');
   const [conductorTaskType, setConductorTaskType] = useState<string>('');
+  const [conductorProviderMixNote, setConductorProviderMixNote] = useState<string>('');
   const [orchCapabilityId, setOrchCapabilityId] = useState<string | null>(null);
   const [orchSessionId, setOrchSessionId] = useState<string | null>(null);
   const [orchStatus, setOrchStatus] = useState<OrchestratorStatus | null>(null);
@@ -894,17 +1012,19 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { try { localStorage.setItem('ide_conductor_tier', conductorTier); } catch {} }, [conductorTier]);
 
   /** Auto-assign sub-agent team based on conductor tier.
-   *  Returns up to 3 diverse model IDs (different providers where possible).
+   *  Returns a provider-balanced worker set (different providers where possible).
    *  The conductor model itself is excluded from the worker pool. */
-  const buildConductorTeam = (tier: 'budget' | 'balanced' | 'performance'): string[] => {
+  const buildConductorTeam = (tier: ConductorTier, maxWorkers = CONDUCTOR_WORKER_LIMIT): string[] => {
     const exclude = new Set([conductorModelId ?? '']);
     const COST_RANK: Record<string, number> = { free: 0, cheap: 1, mid: 2, premium: 3, standard: 2 };
 
-    // All non-conductor models across every source class (local, online, openrouter, peer, etc.)
-    const allWorkers = allModels.filter(m => !exclude.has(m.id) && m.enabled);
+    // Use the same selectability contract as Chat/Swarm. Auto-assign must not
+    // pull in offline, deprecated, unavailable, or non-chat models just because
+    // they are still marked enabled in the registry.
+    const allWorkers = filterSelectableModels(allModels, { purpose: 'chat' })
+      .filter(m => !exclude.has(m.id));
 
-    // Sort by tier preference — put preferred cost tiers first but NEVER exclude entirely.
-    // This ensures Assign Team always produces results regardless of how models are tagged.
+    // Sort by tier preference while staying inside the selectable worker pool.
     const sortedByTier = [...allWorkers].sort((a, b) => {
       const ra = COST_RANK[a.cost_tier ?? 'mid'] ?? 2;
       const rb = COST_RANK[b.cost_tier ?? 'mid'] ?? 2;
@@ -916,22 +1036,68 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       return midDistA - midDistB;
     });
 
-    // Pick up to 3 diverse workers (one per provider family where possible)
-    const picked: string[] = [];
-    const usedProviders = new Set<string>();
-    for (const m of sortedByTier) {
-      if (picked.length >= 3) break;
-      const provider = m.provider_type ?? 'unknown';
-      if (usedProviders.has(provider)) continue;
-      picked.push(m.id);
-      usedProviders.add(provider);
+    // Pick a rate-safe mix: local/direct/API routes first by tier, with only
+    // one OpenRouter worker per run so one routed account does not absorb the
+    // whole burst and trigger rate limits.
+    return createProviderBalancedConductorTeam(sortedByTier, tier, maxWorkers).map(m => m.id);
+  };
+
+  const applyConductorTeamModels = (teamModels: ModelRecord[], maxWorkers = CONDUCTOR_WORKER_LIMIT) => {
+    const safeTeam = createProviderBalancedConductorTeam(teamModels, conductorTier, maxWorkers);
+    const localIds = safeTeam
+      .filter(m => getModelRouteInfo(m).route === 'local')
+      .map(m => m.id);
+    const onlineIds = safeTeam
+      .filter(m => ['direct', 'openrouter'].includes(getModelRouteInfo(m).route))
+      .map(m => m.id);
+    const peerModel = safeTeam.find(m => getModelRouteInfo(m).route === 'peer');
+
+    setSelectedLocalIdeIds(new Set(localIds));
+    setSelectedIdeOnlineIds(new Set(onlineIds));
+    setSelectedIdePeerId(peerModel?.id ?? null);
+    setConductorProviderMixNote(formatConductorProviderMix(safeTeam));
+    try {
+      localStorage.setItem('ide_local_model_ids', JSON.stringify(localIds));
+      localStorage.setItem('ide_online_model_ids', JSON.stringify(onlineIds));
+      if (peerModel) localStorage.setItem('ide_peer_model_id', peerModel.id);
+      else localStorage.removeItem('ide_peer_model_id');
+    } catch {
+      // Persistence is best-effort; the in-memory team still runs this turn.
     }
-    // Fill remaining slots allowing same provider
-    for (const m of sortedByTier) {
-      if (picked.length >= 3) break;
-      if (!picked.includes(m.id)) picked.push(m.id);
+  };
+
+  const recommendConductorTeamModels = async (
+    taskHint: string,
+    maxWorkers = CONDUCTOR_WORKER_LIMIT,
+  ): Promise<ModelRecord[]> => {
+    try {
+      const rec = await invoke<{ members: {model_id:string;model_name:string;reason:string;source:string;cost_tier:string;task_match:number}[]; hardware_note:string; task_type:string }>(
+        'get_conductor_team_recommendation',
+        { tier: conductorTier, taskHint, maxWorkers }
+      );
+      const teamIds = rec.members
+        .map(m => m.model_id)
+        .filter(id => id !== conductorModelId);
+      const teamModels = allModels.filter(m => teamIds.includes(m.id));
+      const safeTeam = createProviderBalancedConductorTeam(teamModels, conductorTier, maxWorkers);
+      if (safeTeam.length > 0) {
+        setConductorHardwareNote(rec.hardware_note);
+        setConductorTaskType(rec.task_type);
+        return safeTeam;
+      }
+    } catch {
+      // Backend recommendation can be unavailable in dev or during startup.
+      // Fall through to the same selectable-model contract used by manual assign.
     }
-    return picked;
+
+    const fallbackIds = buildConductorTeam(conductorTier, maxWorkers);
+    const fallbackModels = allModels.filter(m => fallbackIds.includes(m.id));
+    const safeFallback = createProviderBalancedConductorTeam(fallbackModels, conductorTier, maxWorkers);
+    if (safeFallback.length > 0) {
+      setConductorHardwareNote('Provider-balanced local/direct/OpenRouter fallback team.');
+      setConductorTaskType('');
+    }
+    return safeFallback;
   };
 
   const handleOrchDecompose = async () => {
@@ -1143,6 +1309,25 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [terminalHeight, setTerminalHeight] = useState(() => Number(localStorage.getItem('ide_terminal_height')) || 200);
   const [orchestraWidth, setOrchestraWidth] = useState(() => Number(localStorage.getItem('ide_orchestra_width')) || 320);
   const [orchestraSlotCount, setOrchestraSlotCount] = useState(() => Number(localStorage.getItem('ide_orchestra_slot_count')) || 6);
+  const [orchestraLiveAssignments, setOrchestraLiveAssignments] = useState<OrchestraLiveAssignment[]>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('ide_orchestra_live_assignments') ?? '[]');
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((entry): entry is OrchestraLiveAssignment =>
+          entry &&
+          typeof entry.sessionId === 'string' &&
+          typeof entry.modelId === 'string' &&
+          typeof entry.directive === 'string' &&
+          ['running', 'repair', 'done', 'error'].includes(entry.status) &&
+          Array.isArray(entry.lines)
+        )
+        .slice(-32);
+    } catch {
+      return [];
+    }
+  });
+  const conductorWorkerModelBySessionRef = useRef<Map<string, string>>(new Map());
   /**
    * IDE execution mode.
    * 'conductor' — one model orchestrates a swarm; conductor files are private.
@@ -1169,6 +1354,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     try { return JSON.parse(localStorage.getItem('ide_agent_messages') ?? '[]'); } catch { return []; }
   });
   const agentMessagesRef = useRef<AgentMessage[]>(agentMessages);
+  const agentToolNamesByCallIdRef = useRef<Map<string, string>>(new Map());
   const [agentRunning, setAgentRunning] = useState(false);
   const [agentInterruptCheckpoint, setAgentInterruptCheckpoint] = useState<CoeAgentInterruptCheckpoint | null>(null);
   const agentInterruptCheckpointRef = useRef<CoeAgentInterruptCheckpoint | null>(agentInterruptCheckpoint);
@@ -1287,6 +1473,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   interface CmdApprovalRequest { session_id: string; command: string; reason: string; approval_token: string; }
   const [cmdApprovalRequest, setCmdApprovalRequest] = useState<CmdApprovalRequest | null>(null);
   const [autoApproveCommands, setAutoApproveCommands] = useState<boolean>(() => localStorage.getItem('agent_auto_approve_cmds') === 'true');
+  const autoApproveCommandsRef = useRef<boolean>(localStorage.getItem('agent_auto_approve_cmds') === 'true');
   const [agentPerFileConfirm, setAgentPerFileConfirm] = useState<boolean>(() => localStorage.getItem('agent_per_file_confirm') === 'true');
   const [lastIntentText, setLastIntentText] = useState<string>(''); // text before most recent tool call
   const lastTextBeforeToolRef = useRef<string>(''); // accumulates text chunks between tool calls
@@ -1719,6 +1906,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   });
   const [isSending, setIsSending] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
+  const [hardStopBusy, setHardStopBusy] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
   const [allModels, setAllModels] = useState<ModelRecord[]>([]);
@@ -1794,6 +1982,17 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   // Always-fresh workspace path ref for use inside stream effect closures
   const workspacePathRef = useRef<string | null>(null);
   workspacePathRef.current = workspacePath;
+
+  const refreshWorkspaceTree = useCallback(async (reason = 'manual') => {
+    const wp = workspacePathRef.current;
+    if (!wp) return;
+    try {
+      const entries = await invoke<FileEntry[]>('read_dir', { workspacePath: wp, targetPath: wp });
+      setRootEntries(entries);
+    } catch (e) {
+      console.warn(`[IDE] Workspace tree refresh failed after ${reason}:`, e);
+    }
+  }, []);
 
   useEffect(() => {
     const unlistens = [
@@ -1989,6 +2188,10 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('agent_allow_write', String(agentAllowWrite)); }, [agentAllowWrite]);
   useEffect(() => { localStorage.setItem('agent_allow_terminal', String(agentAllowTerminal)); }, [agentAllowTerminal]);
   useEffect(() => { localStorage.setItem('agent_max_tool_calls', String(agentMaxToolCalls)); }, [agentMaxToolCalls]);
+  useEffect(() => {
+    autoApproveCommandsRef.current = autoApproveCommands;
+    try { localStorage.setItem('agent_auto_approve_cmds', String(autoApproveCommands)); } catch {}
+  }, [autoApproveCommands]);
   // Persist conversation history and UI state across refreshes
   useEffect(() => {
     agentMessagesRef.current = agentMessages;
@@ -1998,6 +2201,11 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { agentCurrentPhaseRef.current = agentCurrentPhase; }, [agentCurrentPhase]);
   useEffect(() => { agentLastActionRef.current = agentLastAction; }, [agentLastAction]);
   useEffect(() => { agentInterruptCheckpointRef.current = agentInterruptCheckpoint; }, [agentInterruptCheckpoint]);
+  useEffect(() => {
+    try {
+      localStorage.setItem('ide_orchestra_live_assignments', JSON.stringify(orchestraLiveAssignments.slice(-32)));
+    } catch {}
+  }, [orchestraLiveAssignments]);
   useEffect(() => { try { localStorage.setItem('ide_messages', JSON.stringify(ideMessages.slice(-100))); } catch {} }, [ideMessages]);
   useEffect(() => { try { localStorage.setItem('ide_context_files', JSON.stringify(contextFiles)); } catch {} }, [contextFiles]);
   useEffect(() => { localStorage.setItem('ide_context_scope', contextScope); }, [contextScope]);
@@ -2343,8 +2551,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     ids.push(...selectedLocalIdeIds);
     ids.push(...selectedIdeOnlineIds);
     if (selectedIdePeerId) ids.push(selectedIdePeerId);
-    // Fallback: if nothing selected in model bar but models exist, use all enabled models
-    if (ids.length === 0) return allModels.map(m => m.id);
+    // IDE execution must be explicit. Falling back to every enabled model makes
+    // an imported catalog look like selected workers and can burst hundreds of
+    // OpenRouter calls into one Conductor run.
     return [...new Set(ids)];
   })();
 
@@ -2792,8 +3001,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
             invoke('write_file_content', { workspacePath: wp, relativePath: fw.path, content: fw.content })
               .catch(e => console.error('Auto-apply failed:', fw.path, e))
           )
-        ).then(() => invoke<FileEntry[]>('read_dir', { workspacePath: wp, targetPath: wp }))
-          .then(entries => setRootEntries(entries))
+        ).then(() => refreshWorkspaceTree('auto-applied IDE file block'))
           .catch(console.error);
         setIdeMessages(prev => prev.map(m =>
           m.id === `${sid}:${mid}`
@@ -2854,7 +3062,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     ]);
 
     return () => { unlisteners.forEach(p => p.then(f => f())); };
-  }, [activeSessionId, isExecuting]);
+  }, [activeSessionId, isExecuting, refreshWorkspaceTree]);
 
   // Escape key cancels executing session
   useEffect(() => {
@@ -2874,6 +3082,151 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     setIsExecuting(false);
     setActiveSessionId(null);
     activeSessionIdRef.current = null;
+  };
+
+  const handleHardStopAgents = async () => {
+    if (hardStopBusy) return;
+    setHardStopBusy(true);
+    autoContinueRef.current = false;
+    setAutoContinue(false);
+    agentInterruptPendingRef.current = false;
+    const streamingSessionId = activeSessionIdRef.current;
+    const agentSessionId = agentSessionIdRef.current;
+
+    try {
+      const cancelledCount = await invoke<number>('kernel_cancel_all_sessions').catch(() => 0);
+      await Promise.allSettled([
+        streamingSessionId ? invoke('cancel_prompt', { sessionId: streamingSessionId }) : Promise.resolve(),
+        streamingSessionId ? invoke('cancel_agent_loop', { sessionId: streamingSessionId }) : Promise.resolve(),
+        agentSessionId ? invoke('cancel_agent_loop', { sessionId: agentSessionId }) : Promise.resolve(),
+      ]);
+      if (writeConfirmRequest) {
+        await invoke('respond_to_write_confirm', {
+          requestId: writeConfirmRequest.request_id,
+          approved: false,
+        }).catch(() => {});
+      }
+      if (cmdApprovalRequest) {
+        await invoke('respond_to_cmd_approval', {
+          token: cmdApprovalRequest.approval_token,
+          approved: false,
+        }).catch(() => {});
+      }
+      if (toolApprovalRequest) {
+        await invoke('respond_to_tool_approval', {
+          sessionId: toolApprovalRequest.session_id,
+          requestId: toolApprovalRequest.request_id,
+          approved: false,
+        }).catch(() => {});
+      }
+
+      setWriteConfirmRequest(null);
+      setCmdApprovalRequest(null);
+      setToolApprovalRequest(null);
+      setAgentRunning(false);
+      setAgentLastAction('Hard Stop requested for all active agents.');
+      setAgentCurrentPhase('');
+      setIsExecuting(false);
+      setIsSending(false);
+      setActiveSessionId(null);
+      activeSessionIdRef.current = null;
+      activeSessionModelIds.current = [];
+      setOrchestraLiveAssignments(prev => prev.map(a => ({
+        ...a,
+        status: a.status === 'done' ? a.status : 'error',
+        lines: [...a.lines, 'Hard Stop requested for all agents.'].slice(-18),
+        updatedAt: Date.now(),
+      })));
+      setIdeMessages(prev => prev.map(m =>
+        m.streaming ? { ...m, streaming: false, error: 'Hard Stop requested.' } : m
+      ));
+      setSendError(`Hard Stop sent to ${cancelledCount} active agent session${cancelledCount === 1 ? '' : 's'}.`);
+    } catch (e) {
+      setSendError(`Hard Stop failed: ${String(e)}`);
+    } finally {
+      setHardStopBusy(false);
+    }
+  };
+
+  const hasConductorProjectState =
+    Boolean(selectedConductorId) ||
+    conductorFiles.length > 0 ||
+    selectedLocalIdeIds.size > 0 ||
+    selectedIdeOnlineIds.size > 0 ||
+    Boolean(selectedIdePeerId) ||
+    orchestraLiveAssignments.length > 0 ||
+    Boolean(activeSwarmId) ||
+    ideMessages.length > 0;
+
+  const hasHardStopTarget =
+    agentRunning ||
+    isExecuting ||
+    isSending ||
+    Boolean(activeSessionId) ||
+    Boolean(activeSessionIdRef.current) ||
+    orchestraLiveAssignments.some(a => a.status === 'running' || a.status === 'repair') ||
+    Boolean(writeConfirmRequest) ||
+    Boolean(cmdApprovalRequest) ||
+    Boolean(toolApprovalRequest);
+
+  useEffect(() => {
+    if (!workspacePath || !hasHardStopTarget) return;
+    void refreshWorkspaceTree('active agent start');
+    const refreshTimer = window.setInterval(() => {
+      void refreshWorkspaceTree('active agent polling');
+    }, 2500);
+    return () => window.clearInterval(refreshTimer);
+  }, [workspacePath, hasHardStopTarget, refreshWorkspaceTree]);
+
+  const handleClearConductorProject = async () => {
+    if (!hasConductorProjectState) return;
+
+    const ok = window.confirm(
+      'Clear the current Conductor project setup?\n\n' +
+      'This removes Conductor file injections, selected conductor/worker agents, live assignments, loaded swarm identity, and visible IDE conversation context. It does not delete any files from disk.',
+    );
+    if (!ok) return;
+
+    if (hasHardStopTarget) {
+      await handleHardStopAgents();
+    }
+
+    const conductorFilePaths = new Set(
+      conductorFiles.map(f => f.path.replace(/\\/g, '/').toLowerCase()),
+    );
+
+    setIdeMode('conductor');
+    setRightTab('ai');
+    setSelectedConductorId(null);
+    setConductorFiles([]);
+    setConductorHardwareNote('');
+    setConductorTaskType('');
+    setConductorProviderMixNote('');
+    setSelectedLocalIdeIds(new Set());
+    setSelectedIdeOnlineIds(new Set());
+    setSelectedIdePeerId(null);
+    setActiveSwarmId(null);
+    setActiveSwarmName(null);
+    setLoadedSwarmSnapshot([]);
+    setSwarmActiveModelIds(new Set());
+    setOrchestraLiveAssignments([]);
+    setPromptText('');
+    setContextFiles([]);
+    setSendError(null);
+    setDebugContextAttached(false);
+    activeSessionModelIds.current = [];
+    ideCurrentResponsesRef.current.clear();
+    conductorWorkerModelBySessionRef.current.clear();
+    startNewIdeConversation();
+
+    if (activeFile && conductorFilePaths.has(activeFile.path.replace(/\\/g, '/').toLowerCase())) {
+      setActiveFile(null);
+      setFileContent('');
+      setImagePreviewUrl(null);
+      setIsDirty(false);
+      setSelectedText('');
+      setMonacoDiagnostics([]);
+    }
   };
 
   const handleContinueIde = () => handleSendIdePrompt('__CONTINUE__');
@@ -2897,8 +3250,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         updated[fileIdx] = { ...updated[fileIdx], applied: true };
         return { ...m, fileWrites: updated };
       }));
-      const entries = await invoke<FileEntry[]>('read_dir', { workspacePath, targetPath: workspacePath });
-      setRootEntries(entries);
+      await refreshWorkspaceTree('manual file apply');
       if (activeFile && activeFile.path.replace(/\\/g, '/').endsWith(filePath.replace(/\\/g, '/'))) {
         handleFileSelect(activeFile);
       }
@@ -2998,23 +3350,62 @@ Rules:
     setIsSending(true);
     setSendError(null);
     try {
-      if (activeIdeModelIds.length === 0) {
+      if (activeIdeModelIds.length === 0 && !isConductorMode) {
         setSendError('No AI models selected. Choose a model in the bar above or enable models in the AI tab.');
         setIsSending(false);
         return;
       }
 
-      // CONDUCTOR GUARD: A conductor with no sub-agents will do all the work itself
-      // with no file access — any output will be hallucinated from the conductor files only.
-      // Block the send and force the user to assign a team first.
-      if (isConductorMode && !isOrchestra && !isContinue) {
+      let runtimeOrchestraIds = orchestraIds;
+
+      // A Conductor should conduct by default. If the user has picked the
+      // Conductor and price tier but has not built a full worker team, complete
+      // the team here from the hardware-aware recommendation service. The
+      // lightning button remains a preview/manual override, not a required step.
+      const conductorTargetWorkerCount = getConductorTargetWorkerCount(conductorTier, orchestraSlotCount);
+      if (isConductorMode && conductorModelId && runtimeOrchestraIds.length < conductorTargetWorkerCount && !isContinue) {
+        const taskHint = `${overridePrompt.trim()} ${conductorFiles.map(f => f.name).join(' ')}`.trim() || 'code audit implementation';
+        const currentWorkerModels = runtimeOrchestraIds
+          .map(id => allModels.find(m => m.id === id))
+          .filter((m): m is ModelRecord => Boolean(m));
+        const autoTeamModels = await recommendConductorTeamModels(taskHint, conductorTargetWorkerCount);
+        const resolvedConductorTeamModels = createProviderBalancedConductorTeam(
+          [...currentWorkerModels, ...autoTeamModels].filter(m => m.id !== conductorModelId),
+          conductorTier,
+          conductorTargetWorkerCount,
+        );
+        runtimeOrchestraIds = resolvedConductorTeamModels
+          .map(m => m.id)
+          .filter(id => id !== conductorModelId);
+        if (runtimeOrchestraIds.length > 0) {
+          applyConductorTeamModels(resolvedConductorTeamModels, conductorTargetWorkerCount);
+        }
+      }
+
+      // If auto-assignment cannot find a selectable worker, stop here. Running
+      // a Conductor without workers would produce planning-only output instead
+      // of a real full-tooling audit/build.
+      if (isConductorMode && runtimeOrchestraIds.length === 0 && !isContinue) {
         setSendError(
-          '⚠ No sub-agents assigned — the Conductor cannot delegate tasks or read any files. ' +
-          'Click ⚡ Assign Team to add workers, then try again. ' +
-          'Without a team, any audit or analysis the Conductor produces will be fabricated from the planning documents only.'
+          'No eligible sub-agents could be assigned for this Conductor run. ' +
+          'Add or enable at least one selectable local, direct API, OpenRouter, or peer worker model, then try again. ' +
+          'The Conductor will not fabricate an audit from planning documents only.'
         );
         setIsSending(false);
         return;
+      }
+
+      if (isConductorMode && runtimeOrchestraIds.length > 0 && !isContinue) {
+        const conductorWorkerModels = runtimeOrchestraIds
+          .map(id => allModels.find(m => m.id === id))
+          .filter((m): m is ModelRecord => Boolean(m));
+        const providerMixError = getConductorOpenRouterOverloadMessage(conductorWorkerModels);
+        setConductorProviderMixNote(formatConductorProviderMix(conductorWorkerModels));
+        if (providerMixError) {
+          setSendError(providerMixError);
+          setIsSending(false);
+          return;
+        }
       }
 
       const [baseExecutionPrompt, workspaceSysPrompt] = await Promise.all([
@@ -3031,38 +3422,183 @@ Rules:
         setDebugContextAttached(false);
       }
 
-      // Phase 8: Staged Conductor execution path.
-      // When a conductor model and workers are both present, use the real staged
-      // execute_conductor_session instead of concurrent execute_prompt.
-      if (isConductorMode && conductorModelId && orchestraIds.length > 0 && !isContinue) {
+      // Phase 8: full-tooling Conductor/Orchestra execution path.
+      // When a conductor model and workers are both present, delegate to the
+      // backend runner so workers use governed IDE tools and audit-out repair.
+      if (isConductorMode && conductorModelId && runtimeOrchestraIds.length > 0 && !isContinue) {
+        let conductorTask = executionPrompt;
+        if (conductorFiles.length > 0) {
+          const fileContentParts = await Promise.all(
+            conductorFiles.map(async f => {
+              try {
+                const content = await invoke<string>('read_conductor_file', { targetPath: f.path });
+                return `\n---\nCONDUCTOR FILE: ${f.name}\nPath: ${f.path}\n\`\`\`markdown\n${content.slice(0, 10000)}${content.length > 10000 ? '\n... (truncated)' : ''}\n\`\`\``;
+              } catch (e: any) {
+                return `\n---\nCONDUCTOR FILE: ${f.name}\nCould not read this file: ${String(e)}\nPath: ${f.path}`;
+              }
+            }),
+          );
+          conductorTask =
+            `${executionPrompt}\n\n` +
+            `## Conductor Planning Files\n` +
+            `Use these files to create concrete worker directives. Workers can read/write the workspace at ${workspacePath ?? '(workspace not selected)'}, but they do not see these private conductor files unless you put specific instructions in their directives.\n` +
+            fileContentParts.join('\n');
+        }
+
         const conductorSessionId = 'conductor_' + crypto.randomUUID();
+        const conductorProgressMsgId = `${conductorSessionId}:progress`;
+        const conductorProgressLines: string[] = ['Starting Conductor session...'];
+        const renderConductorProgress = () =>
+          `## Conductor Running\n${conductorProgressLines.slice(-18).map(line => `- ${line}`).join('\n')}`;
+        const progressMsg: IdeMessage = {
+          id: conductorProgressMsgId,
+          role: 'assistant',
+          content: renderConductorProgress(),
+          modelId: conductorModelId,
+          streaming: true,
+        };
+        const updateConductorProgress = (content: string, streaming = true) => {
+          setIdeMessages(prev => prev.map(m =>
+            m.id === conductorProgressMsgId ? { ...m, content, streaming } : m
+          ));
+        };
+        const appendConductorProgress = (line: string) => {
+          conductorProgressLines.push(line);
+          updateConductorProgress(renderConductorProgress(), true);
+        };
+        const upsertLiveAssignment = (assignment: OrchestraLiveAssignment) => {
+          setOrchestraLiveAssignments(prev => {
+            const idx = prev.findIndex(a => a.sessionId === assignment.sessionId);
+            if (idx === -1) return [...prev, assignment];
+            const next = [...prev];
+            next[idx] = { ...next[idx], ...assignment, lines: assignment.lines.length ? assignment.lines : next[idx].lines };
+            return next;
+          });
+        };
+        const appendLiveAssignmentLine = (sessionId: string, line: string, status?: OrchestraLiveAssignment['status']) => {
+          setOrchestraLiveAssignments(prev => prev.map(a =>
+            a.sessionId === sessionId
+              ? { ...a, status: status ?? a.status, lines: [...a.lines, line].slice(-18), updatedAt: Date.now() }
+              : a
+          ));
+        };
+        conductorWorkerModelBySessionRef.current.clear();
+        setOrchestraLiveAssignments([]);
+        setIdeMessages(prev => [...prev, progressMsg]);
         setIsExecuting(true);
         setActiveSessionId(conductorSessionId);
         activeSessionIdRef.current = conductorSessionId;
+        const conductorCleanups = await Promise.all([
+          listen<{ session_id: string; worker_session_id: string; model_id: string; directive: string }>('conductor:worker_started', ev => {
+            appendConductorProgress(`Worker started: ${ev.payload.model_id} — ${ev.payload.directive.slice(0, 120)}`);
+            conductorWorkerModelBySessionRef.current.set(ev.payload.worker_session_id, ev.payload.model_id);
+            upsertLiveAssignment({
+              sessionId: ev.payload.worker_session_id,
+              modelId: ev.payload.model_id,
+              directive: ev.payload.directive,
+              status: 'running',
+              lines: ['Worker started.'],
+              updatedAt: Date.now(),
+            });
+          }),
+          listen<{ session_id: string; repair_session_id: string; model_id: string; reason: string; directive: string }>('conductor:repair_started', ev => {
+            appendConductorProgress(`Repair started: ${ev.payload.model_id} — ${ev.payload.reason.slice(0, 120)}`);
+            conductorWorkerModelBySessionRef.current.set(ev.payload.repair_session_id, ev.payload.model_id);
+            upsertLiveAssignment({
+              sessionId: ev.payload.repair_session_id,
+              modelId: ev.payload.model_id,
+              directive: ev.payload.directive,
+              status: 'repair',
+              lines: [`Repair reason: ${ev.payload.reason}`],
+              updatedAt: Date.now(),
+            });
+          }),
+          listen<{ phase: string; accepted: boolean; verdict: string; repair_count: number }>('conductor:audit_completed', ev => {
+            appendConductorProgress(`Audit ${ev.payload.phase}: ${ev.payload.accepted ? 'accepted' : 'needs repair'} — ${ev.payload.verdict.slice(0, 140)}`);
+          }),
+          listen<{ session_id: string; call_id: string; tool_name: string; tool_input_json: string }>('agent:tool_call', ev => {
+            if (!ev.payload.session_id.startsWith('conductor:')) return;
+            agentToolNamesByCallIdRef.current.set(ev.payload.call_id, ev.payload.tool_name);
+            appendConductorProgress(`Tool call: ${ev.payload.tool_name}`);
+            appendLiveAssignmentLine(ev.payload.session_id, `Tool: ${ev.payload.tool_name}`);
+          }),
+          listen<{ session_id: string; call_id: string; result_preview: string; truncated: boolean; is_error: boolean }>('agent:tool_result', ev => {
+            if (!ev.payload.session_id.startsWith('conductor:')) return;
+            const toolName = agentToolNamesByCallIdRef.current.get(ev.payload.call_id);
+            appendConductorProgress(`Tool result: ${ev.payload.is_error ? 'error' : 'ok'} — ${ev.payload.result_preview.slice(0, 120)}`);
+            appendLiveAssignmentLine(
+              ev.payload.session_id,
+              `${ev.payload.is_error ? 'Error' : 'Result'}: ${ev.payload.result_preview.slice(0, 160)}`,
+              ev.payload.is_error ? 'error' : undefined,
+            );
+            if (!ev.payload.is_error && toolName === 'write_file') {
+              void refreshWorkspaceTree('conductor write_file');
+            }
+          }),
+          listen<{ session_id: string; subagent_session_id: string; model_id: string; depth: number; max_depth: number; task: string }>('agent:subagent_started', ev => {
+            if (!ev.payload.session_id.startsWith('conductor:')) return;
+            appendConductorProgress(`Subagent depth ${ev.payload.depth}/${ev.payload.max_depth}: ${ev.payload.model_id} — ${ev.payload.task.slice(0, 120)}`);
+            conductorWorkerModelBySessionRef.current.set(ev.payload.subagent_session_id, ev.payload.model_id);
+            appendLiveAssignmentLine(ev.payload.session_id, `Subagent ${ev.payload.depth}/${ev.payload.max_depth}: ${ev.payload.task.slice(0, 140)}`);
+          }),
+          listen<{ session_id: string; subagent_session_id: string; model_id: string; depth: number; status: string; success: boolean }>('agent:subagent_completed', ev => {
+            if (!ev.payload.session_id.startsWith('conductor:')) return;
+            appendConductorProgress(`Subagent finished: ${ev.payload.model_id} — ${ev.payload.status}`);
+            appendLiveAssignmentLine(ev.payload.session_id, `Subagent finished: ${ev.payload.status}`);
+          }),
+        ]);
         try {
           const result = await invoke<{
             session_id: string; plan: string;
-            worker_results: {model_id: string; model_name: string; directive: string; output: string; status: string; cost_usd: number}[];
+            worker_results: {session_id?: string; model_id: string; model_name: string; directive: string; output: string; status: string; cost_usd: number; tool_calls_made?: number; turns_made?: number; files_modified?: string[]; error?: string | null}[];
+            audit_verdict: string; audit_accepted: boolean;
+            repair_results: {session_id?: string; model_id: string; model_name: string; directive: string; output: string; status: string; cost_usd: number; tool_calls_made?: number; turns_made?: number; files_modified?: string[]; error?: string | null}[];
             synthesis: string; total_cost_usd: number; status: string;
           }>('execute_conductor_session', {
             conductorModelId,
-            workerModelIds: orchestraIds,
-            task: executionPrompt,
+            workerModelIds: runtimeOrchestraIds,
+            task: conductorTask,
             workspacePath: workspacePath ?? undefined,
+            allowWrite: agentAllowWrite,
+            allowTerminal: agentAllowTerminal,
+            perFileConfirm: agentAllowWrite && agentPerFileConfirm,
+            maxToolCalls: Math.min(agentMaxToolCalls, 120),
+            maxDepth: 5,
           });
+          setOrchestraLiveAssignments(prev => prev.map(a => {
+            const finalResult = [...result.worker_results, ...result.repair_results].find(r =>
+              r.session_id === a.sessionId || r.model_id === a.modelId
+            );
+            if (!finalResult) return a;
+            const changed = finalResult.files_modified?.length
+              ? `Files changed: ${finalResult.files_modified.join(', ')}`
+              : 'Files changed: none reported';
+            return {
+              ...a,
+              status: finalResult.status === 'completed' ? 'done' : 'error',
+              lines: [...a.lines, `Finished: ${finalResult.status}`, changed].slice(-18),
+              updatedAt: Date.now(),
+            };
+          }));
           // Surface the synthesis as the conductor's response.
           const conductorMsg: IdeMessage = {
-            id: `${conductorSessionId}:conductor`,
+            id: conductorProgressMsgId,
             role: 'assistant',
-            content: `## Conductor Plan\n\`\`\`json\n${result.plan.slice(0, 500)}\n\`\`\`\n\n## Synthesis\n${result.synthesis}\n\n---\n*Session: ${result.session_id} · Cost: $${result.total_cost_usd.toFixed(4)} · Status: ${result.status}*`,
+            content: `## Conductor Plan\n\`\`\`json\n${result.plan.slice(0, 500)}\n\`\`\`\n\n## Audit Verdict\n${result.audit_accepted ? 'Accepted' : 'Needs attention'} — ${result.audit_verdict}\n\nRepair pass: ${result.repair_results.length ? `${result.repair_results.length} repair worker(s) ran.` : 'not needed.'}\n\n## Synthesis\n${result.synthesis}\n\n---\n*Session: ${result.session_id} · Cost: $${result.total_cost_usd.toFixed(4)} · Status: ${result.status}*`,
             modelId: conductorModelId,
             streaming: false,
           };
-          ideHistoryRef.current = [...ideHistoryRef.current, conductorMsg];
-          setIdeMessages(prev => [...prev, conductorMsg]);
+          ideHistoryRef.current = [...ideHistoryRef.current, { role: 'assistant', content: conductorMsg.content }];
+          setIdeMessages(prev => prev.map(m =>
+            m.id === conductorProgressMsgId ? conductorMsg : m
+          ));
+          void refreshWorkspaceTree('conductor completed');
         } catch (e) {
           setSendError(`Conductor session failed: ${String(e)}`);
+          appendConductorProgress(`Conductor failed: ${String(e).slice(0, 180)}`);
+          void refreshWorkspaceTree('conductor failed');
         } finally {
+          conductorCleanups.forEach(cleanup => cleanup());
           setIsExecuting(false);
           setIsSending(false);
           setPromptText('');
@@ -3390,6 +3926,7 @@ Rules:
     setAgentCurrentPhase('');
     setPlanAwaitingApproval(false);
     setAgentRunning(true);
+    agentToolNamesByCallIdRef.current.clear();
 
     // Add a visual run-separator if continuing a prior session
     const isContinuation = agentContinuationRef.current !== null;
@@ -3434,6 +3971,7 @@ Rules:
       }),
       listen<{ session_id: string; call_id: string; tool_name: string; tool_input_json: string }>('agent:tool_call', ev => {
         if (ev.payload.session_id !== sessionId) return;
+        agentToolNamesByCallIdRef.current.set(ev.payload.call_id, ev.payload.tool_name);
         setAgentToolCallCount(n => n + 1);
         if (ev.payload.tool_name === 'agent_note') setAgentNoteCount(n => n + 1);
         // 2-A: Capture intent — last sentence of text before this tool call
@@ -3463,6 +4001,7 @@ Rules:
       }),
       listen<{ session_id: string; call_id: string; result_preview: string; truncated: boolean; is_error: boolean }>('agent:tool_result', ev => {
         if (ev.payload.session_id !== sessionId) return;
+        const toolName = agentToolNamesByCallIdRef.current.get(ev.payload.call_id);
         setAgentMessages(prev => prev.map(m =>
           m.id === asstMsgId ? {
             ...m,
@@ -3473,6 +4012,9 @@ Rules:
             ),
           } : m
         ));
+        if (!ev.payload.is_error && toolName === 'write_file') {
+          void refreshWorkspaceTree('agent write_file');
+        }
       }),
       listen<{ session_id: string; tool_calls_made: number; turns_made: number; total_input_tokens: number; total_output_tokens: number }>('agent:done', ev => {
         if (ev.payload.session_id !== sessionId) return;
@@ -3500,6 +4042,7 @@ Rules:
         }
         // 1-B: Refresh sync history after session ends
         if (workspacePath) {
+          void refreshWorkspaceTree('agent done');
           invoke<SyncHistoryEntry[]>('get_sync_history', { workspacePath, limit: 10 })
             .then(entries => {
               setSyncHistory(entries);
@@ -3545,6 +4088,7 @@ Rules:
         }
         setSendError(ev.payload.message);
         setAgentRunning(false);
+        void refreshWorkspaceTree('agent error');
         cleanup();
       }),
       listen<{ session_id: string; turn: number; input_tokens: number; output_tokens: number; total_input: number; total_output: number }>('agent:turn_stats', ev => {
@@ -3614,7 +4158,9 @@ Rules:
       // ARCH-001: command approval required — show dialog or auto-approve
       listen<{ session_id: string; command: string; reason: string; approval_token: string }>('agent:cmd_approval_required', ev => {
         if (ev.payload.session_id !== sessionId) return;
-        if (localStorage.getItem('agent_auto_approve_cmds') === 'true') {
+        const shouldAutoApprove = autoApproveCommandsRef.current || localStorage.getItem('agent_auto_approve_cmds') === 'true';
+        if (shouldAutoApprove) {
+          setAgentLastAction('Auto-approved command policy prompt.');
           invoke('respond_to_cmd_approval', { token: ev.payload.approval_token, approved: true }).catch(() => {});
           return;
         }
@@ -5164,6 +5710,7 @@ Rules:
           <IdeOrchestraPanel
             models={orchestraModels}
             ideMessages={ideMessages}
+            liveAssignments={orchestraLiveAssignments}
             width={orchestraWidth}
             slotCount={orchestraSlotCount}
             onSlotCountChange={setOrchestraSlotCount}
@@ -5289,6 +5836,25 @@ Rules:
                   title="Clear conductor selection"
                 >✕</button>
               )}
+              {hasConductorProjectState && (
+                <button
+                  data-testid="ide-conductor-clear-project"
+                  onClick={handleClearConductorProject}
+                  title="Clear Conductor setup, injected files, selected agents, live assignments, and visible conversation. Disk files are not deleted."
+                  style={{
+                    fontSize: 10,
+                    padding: '3px 10px',
+                    borderRadius: 4,
+                    cursor: 'pointer',
+                    background: 'rgba(248,113,113,0.12)',
+                    color: '#fca5a5',
+                    border: '1px solid rgba(248,113,113,0.45)',
+                    marginLeft: 2,
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap',
+                  }}
+                >Clear Project</button>
+              )}
             </div>
           );
         })()}
@@ -5316,31 +5882,15 @@ Rules:
             ))}
             <button
               onClick={async () => {
-                // Try smart hardware-aware recommendation first
-                try {
-                  const taskHint = conductorFiles.map(f => f.name).join(' ') || 'code audit analysis';
-                  const rec = await invoke<{ members: {model_id:string;model_name:string;reason:string;source:string;cost_tier:string;task_match:number}[]; hardware_note:string; task_type:string }>(
-                    'get_conductor_team_recommendation',
-                    { tier: conductorTier, taskHint, maxWorkers: 3 }
-                  );
-                  if (rec.members.length === 0) throw new Error('empty');
-                  const teamIds = rec.members.map(m => m.model_id);
-                  const teamModels = allModels.filter(m => teamIds.includes(m.id));
-                  const LOCAL_CLASSES = new Set(['local_llm','local_api','local_image','local_video']);
-                  setSelectedLocalIdeIds(new Set(teamModels.filter(m => LOCAL_CLASSES.has(m.source_class??'')).map(m=>m.id)));
-                  setSelectedIdeOnlineIds(new Set(teamModels.filter(m => !LOCAL_CLASSES.has(m.source_class??'')).map(m=>m.id)));
-                  setConductorHardwareNote(rec.hardware_note);
-                  setConductorTaskType(rec.task_type);
-                  console.info('[Conductor] Team assigned:', rec.members.map(m=>`${m.model_name}(${m.source})`).join(', '), '|', rec.hardware_note);
-                } catch {
-                  // Fall back to client-side sort if backend unavailable
-                  const team = buildConductorTeam(conductorTier);
-                  if (team.length === 0) { alert('No models found. Add models in Settings → Model Registry first.'); return; }
-                  const teamModels = allModels.filter(m => team.includes(m.id));
-                  const LOCAL_CLASSES = new Set(['local_llm','local_api','local_image','local_video']);
-                  setSelectedLocalIdeIds(new Set(teamModels.filter(m=>LOCAL_CLASSES.has(m.source_class??'')).map(m=>m.id)));
-                  setSelectedIdeOnlineIds(new Set(teamModels.filter(m=>!LOCAL_CLASSES.has(m.source_class??'')).map(m=>m.id)));
+                const taskHint = conductorFiles.map(f => f.name).join(' ') || 'code audit analysis';
+                const conductorTargetWorkerCount = getConductorTargetWorkerCount(conductorTier, orchestraSlotCount);
+                const teamModels = await recommendConductorTeamModels(taskHint, conductorTargetWorkerCount);
+                if (teamModels.length === 0) {
+                  alert('No eligible worker models found. Add or enable local, direct API, OpenRouter, or peer worker models first.');
+                  return;
                 }
+                applyConductorTeamModels(teamModels, conductorTargetWorkerCount);
+                console.info('[Conductor] Team assigned:', teamModels.map(m => m.display_name).join(', '));
               }}
               title="Auto-select sub-agent workers based on the chosen tier"
               style={{
@@ -5360,22 +5910,24 @@ Rules:
           </div>
         )}
 
-        {/* ── Agent sub-mode toggle (Chat / Agent) — only in Manual mode ── */}
-        {ideMode === 'manual' && (
+        {/* ── Agent / Conductor tool permissions ── */}
+        {(ideMode === 'manual' || ideMode === 'conductor') && (
           <div className="ide-agent-submode-bar">
-            <div className="ide-mode-toggle" style={{ marginBottom: 0 }}>
-              <button
-                className={`ide-mode-btn${agentSubMode === 'chat' ? ' ide-mode-btn--active' : ''}`}
-                onClick={() => setAgentSubMode('chat')}
-                title="Chat — all models respond in parallel"
-              >💬 Chat</button>
-              <button
-                className={`ide-mode-btn${agentSubMode === 'agent' ? ' ide-mode-btn--active' : ''}`}
-                onClick={() => setAgentSubMode('agent')}
-                title="Agent — model uses tools to read/write files and search code"
-              >🔧 Agent</button>
-            </div>
-            {agentSubMode === 'agent' && (
+            {ideMode === 'manual' && (
+              <div className="ide-mode-toggle" style={{ marginBottom: 0 }}>
+                <button
+                  className={`ide-mode-btn${agentSubMode === 'chat' ? ' ide-mode-btn--active' : ''}`}
+                  onClick={() => setAgentSubMode('chat')}
+                  title="Chat — all models respond in parallel"
+                >💬 Chat</button>
+                <button
+                  className={`ide-mode-btn${agentSubMode === 'agent' ? ' ide-mode-btn--active' : ''}`}
+                  onClick={() => setAgentSubMode('agent')}
+                  title="Agent — model uses tools to read/write files and search code"
+                >🔧 Agent</button>
+              </div>
+            )}
+            {(ideMode === 'conductor' || agentSubMode === 'agent') && (
               <div className={`ide-agent-perms${agentAllowWrite ? ' ide-agent-perms--write-on' : ''}`}>
                 {/* C2: COE is now the global header button — no toggle here */}
                 {/* B2-1: Plan First toggle */}
@@ -5456,8 +6008,10 @@ Rules:
                     type="checkbox"
                     checked={autoApproveCommands}
                     onChange={e => {
-                      setAutoApproveCommands(e.target.checked);
-                      localStorage.setItem('agent_auto_approve_cmds', String(e.target.checked));
+                      const next = e.target.checked;
+                      autoApproveCommandsRef.current = next;
+                      setAutoApproveCommands(next);
+                      localStorage.setItem('agent_auto_approve_cmds', String(next));
                     }}
                   />
                   <span>Auto-approve cmds</span>
@@ -6388,6 +6942,11 @@ Rules:
                   💻 {conductorHardwareNote}
                 </div>
               )}
+              {conductorProviderMixNote && (
+                <div style={{ marginTop: 6, fontSize: 10, color: '#facc15', borderTop: conductorHardwareNote ? '0' : '1px solid var(--color-border)', paddingTop: conductorHardwareNote ? 0 : 4 }}>
+                  Mix: {conductorProviderMixNote}
+                </div>
+              )}
             </div>
 
             {/* Conductor model */}
@@ -7154,6 +7713,15 @@ Rules:
           })()}
 
           <div className="ide-prompt-actions" style={{ marginTop: '0.5rem' }}>
+            <button
+              className="ide-btn-hard-stop"
+              data-testid="ide-hard-stop-all"
+              onClick={handleHardStopAgents}
+              disabled={hardStopBusy || !hasHardStopTarget}
+              title="Hard Stop All - cancels active agents, Conductor workers, subagents, prompts, and pending approvals"
+            >
+              {hardStopBusy ? 'Stopping...' : 'Hard Stop All'}
+            </button>
             {/* Agent mode send / stop */}
             {ideMode === 'manual' && agentSubMode === 'agent' ? (
               agentRunning ? (
@@ -7341,9 +7909,9 @@ Rules:
       />
 
       {/* ── 2-D: Per-file write confirmation dialog ── */}
-      {writeConfirmRequest && (
-        <div className="ide-write-confirm-overlay" onClick={e => { if (e.target === e.currentTarget) { invoke('respond_to_write_confirm', { sessionId: agentSessionIdRef.current, requestId: writeConfirmRequest.request_id, approved: false }).catch(() => {}); setWriteConfirmRequest(null); } }}>
-          <div className="ide-write-confirm-dialog" onClick={e => e.stopPropagation()}>
+      {writeConfirmRequest && createPortal(
+        <div data-testid="ide-write-confirm-overlay" className="ide-write-confirm-overlay" onClick={e => { if (e.target === e.currentTarget) { invoke('respond_to_write_confirm', { sessionId: agentSessionIdRef.current, requestId: writeConfirmRequest.request_id, approved: false }).catch(() => {}); setWriteConfirmRequest(null); } }}>
+          <div data-testid="ide-write-confirm-dialog" className="ide-write-confirm-dialog" onClick={e => e.stopPropagation()}>
             <div className="ide-write-confirm-header">
               <span className="ide-write-confirm-title">✏️ Write Confirmation</span>
               <span className="ide-write-confirm-path" title={writeConfirmRequest.path}>{writeConfirmRequest.path}</span>
@@ -7401,13 +7969,14 @@ Rules:
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ── ARCH-001: Command approval dialog ── */}
-      {cmdApprovalRequest && (
-        <div className="ide-write-confirm-overlay" onClick={e => { if (e.target === e.currentTarget) { invoke('respond_to_cmd_approval', { token: cmdApprovalRequest.approval_token, approved: false }).catch(() => {}); setCmdApprovalRequest(null); } }}>
-          <div className="ide-write-confirm-dialog" onClick={e => e.stopPropagation()}>
+      {cmdApprovalRequest && createPortal(
+        <div data-testid="ide-command-approval-overlay" className="ide-write-confirm-overlay" onClick={e => { if (e.target === e.currentTarget) { invoke('respond_to_cmd_approval', { token: cmdApprovalRequest.approval_token, approved: false }).catch(() => {}); setCmdApprovalRequest(null); } }}>
+          <div data-testid="ide-command-approval-dialog" className="ide-write-confirm-dialog" onClick={e => e.stopPropagation()}>
             <div className="ide-write-confirm-header">
               <span className="ide-write-confirm-title">⚡ Run Command?</span>
               <span className="ide-write-confirm-path" title={cmdApprovalRequest.reason}>{cmdApprovalRequest.reason}</span>
@@ -7440,6 +8009,7 @@ Rules:
                 onClick={() => {
                   invoke('respond_to_cmd_approval', { token: cmdApprovalRequest.approval_token, approved: true }).catch(() => {});
                   setCmdApprovalRequest(null);
+                  autoApproveCommandsRef.current = true;
                   setAutoApproveCommands(true);
                   localStorage.setItem('agent_auto_approve_cmds', 'true');
                 }}
@@ -7448,7 +8018,8 @@ Rules:
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ── 3-C: First-run welcome screen ── */}

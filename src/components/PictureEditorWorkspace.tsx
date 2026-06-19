@@ -178,7 +178,7 @@ const isSupportedHostedImageModel = (model: ModelRecord): boolean => {
   const text = `${model.display_name} ${model.model_name}`;
   return providerIsSupported
     && hostedImageModelPattern.test(text)
-    && isModelSelectable(model)
+    && isModelSelectable(model, { purpose: 'image_generation' })
     && modelMatchesUseCase(model, 'image_generation');
 };
 

@@ -1,14 +1,440 @@
 // e2e/mock-tauri.ts — Tauri IPC bridge for Playwright tests
+type FirstRunE2EProfile =
+  | 'no-model'
+  | 'existing-ollama'
+  | 'existing-lmstudio-gguf'
+  | 'existing-hf-gguf'
+  | 'no-gpu'
+  | 'offline'
+  | 'skipped-starter'
+  | 'returning-user';
+
 declare global {
   interface Window {
     __TAURI_INTERNALS__: any;
     __TAURI_MOCK_LISTENERS__: any;
+    __MORE_AI_E2E_MODEL_MATRIX__?: any[];
+    __MORE_AI_E2E_SAFE_MODEL_IDS__?: string[];
+    __MORE_AI_E2E_STRICT_NO_MONEY__?: boolean;
+    __MORE_AI_E2E_INVOKE_LOG__?: Array<{ cmd: string; args?: any; modelIds: string[]; mocked: boolean }>;
+    __MORE_AI_E2E_FIRST_RUN_PROFILE__?: FirstRunE2EProfile;
+    __MORE_AI_E2E_IDE_AUDIT__?: boolean;
+    __MORE_AI_E2E_CREATED_FILES__?: string[];
+    __MORE_AI_E2E_CMD_APPROVALS__?: Array<{ token: string; approved: boolean }>;
+    __MORE_AI_E2E_PENDING_CMD_SESSION__?: { sessionId: string; command: string };
+    __MORE_AI_E2E_CONDUCTOR_CALL__?: any;
   }
 }
 
 export function mockTauriIPC() {
   window.__TAURI_INTERNALS__ = window.__TAURI_INTERNALS__ || {};
   window.__TAURI_MOCK_LISTENERS__ = {};
+  const now = () => new Date().toISOString();
+  const defaultModels = () => [
+    { id: 'test-1', display_name: 'Test Bridge', provider_type: 'bridge', source_class: 'bridge', enabled: true, selection_status: 'selectable', model_name: 'bridge-1', endpoint_url: '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: 'online', last_seen_at: null, last_latency_ms: null, cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: now(), updated_at: now(), availability_status: 'available', last_verified_at: now(), effective_context_tokens: null, context_safety_margin_pct: null, role_badges: [], use_case_tags: ['chat'] },
+    { id: 'test-2', display_name: 'Local Llama', provider_type: 'ollama', source_class: 'local_llm', enabled: true, selection_status: 'selectable', model_name: 'llama-3', endpoint_url: '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: 'online', last_seen_at: null, last_latency_ms: null, cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: now(), updated_at: now(), availability_status: 'available', last_verified_at: now(), effective_context_tokens: null, context_safety_margin_pct: null, role_badges: [], use_case_tags: ['chat'] },
+  ];
+  const firstRunProfile = () => window.__MORE_AI_E2E_FIRST_RUN_PROFILE__;
+  const e2eModel = (overrides: any) => ({
+    id: overrides.id,
+    display_name: overrides.display_name,
+    provider_type: overrides.provider_type,
+    source_class: overrides.source_class ?? 'local_llm',
+    enabled: overrides.enabled ?? true,
+    selection_status: overrides.selection_status ?? 'selectable',
+    model_name: overrides.model_name ?? overrides.id,
+    endpoint_url: overrides.endpoint_url ?? '',
+    api_key_ref: overrides.api_key_ref ?? '',
+    key_hint: overrides.key_hint ?? '',
+    supports_streaming: overrides.supports_streaming ?? true,
+    cert_fingerprint: null,
+    health_status: overrides.health_status ?? 'online',
+    last_seen_at: now(),
+    last_latency_ms: overrides.last_latency_ms ?? 35,
+    cost_tier: overrides.cost_tier ?? 'free',
+    shareable: false,
+    max_context_tokens: overrides.max_context_tokens ?? 8192,
+    supports_vision: overrides.supports_vision ?? false,
+    pricing_url: null,
+    input_cost_per_mtok: overrides.input_cost_per_mtok ?? 0,
+    output_cost_per_mtok: overrides.output_cost_per_mtok ?? 0,
+    created_at: now(),
+    updated_at: now(),
+    availability_status: overrides.availability_status ?? 'available',
+    last_verified_at: now(),
+    effective_context_tokens: overrides.effective_context_tokens ?? 8192,
+    context_safety_margin_pct: 15,
+    role_badges: overrides.role_badges ?? ['first-run'],
+    use_case_tags: overrides.use_case_tags ?? ['chat'],
+  });
+  const ideAuditModels = () => [
+    e2eModel({
+      id: 'deepseek-v4-pro-openrouter-free',
+      display_name: 'DeepSeek V4 Pro (OpenRouter free)',
+      provider_type: 'openrouter',
+      source_class: 'online_api',
+      model_name: 'deepseek/deepseek-v4-pro:free',
+      api_key_ref: 'openrouter_api_key',
+      cost_tier: 'free',
+      max_context_tokens: 1_000_000,
+      effective_context_tokens: 900_000,
+      role_badges: ['conductor', 'chat', 'code'],
+      use_case_tags: ['chat', 'code', 'reasoning', 'tools'],
+    }),
+    e2eModel({
+      id: 'deepseek-v4-flash-openrouter-free',
+      display_name: 'DeepSeek V4 Flash (OpenRouter free)',
+      provider_type: 'openrouter',
+      source_class: 'online_api',
+      model_name: 'deepseek/deepseek-v4-flash:free',
+      api_key_ref: 'openrouter_api_key',
+      cost_tier: 'free',
+      max_context_tokens: 128_000,
+      effective_context_tokens: 108_000,
+      role_badges: ['chat', 'code'],
+      use_case_tags: ['chat', 'code', 'tools'],
+    }),
+    e2eModel({
+      id: 'qwen-code-free-openrouter',
+      display_name: 'Qwen Code Free (OpenRouter)',
+      provider_type: 'openrouter',
+      source_class: 'online_api',
+      model_name: 'qwen/qwen-2.5-coder-32b-instruct:free',
+      api_key_ref: 'openrouter_api_key',
+      cost_tier: 'free',
+      max_context_tokens: 128_000,
+      role_badges: ['chat', 'code'],
+      use_case_tags: ['chat', 'code', 'tools'],
+    }),
+    e2eModel({
+      id: 'offline-deprecated-paid-model',
+      display_name: 'Offline Deprecated Paid Model',
+      provider_type: 'openai',
+      source_class: 'online_api',
+      model_name: 'paid/offline-deprecated',
+      cost_tier: 'premium',
+      selection_status: 'deprecated',
+      availability_status: 'deprecated',
+      health_status: 'offline',
+      role_badges: ['chat', 'code'],
+      use_case_tags: ['chat', 'code'],
+    }),
+  ];
+  const firstRunModels = (profile: FirstRunE2EProfile) => {
+    if (profile === 'existing-ollama' || profile === 'returning-user') {
+      return [e2eModel({
+        id: 'first-run-ollama-gemma',
+        display_name: 'Ollama Gemma 2 9B',
+        provider_type: 'ollama',
+        model_name: 'gemma2:9b',
+        endpoint_url: 'http://127.0.0.1:11434',
+        role_badges: ['chat', 'ollama'],
+      })];
+    }
+    return [];
+  };
+  const modelRows = () => {
+    if (Array.isArray(window.__MORE_AI_E2E_MODEL_MATRIX__)) return window.__MORE_AI_E2E_MODEL_MATRIX__!;
+    if (window.__MORE_AI_E2E_IDE_AUDIT__) return ideAuditModels();
+    const profile = firstRunProfile();
+    if (profile) return firstRunModels(profile);
+    return defaultModels();
+  };
+  const firstRunAsset = (profile: FirstRunE2EProfile) => {
+    if (profile === 'existing-lmstudio-gguf') {
+      return {
+        id: 'lmstudio-gemma-gguf',
+        source: 'lm_studio',
+        path: 'C:\\Users\\Doug\\.cache\\lm-studio\\models\\gemma-2-9b-it.Q4_K_M.gguf',
+        filename: 'gemma-2-9b-it.Q4_K_M.gguf',
+        state: 'ready_gguf',
+        runtime_target: 'llama_cpp',
+        capability: 'chat',
+        reason: 'LM Studio model file found and can be imported into More AI.',
+        next_action: 'Import GGUF',
+        size_bytes: 5_800_000_000,
+      };
+    }
+    if (profile === 'existing-hf-gguf') {
+      return {
+        id: 'huggingface-bitnet-gguf',
+        source: 'huggingface_cache',
+        path: 'C:\\Users\\Doug\\.cache\\huggingface\\hub\\models--microsoft--bitnet-b1.58-2B-4T-gguf\\snapshots\\e2e\\BitNet-b1.58-2B-4T-I2_S.gguf',
+        filename: 'BitNet-b1.58-2B-4T-I2_S.gguf',
+        state: 'ready_gguf',
+        runtime_target: 'llama_cpp',
+        capability: 'chat',
+        reason: 'Hugging Face GGUF cache file found and can be imported into More AI.',
+        next_action: 'Import GGUF',
+        size_bytes: 1_600_000_000,
+      };
+    }
+    return null;
+  };
+  const firstRunInventory = (profile: FirstRunE2EProfile) => {
+    const asset = firstRunAsset(profile);
+    const assets = asset ? [asset] : [];
+    const hasOllama = profile === 'existing-ollama' || profile === 'returning-user';
+    return {
+      huggingface_cache_model_count: profile === 'existing-hf-gguf' ? 1 : 0,
+      more_ai_hf_model_count: 0,
+      more_ai_managed_model_count: hasOllama ? 1 : 0,
+      comfyui_checkpoint_count: 0,
+      lm_studio_folder_model_count: profile === 'existing-lmstudio-gguf' ? 1 : 0,
+      lm_studio_live_server_count: 0,
+      lm_studio_live_model_count: 0,
+      discovered_image_asset_count: 0,
+      inventory_state_counts: assets.length ? { ready_gguf: assets.length } : {},
+      assets,
+      scanned_paths: [
+        'C:\\Users\\Doug\\.ollama\\models',
+        'C:\\Users\\Doug\\.cache\\huggingface',
+        'C:\\Users\\Doug\\.cache\\lm-studio\\models',
+      ],
+    };
+  };
+  const firstRunBootstrapStatus = () => {
+    // General traversal tests exercise the already-usable app shell. First-run
+    // edge cases opt in through __MORE_AI_E2E_FIRST_RUN_PROFILE__; without that
+    // explicit profile, keep the test bridge in returning-user mode so generic
+    // Chat/Settings assertions are not redirected into the setup wizard.
+    const profile = firstRunProfile() ?? 'returning-user';
+    const hasRunnable = profile === 'existing-ollama' || profile === 'returning-user';
+    const hasImportable = profile === 'existing-lmstudio-gguf' || profile === 'existing-hf-gguf';
+    return {
+      completed: hasRunnable,
+      starter_required: !hasRunnable,
+      notice: hasRunnable
+        ? 'More AI found an existing local model and is ready for chat.'
+        : hasImportable
+          ? 'More AI found local model files that can be imported before downloading anything.'
+          : 'No usable local AI model was found yet.',
+      inventory: firstRunInventory(profile),
+      actions: hasRunnable ? [] : ['open_settings_local_llm'],
+      warnings: profile === 'offline' ? ['Network is offline; use local import or offline export.'] : [],
+      starter_pack: {
+        required: !hasRunnable,
+        message: 'Choose an existing model, CPU-safe starter, full Starter Pack, hosted/API route, or skip for now.',
+        ollama: {
+          runtime: 'ollama',
+          model_name: 'llama3.2:3b-instruct',
+          label: 'Ollama Llama 3.2 3B Instruct',
+          source: 'ollama',
+          size_label: '2 GB',
+          reason: 'General local chat starter when Ollama is available.',
+          installed: hasRunnable,
+          runnable_now: hasRunnable,
+        },
+        llama_cpp: {
+          runtime: 'llama_cpp',
+          model_name: 'BitNet-b1.58-2B-4T-I2_S.gguf',
+          label: 'BitNet b1.58 2B 4T Instruct',
+          source: 'huggingface',
+          size_label: '1.6 GB',
+          reason: 'CPU-safe instruction-tuned starter for machines without a dedicated GPU.',
+          installed: false,
+          runnable_now: false,
+        },
+        next_action: 'Open Settings > Local LLM and choose a setup path.',
+      },
+    };
+  };
+  const firstRunCatalogue = () => [
+    {
+      id: 'first-run-bitnet-chat',
+      category: 'Chat Models',
+      label: 'BitNet b1.58 2B 4T Instruct',
+      description: 'CPU-safe instruction-tuned starter for chat, DugBee, and COE.',
+      size_label: '1.6 GB',
+      source: 'huggingface',
+      hf_repo: 'microsoft/BitNet-b1.58-2B-4T-gguf',
+      ollama_name: null,
+      downloads: 0,
+      last_refreshed: now(),
+      pinned: 1,
+      runtime_target: 'llama_cpp',
+      capability_tags: ['chat', 'assistant', 'cpu'],
+      input_modalities: ['text'],
+      output_modalities: ['text'],
+      download_size_bytes: 1_600_000_000,
+      installed_size_bytes: 1_600_000_000,
+      minimum_ram_mb: 4096,
+      recommended_ram_mb: 8192,
+      minimum_vram_mb: 0,
+      recommended_vram_mb: 0,
+      minimum_disk_gb: 2,
+      requires_gpu: false,
+      cpu_supported: true,
+      best_for: ['chat', 'code', 'ide', 'swarm'],
+      quality_tier: 'starter',
+      source_url: 'https://huggingface.co/microsoft/BitNet-b1.58-2B-4T-gguf',
+      license_notes: 'Model license applies.',
+      last_verified_at: now(),
+      deprecation_status: 'active',
+      recommended_replacement: null,
+      refresh_source_url: null,
+      manifest_source: 'e2e_first_run',
+    },
+    {
+      id: 'first-run-ollama-chat',
+      category: 'Chat Models',
+      label: 'Llama 3.2 3B Instruct',
+      description: 'Small Ollama starter for general local chat when Ollama is selected.',
+      size_label: '2 GB',
+      source: 'ollama',
+      hf_repo: null,
+      ollama_name: 'llama3.2:3b-instruct',
+      downloads: 0,
+      last_refreshed: now(),
+      pinned: 1,
+      runtime_target: 'ollama',
+      capability_tags: ['chat', 'assistant'],
+      input_modalities: ['text'],
+      output_modalities: ['text'],
+      download_size_bytes: 2_000_000_000,
+      installed_size_bytes: 2_000_000_000,
+      minimum_ram_mb: 4096,
+      recommended_ram_mb: 8192,
+      minimum_vram_mb: 0,
+      recommended_vram_mb: 4096,
+      minimum_disk_gb: 3,
+      requires_gpu: false,
+      cpu_supported: true,
+      best_for: ['chat', 'ide'],
+      quality_tier: 'starter',
+      source_url: 'https://ollama.com/library/llama3.2',
+      license_notes: 'Model license applies.',
+      last_verified_at: now(),
+      deprecation_status: 'active',
+      recommended_replacement: null,
+      refresh_source_url: null,
+      manifest_source: 'e2e_first_run',
+    },
+  ];
+  const recordInvoke = (cmd: string, args: any, modelIds: string[] = []) => {
+    const entry = { cmd, args, modelIds, mocked: true };
+    window.__MORE_AI_E2E_INVOKE_LOG__ = window.__MORE_AI_E2E_INVOKE_LOG__ || [];
+    window.__MORE_AI_E2E_INVOKE_LOG__!.push(entry);
+  };
+  const strictNoMoney = () => window.__MORE_AI_E2E_STRICT_NO_MONEY__ === true;
+  const safeModelIds = () => new Set(window.__MORE_AI_E2E_SAFE_MODEL_IDS__ ?? modelRows().map(m => String(m.id)));
+  const extractModelIds = (cmd: string, args: any): string[] => {
+    const input = args?.input ?? args ?? {};
+    if (Array.isArray(input.model_ids)) return input.model_ids.map(String);
+    if (Array.isArray(input.modelIds)) return input.modelIds.map(String);
+    if (input.model_id) return [String(input.model_id)];
+    if (input.modelId) return [String(input.modelId)];
+    if (cmd === 'start_colosseum_match') {
+      return [input.playerAId, input.playerBId, input.agentRoleId].filter(Boolean).map(String);
+    }
+    if (cmd === 'start_swarm_run') {
+      const branchIds = Array.isArray(input.branches)
+        ? input.branches.map((branch: any) => branch?.model_id).filter(Boolean).map(String)
+        : [];
+      return [...branchIds, input.conductorModelId, input.verifierModelId].filter(Boolean).map(String);
+    }
+    if (cmd === 'execute_conductor_session') {
+      return [
+        input.conductorModelId,
+        ...(Array.isArray(input.workerModelIds) ? input.workerModelIds : []),
+      ].filter(Boolean).map(String);
+    }
+    if (cmd === 'prewarm_ollama_model' && input.modelName) {
+      const found = modelRows().find(m => m.model_name === input.modelName);
+      return found ? [String(found.id)] : [];
+    }
+    return [];
+  };
+  const assertNoMoneySafeModels = (cmd: string, args: any) => {
+    const ids = extractModelIds(cmd, args);
+    recordInvoke(cmd, args, ids);
+    if (!strictNoMoney()) return ids;
+    const allowed = safeModelIds();
+    const blocked = ids.filter(id => !allowed.has(id));
+    if (blocked.length > 0) {
+      throw new Error(`no-money mock blocked ${cmd} for unsafe model id(s): ${blocked.join(', ')}`);
+    }
+    return ids;
+  };
+  const emitPromptStream = (sessionId: string, modelIds: string[], prompt: string) => {
+    const wantsPlan = /Swarm Execution Planner|exactly \d+ branches|parallel branches/i.test(prompt);
+    const body = wantsPlan
+      ? JSON.stringify({
+          goal: 'Mock safe no-money swarm plan',
+          branches: [
+            { id: 'research', role: 'researcher', task: 'Inspect the mocked model matrix.' },
+            { id: 'verify', role: 'verifier', task: 'Confirm no live paid execution is used.' },
+          ],
+        })
+      : 'Mock no-money response.';
+    for (const modelId of modelIds) {
+      setTimeout(() => emitMockEvent(`stream:chunk:${sessionId}:${modelId}`, { chunk: body }), 10);
+      setTimeout(() => emitMockEvent(`stream:done:${sessionId}:${modelId}`, {}), 25);
+    }
+  };
+  const mockColosseumState = (args: any) => ({
+    match_id: 'mock-colosseum-match',
+    game_type: args?.game ?? 'blackjack',
+    match_type: args?.matchType ?? 'agent_agent',
+    player_a_id: args?.playerAId ?? 'matrix-ollama-exact',
+    player_a_type: args?.playerAType ?? 'agent',
+    player_a_name: 'Matrix Safe Agent',
+    player_b_id: args?.playerBId ?? null,
+    player_b_name: args?.playerBId ? 'Matrix Opponent' : null,
+    outcome: 'in_progress',
+    total_turns: 0,
+    illegal_moves_a: 0,
+    state_json: '{}',
+    player_hand: [{ suit: 'spades', rank: '9', hidden: false }],
+    dealer_hand: [{ suit: 'clubs', rank: 'Q', hidden: false }],
+    player_value: 9,
+    dealer_visible_value: 10,
+    phase: 'complete',
+    legal_actions: [],
+    is_complete: true,
+    is_session_complete: true,
+    recent_turns: [],
+    rounds_total: args?.roundsTotal ?? 1,
+    rounds_played: args?.roundsTotal ?? 1,
+    rounds_won: 0,
+    rounds_lost: 0,
+    rounds_pushed: 1,
+    win_rate: 0,
+    badge_tier: 'none',
+    badge_qualified: false,
+    agent_role: args?.agentRole ?? null,
+    agent_role_id: args?.agentRoleId ?? null,
+  });
+  const profileForModel = (m: any) => {
+    const tags = Array.isArray(m.use_case_tags) ? m.use_case_tags : [];
+    const kind = m.source_class === 'local_image' || tags.includes('image_generation')
+      ? 'image_gen'
+      : m.source_class === 'local_audio' || tags.includes('music_generation') || tags.includes('audio')
+        ? 'audio'
+        : 'chat';
+    return {
+      model_id: m.id,
+      kind,
+      is_local: String(m.source_class ?? '').startsWith('local_') || m.source_class === 'local_api',
+      cost_tier: m.cost_tier === 'free' ? 0 : 3,
+      supports_vision: Boolean(m.supports_vision),
+      supports_tools: false,
+      supports_streaming: m.supports_streaming !== false,
+      context_k: m.max_context_tokens ? Math.round(m.max_context_tokens / 1000) : null,
+      latency_avg_ms: m.last_latency_ms ?? 100,
+      latency_p95_ms: m.last_latency_ms ? m.last_latency_ms * 2 : 200,
+      reasoning_quality_score: 0.7,
+      coding_quality_score: 0.7,
+      hallucination_rate: 0.1,
+      token_efficiency: 0.8,
+      json_reliability_score: 0.8,
+      cost_efficiency_score: m.cost_tier === 'free' ? 1 : 0.5,
+      context_handling_score: 0.8,
+      failure_patterns_json: '[]',
+      acceptance_rate: 1,
+      sample_count: 1,
+    };
+  };
   window.__TAURI_INTERNALS__.transformCallback = function(cb: any) {
     const id = Math.floor(Math.random() * 1000000000);
     window.__TAURI_MOCK_LISTENERS__[id] = cb;
@@ -35,15 +461,28 @@ export function mockTauriIPC() {
     switch (cmd) {
       // ── Models / Registry ──────────────────────────────────────────────────
       case 'list_models':
-        return [
-          { id: 'test-1', display_name: 'Test Bridge', provider_type: 'bridge', source_class: 'bridge_node', enabled: true, selection_status: 'selectable', model_name: 'bridge-1', endpoint_url: '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: 'online', last_seen_at: null, last_latency_ms: null, cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
-          { id: 'test-2', display_name: 'Local Llama', provider_type: 'local', source_class: 'local_llm', enabled: true, selection_status: 'selectable', model_name: 'llama-3', endpoint_url: '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: 'online', last_seen_at: null, last_latency_ms: null, cost_tier: 'free', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
-        ];
+        return modelRows();
       case 'get_model_intelligence':
-        return [
-          { model_id: 'test-1', model_name: 'Test Bridge', source_class: 'bridge_node', provider_type: 'bridge', capability_score: 95, cost_score: 10, latency_score: 95, context_score: 50, reliability_score: 90, performance_score: 80, locality_score: 100, avg_latency_ms: 100, tokens_per_sec: 50, success_rate: 100, cost_per_1k: 0, local_first: true, total_score: 95, health_status: 'online' },
-          { model_id: 'test-2', model_name: 'Local Llama', source_class: 'local_llm', provider_type: 'local', capability_score: 80, cost_score: 100, latency_score: 60, context_score: 40, reliability_score: 95, performance_score: 70, locality_score: 100, avg_latency_ms: 200, tokens_per_sec: 30, success_rate: 98, cost_per_1k: 0, local_first: true, total_score: 80, health_status: 'online' },
-        ];
+        return modelRows().map((m, index) => ({
+          model_id: m.id,
+          model_name: m.display_name,
+          source_class: m.source_class,
+          provider_type: m.provider_type,
+          capability_score: 90 - index,
+          cost_score: m.cost_tier === 'free' ? 100 : 40,
+          latency_score: 80,
+          context_score: 70,
+          reliability_score: 95,
+          performance_score: 80,
+          locality_score: String(m.source_class ?? '').startsWith('local_') ? 100 : 20,
+          avg_latency_ms: m.last_latency_ms ?? 100,
+          tokens_per_sec: 30,
+          success_rate: 98,
+          cost_per_1k: m.input_cost_per_mtok ?? 0,
+          local_first: String(m.source_class ?? '').startsWith('local_'),
+          total_score: 85 - index,
+          health_status: m.health_status ?? 'online',
+        }));
       case 'get_model_trust_state':
         return {
           version: 1,
@@ -51,9 +490,16 @@ export function mockTauriIPC() {
           source_class_policies: {},
           model_overrides: {},
         };
+      case 'get_all_trust_labels':
+        return {};
+      case 'list_model_cap_profiles':
+        return modelRows().map(profileForModel);
+      case 'get_model_cap_profile':
+        return profileForModel(modelRows().find(m => m.id === args?.modelId) ?? modelRows()[0]);
       case 'get_model_catalogue':
       case 'list_model_catalogue':
       case 'list_catalogue_models':
+        if (firstRunProfile()) return firstRunCatalogue();
         return [];
       case 'create_model':
         return { id: `new-${Date.now()}`, display_name: args?.display_name ?? 'New Model', provider_type: args?.provider_type ?? 'openai', source_class: args?.source_class ?? 'online_api', enabled: true, selection_status: 'selectable', model_name: args?.model_name ?? 'gpt-4o', endpoint_url: args?.endpoint_url ?? '', api_key_ref: '', key_hint: '', supports_streaming: true, cert_fingerprint: null, health_status: null, last_seen_at: null, last_latency_ms: null, cost_tier: 'mid', shareable: false, max_context_tokens: null, supports_vision: false, pricing_url: null, input_cost_per_mtok: null, output_cost_per_mtok: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
@@ -63,7 +509,32 @@ export function mockTauriIPC() {
       case 'remove_model':
         return null;
       case 'test_model_connection':
+        assertNoMoneySafeModels(cmd, args);
         return { valid_config: true, reachable: false, error: 'Mock: not connected' };
+      case 'probe_models':
+      case 'fetch_available_models':
+        recordInvoke(cmd, args, []);
+        return [];
+      case 'list_bitnet_browser_models':
+        return [
+          {
+            id: 'bitnet-b1.58-2b-4t-instruct',
+            tag: 'microsoft/BitNet-b1.58-2B-4T-gguf',
+            label: 'BitNet b1.58 2B 4T Instruct',
+            description: 'CPU-safe instruction-tuned BitNet starter.',
+            size_label: '1.6 GB',
+            ram_mb: 4096,
+            source: 'huggingface',
+            local_name: 'BitNet-b1.58-2B-4T-I2_S.gguf',
+            category: 'chat',
+          },
+        ];
+      case 'scan_local_bitnet_models':
+        return [];
+      case 'get_bitnet_engine_status':
+        return { installed: true, running: false, model_path: null, port: 11435, version: 'e2e', has_backup: false };
+      case 'set_app_config_value':
+        return null;
 
       // ── Chat / Sessions ────────────────────────────────────────────────────
       case 'list_sessions':
@@ -74,7 +545,13 @@ export function mockTauriIPC() {
       case 'evaluate_boundaries':
         return { is_valid: true, errors: [], offending_files: [] };
       case 'execute_prompt':
-        return { session_id: 'mock-session', stream_id: 'mock-stream' };
+        {
+          const ids = assertNoMoneySafeModels(cmd, args);
+          const input = args?.input ?? {};
+          const sessionId = input.session_id ?? 'mock-session';
+          emitPromptStream(String(sessionId), ids.length ? ids : ['mock-model'], String(input.prompt ?? ''));
+          return { session_id: sessionId, stream_id: 'mock-stream' };
+        }
       case 'cancel_prompt':
         return null;
       case 'bee_get_response':
@@ -100,6 +577,23 @@ export function mockTauriIPC() {
         return 7874;
       case 'bee_tts_auth_headers':
         return {};
+      case 'bee_tts_live_diagnostics_gate':
+        return {
+          ok: true,
+          port: 7874,
+          diagnostics_status: 200,
+          diagnostics_server: 'online',
+          speak_status: 200,
+          audio_bytes: 256,
+          engine_header: 'Mock Bee TTS',
+          script_source: 'source_checkout',
+          log_dir: 'C:\\Users\\Doug\\AppData\\Roaming\\com.trieross.more-ai\\logs',
+          failure: null,
+        };
+      case 'mark_frontend_startup_ready':
+        (window as any).__moreAiFrontendStartupReadyReport = args?.report ?? null;
+        window.dispatchEvent(new CustomEvent('more-ai:frontend-startup-ready', { detail: args?.report ?? null }));
+        return null;
       case 'start_bee_tts_server':
       case 'stop_bee_tts_server':
         return null;
@@ -118,7 +612,21 @@ export function mockTauriIPC() {
           estimated_duration_secs: 0,
           assessed_at: new Date().toISOString(),
         };
+      case 'issue_antigravity_challenge':
+        return {
+          nonce: `mock-nonce-${String(args?.sessionId ?? 'session')}`,
+          antigravity_hash: 'mock-antigravity-hash',
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+        };
+      case 'validate_antigravity_compliance':
+        return { ok: true, message: 'mock antigravity compliance accepted' };
+      case 'run_first_run_ai_bootstrap':
+        if (firstRunProfile()) {
+          return new Promise(resolve => setTimeout(() => resolve(firstRunBootstrapStatus()), 250));
+        }
+        return firstRunBootstrapStatus();
       case 'is_onboarding_completed':
+        if (firstRunProfile()) return firstRunProfile() === 'returning-user';
         return true;
       case 'set_onboarding_completed':
       case 'coe_set_enabled':
@@ -133,21 +641,120 @@ export function mockTauriIPC() {
       case 'get_performance_settings':
         return { max_concurrent_streams: 4, stream_buffer_ms: 50, gpu_layers: 0, context_length: 4096 };
       case 'get_service_status':
-        return { ollama: false, music: false, voice: false };
+        return { ollama: firstRunProfile() === 'existing-ollama' || firstRunProfile() === 'returning-user', music: false, voice: false };
       case 'get_key_hints':
         return {};
       case 'get_provider_key_hints':
         return [];
+      case 'list_configured_providers':
+        return firstRunProfile() === 'offline'
+          ? []
+          : [{ name: 'OpenRouter Free Routes', provider_type: 'openrouter' }];
       case 'save_direct_provider_key':
       case 'clear_direct_provider_key':
         return null;
       case 'get_zombie_ports':
         return [];
       case 'check_ollama_running':
+        return firstRunProfile() === 'existing-ollama' || firstRunProfile() === 'returning-user';
       case 'check_ollama_status':
+        if (firstRunProfile()) return firstRunProfile() === 'existing-ollama' || firstRunProfile() === 'returning-user' ? 'running' : 'stopped';
         return false;
+      case 'prewarm_ollama_model':
+        assertNoMoneySafeModels(cmd, args);
+        return null;
       case 'get_hf_token_hint':
         return '';
+      case 'list_runtime_dependency_status':
+        {
+          const profile = firstRunProfile();
+          const ollamaRunning = profile === 'existing-ollama' || profile === 'returning-user';
+          const dependencies = [
+            {
+              id: 'ollama_runtime',
+              label: 'Ollama Runtime',
+              kind: 'chat_runtime',
+              category: 'chat',
+              ownership_mode: 'managed_external',
+              ownership_label: 'Managed external runtime',
+              status: ollamaRunning ? 'running' : 'missing',
+              installed: ollamaRunning,
+              bundled: false,
+              managed: true,
+              running: ollamaRunning,
+              detected_path: ollamaRunning ? 'C:\\Users\\Doug\\AppData\\Local\\Programs\\Ollama\\ollama.exe' : null,
+              installer_path: null,
+              port: 11434,
+              setup_action: 'download_and_install_ollama',
+              repair_action: 'launch_ollama',
+              required_for: ['chat', 'ide', 'swarm'],
+              details: ollamaRunning ? 'Ollama is running and can serve local models.' : 'Ollama is not installed or not running.',
+              missing_user_message: ollamaRunning ? 'Ollama is ready.' : 'Install or start Ollama only if you choose the full local Starter Pack.',
+              license_notes: 'Ollama and model licenses apply.',
+            },
+            {
+              id: 'llama_cpp_bitnet_runtime',
+              label: 'llama.cpp / BitNet Runtime',
+              kind: 'chat_runtime',
+              category: 'chat',
+              ownership_mode: 'bundled',
+              ownership_label: 'Bundled CPU-safe runtime',
+              status: 'ready',
+              installed: true,
+              bundled: true,
+              managed: true,
+              running: false,
+              detected_path: 'C:\\Users\\Doug\\AppData\\Local\\More AI by Trier OS\\bitnet_engine',
+              installer_path: null,
+              port: 11435,
+              setup_action: 'ensure_bitnet_engine',
+              repair_action: 'ensure_bitnet_engine',
+              required_for: ['chat', 'ide', 'swarm'],
+              details: 'CPU-safe runtime is ready for imported or downloaded GGUF models.',
+              missing_user_message: 'CPU-safe runtime is ready.',
+              license_notes: 'Runtime and model licenses apply.',
+            },
+          ];
+          return {
+            generated_at: now(),
+            manifest_version: 'e2e-first-run',
+            manifest_last_updated: '2026-06-14',
+            manifest_source: 'e2e_first_run',
+            summary: `${dependencies.filter(dep => dep.installed).length} ready, ${dependencies.filter(dep => !dep.installed).length} missing.`,
+            installed_count: dependencies.filter(dep => dep.installed).length,
+            missing_count: dependencies.filter(dep => !dep.installed).length,
+            warning_count: profile === 'offline' ? 1 : 0,
+            dependencies,
+          };
+        }
+      case 'score_model_hardware_fit':
+        {
+          const profile = firstRunProfile();
+          const requiresVram = Number(args?.minimumVramMb ?? args?.minimum_vram_mb ?? 0);
+          const cpuSupported = args?.cpuSupported ?? args?.cpu_supported ?? true;
+          const cpuFirst = profile === 'no-gpu' || profile === 'no-model' || profile === 'offline' || profile === 'skipped-starter';
+          const unsupported = cpuFirst && requiresVram > 0 && !cpuSupported;
+          return {
+            fit: unsupported ? 'unsupported' : cpuFirst ? 'acceptable' : 'good',
+            reason: unsupported ? 'This model requires dedicated VRAM.' : cpuFirst ? 'CPU-safe route available.' : 'Dedicated GPU profile has enough room.',
+            recommendation: cpuFirst ? 'Start with the llama.cpp / BitNet CPU-safe starter.' : 'Full local Starter Pack is acceptable.',
+            hardware_note: cpuFirst ? 'No dedicated GPU was detected in this first-run profile.' : 'E2E GPU profile reports 8 GB VRAM.',
+            can_continue: !unsupported,
+            prefer_hosted_api: unsupported,
+            required_ram_mb: Number(args?.minimumRamMb ?? args?.minimum_ram_mb ?? 4096),
+            required_vram_mb: requiresVram,
+            required_disk_gb: Number(args?.minimumDiskGb ?? args?.minimum_disk_gb ?? 2),
+          };
+        }
+      case 'ensure_bitnet_engine':
+      case 'download_bitnet_gguf':
+      case 'download_and_install_ollama':
+      case 'launch_ollama':
+      case 'pull_ollama_model':
+      case 'download_hf_model':
+      case 'import_gguf_file':
+        recordInvoke(cmd, args, []);
+        return null;
 
       // ── Metrics ────────────────────────────────────────────────────────────
       case 'get_metrics_dashboard':
@@ -161,6 +768,9 @@ export function mockTauriIPC() {
         return null;
       case 'get_vram_detail':
       case 'list_gpu_adapters':
+        if (firstRunProfile() === 'existing-ollama' || firstRunProfile() === 'returning-user') {
+          return [{ name: 'NVIDIA E2E GPU', dedicated_mb: 8192, source: 'e2e' }];
+        }
         return [];
       case 'get_gpu_preference':
         return 0;
@@ -235,6 +845,14 @@ export function mockTauriIPC() {
 
       // ── Orchestra / Swarm ──────────────────────────────────────────────────
       case 'get_orchestra_roles':
+        if (strictNoMoney()) {
+          return [
+            { role: 'planner', model_id: null, model_name: null },
+            { role: 'implementer', model_id: null, model_name: null },
+            { role: 'verifier', model_id: null, model_name: null },
+          ];
+        }
+        return [];
       case 'get_orchestra_runs':
       case 'get_orchestra_steps':
       case 'list_orchestra_runs':
@@ -490,6 +1108,7 @@ export function mockTauriIPC() {
       case 'check_all_ports':
         return [];
       case 'get_pending_proposals':
+      case 'get_trusted_peers':
         return [];
 
       // ── Daily Briefing ─────────────────────────────────────────────────────
@@ -500,10 +1119,17 @@ export function mockTauriIPC() {
 
       // â”€â”€ DugBee / Talk-To Header â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       case 'dugbee_get_talk_to_list':
+        if (strictNoMoney()) {
+          return [
+            { id: 'dugbee_local', label: 'DugBee Local TTS', group: 'dugbee', icon: '🐝', available: true, recommended: true, hint: 'Built-in DugBee voice and skills', cost_class: 'free', offline: false },
+            { id: 'bitnet', label: 'BitNet Reception Desk', group: 'local', icon: '⚡', available: true, recommended: false, hint: 'Bundled CPU-safe reception brain', cost_class: 'free', offline: false },
+            { id: 'ollama:my_model%3Alatest', label: 'Ollama my_model:latest', group: 'local', icon: '🦙', available: true, recommended: true, hint: 'Exact-name Ollama model fixture', cost_class: 'free', offline: false },
+          ];
+        }
         return [
-          { id: 'dugbee_local', label: 'DugBee Local TTS', group: 'builtin', icon: '🐝', requires_key: false, status: 'ready' },
-          { id: 'openai_api', label: 'OpenAI - gpt-5.5', group: 'api', icon: '🤖', requires_key: true, status: 'ready' },
-          { id: 'bitnet', label: 'BitNet Reception Desk', group: 'local', icon: '⚡', requires_key: false, status: 'ready' },
+          { id: 'dugbee_local', label: 'DugBee Local TTS', group: 'dugbee', icon: '🐝', requires_key: false, status: 'ready', available: true, recommended: true, hint: 'Built-in DugBee voice and skills', cost_class: 'free', offline: false },
+          { id: 'openai_api', label: 'OpenAI - gpt-5.5', group: 'api', icon: '🤖', requires_key: true, status: 'ready', available: true, recommended: false, hint: 'Direct provider route', cost_class: 'metered', offline: false },
+          { id: 'bitnet', label: 'BitNet Reception Desk', group: 'local', icon: '⚡', requires_key: false, status: 'ready', available: true, recommended: false, hint: 'Bundled CPU-safe reception brain', cost_class: 'free', offline: false },
         ];
       case 'dugbee_brain_get_state':
         return { active_brain_id: 'bitnet', active_brain_label: 'BitNet Reception Desk', session_active: true, auto_escalate: true, threshold: 0.65 };
@@ -524,14 +1150,32 @@ export function mockTauriIPC() {
         return [];
 
       // ── File system ───────────────────────────────────────────────────────
-      case 'read_dir':
+      case 'read_dir': {
+        const workspaceRoot = args?.workspacePath ?? 'G:\\More AI by Trier OS';
+        const created = window.__MORE_AI_E2E_CREATED_FILES__ ?? [];
         return [
           { name: 'src', path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\src`, is_dir: true, size: null },
           { name: 'package.json', path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\package.json`, is_dir: false, size: 2048 },
+          ...created.map(name => ({
+            name,
+            path: `${workspaceRoot}\\${name}`,
+            is_dir: false,
+            size: 1024,
+          })),
         ];
+      }
       case 'read_file_content':
         return 'export const phase15Mock = true;\n';
-      case 'write_file_content':
+      case 'write_file_content': {
+        const rel = String(args?.relativePath ?? args?.targetPath ?? '').split(/[\\/]/).pop();
+        if (rel) {
+          window.__MORE_AI_E2E_CREATED_FILES__ = Array.from(new Set([
+            ...(window.__MORE_AI_E2E_CREATED_FILES__ ?? []),
+            rel,
+          ]));
+        }
+        return null;
+      }
       case 'delete_file':
       case 'rename_file':
         return null;
@@ -547,13 +1191,65 @@ export function mockTauriIPC() {
         const input = args?.input ?? {};
         const modelId = String(input.model_id ?? '');
         const prompt = String(input.prompt ?? '');
-        if (modelId && !['test-1', 'test-2'].includes(modelId)) {
+        assertNoMoneySafeModels(cmd, args);
+        const knownModelIds = new Set(modelRows().map(m => String(m.id)));
+        if (!strictNoMoney() && modelId && !knownModelIds.has(modelId)) {
           throw new Error(`model not found: ${modelId}`);
         }
         if (input.allow_write && /c:\\windows\\|windows\\evil\.exe/i.test(prompt)) {
           throw new Error('Rejected by workspace scope boundary.');
         }
         const sessionId = args?.input?.session_id ?? 'agent_mock';
+        if (/ide-audit-command-approval/i.test(prompt)) {
+          const command = 'npm run typecheck';
+          window.__MORE_AI_E2E_PENDING_CMD_SESSION__ = { sessionId, command };
+          setTimeout(() => emitMockEvent('agent:text_chunk', {
+            session_id: sessionId,
+            text: 'Preparing to run a governed command. ',
+          }), 20);
+          setTimeout(() => emitMockEvent('agent:cmd_approval_required', {
+            session_id: sessionId,
+            command,
+            reason: 'Mock policy requires approval for build/test commands.',
+            approval_token: 'mock-command-token',
+          }), 40);
+          return null;
+        }
+        if (/ide-audit-write-file/i.test(prompt)) {
+          const callId = 'mock-write-file-1';
+          const fileName = 'cow-pacman.html';
+          setTimeout(() => emitMockEvent('agent:text_chunk', {
+            session_id: sessionId,
+            text: 'Writing a small verified file. ',
+          }), 20);
+          setTimeout(() => emitMockEvent('agent:tool_call', {
+            session_id: sessionId,
+            call_id: callId,
+            tool_name: 'write_file',
+            tool_input_json: JSON.stringify({ path: fileName, content: '<!doctype html><title>Cow PacMan</title>' }),
+          }), 40);
+          setTimeout(() => {
+            window.__MORE_AI_E2E_CREATED_FILES__ = Array.from(new Set([
+              ...(window.__MORE_AI_E2E_CREATED_FILES__ ?? []),
+              fileName,
+            ]));
+            emitMockEvent('agent:tool_result', {
+              session_id: sessionId,
+              call_id: callId,
+              result_preview: `Wrote ${fileName}`,
+              truncated: false,
+              is_error: false,
+            });
+          }, 80);
+          setTimeout(() => emitMockEvent('agent:done', {
+            session_id: sessionId,
+            tool_calls_made: 1,
+            turns_made: 1,
+            total_input_tokens: 64,
+            total_output_tokens: 28,
+          }), 140);
+          return null;
+        }
         setTimeout(() => emitMockEvent('agent:text_chunk', {
           session_id: sessionId,
           text: 'Mock agent started and is waiting for a safe checkpoint. ',
@@ -569,6 +1265,78 @@ export function mockTauriIPC() {
         }
         return null;
       }
+      case 'respond_to_cmd_approval': {
+        const token = String(args?.token ?? '');
+        const approved = Boolean(args?.approved);
+        window.__MORE_AI_E2E_CMD_APPROVALS__ = [
+          ...(window.__MORE_AI_E2E_CMD_APPROVALS__ ?? []),
+          { token, approved },
+        ];
+        const pending = window.__MORE_AI_E2E_PENDING_CMD_SESSION__;
+        if (approved && pending) {
+          const callId = 'mock-run-command-1';
+          setTimeout(() => emitMockEvent('agent:tool_call', {
+            session_id: pending.sessionId,
+            call_id: callId,
+            tool_name: 'run_command',
+            tool_input_json: JSON.stringify({ command: pending.command }),
+          }), 10);
+          setTimeout(() => emitMockEvent('agent:tool_result', {
+            session_id: pending.sessionId,
+            call_id: callId,
+            result_preview: 'Command approved and completed in the no-money IDE audit harness.',
+            truncated: false,
+            is_error: false,
+          }), 40);
+          setTimeout(() => emitMockEvent('agent:text_chunk', {
+            session_id: pending.sessionId,
+            text: 'Command approved and completed. ',
+          }), 50);
+          setTimeout(() => emitMockEvent('agent:done', {
+            session_id: pending.sessionId,
+            tool_calls_made: 1,
+            turns_made: 1,
+            total_input_tokens: 80,
+            total_output_tokens: 20,
+          }), 80);
+        }
+        window.__MORE_AI_E2E_PENDING_CMD_SESSION__ = undefined;
+        return null;
+      }
+      case 'execute_conductor_session':
+        assertNoMoneySafeModels(cmd, args);
+        window.__MORE_AI_E2E_CONDUCTOR_CALL__ = args;
+        return {
+          session_id: 'mock-conductor-session',
+          plan: JSON.stringify({
+            assignments: (args?.workerModelIds ?? []).map((model_id: string, index: number) => ({
+              model_id,
+              directive: `Verify IDE route ${index + 1} without live spend.`,
+            })),
+            synthesis_goal: 'Produce a verified IDE audit summary.',
+          }),
+          worker_results: (args?.workerModelIds ?? []).map((model_id: string) => ({
+            session_id: `mock-conductor-worker-${model_id}`,
+            model_id,
+            model_name: modelRows().find(m => m.id === model_id)?.display_name ?? model_id,
+            directive: 'Verify IDE wiring.',
+            output: 'No-money full-tooling worker completed its assigned IDE audit route with a read, safe command, and file refresh proof.',
+            status: 'completed',
+            cost_usd: 0,
+            latency_ms: 12,
+            tool_calls_made: 3,
+            turns_made: 1,
+            files_modified: ['cow-pacman.html'],
+            key_findings: ['Full-tooling worker path exercised in no-money harness.'],
+            error: null,
+          })),
+          audit_verdict: 'No-money orchestrator audit accepted the full-tooling worker evidence.',
+          audit_accepted: true,
+          repair_results: [],
+          synthesis: 'No-money Conductor synthesis completed after full-tooling worker execution and audit-out check.',
+          total_cost_usd: 0,
+          status: 'completed',
+        };
       case 'cancel_agent_loop':
       case 'inject_agent_message':
         return null;
@@ -608,6 +1376,37 @@ export function mockTauriIPC() {
       case 'list_routes':
       case 'list_vendors':
         return [];
+      case 'list_colosseum_matches':
+        return [];
+      case 'list_agent_capability_cards':
+        return [];
+      case 'list_colosseum_games':
+        return [
+          { id: 'blackjack', name: 'Blackjack', icon: '🂡', tier: 1, primary_cognitive: 'arithmetic, probability, risk calibration', drift_signal: 'strategy drift under repeated hands', match_count: 0, is_builtin: true },
+        ];
+      case 'get_arena_stats':
+        return { total_matches: 0, agent_agent_matches: 0, human_agent_matches: 0, human_human_matches: 0, models_calibrated: 0, games_with_data: [] };
+      case 'get_due_gauntlet_schedules':
+      case 'list_gauntlet_schedules':
+        return [];
+      case 'start_colosseum_match':
+        assertNoMoneySafeModels(cmd, args);
+        return mockColosseumState(args ?? {});
+      case 'run_next_turn':
+      case 'deal_next_round':
+      case 'get_match_display_state':
+        return mockColosseumState(args ?? {});
+      case 'start_swarm_run':
+        assertNoMoneySafeModels(cmd, args);
+        return 'mock-swarm-run';
+      case 'record_branch_output':
+      case 'complete_swarm_run':
+      case 'abort_swarm_run':
+      case 'set_orchestra_role':
+      case 'add_orchestra_step':
+      case 'complete_orchestra_run':
+      case 'create_orchestra_run':
+        return null;
       case 'plugin:dialog|open':
         return '/mock/folder';
       case 'plugin:fs|read_file':

@@ -192,11 +192,17 @@ export default function ModelSelect({
   const pick = (id: string) => { onChange(id); setOpen(false); setSearch(''); };
 
   return (
-    <div ref={ref} className={`msel-root${open ? ' ms-open' : ''}${disabled ? ' msel-disabled' : ''} ${className}`}>
+    <div
+      ref={ref}
+      className={`msel-root${open ? ' ms-open' : ''}${disabled ? ' msel-disabled' : ''} ${className}`}
+      data-testid="model-select"
+      data-selected-model-id={value || ''}
+    >
       {/* Trigger */}
       <button
         type="button"
         className="ms-trigger"
+        data-testid="model-select-trigger"
         onClick={() => !disabled && setOpen(o => !o)}
         disabled={disabled}
       >
@@ -321,6 +327,9 @@ export default function ModelSelect({
               return (
                 <div key={m.id}
                   className={`ms-option${sel ? ' ms-selected' : ''}${isDisabled ? ' ms-disabled' : ''}`}
+                  data-testid="model-select-option"
+                  data-model-id={m.id}
+                  data-model-name={m.display_name}
                   onClick={() => { if (!isDisabled) pick(m.id); }}>
                   <div className="ms-opt-row">
                     <span className={`ms-src-dot ms-src-${m.source_class === 'p2p_friend_share' ? 'peer' : (cap.isLocal ? 'local' : 'cloud')}`}

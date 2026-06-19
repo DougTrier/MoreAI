@@ -4,6 +4,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { type ModelRecord } from '../types/models';
+import { filterSelectableModels } from '../lib/modelUtils';
 import ModelSelect from './ModelSelect';
 import './GrowthWorkspace.css';
 import { useTranslation } from '../i18n';
@@ -152,9 +153,9 @@ export default function GrowthWorkspace() {
 
   useEffect(() => {
     invoke<ModelRecord[]>('list_models').catch(() => []).then(all => {
-      const filtered = all.filter(m =>
-        !['local_image','local_video','local_audio'].includes(m.source_class)
-      );
+      // Growth pipelines generate text plans and copy, so their default model
+      // list follows the shared chat-purpose runnable selector.
+      const filtered = filterSelectableModels(all, { purpose: 'chat' });
       setModels(filtered);
       if (filtered.length > 0) setModelId(filtered[0].id);
     });
@@ -727,4 +728,3 @@ Format: Subject line on line 1, then the newsletter body (400-600 words), then a
     </div>
   );
 }
-

@@ -532,6 +532,82 @@ fn read_manifest_size(manifest_path: &std::path::Path) -> u64 {
 
 // ── /api/generate — lyrics chat streaming ────────────────────────────────────
 
+#[cfg(test)]
+mod tests {
+    use super::{read_manifest_size, scan_ollama_models_from_disk};
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn temp_manifest_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "more_ai_ollama_manifest_{}_{}_{}.json",
+            std::process::id(),
+            name,
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ))
+    }
+
+    #[test]
+    fn read_manifest_size_sums_layer_sizes() {
+        let path = temp_manifest_path("valid");
+        fs::write(
+            &path,
+            r#"{"layers":[{"size":100},{"size":0},{"size":25},{"digest":"missing"}]}"#,
+        )
+        .expect("write manifest");
+
+        assert_eq!(read_manifest_size(&path), 125);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn read_manifest_size_returns_zero_for_corrupted_manifest() {
+        let path = temp_manifest_path("corrupt");
+        fs::write(&path, r#"{"layers":["#).expect("write corrupt manifest");
+
+        assert_eq!(read_manifest_size(&path), 0);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn disk_scan_uses_custom_ollama_models_path_without_daemon() {
+        let _guard = ENV_LOCK.lock().expect("env lock");
+        let previous = std::env::var("OLLAMA_MODELS").ok();
+        let root = std::env::temp_dir().join(format!(
+            "more_ai_ollama_models_{}_{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let manifest_dir = root
+            .join("manifests")
+            .join("registry.ollama.ai")
+            .join("library")
+            .join("qwen2_test");
+        fs::create_dir_all(&manifest_dir).expect("create manifest dir");
+        fs::write(
+            manifest_dir.join("my_model"),
+            r#"{"layers":[{"size":64},{"size":36}]}"#,
+        )
+        .expect("write manifest");
+
+        std::env::set_var("OLLAMA_MODELS", &root);
+        let models = scan_ollama_models_from_disk();
+
+        match previous {
+            Some(value) => std::env::set_var("OLLAMA_MODELS", value),
+            None => std::env::remove_var("OLLAMA_MODELS"),
+        }
+        let _ = fs::remove_dir_all(root);
+
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].name, "qwen2_test:my_model");
+        assert_eq!(models[0].size_bytes, 100);
+    }
+}
+
 #[derive(Deserialize)]
 struct OllamaGenerateChunk {
     response: Option<String>,

@@ -6,7 +6,7 @@
 use chrono::Datelike as _;
 use serde::{Deserialize, Serialize};
 
-use crate::score_store::get_score_pool;
+use crate::score_store::try_get_score_pool;
 
 // ── Match record ────────────────────────────────────────────────────────────
 
@@ -105,7 +105,7 @@ pub async fn list_colosseum_matches(
     limit: Option<i64>,
     match_type_filter: Option<String>,
 ) -> Result<Vec<ColosseumMatchRecord>, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let limit = limit.unwrap_or(50).min(200);
 
     if let Some(mt) = match_type_filter {
@@ -139,7 +139,7 @@ pub async fn list_colosseum_matches(
 
 #[tauri::command]
 pub async fn list_agent_capability_cards() -> Result<Vec<AgentCapabilityCardRecord>, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     sqlx::query_as::<_, AgentCapabilityCardRecord>(
         "SELECT model_id, planning_score, rule_retention, long_context_stable,
                 hidden_info_score, arithmetic_score, correction_recovery, negotiation_score,
@@ -160,7 +160,7 @@ pub async fn list_agent_capability_cards() -> Result<Vec<AgentCapabilityCardReco
 pub async fn get_agent_capability_card(
     model_id: String,
 ) -> Result<Option<AgentCapabilityCardRecord>, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     sqlx::query_as::<_, AgentCapabilityCardRecord>(
         "SELECT model_id, planning_score, rule_retention, long_context_stable,
                 hidden_info_score, arithmetic_score, correction_recovery, negotiation_score,
@@ -180,7 +180,7 @@ pub async fn get_agent_capability_card(
 
 #[tauri::command]
 pub async fn get_arena_stats() -> Result<ArenaStats, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
 
     let total_matches: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM colosseum_matches")
         .fetch_one(pool)
@@ -297,7 +297,7 @@ pub struct DriftPoint {
 /// Use `match_id = "global"` to aggregate the last 200 agent turns across all matches.
 #[tauri::command]
 pub async fn get_drift_curve_data(match_id: String) -> Result<Vec<DriftPoint>, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
 
     #[derive(sqlx::FromRow)]
     struct TurnRow {
@@ -355,7 +355,7 @@ pub async fn get_drift_curve_data(match_id: String) -> Result<Vec<DriftPoint>, S
 /// Returns all seven built-in games with live match-count data from the DB.
 #[tauri::command]
 pub async fn list_colosseum_games() -> Result<Vec<ColosseumGameInfo>, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
 
     #[derive(sqlx::FromRow)]
     struct GameCount {
@@ -486,7 +486,7 @@ pub async fn record_human_play_session(
     game_type: String,
     outcome: String,
 ) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let now = chrono::Utc::now().to_rfc3339();
 
     // Build a minimal style note for this session.
@@ -523,7 +523,7 @@ pub async fn record_human_play_session(
 /// Read back the current human play profile for a given player ID.
 #[tauri::command]
 pub async fn get_human_play_profile(human_id: String) -> Result<Option<HumanPlayProfile>, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
 
     #[derive(sqlx::FromRow)]
     struct Row {
@@ -557,7 +557,7 @@ pub async fn get_human_play_profile(human_id: String) -> Result<Option<HumanPlay
 /// Called from Settings → Colosseum → Behavior Learning → Clear Profile.
 #[tauri::command]
 pub async fn clear_human_play_profile(human_id: String) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     sqlx::query("DELETE FROM human_play_profiles WHERE profile_id = ?")
         .bind(&human_id)
         .execute(pool)
@@ -590,7 +590,7 @@ pub struct AdaptiveCollabMemory {
 pub async fn list_adaptive_collab_memories(
     human_id: String,
 ) -> Result<Vec<AdaptiveCollabMemory>, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     sqlx::query_as::<_, AdaptiveCollabMemory>(
         "SELECT model_id, human_profile_id, thinking_style_json,
                 communication_prefs, task_delegation_notes, correction_style,
@@ -612,7 +612,7 @@ pub async fn get_adaptive_collab_memory(
     human_id: String,
     model_id: String,
 ) -> Result<Option<AdaptiveCollabMemory>, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     sqlx::query_as::<_, AdaptiveCollabMemory>(
         "SELECT model_id, human_profile_id, thinking_style_json,
                 communication_prefs, task_delegation_notes, correction_style,
@@ -641,7 +641,7 @@ pub async fn upsert_adaptive_collab_memory(
     correction_style: String,
     prompt_injection_hint: String,
 ) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let now = chrono::Utc::now().to_rfc3339();
     let id = uuid::Uuid::new_v4().to_string();
 
@@ -685,7 +685,7 @@ pub async fn upsert_adaptive_collab_memory(
 /// Delete all adaptive-collab memories for a human (user data clear).
 #[tauri::command]
 pub async fn clear_adaptive_collab_memories(human_id: String) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     sqlx::query("DELETE FROM adaptive_collaboration_memory WHERE human_profile_id = ?")
         .bind(&human_id)
         .execute(pool)
@@ -716,7 +716,7 @@ pub struct HumanCompatibilityScore {
 pub async fn list_human_compatibility_scores(
     human_id: String,
 ) -> Result<Vec<HumanCompatibilityScore>, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     sqlx::query_as::<_, HumanCompatibilityScore>(
         "SELECT human_profile_id, model_id, compatibility_score,
                 task_alignment, comm_alignment, sessions_measured,
@@ -746,7 +746,7 @@ pub async fn update_human_compatibility_score(
     best_task_types_json: String,
     avoid_task_types_json: String,
 ) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let now = chrono::Utc::now().to_rfc3339();
     let id = uuid::Uuid::new_v4().to_string();
 
@@ -802,7 +802,7 @@ pub struct GauntletSchedule {
 /// Return all scheduled gauntlet entries.
 #[tauri::command]
 pub async fn list_gauntlet_schedules() -> Result<Vec<GauntletSchedule>, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     #[derive(sqlx::FromRow)]
     struct Row {
         model_id: String,
@@ -841,7 +841,7 @@ pub async fn set_gauntlet_schedule(
     enabled: bool,
     weekday: i64,
 ) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
 
     // Compute the date of the next occurrence of the chosen weekday.
     let now = chrono::Utc::now();
@@ -877,7 +877,7 @@ pub async fn set_gauntlet_schedule(
 /// Mark a scheduled gauntlet as completed (update last_run_at and advance next_run_date by 7 days).
 #[tauri::command]
 pub async fn mark_gauntlet_ran(model_id: String) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let now = chrono::Utc::now().to_rfc3339();
     let next = (chrono::Utc::now() + chrono::Duration::days(7))
         .format("%Y-%m-%d")
@@ -900,7 +900,7 @@ pub async fn mark_gauntlet_ran(model_id: String) -> Result<(), String> {
 /// Frontend calls this on mount to prompt auto-gauntlet runs.
 #[tauri::command]
 pub async fn get_due_gauntlet_schedules() -> Result<Vec<GauntletSchedule>, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     #[derive(sqlx::FromRow)]
     struct Row {
@@ -937,7 +937,7 @@ pub async fn get_due_gauntlet_schedules() -> Result<Vec<GauntletSchedule>, Strin
 /// Remove a model from the gauntlet schedule.
 #[tauri::command]
 pub async fn remove_gauntlet_schedule(model_id: String) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     sqlx::query("DELETE FROM gauntlet_schedules WHERE model_id = ?")
         .bind(&model_id)
         .execute(pool)
@@ -965,7 +965,7 @@ pub struct P2pMatchView {
 
 #[tauri::command]
 pub async fn get_p2p_match_view(match_id: String) -> Result<Option<P2pMatchView>, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
 
     #[derive(sqlx::FromRow)]
     struct Row {
@@ -1012,7 +1012,7 @@ pub async fn link_match_to_p2p_session(
     match_id: String,
     p2p_session_id: String,
 ) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     sqlx::query("UPDATE colosseum_matches SET p2p_session_id = ? WHERE id = ?")
         .bind(&p2p_session_id)
         .bind(&match_id)

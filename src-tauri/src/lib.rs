@@ -132,19 +132,47 @@ mod shutdown_token_tests {
 }
 
 /// Lazily-initialized pool wrapper managed immediately on startup (before DB init
-/// completes). Derefs transparently to `SqlitePool`, so all existing command code
-/// is unchanged. Panics with a clear message if accessed before `init()` is called,
-/// which cannot happen in practice because the DB initialises in < 500 ms and the
-/// WebView2 frontend takes 2+ seconds to mount.
-pub struct PoolSlot(std::sync::OnceLock<SqlitePool>);
+/// completes). Derefs transparently to `SqlitePool`, so existing command code can
+/// keep using `State<AppState>` while startup finishes in the background.
+///
+/// Some release launches can mount the WebView and issue IPC before the main DB is
+/// ready. Early callers wait on this readiness gate instead of panicking and taking
+/// down the process.
+pub struct PoolSlot {
+    pool: std::sync::OnceLock<SqlitePool>,
+    failure: std::sync::OnceLock<String>,
+    ready: std::sync::Mutex<bool>,
+    ready_changed: std::sync::Condvar,
+}
 
 impl PoolSlot {
     fn new() -> Self {
-        PoolSlot(std::sync::OnceLock::new())
+        PoolSlot {
+            pool: std::sync::OnceLock::new(),
+            failure: std::sync::OnceLock::new(),
+            ready: std::sync::Mutex::new(false),
+            ready_changed: std::sync::Condvar::new(),
+        }
     }
     /// Called exactly once, after `db::init_db` succeeds.
     pub fn init(&self, pool: SqlitePool) {
-        let _ = self.0.set(pool);
+        if self.pool.set(pool).is_ok() {
+            if let Ok(mut ready) = self.ready.lock() {
+                *ready = true;
+                self.ready_changed.notify_all();
+            }
+        }
+    }
+
+    /// Called when startup proves the pool cannot be initialized. This wakes any
+    /// early IPC calls so the app can stay open on the recovery screen instead
+    /// of silently waiting until the readiness timeout.
+    pub fn fail(&self, reason: String) {
+        let _ = self.failure.set(reason);
+        if let Ok(mut ready) = self.ready.lock() {
+            *ready = true;
+            self.ready_changed.notify_all();
+        }
     }
 }
 
@@ -152,18 +180,49 @@ impl std::ops::Deref for PoolSlot {
     type Target = SqlitePool;
     /// Returns a reference to the pool.
     ///
-    /// # Panics
-    /// Panics if the pool has not been initialized via `init()` yet.
-    /// In practice this cannot happen: `init()` is called during app setup
-    /// before any Tauri command can reach this path, and the WebView2 frontend
-    /// takes 2+ seconds to mount while DB init completes in < 500 ms.
+    /// Waits for the pool if a frontend command wins the race against async
+    /// database initialization. This blocks only the calling worker thread, not
+    /// the WebView/UI thread.
     ///
-    /// AUDIT-CRIT-019 fix: removed `std::thread::sleep` polling loop that
-    /// blocked Tokio worker threads for up to 15 seconds. The pool is now
-    /// initialized synchronously in the setup closure before any commands run,
-    /// so a simple `expect` is both correct and non-blocking.
+    /// # Panics
+    /// Panics only if startup still has not initialized the pool after the
+    /// readiness timeout. That indicates a real DB initialization failure.
     fn deref(&self) -> &SqlitePool {
-        self.0.get().expect(
+        if let Some(pool) = self.pool.get() {
+            return pool;
+        }
+        if let Some(reason) = self.failure.get() {
+            panic!(
+                "[More AI] DB pool unavailable because startup database initialization failed: {reason}"
+            );
+        }
+
+        let mut ready = self
+            .ready
+            .lock()
+            .expect("[More AI] DB pool readiness mutex poisoned");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !*ready {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let wait_for = deadline.saturating_duration_since(now);
+            let (guard, _) = self
+                .ready_changed
+                .wait_timeout(ready, wait_for)
+                .expect("[More AI] DB pool readiness wait failed");
+            ready = guard;
+        }
+        drop(ready);
+
+        if let Some(reason) = self.failure.get() {
+            panic!(
+                "[More AI] DB pool unavailable because startup database initialization failed: {reason}"
+            );
+        }
+
+        self.pool.get().expect(
             "[More AI] DB pool accessed before initialization. \
              This is a startup ordering bug — ensure init_db completes before managing AppState.",
         )
@@ -206,6 +265,11 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .setup(|app| {
             let app_handle = app.handle().clone();
+            crate::startup::append_native_startup_log(
+                &app_handle,
+                "tauri_setup_entered",
+                "Tauri setup started before the React/WebView diagnostics layer is available.",
+            );
 
             // GCAT-4: Open devtools only in debug builds — production stays closed
             #[cfg(debug_assertions)]
@@ -330,8 +394,19 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 // Initialize keys.db first — independent of main DB migrations.
                 // On failure, log and continue; main DB is still usable without keys.
+                crate::startup::append_native_startup_log(
+                    &app_handle,
+                    "async_startup_entered",
+                    "Native async startup tasks began.",
+                );
+                let startup_started = std::time::Instant::now();
                 match db::init_keys_db(&app_handle).await {
                     Ok(keys_pool) => {
+                        crate::startup::append_native_startup_log(
+                            &app_handle,
+                            "keys_db_ready",
+                            &format!("keys.db initialized after {} ms.", startup_started.elapsed().as_millis()),
+                        );
                         key_store::set_keys_pool(keys_pool);
                         println!("[More AI] Keys database initialized successfully");
                         match key_store::migrate_legacy_keys_to_dpapi().await {
@@ -341,6 +416,12 @@ pub fn run() {
                         }
                     }
                     Err(e) => {
+                        key_store::record_init_error(e.clone());
+                        crate::startup::append_native_startup_log(
+                            &app_handle,
+                            "keys_db_warning",
+                            &format!("keys.db initialization failed but startup can continue: {e}"),
+                        );
                         eprintln!("[More AI] WARNING: Keys database initialization failed: {e}");
                     }
                 }
@@ -348,9 +429,19 @@ pub fn run() {
                 match db::init_memory_db(&app_handle).await {
                     Ok(mem_pool) => {
                         app_handle.state::<AppState>().memory_pool.init(mem_pool);
+                        crate::startup::append_native_startup_log(
+                            &app_handle,
+                            "memory_db_ready",
+                            &format!("operational_memory.db initialized after {} ms.", startup_started.elapsed().as_millis()),
+                        );
                         println!("[More AI] Memory database initialized successfully");
                     }
                     Err(e) => {
+                        crate::startup::append_native_startup_log(
+                            &app_handle,
+                            "memory_db_warning",
+                            &format!("operational_memory.db initialization failed but startup can continue: {e}"),
+                        );
                         eprintln!("[More AI] WARNING: Memory database initialization failed: {e}");
                     }
                 }
@@ -358,9 +449,19 @@ pub fn run() {
                 match score_store::init_score_db(&app_handle).await {
                     Ok(score_pool) => {
                         score_store::set_score_pool(score_pool);
+                        crate::startup::append_native_startup_log(
+                            &app_handle,
+                            "score_db_ready",
+                            &format!("model_scores.db initialized after {} ms.", startup_started.elapsed().as_millis()),
+                        );
                         println!("[More AI] Score database initialized successfully");
                     }
                     Err(e) => {
+                        crate::startup::append_native_startup_log(
+                            &app_handle,
+                            "score_db_warning",
+                            &format!("model_scores.db initialization failed but startup can continue: {e}"),
+                        );
                         eprintln!("[More AI] WARNING: Score database initialization failed: {e}");
                     }
                 }
@@ -368,9 +469,19 @@ pub fn run() {
                 match provenance_store::init_provenance_db(&app_handle).await {
                     Ok(prov_pool) => {
                         provenance_store::set_provenance_pool(prov_pool);
+                        crate::startup::append_native_startup_log(
+                            &app_handle,
+                            "provenance_db_ready",
+                            &format!("provenance.db initialized after {} ms.", startup_started.elapsed().as_millis()),
+                        );
                         println!("[More AI] Provenance database initialized successfully");
                     }
                     Err(e) => {
+                        crate::startup::append_native_startup_log(
+                            &app_handle,
+                            "provenance_db_warning",
+                            &format!("provenance.db initialization failed but startup can continue: {e}"),
+                        );
                         eprintln!("[More AI] WARNING: Provenance database initialization failed: {e}");
                     }
                 }
@@ -378,13 +489,28 @@ pub fn run() {
                 match agent_memory::init_agent_memory_db(&app_handle).await {
                     Ok(mem_pool) => {
                         agent_memory::set_memory_pool(mem_pool);
+                        crate::startup::append_native_startup_log(
+                            &app_handle,
+                            "agent_memory_db_ready",
+                            &format!("agent_memory.db initialized after {} ms.", startup_started.elapsed().as_millis()),
+                        );
                         println!("[More AI] Agent memory database initialized successfully");
                     }
                     Err(e) => {
+                        crate::startup::append_native_startup_log(
+                            &app_handle,
+                            "agent_memory_db_warning",
+                            &format!("agent_memory.db initialization failed but startup can continue: {e}"),
+                        );
                         eprintln!("[More AI] WARNING: Agent memory database initialization failed: {e}");
                     }
                 }
 
+                crate::startup::append_native_startup_log(
+                    &app_handle,
+                    "main_db_start",
+                    "Opening main database and running migrations.",
+                );
                 match db::init_db(&app_handle).await {
                     Ok(pool) => {
                         // One-time migration: copy existing keys from main DB → keys.db
@@ -396,6 +522,14 @@ pub fn run() {
                         }
 
                         app_handle.state::<AppState>().pool.init(pool.clone());
+                        crate::startup::append_native_startup_log(
+                            &app_handle,
+                            "main_db_ready",
+                            &format!(
+                                "Main database initialized and migrations completed after {} ms.",
+                                startup_started.elapsed().as_millis()
+                            ),
+                        );
                         println!("[More AI] Database initialized successfully");
 
                         // D2: Seed default shell skills if table is empty
@@ -612,6 +746,14 @@ pub fn run() {
 
                         // DugBee alarm ticker — fires bee:alarm_fired events on schedule.
                         crate::startup::spawn_alarm_ticker(app_handle.clone());
+                        crate::startup::append_native_startup_log(
+                            &app_handle,
+                            "post_db_startup_spawned",
+                            &format!(
+                                "Post-database background startup tasks were spawned after {} ms.",
+                                startup_started.elapsed().as_millis()
+                            ),
+                        );
 
                         // CAT-5-001: Pre-load doc_creator master key into MASTER_KEY cache
                         // so sync encrypt_bytes/decrypt_bytes work without blocking
@@ -623,14 +765,20 @@ pub fn run() {
                     }
                     Err(e) => {
                         eprintln!("[More AI] FATAL: Database initialization failed: {e}");
-                        use tauri_plugin_dialog::DialogExt;
-                        app_handle.dialog()
-                            .message(format!(
-                                "More AI could not start.\n\n{e}\n\nIf this follows an app update, contact support or delete the app data folder and relaunch."
-                            ))
-                            .title("Database Error")
-                            .blocking_show();
-                        std::process::exit(1);
+                        app_handle.state::<AppState>().pool.fail(e.to_string());
+                        let _ = app_handle.emit(
+                            "more-ai:startup-db-failed",
+                            serde_json::json!({
+                                "phase": "database migration",
+                                "detail": e.to_string(),
+                            }),
+                        );
+                        crate::startup::show_native_startup_recovery_dialog(
+                            &app_handle,
+                            "More AI Startup Recovery",
+                            "database migration",
+                            &format!("The main database could not be opened or migrated: {e}"),
+                        );
                     }
                 }
             });
@@ -928,6 +1076,7 @@ pub fn run() {
             commands::location_profile::clear_location_profile,
             commands::location_profile::get_location_profile_storage_path,
             commands::live_context::lookup_weather_live_context,
+            commands::live_context::lookup_weather_alerts_live_context,
             commands::live_context::lookup_sports_live_context,
             commands::voice::generate_voice_clone,
             commands::voice::stop_voice_server,
@@ -2122,6 +2271,8 @@ pub fn run() {
             api_catalog::list_api_catalog,
             api_catalog::refresh_api_catalog_models,
             // DB Maintenance
+            commands::db_health::get_database_health_report,
+            commands::db_health::get_database_recovery_cleanup_plan,
             maintenance::get_db_maintenance_stats,
             maintenance::run_db_maintenance_now,
             // Browser Agent
@@ -2463,6 +2614,7 @@ pub fn run() {
             commands::agent_tools::respond_to_cmd_approval,
             // Shared execution kernel
             agent_kernel::kernel_cancel_session,
+            agent_kernel::kernel_cancel_all_sessions,
             agent_kernel::kernel_session_is_cancelled,
             // C2: COE ambient workspace context
             commands::agent_tools::update_workspace_context,
@@ -2486,6 +2638,8 @@ pub fn run() {
             commands::bee_tts::bee_tts_status,
             commands::bee_tts::bee_tts_port,
             commands::bee_tts::bee_tts_auth_headers,
+            commands::bee_tts::bee_tts_live_diagnostics_gate,
+            startup::mark_frontend_startup_ready,
             // Port Registry — centralized port management
             commands::port_registry::get_service_ports,
             commands::port_registry::get_service_port,

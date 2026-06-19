@@ -16,6 +16,8 @@ pub struct DependencyManifestEntry {
     pub label: String,
     pub kind: String,
     pub category: String,
+    pub ownership_mode: String,
+    pub ownership_label: String,
     pub bundled: bool,
     pub managed: bool,
     pub required_for: Vec<String>,
@@ -32,6 +34,8 @@ impl Default for DependencyManifestEntry {
             label: String::new(),
             kind: String::new(),
             category: String::new(),
+            ownership_mode: String::new(),
+            ownership_label: String::new(),
             bundled: false,
             managed: false,
             required_for: Vec::new(),
@@ -69,6 +73,8 @@ pub struct RuntimeDependencyStatus {
     pub label: String,
     pub kind: String,
     pub category: String,
+    pub ownership_mode: String,
+    pub ownership_label: String,
     pub status: String,
     pub installed: bool,
     pub bundled: bool,
@@ -159,18 +165,18 @@ async fn resolve_dependency_status(
                     installed = true;
                     running = true;
                     port = Some(11434);
-                    details = "Ollama is running and can serve local models.".into();
+                    details = "Managed external Ollama is running and can serve local models. More AI controls startup and repair, but Ollama is not bundled in this installer.".into();
                 }
                 Ok(value) if value == "installed_not_running" => {
                     status = "warning".into();
                     installed = true;
-                    details = "Ollama is installed but not running. Launch it from More AI.".into();
+                    details = "Managed external Ollama is installed but not running. Launch it from More AI; the separate Ollama desktop app does not need to be opened.".into();
                 }
                 _ if detected_path.is_some() => {
                     status = "warning".into();
                     installed = true;
                     details =
-                        "Ollama executable was found, but the local service is not responding yet."
+                        "Managed external Ollama was found, but the local service is not responding yet. More AI can repair or relaunch it, but it is not a bundled engine."
                             .into();
                 }
                 _ => {}
@@ -190,9 +196,12 @@ async fn resolve_dependency_status(
                 "missing".into()
             };
             details = if running {
-                format!("BitNet engine is running on port {}.", bitnet.port)
+                format!(
+                    "Bundled More AI llama.cpp / BitNet engine is running on port {}.",
+                    bitnet.port
+                )
             } else if installed {
-                "BitNet engine is installed and ready to start when a GGUF model is loaded.".into()
+                "Bundled More AI llama.cpp / BitNet engine is installed and ready to start when a GGUF model is loaded.".into()
             } else {
                 entry.missing_user_message.clone()
             };
@@ -386,11 +395,24 @@ async fn resolve_dependency_status(
         _ => {}
     }
 
+    let ownership_mode = if entry.ownership_mode.trim().is_empty() {
+        derive_ownership_mode(&entry)
+    } else {
+        entry.ownership_mode.clone()
+    };
+    let ownership_label = if entry.ownership_label.trim().is_empty() {
+        ownership_label_for(&ownership_mode)
+    } else {
+        entry.ownership_label.clone()
+    };
+
     RuntimeDependencyStatus {
         id: entry.id,
         label: entry.label,
         kind: entry.kind,
         category: entry.category,
+        ownership_mode,
+        ownership_label,
         status,
         installed,
         bundled: entry.bundled,
@@ -406,6 +428,29 @@ async fn resolve_dependency_status(
         missing_user_message: entry.missing_user_message,
         license_notes: entry.license_notes,
     }
+}
+
+fn derive_ownership_mode(entry: &DependencyManifestEntry) -> String {
+    match (entry.bundled, entry.managed) {
+        (true, true) => "bundled_more_ai".to_string(),
+        (true, false) => "host_platform".to_string(),
+        (false, true) => "managed_external".to_string(),
+        (false, false) => "guided_external".to_string(),
+    }
+}
+
+fn ownership_label_for(mode: &str) -> String {
+    match mode {
+        "bundled_more_ai" => "Bundled More AI runtime",
+        "managed_external" => "Managed external runtime",
+        "guided_external" => "Guided external setup",
+        "inventory_only" => "Inventory-only guidance",
+        "host_platform" => "Host platform fallback",
+        "bundled_or_managed" => "Bundled or managed runtime",
+        "bundled_bootstrapper" => "Bundled bootstrapper",
+        _ => "Runtime dependency",
+    }
+    .to_string()
 }
 
 fn load_dependency_manifest(app: &AppHandle) -> Result<(DependencyManifest, String), String> {
@@ -536,11 +581,13 @@ fn find_bitnet_engine(app: &AppHandle) -> Option<PathBuf> {
 
 fn find_managed_ffmpeg() -> Option<PathBuf> {
     dirs::home_dir()
-        .map(|h| h.join(".more_ai").join("ffmpeg").join(if cfg!(windows) {
-            "ffmpeg.exe"
-        } else {
-            "ffmpeg"
-        }))
+        .map(|h| {
+            h.join(".more_ai").join("ffmpeg").join(if cfg!(windows) {
+                "ffmpeg.exe"
+            } else {
+                "ffmpeg"
+            })
+        })
         .filter(|p| p.exists())
 }
 

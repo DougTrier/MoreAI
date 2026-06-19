@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '../lib/tauriEvents';
 import { buildAgentSpatialContext } from '../lib/uiMap';
+import { filterSelectableModels } from '../lib/modelUtils';
 import { type ModelRecord } from '../types/models';
 import ModelSelect from './ModelSelect';
 import './OrchestraModeWorkspace.css';
@@ -106,7 +107,10 @@ export default function OrchestraModeWorkspace() {
         invoke<ModelRecord[]>('list_models'),
         invoke<OrchestraRun[]>('list_orchestra_runs'),
       ]);
-      setRoles(r); setModels(m.filter(m => m.enabled)); setRuns(r2);
+      // Orchestra defaults are executable model choices, not registry rows. Feed
+      // them through the shared chat-purpose selector so hidden/offline/reserved
+      // models cannot become the implicit fallback for a role.
+      setRoles(r); setModels(filterSelectableModels(m, { purpose: 'chat' })); setRuns(r2);
     } catch {}
   }, []);
 
@@ -293,4 +297,3 @@ export default function OrchestraModeWorkspace() {
     </div>
   );
 }
-

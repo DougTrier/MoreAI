@@ -280,8 +280,10 @@ pub async fn run_maintenance(main_pool: &sqlx::SqlitePool) -> Result<(), String>
     let _ = run_session_state_transitions(main_pool).await;
     let cfg = load_retention(main_pool).await;
 
-    let score_pool = crate::score_store::get_score_pool();
-    let prov_pool = crate::provenance_store::get_provenance_pool();
+    let score_pool = crate::score_store::try_get_score_pool()
+        .map_err(|e| format!("model_scores.db is unavailable; maintenance skipped: {e}"))?;
+    let prov_pool = crate::provenance_store::try_get_provenance_pool()
+        .map_err(|e| format!("provenance.db is unavailable; maintenance skipped: {e}"))?;
 
     let runs_cutoff = format!("datetime('now', '-{} months')", cfg.retention_months_runs);
     let audits_cutoff = format!("datetime('now', '-{} months')", cfg.retention_months_audits);
@@ -429,28 +431,37 @@ pub async fn should_run_maintenance(main_pool: &sqlx::SqlitePool) -> bool {
 
 /// Gather row counts from both secondary databases and the last maintenance time.
 pub async fn get_db_stats(app_data_dir: std::path::PathBuf) -> DbStats {
-    let score_pool = crate::score_store::get_score_pool();
-    let prov_pool = crate::provenance_store::get_provenance_pool();
+    let model_runs_count: i64 = match crate::score_store::try_get_score_pool() {
+        Ok(score_pool) => sqlx::query_scalar("SELECT COUNT(*) FROM model_runs")
+            .fetch_one(score_pool)
+            .await
+            .unwrap_or(0),
+        Err(_) => 0,
+    };
 
-    let model_runs_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM model_runs")
-        .fetch_one(score_pool)
-        .await
-        .unwrap_or(0);
+    let audit_events_count: i64 = match crate::score_store::try_get_score_pool() {
+        Ok(score_pool) => sqlx::query_scalar("SELECT COUNT(*) FROM audit_events")
+            .fetch_one(score_pool)
+            .await
+            .unwrap_or(0),
+        Err(_) => 0,
+    };
 
-    let audit_events_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_events")
-        .fetch_one(score_pool)
-        .await
-        .unwrap_or(0);
+    let code_blocks_count: i64 = match crate::provenance_store::try_get_provenance_pool() {
+        Ok(prov_pool) => sqlx::query_scalar("SELECT COUNT(*) FROM code_blocks")
+            .fetch_one(prov_pool)
+            .await
+            .unwrap_or(0),
+        Err(_) => 0,
+    };
 
-    let code_blocks_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM code_blocks")
-        .fetch_one(prov_pool)
-        .await
-        .unwrap_or(0);
-
-    let block_revisions_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM block_revisions")
-        .fetch_one(prov_pool)
-        .await
-        .unwrap_or(0);
+    let block_revisions_count: i64 = match crate::provenance_store::try_get_provenance_pool() {
+        Ok(prov_pool) => sqlx::query_scalar("SELECT COUNT(*) FROM block_revisions")
+            .fetch_one(prov_pool)
+            .await
+            .unwrap_or(0),
+        Err(_) => 0,
+    };
 
     let get_file_mb = |filename: &str| -> f64 {
         app_data_dir
@@ -470,7 +481,7 @@ pub async fn get_db_stats(app_data_dir: std::path::PathBuf) -> DbStats {
         score_db_mb: get_file_mb("model_scores.db"),
         keys_db_mb: get_file_mb("keys.db"),
         provenance_db_mb: get_file_mb("provenance.db"),
-        memory_db_mb: get_file_mb("memory.db"),
+        memory_db_mb: get_file_mb("operational_memory.db"),
     }
 }
 

@@ -16,6 +16,10 @@
 //   - Cannot execute shell commands
 //   - Can: send directives to workers, read worker intent_log, read conductor_events
 
+use crate::agent_kernel::KernelCancelRegistry;
+use crate::commands::agent_tools::{
+    execute_agent_loop, AgentInjectState, AgentLoopInput, SessionToolState, WorkspaceContextStore,
+};
 use crate::commands::fractal_swarm::{
     ceilings_for_tier, check_depth_ceiling, check_fan_out_ceiling, derive_tier,
     generate_audit_artifact,
@@ -24,7 +28,7 @@ use crate::AppState;
 use chrono;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
 // ─── Data types ──────────────────────────────────────────────────────────────
@@ -192,6 +196,17 @@ async fn emit_event(
     .await
     .map_err(|e| format!("DB error emitting event: {e}"))?;
     Ok(id)
+}
+
+async fn ensure_conductor_not_cancelled(
+    cancel_registry: &KernelCancelRegistry,
+    session_id: &str,
+) -> Result<(), String> {
+    if cancel_registry.is_cancelled(session_id).await {
+        Err("Conductor session cancelled by Hard Stop.".to_string())
+    } else {
+        Ok(())
+    }
 }
 
 // ─── Tauri commands ───────────────────────────────────────────────────────────
@@ -1261,6 +1276,7 @@ pub async fn conductor_auto_assign(
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConductorWorkerResult {
+    pub session_id: String,
     pub model_id: String,
     pub model_name: String,
     pub directive: String,
@@ -1268,6 +1284,11 @@ pub struct ConductorWorkerResult {
     pub status: String, // "completed" | "failed"
     pub cost_usd: f64,
     pub latency_ms: u64,
+    pub tool_calls_made: u32,
+    pub turns_made: u32,
+    pub files_modified: Vec<String>,
+    pub key_findings: Vec<String>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1275,38 +1296,80 @@ pub struct ConductorSessionResult {
     pub session_id: String,
     pub plan: String,
     pub worker_results: Vec<ConductorWorkerResult>,
+    pub audit_verdict: String,
+    pub audit_accepted: bool,
+    pub repair_results: Vec<ConductorWorkerResult>,
     pub synthesis: String,
     pub total_cost_usd: f64,
     pub status: String,
 }
 
-/// Phase 8 — Execute a real staged Conductor session.
+#[derive(Debug, Clone)]
+struct ConductorRepairAssignment {
+    model_id: String,
+    directive: String,
+    reason: String,
+}
+
+#[derive(Debug, Clone)]
+struct ConductorAuditOutcome {
+    accepted: bool,
+    verdict: String,
+    repairs: Vec<ConductorRepairAssignment>,
+    cost_usd: f64,
+}
+
+/// Phase 8 — Execute a real full-tooling Conductor/Orchestra session.
 ///
 /// Lifecycle:
 ///   1. Create a Phase 9 session for audit trail.
 ///   2. Run the conductor model to produce a structured delegation plan (JSON).
 ///   3. Parse and validate the plan against the assigned workers.
-///   4. Send each worker their specific directive and run a real completion.
+///   4. Send each worker their specific directive through the governed IDE agent loop.
 ///   5. Record cost per worker through conductor_record_cost.
-///   6. Run the conductor synthesis turn on the aggregated worker outputs.
-///   7. Mark the session complete with an audit artifact.
+///   6. Run a tool-free orchestrator audit over the worker evidence.
+///   7. If the audit finds issues, dispatch one bounded governed repair pass.
+///   8. Run a final tool-free orchestrator audit and synthesis.
+///   9. Mark the session complete with an audit artifact.
 ///
-/// Workers currently use model_completion (single-turn). Full agent-loop
-/// (tool use, file reads) per worker is deferred to Phase 8 follow-up.
-/// Status: Degraded — real staged coordination, limited worker tooling.
+/// Remaining release-blocking gap:
+/// Workers can run as governed full-tool IDE agents, but worker-to-subagent
+/// recursion is still tracked as follow-up work until it is implemented as a
+/// real agent-loop tool rather than a prompt-only convention.
 #[tauri::command]
 pub async fn execute_conductor_session(
+    app: AppHandle,
     state: State<'_, AppState>,
+    inject_state: State<'_, AgentInjectState>,
+    cancel_registry: State<'_, KernelCancelRegistry>,
+    ctx_store: State<'_, WorkspaceContextStore>,
+    tool_state: State<'_, SessionToolState>,
     conductor_model_id: String,
     worker_model_ids: Vec<String>,
     task: String,
     workspace_path: Option<String>,
+    allow_write: Option<bool>,
+    allow_terminal: Option<bool>,
+    per_file_confirm: Option<bool>,
+    max_tool_calls: Option<u32>,
+    max_depth: Option<u32>,
 ) -> Result<ConductorSessionResult, String> {
     let pool = &*state.pool;
     let ws = workspace_path.unwrap_or_default();
+    let worker_allow_write = allow_write.unwrap_or(false);
+    let worker_allow_terminal = allow_terminal.unwrap_or(false);
+    let worker_per_file_confirm = per_file_confirm.unwrap_or(false);
+    let worker_tool_budget = max_tool_calls.unwrap_or(60).min(300);
+    let recursion_depth_limit = max_depth.unwrap_or(5).clamp(1, 5);
 
     // ── 1. Create Phase 9 session directly (bypasses Tauri command wrapper) ──
     let session_id = Uuid::new_v4().to_string();
+    let conductor_cancel_session_id = format!("conductor:{session_id}:root");
+    let conductor_cancel_flag = cancel_registry
+        .get_or_register(&conductor_cancel_session_id)
+        .await;
+    let _conductor_cancel_cleanup =
+        cancel_registry.cleanup_guard(&conductor_cancel_session_id, conductor_cancel_flag);
     let now_ts = now_utc();
     sqlx::query(
         "INSERT INTO conductor_sessions
@@ -1332,6 +1395,7 @@ pub async fn execute_conductor_session(
     .await?;
 
     // ── 2. Planning turn: conductor produces delegation plan ──────────────
+    ensure_conductor_not_cancelled(&cancel_registry, &conductor_cancel_session_id).await?;
     let worker_names = future_worker_names(pool, &worker_model_ids).await;
     let plan_system = format!(
         "You are a Conductor coordinating a team of AI workers.\n\
@@ -1360,6 +1424,8 @@ pub async fn execute_conductor_session(
     .await
     .map_err(|e| format!("Conductor planning failed: {e}"))?;
 
+    ensure_conductor_not_cancelled(&cancel_registry, &conductor_cancel_session_id).await?;
+
     // Record conductor planning cost.
     record_cost_internal(
         pool,
@@ -1384,13 +1450,14 @@ pub async fn execute_conductor_session(
     .await?;
 
     // ── 3. Parse plan ─────────────────────────────────────────────────────
-    let assignments = parse_conductor_plan(&plan_result.text, &worker_model_ids);
+    let assignments = parse_conductor_plan(&plan_result.text, &worker_model_ids, &task);
 
     // ── 4. Execute each worker with their specific directive ──────────────
     let mut worker_results: Vec<ConductorWorkerResult> = Vec::new();
     let mut total_cost = plan_result.cost_usd;
 
     for (model_id, directive) in &assignments {
+        ensure_conductor_not_cancelled(&cancel_registry, &conductor_cancel_session_id).await?;
         emit_event(
             pool,
             &session_id,
@@ -1400,6 +1467,20 @@ pub async fn execute_conductor_session(
             &serde_json::json!({"directive": directive}).to_string(),
         )
         .await?;
+
+        let worker_session_id = format!(
+            "conductor:{session_id}:worker:{model_id}:{}",
+            Uuid::new_v4()
+        );
+        let _ = app.emit(
+            "conductor:worker_started",
+            serde_json::json!({
+                "session_id": session_id,
+                "worker_session_id": worker_session_id,
+                "model_id": model_id,
+                "directive": directive,
+            }),
+        );
 
         // Gather real source context for this worker from the workspace.
         // Each worker gets up to 12K chars of actual code matched to its directive.
@@ -1423,54 +1504,114 @@ pub async fn execute_conductor_session(
              {file_ctx}"
         );
 
-        let worker_req = crate::commands::model_completion::CompletionRequest {
+        let worker_system = format!(
+            "{worker_system}\n\n## Orchestra Full-Tooling Contract\n\
+             The orchestrator is tool-free; you are responsible for real workspace inspection and execution.\n\
+             Tool permissions for this run: write_files={worker_allow_write}, run_commands={worker_allow_terminal}, per_file_confirm={worker_per_file_confirm}.\n\
+             Recursion limit for subagent delegation is {recursion_depth_limit}. If you need deeper help, record an agent_note with the exact subagent request rather than guessing.\n\
+             Verify claims with read/search/diagnostic tools before relying on memory.\n\
+             If writes are enabled and your assignment requires code changes, write the smallest correct files/patches and then validate them with a safe command when terminal access is enabled.\n\
+             End with a concise worker report that lists files read, files changed, commands run, validation result, blockers, and whether the orchestrator should request repair."
+        );
+
+        let worker_input = AgentLoopInput {
+            workspace_path: ws.clone(),
+            prompt: directive.clone(),
             model_id: model_id.clone(),
-            system: worker_system,
-            user: directive.clone(),
-            max_tokens: Some(4096),
+            session_id: worker_session_id.clone(),
+            system_prompt: Some(worker_system),
+            history: None,
+            allow_write: Some(worker_allow_write),
+            allow_terminal: Some(worker_allow_terminal),
+            max_tool_calls: Some(worker_tool_budget),
+            continuation_messages: None,
+            coe_active: Some(false),
+            plan_first: Some(false),
+            user_context_hint: None,
+            domain_trust_hint: None,
+            per_file_confirm: Some(worker_allow_write && worker_per_file_confirm),
+            delegation_depth: Some(1),
+            max_depth: Some(recursion_depth_limit),
+            subagent_model_ids: Some(worker_model_ids.clone()),
         };
 
-        let (wr_status, wr_output, wr_cost, wr_latency, wr_name) =
-            match crate::commands::model_completion::complete(pool, worker_req).await {
-                Ok(r) => {
-                    record_cost_internal(
-                        pool,
-                        &session_id,
-                        model_id,
-                        "worker",
-                        r.cost_usd,
-                        r.input_tokens,
-                        r.output_tokens,
-                    )
-                    .await;
-                    let name = r.model_name.clone();
-                    (
-                        "completed".to_string(),
-                        r.text,
-                        r.cost_usd,
-                        r.latency_ms,
-                        name,
-                    )
-                }
-                Err(e) => {
-                    emit_event(
-                        pool,
-                        &session_id,
-                        model_id,
-                        "worker",
-                        "task_failed",
-                        &serde_json::json!({"error": &e}).to_string(),
-                    )
-                    .await?;
-                    (
-                        "failed".to_string(),
-                        format!("Worker failed: {e}"),
-                        0.0,
-                        0,
-                        model_id.clone(),
-                    )
-                }
-            };
+        let worker_started = std::time::Instant::now();
+        let (
+            wr_status,
+            wr_output,
+            wr_cost,
+            wr_latency,
+            wr_name,
+            wr_tool_calls,
+            wr_turns,
+            wr_files,
+            wr_notes,
+            wr_error,
+        ) = match execute_agent_loop(
+            app.clone(),
+            state.clone(),
+            inject_state.clone(),
+            cancel_registry.clone(),
+            ctx_store.clone(),
+            tool_state.clone(),
+            worker_input,
+        )
+        .await
+        {
+            Ok(r) => {
+                record_cost_internal(
+                    pool,
+                    &session_id,
+                    model_id,
+                    "worker",
+                    0.0,
+                    r.total_input_tokens.min(u32::MAX as u64) as u32,
+                    r.total_output_tokens.min(u32::MAX as u64) as u32,
+                )
+                .await;
+                let name = worker_names
+                    .iter()
+                    .find(|(id, _)| id == model_id)
+                    .map(|(_, name)| name.clone())
+                    .unwrap_or_else(|| model_id.clone());
+                let status = if r.success { "completed" } else { "failed" }.to_string();
+                (
+                    status,
+                    r.text,
+                    0.0,
+                    worker_started.elapsed().as_millis() as u64,
+                    name,
+                    r.tool_calls_made,
+                    r.turns_made,
+                    r.files_modified,
+                    r.key_findings,
+                    r.error,
+                )
+            }
+            Err(e) => {
+                emit_event(
+                    pool,
+                    &session_id,
+                    model_id,
+                    "worker",
+                    "task_failed",
+                    &serde_json::json!({"error": &e}).to_string(),
+                )
+                .await?;
+                (
+                    "failed".to_string(),
+                    format!("Worker failed: {e}"),
+                    0.0,
+                    worker_started.elapsed().as_millis() as u64,
+                    model_id.clone(),
+                    0,
+                    0,
+                    Vec::new(),
+                    Vec::new(),
+                    Some(e),
+                )
+            }
+        };
 
         total_cost += wr_cost;
         emit_event(
@@ -1484,6 +1625,7 @@ pub async fn execute_conductor_session(
         .await?;
 
         worker_results.push(ConductorWorkerResult {
+            session_id: worker_session_id.clone(),
             model_id: model_id.clone(),
             model_name: wr_name,
             directive: directive.clone(),
@@ -1491,32 +1633,367 @@ pub async fn execute_conductor_session(
             status: wr_status,
             cost_usd: wr_cost,
             latency_ms: wr_latency,
+            tool_calls_made: wr_tool_calls,
+            turns_made: wr_turns,
+            files_modified: wr_files,
+            key_findings: wr_notes,
+            error: wr_error,
         });
     }
 
     // ── 5. Synthesis turn ─────────────────────────────────────────────────
-    let synthesis_goal = extract_synthesis_goal(&plan_result.text);
-    let worker_block: String = worker_results
-        .iter()
-        .map(|wr| {
-            let out = crate::text_utils::truncate_chars(&wr.output, 2000);
-            format!(
-                "\n\n## Worker: {} ({})\nStatus: {}\n{}",
-                wr.model_name, wr.model_id, wr.status, out
-            )
+    // Audit-out pass. The orchestrator remains tool-free here: it evaluates
+    // worker evidence and can order one bounded repair pass.
+    ensure_conductor_not_cancelled(&cancel_registry, &conductor_cancel_session_id).await?;
+    let mut initial_audit = match run_orchestrator_audit(
+        pool,
+        &session_id,
+        &conductor_model_id,
+        &task,
+        &plan_result.text,
+        "initial_audit",
+        &worker_results,
+        &[],
+        &worker_model_ids,
+    )
+    .await
+    {
+        Ok(audit) => {
+            total_cost += audit.cost_usd;
+            audit
+        }
+        Err(e) => ConductorAuditOutcome {
+            accepted: false,
+            verdict: format!("Orchestrator audit failed before repair dispatch: {e}"),
+            repairs: fallback_repair_assignments(&worker_results, &worker_model_ids, &e),
+            cost_usd: 0.0,
+        },
+    };
+    let has_failed_worker = worker_results.iter().any(|w| w.status != "completed");
+    let lacks_tool_evidence =
+        !worker_results.is_empty() && worker_results.iter().all(|w| w.tool_calls_made == 0);
+    if initial_audit.accepted && (has_failed_worker || lacks_tool_evidence) {
+        initial_audit.accepted = false;
+        let guard_reason = if has_failed_worker {
+            "one or more workers failed"
+        } else {
+            "workers produced no IDE tool-call evidence"
+        };
+        initial_audit.verdict = format!(
+            "{} Backend audit guard rejected acceptance because {guard_reason}.",
+            initial_audit.verdict
+        );
+        initial_audit.repairs =
+            fallback_repair_assignments(&worker_results, &worker_model_ids, &initial_audit.verdict);
+    }
+
+    emit_event(
+        pool,
+        &session_id,
+        &conductor_model_id,
+        "orchestrator",
+        "audit_completed",
+        &serde_json::json!({
+            "phase": "initial_audit",
+            "accepted": initial_audit.accepted,
+            "verdict": initial_audit.verdict,
+            "repair_count": initial_audit.repairs.len()
         })
-        .collect();
+        .to_string(),
+    )
+    .await?;
+    let _ = app.emit(
+        "conductor:audit_completed",
+        serde_json::json!({
+            "session_id": session_id,
+            "phase": "initial_audit",
+            "accepted": initial_audit.accepted,
+            "verdict": initial_audit.verdict,
+            "repair_count": initial_audit.repairs.len(),
+        }),
+    );
+
+    let mut repair_results: Vec<ConductorWorkerResult> = Vec::new();
+    if !initial_audit.accepted {
+        if initial_audit.repairs.is_empty() {
+            initial_audit.repairs = fallback_repair_assignments(
+                &worker_results,
+                &worker_model_ids,
+                &initial_audit.verdict,
+            );
+        }
+
+        let repair_limit = worker_model_ids.len().max(1).min(3);
+        for repair in initial_audit.repairs.iter().take(repair_limit) {
+            ensure_conductor_not_cancelled(&cancel_registry, &conductor_cancel_session_id).await?;
+            emit_event(
+                pool,
+                &session_id,
+                &repair.model_id,
+                "repair",
+                "repair_assigned",
+                &serde_json::json!({
+                    "reason": repair.reason,
+                    "directive": repair.directive
+                })
+                .to_string(),
+            )
+            .await?;
+
+            let repair_session_id = format!(
+                "conductor:{session_id}:repair:{}:{}",
+                repair.model_id,
+                Uuid::new_v4()
+            );
+            let _ = app.emit(
+                "conductor:repair_started",
+                serde_json::json!({
+                    "session_id": session_id,
+                    "repair_session_id": repair_session_id,
+                    "model_id": repair.model_id,
+                    "reason": repair.reason,
+                    "directive": repair.directive,
+                }),
+            );
+
+            let repair_ctx = if ws.is_empty() {
+                String::new()
+            } else {
+                crate::commands::agent_orchestrator::gather_worker_context_with_lines(
+                    &ws,
+                    &repair.directive,
+                    12_000,
+                )
+                .await
+            };
+
+            let repair_system = format!(
+                "You are a repair worker in a Conductor-directed Orchestra audit-out pass.\n\
+                 Overall task: {task}\n\
+                 Workspace: {ws}\n\
+                 Audit verdict requiring repair: {verdict}\n\
+                 Repair reason: {reason}\n\
+                 Your specific repair assignment: {directive}\n\n\
+                 Use the real IDE tools available to you. Verify before changing files, make the \
+                 smallest correct fix, and validate with a safe command when terminal access is enabled. \
+                 End with a concise repair report listing files read, files changed, commands run, \
+                 validation result, and any remaining blockers.\n\n\
+                 Tool permissions for this run: write_files={worker_allow_write}, \
+                 run_commands={worker_allow_terminal}, per_file_confirm={worker_per_file_confirm}.\n\
+                 Recursion limit for future subagent delegation is {recursion_depth_limit}; direct \
+                 recursive subagents are not exposed in this build yet, so do not pretend delegation occurred.\n\n\
+                 {repair_ctx}",
+                verdict = initial_audit.verdict,
+                reason = repair.reason,
+                directive = repair.directive
+            );
+
+            let repair_input = AgentLoopInput {
+                workspace_path: ws.clone(),
+                prompt: repair.directive.clone(),
+                model_id: repair.model_id.clone(),
+                session_id: repair_session_id.clone(),
+                system_prompt: Some(repair_system),
+                history: None,
+                allow_write: Some(worker_allow_write),
+                allow_terminal: Some(worker_allow_terminal),
+                max_tool_calls: Some(worker_tool_budget),
+                continuation_messages: None,
+                coe_active: Some(false),
+                plan_first: Some(false),
+                user_context_hint: None,
+                domain_trust_hint: None,
+                per_file_confirm: Some(worker_allow_write && worker_per_file_confirm),
+                delegation_depth: Some(1),
+                max_depth: Some(recursion_depth_limit),
+                subagent_model_ids: Some(worker_model_ids.clone()),
+            };
+
+            let repair_started = std::time::Instant::now();
+            let (
+                rr_status,
+                rr_output,
+                rr_cost,
+                rr_latency,
+                rr_name,
+                rr_tool_calls,
+                rr_turns,
+                rr_files,
+                rr_notes,
+                rr_error,
+            ) = match execute_agent_loop(
+                app.clone(),
+                state.clone(),
+                inject_state.clone(),
+                cancel_registry.clone(),
+                ctx_store.clone(),
+                tool_state.clone(),
+                repair_input,
+            )
+            .await
+            {
+                Ok(r) => {
+                    record_cost_internal(
+                        pool,
+                        &session_id,
+                        &repair.model_id,
+                        "repair",
+                        0.0,
+                        r.total_input_tokens.min(u32::MAX as u64) as u32,
+                        r.total_output_tokens.min(u32::MAX as u64) as u32,
+                    )
+                    .await;
+                    let name = worker_names
+                        .iter()
+                        .find(|(id, _)| id == &repair.model_id)
+                        .map(|(_, name)| name.clone())
+                        .unwrap_or_else(|| repair.model_id.clone());
+                    let status = if r.success { "completed" } else { "failed" }.to_string();
+                    (
+                        status,
+                        r.text,
+                        0.0,
+                        repair_started.elapsed().as_millis() as u64,
+                        name,
+                        r.tool_calls_made,
+                        r.turns_made,
+                        r.files_modified,
+                        r.key_findings,
+                        r.error,
+                    )
+                }
+                Err(e) => {
+                    emit_event(
+                        pool,
+                        &session_id,
+                        &repair.model_id,
+                        "repair",
+                        "repair_failed",
+                        &serde_json::json!({"error": &e}).to_string(),
+                    )
+                    .await?;
+                    (
+                        "failed".to_string(),
+                        format!("Repair worker failed: {e}"),
+                        0.0,
+                        repair_started.elapsed().as_millis() as u64,
+                        repair.model_id.clone(),
+                        0,
+                        0,
+                        Vec::new(),
+                        Vec::new(),
+                        Some(e),
+                    )
+                }
+            };
+
+            total_cost += rr_cost;
+            emit_event(
+                pool,
+                &session_id,
+                &repair.model_id,
+                "repair",
+                "repair_completed",
+                &serde_json::json!({"status": &rr_status, "cost_usd": rr_cost}).to_string(),
+            )
+            .await?;
+
+            repair_results.push(ConductorWorkerResult {
+                session_id: repair_session_id.clone(),
+                model_id: repair.model_id.clone(),
+                model_name: rr_name,
+                directive: repair.directive.clone(),
+                output: rr_output,
+                status: rr_status,
+                cost_usd: rr_cost,
+                latency_ms: rr_latency,
+                tool_calls_made: rr_tool_calls,
+                turns_made: rr_turns,
+                files_modified: rr_files,
+                key_findings: rr_notes,
+                error: rr_error,
+            });
+        }
+    }
+
+    ensure_conductor_not_cancelled(&cancel_registry, &conductor_cancel_session_id).await?;
+    let final_audit = if repair_results.is_empty() {
+        initial_audit.clone()
+    } else {
+        match run_orchestrator_audit(
+            pool,
+            &session_id,
+            &conductor_model_id,
+            &task,
+            &plan_result.text,
+            "final_audit",
+            &worker_results,
+            &repair_results,
+            &worker_model_ids,
+        )
+        .await
+        {
+            Ok(audit) => {
+                total_cost += audit.cost_usd;
+                audit
+            }
+            Err(e) => ConductorAuditOutcome {
+                accepted: false,
+                verdict: format!("Final orchestrator audit failed after repair pass: {e}"),
+                repairs: Vec::new(),
+                cost_usd: 0.0,
+            },
+        }
+    };
+
+    emit_event(
+        pool,
+        &session_id,
+        &conductor_model_id,
+        "orchestrator",
+        "final_audit_completed",
+        &serde_json::json!({
+            "accepted": final_audit.accepted,
+            "verdict": final_audit.verdict,
+            "repair_count": repair_results.len()
+        })
+        .to_string(),
+    )
+    .await?;
+    let _ = app.emit(
+        "conductor:audit_completed",
+        serde_json::json!({
+            "session_id": session_id,
+            "phase": "final_audit",
+            "accepted": final_audit.accepted,
+            "verdict": final_audit.verdict,
+            "repair_count": repair_results.len(),
+        }),
+    );
+
+    ensure_conductor_not_cancelled(&cancel_registry, &conductor_cancel_session_id).await?;
+    let synthesis_goal = extract_synthesis_goal(&plan_result.text);
+    let worker_block = build_conductor_result_block(&worker_results, &repair_results);
 
     let synthesis_result = crate::commands::model_completion::complete(pool,
         crate::commands::model_completion::CompletionRequest {
             model_id: conductor_model_id.clone(),
-            system: "You are a Conductor synthesizing your workers' outputs into a final coherent answer. \
+            system: "You are a tool-free Conductor synthesizing full-tooling worker evidence into a final coherent answer. \
+                     Include whether the audit accepted the work, whether repair was needed, and any remaining blocker. \
                      Be comprehensive, eliminate redundancy, and structure clearly.".to_string(),
-            user: format!("Synthesis goal: {synthesis_goal}\n\nWorker outputs:{worker_block}"),
+            user: format!(
+                "Synthesis goal: {synthesis_goal}\n\n\
+                 Final audit accepted: {accepted}\n\
+                 Final audit verdict: {verdict}\n\
+                 Worker and repair outputs:{worker_block}",
+                accepted = final_audit.accepted,
+                verdict = final_audit.verdict
+            ),
             max_tokens: Some(4096),
         }
     ).await;
 
+    ensure_conductor_not_cancelled(&cancel_registry, &conductor_cancel_session_id).await?;
     let (synthesis_text, synthesis_cost) = match synthesis_result {
         Ok(r) => {
             record_cost_internal(
@@ -1543,12 +2020,24 @@ pub async fn execute_conductor_session(
         &conductor_model_id,
         "orchestrator",
         "session_complete",
-        &serde_json::json!({"total_cost_usd": total_cost}).to_string(),
+        &serde_json::json!({
+            "total_cost_usd": total_cost,
+            "audit_accepted": final_audit.accepted,
+            "repair_count": repair_results.len()
+        })
+        .to_string(),
     )
     .await?;
 
-    let all_ok = worker_results.iter().all(|w| w.status == "completed");
-    let final_status = if all_ok { "completed" } else { "degraded" };
+    let all_ok = worker_results
+        .iter()
+        .chain(repair_results.iter())
+        .all(|w| w.status == "completed");
+    let final_status = if all_ok && final_audit.accepted {
+        "completed"
+    } else {
+        "degraded"
+    };
     let completed_ts = now_utc();
     sqlx::query!(
         "UPDATE conductor_sessions SET status = ?, completed_at = ? WHERE id = ?",
@@ -1564,6 +2053,9 @@ pub async fn execute_conductor_session(
         session_id,
         plan: plan_result.text,
         worker_results,
+        audit_verdict: final_audit.verdict,
+        audit_accepted: final_audit.accepted,
+        repair_results,
         synthesis: synthesis_text,
         total_cost_usd: total_cost,
         status: final_status.to_string(),
@@ -1588,7 +2080,7 @@ async fn future_worker_names(pool: &SqlitePool, model_ids: &[String]) -> Vec<(St
     out
 }
 
-fn parse_conductor_plan(raw: &str, worker_ids: &[String]) -> Vec<(String, String)> {
+fn parse_conductor_plan(raw: &str, worker_ids: &[String], task: &str) -> Vec<(String, String)> {
     // Try to extract JSON from the conductor's plan output.
     let json_candidate = if let Some(start) = raw.find('{') {
         let mut depth = 0i32;
@@ -1630,14 +2122,21 @@ fn parse_conductor_plan(raw: &str, worker_ids: &[String]) -> Vec<(String, String
             })
             .unwrap_or_default();
 
-    // Fallback: if no valid assignments, distribute task equally to all workers.
+    // Fallback: if no valid assignments, still give each worker a concrete,
+    // tool-oriented directive. The old generic "analyze and report" fallback
+    // made Orchestra look busy while producing no files or actionable work.
     if assignments.is_empty() {
+        let task_preview = crate::text_utils::truncate_chars(task, 1200);
         worker_ids
             .iter()
             .map(|id| {
                 (
                     id.clone(),
-                    format!("Analyze and report on the assigned portion of the task."),
+                    format!(
+                        "Conductor planning did not produce valid worker JSON. Use your tools to inspect the workspace and make concrete progress on this user task:\n\
+                         {task_preview}\n\n\
+                         Start by reading ROADMAP.md and TASK_LIST.md if they exist. Identify the next implementable item, make the smallest correct file changes when writes are enabled, validate with a safe command when terminal access is enabled, and report files changed, commands run, validation result, and blockers."
+                    ),
                 )
             })
             .collect()
@@ -1651,6 +2150,255 @@ fn extract_synthesis_goal(plan_text: &str) -> String {
         .ok()
         .and_then(|v| v["synthesis_goal"].as_str().map(str::to_string))
         .unwrap_or_else(|| "Synthesize all worker outputs into a unified final answer.".to_string())
+}
+
+async fn run_orchestrator_audit(
+    pool: &SqlitePool,
+    session_id: &str,
+    conductor_model_id: &str,
+    task: &str,
+    plan_text: &str,
+    phase: &str,
+    worker_results: &[ConductorWorkerResult],
+    repair_results: &[ConductorWorkerResult],
+    worker_ids: &[String],
+) -> Result<ConductorAuditOutcome, String> {
+    let evidence_block = build_conductor_result_block(worker_results, repair_results);
+    let worker_list = worker_ids.join(", ");
+    let audit_result = crate::commands::model_completion::complete(
+        pool,
+        crate::commands::model_completion::CompletionRequest {
+            model_id: conductor_model_id.to_string(),
+            system: format!(
+                "You are the tool-free final auditor for an IDE Orchestra session.\n\
+                 You may plan, evaluate evidence, and order repairs, but you must not claim direct tool use.\n\
+                 Available repair worker model_ids: {worker_list}\n\n\
+                 Output ONLY JSON with this exact shape:\n\
+                 {{\"accepted\": true|false, \"verdict\": \"concise evidence-based verdict\", \
+                 \"repairs\": [{{\"model_id\": \"<worker model_id>\", \"reason\": \"why repair is needed\", \
+                 \"directive\": \"specific repair instruction\"}}]}}\n\n\
+                 Set accepted=true only when the worker evidence proves the task is complete and validated. \
+                 If any worker failed, validation is missing, or files/commands are needed, set accepted=false \
+                 and include repair directives that use only the available worker model_ids."
+            ),
+            user: format!(
+                "Phase: {phase}\n\
+                 Original task:\n{task}\n\n\
+                 Conductor plan:\n{plan}\n\n\
+                 Worker and repair evidence:\n{evidence}",
+                plan = crate::text_utils::truncate_chars(plan_text, 4000),
+                evidence = evidence_block
+            ),
+            max_tokens: Some(2048),
+        },
+    )
+    .await
+    .map_err(|e| format!("Conductor {phase} failed: {e}"))?;
+
+    record_cost_internal(
+        pool,
+        session_id,
+        conductor_model_id,
+        "orchestrator",
+        audit_result.cost_usd,
+        audit_result.input_tokens,
+        audit_result.output_tokens,
+    )
+    .await;
+
+    Ok(parse_conductor_audit(
+        &audit_result.text,
+        worker_ids,
+        audit_result.cost_usd,
+    ))
+}
+
+fn parse_conductor_audit(raw: &str, worker_ids: &[String], cost_usd: f64) -> ConductorAuditOutcome {
+    let Some(json_candidate) = extract_json_object(raw) else {
+        return ConductorAuditOutcome {
+            accepted: false,
+            verdict: format!(
+                "Audit output was not valid JSON: {}",
+                crate::text_utils::truncate_chars(raw.trim(), 1000)
+            ),
+            repairs: Vec::new(),
+            cost_usd,
+        };
+    };
+
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json_candidate) else {
+        return ConductorAuditOutcome {
+            accepted: false,
+            verdict: format!(
+                "Audit JSON could not be parsed: {}",
+                crate::text_utils::truncate_chars(raw.trim(), 1000)
+            ),
+            repairs: Vec::new(),
+            cost_usd,
+        };
+    };
+
+    let accepted = value["accepted"].as_bool().unwrap_or(false);
+    let verdict = value["verdict"]
+        .as_str()
+        .or_else(|| value["summary"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if accepted {
+                "Orchestrator accepted the worker evidence.".to_string()
+            } else {
+                "Orchestrator rejected the worker evidence without a detailed verdict.".to_string()
+            }
+        });
+
+    let repairs = value["repairs"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let model_id = item["model_id"].as_str()?.trim().to_string();
+                    if !worker_ids.contains(&model_id) {
+                        return None;
+                    }
+                    let directive = item["directive"]
+                        .as_str()
+                        .or_else(|| item["repair_directive"].as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if directive.is_empty() {
+                        return None;
+                    }
+                    let reason = item["reason"]
+                        .as_str()
+                        .unwrap_or("Orchestrator requested a repair.")
+                        .trim()
+                        .to_string();
+                    Some(ConductorRepairAssignment {
+                        model_id,
+                        directive,
+                        reason,
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    ConductorAuditOutcome {
+        accepted,
+        verdict,
+        repairs,
+        cost_usd,
+    }
+}
+
+fn extract_json_object(raw: &str) -> Option<&str> {
+    let start = raw.find('{')?;
+    let mut depth = 0i32;
+    for (i, ch) in raw[start..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    let end = start + i + 1;
+                    return Some(&raw[start..end]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn fallback_repair_assignments(
+    worker_results: &[ConductorWorkerResult],
+    worker_ids: &[String],
+    reason: &str,
+) -> Vec<ConductorRepairAssignment> {
+    if worker_ids.is_empty() {
+        return Vec::new();
+    }
+
+    let mut selected: Vec<String> = worker_results
+        .iter()
+        .filter(|wr| wr.status != "completed")
+        .map(|wr| wr.model_id.clone())
+        .filter(|id| worker_ids.contains(id))
+        .collect();
+    if selected.is_empty() {
+        selected.push(worker_ids[0].clone());
+    }
+    selected.sort();
+    selected.dedup();
+
+    let clipped_reason = crate::text_utils::truncate_chars(reason.trim(), 500).to_string();
+    selected
+        .into_iter()
+        .take(1)
+        .map(|model_id| ConductorRepairAssignment {
+            model_id,
+            reason: clipped_reason.clone(),
+            directive: format!(
+                "Repair the Orchestra audit issue: {clipped_reason}. Re-read the relevant files, \
+                 make the smallest correct change if file writes are enabled, run validation if \
+                 terminal access is enabled, and report any remaining blocker."
+            ),
+        })
+        .collect()
+}
+
+fn build_conductor_result_block(
+    worker_results: &[ConductorWorkerResult],
+    repair_results: &[ConductorWorkerResult],
+) -> String {
+    fn format_result(kind: &str, wr: &ConductorWorkerResult) -> String {
+        let out = crate::text_utils::truncate_chars(&wr.output, 2000);
+        let files = if wr.files_modified.is_empty() {
+            "none".to_string()
+        } else {
+            wr.files_modified.join(", ")
+        };
+        let notes = if wr.key_findings.is_empty() {
+            "none".to_string()
+        } else {
+            crate::text_utils::truncate_chars(&wr.key_findings.join(" | "), 1000).to_string()
+        };
+        let error = wr.error.as_deref().unwrap_or("none");
+        format!(
+            "\n\n## {kind}: {} ({})\n\
+             Status: {}\n\
+             Tools: {} call(s), {} turn(s)\n\
+             Files modified: {files}\n\
+             Findings: {notes}\n\
+             Error: {error}\n\
+             Directive: {}\n\
+             Output:\n{}",
+            wr.model_name,
+            wr.model_id,
+            wr.status,
+            wr.tool_calls_made,
+            wr.turns_made,
+            wr.directive,
+            out
+        )
+    }
+
+    let mut block = String::new();
+    for wr in worker_results {
+        block.push_str(&format_result("Worker", wr));
+    }
+    for wr in repair_results {
+        block.push_str(&format_result("Repair", wr));
+    }
+    if block.is_empty() {
+        "(no worker evidence)".to_string()
+    } else {
+        block
+    }
 }
 
 async fn record_cost_internal(

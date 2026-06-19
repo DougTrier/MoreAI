@@ -215,6 +215,9 @@ export function ModelListRow({
 
   return (
     <tr
+      data-testid="model-list-row"
+      data-model-id={model.id}
+      data-model-name={model.display_name}
       className={[
         'chat-online-row',
         active ? 'chat-online-row--active' : '',

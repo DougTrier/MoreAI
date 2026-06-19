@@ -29,6 +29,8 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import type { ModelRecord } from '../types/models';
+import { filterSelectableModels } from '../lib/modelUtils';
 import './LegacyProtocolPanel.css';
 import { useTranslation } from '../i18n';
 
@@ -88,14 +90,6 @@ interface HardwareSchema {
   id: string;
   document_source: string;
   part_id: string | null;
-}
-
-interface ModelEntry {
-  id: string;
-  display_name: string;
-  provider_type: string;
-  model_name: string;
-  enabled: boolean;
 }
 
 // ─────────────────────────────────────────────
@@ -337,7 +331,7 @@ function DriverCard({
   onDelete,
 }: {
   driver: GeneratedDriver;
-  models: ModelEntry[];
+  models: ModelRecord[];
   onUpdate: (d: GeneratedDriver) => void;
   onDelete: () => void;
 }) {
@@ -477,7 +471,7 @@ function SynthesisTab() {
   const { t } = useTranslation();
   const [drivers, setDrivers] = useState<GeneratedDriver[]>([]);
   const [schemas, setSchemas] = useState<HardwareSchema[]>([]);
-  const [models, setModels] = useState<ModelEntry[]>([]);
+  const [models, setModels] = useState<ModelRecord[]>([]);
   const [selectedSchemaId, setSelectedSchemaId] = useState('');
   const [selectedModelId, setSelectedModelId] = useState('');
   const [synthesizing, setSynthesizing] = useState(false);
@@ -495,12 +489,13 @@ function SynthesisTab() {
     invoke<HardwareSchema[]>('list_hardware_schemas', { limit: 50 })
       .then(s => { setSchemas(s); if (s.length > 0) setSelectedSchemaId(s[0].id); })
       .catch(() => {});
-    invoke<ModelEntry[]>('list_models')
+    invoke<ModelRecord[]>('list_models')
       .then(all => {
-        const enabled = all.filter(m => m.enabled &&
-          (m.provider_type === 'ollama' || m.provider_type === 'openai_compatible'));
-        setModels(enabled);
-        if (enabled.length > 0) setSelectedModelId(enabled[0].id);
+        // Driver synthesis and review invoke real LLM calls. Use the shared
+        // chat-purpose selector so stale/offline rows never become defaults.
+        const selectable = filterSelectableModels(all, { purpose: 'chat' });
+        setModels(selectable);
+        if (selectable.length > 0) setSelectedModelId(selectable[0].id);
       }).catch(() => {});
   }, [load]);
 
@@ -629,4 +624,3 @@ export default function LegacyProtocolPanel() {
     </div>
   );
 }
-

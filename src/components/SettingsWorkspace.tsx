@@ -32,6 +32,7 @@ import {
   COE_ACTIVE_STORAGE_KEY,
   COE_STARTUP_QUIET_MODE_KEY,
 } from '../lib/coeStartupWelcomeContract';
+import type { ModelRecord } from '../types/models';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -114,6 +115,57 @@ const CATEGORY_ICONS: Record<string, string> = {
   'Music Generation':  '🎵',
 };
 
+type ModelSetupIntent =
+  | 'chat'
+  | 'code'
+  | 'image'
+  | 'music'
+  | 'video'
+  | 'voice'
+  | 'document'
+  | 'ide'
+  | 'swarm';
+
+type StarterPackMode = 'full' | 'cpu_first';
+
+const MODEL_SETUP_INTENTS: Array<{ id: ModelSetupIntent; label: string; summary: string }> = [
+  { id: 'chat', label: 'Chat', summary: 'General assistant, DugBee, and COE text work.' },
+  { id: 'code', label: 'Code', summary: 'Coding, review, repair, and repo navigation.' },
+  { id: 'image', label: 'Image', summary: 'Picture Editor generation and local checkpoints.' },
+  { id: 'music', label: 'Music', summary: 'ACE-Step and audio generation workflows.' },
+  { id: 'video', label: 'Video', summary: 'Video generation and media sidecars.' },
+  { id: 'voice', label: 'Voice', summary: 'DugBee speech, wake/speak responses, and voice tools.' },
+  { id: 'document', label: 'Document', summary: 'Drafting, extraction, and document creation.' },
+  { id: 'ide', label: 'IDE', summary: 'Conductor, agent loop, and code editor models.' },
+  { id: 'swarm', label: 'Swarm', summary: 'Multi-model teams with local or keyed hosted routes.' },
+];
+
+const SETUP_INTENT_CATEGORIES: Record<ModelSetupIntent, string[]> = {
+  chat: ['Chat Models'],
+  code: ['Code Creation', 'Chat Models'],
+  image: ['Image Generation'],
+  music: ['Music Generation'],
+  video: ['Video Generation'],
+  voice: ['Chat Models'],
+  document: ['Document Creation', 'Chat Models'],
+  ide: ['Code Creation', 'Chat Models'],
+  swarm: ['Chat Models', 'Code Creation'],
+};
+
+const SETUP_INTENT_DEPENDENCIES: Record<ModelSetupIntent, string[]> = {
+  chat: ['ollama_runtime', 'llama_cpp_bitnet_runtime'],
+  code: ['ollama_runtime', 'llama_cpp_bitnet_runtime'],
+  image: ['embedded_python', 'python_wheels', 'comfyui_image_runner'],
+  music: ['embedded_python', 'python_wheels', 'ace_step_music_runtime', 'ffmpeg_media_tools'],
+  video: ['embedded_python', 'python_wheels', 'ffmpeg_media_tools', 'comfyui_image_runner'],
+  voice: ['dugbee_voice_assets', 'web_speech_fallback'],
+  document: ['ollama_runtime', 'llama_cpp_bitnet_runtime', 'embedded_python', 'python_wheels'],
+  ide: ['ollama_runtime', 'llama_cpp_bitnet_runtime'],
+  swarm: ['ollama_runtime', 'llama_cpp_bitnet_runtime'],
+};
+
+const HOSTED_API_SETUP_INTENTS = new Set<ModelSetupIntent>(['chat', 'code', 'image', 'document', 'ide', 'swarm']);
+
 const CATEGORY_NOTES: Record<string, string> = {
   'Image Generation': 'Requires ComfyUI or Automatic1111 with an OpenAI-compatible API — point Settings → Local Server at your backend.',
   'Video Generation': 'Requires ComfyUI with video nodes — point Settings → Local Server at your backend.',
@@ -154,7 +206,22 @@ interface LocalRuntimeInventory {
   lm_studio_live_server_count: number;
   lm_studio_live_model_count: number;
   discovered_image_asset_count: number;
+  inventory_state_counts: Record<string, number>;
+  assets: LocalInventoryAsset[];
   scanned_paths: string[];
+}
+
+interface LocalInventoryAsset {
+  id: string;
+  source: string;
+  path: string;
+  filename: string;
+  state: string;
+  runtime_target: string;
+  capability: string;
+  reason: string;
+  next_action: string;
+  size_bytes: number;
 }
 
 interface FirstRunBootstrapStatus {
@@ -238,6 +305,8 @@ interface RuntimeDependencyStatus {
   label: string;
   kind: string;
   category: string;
+  ownership_mode: string;
+  ownership_label: string;
   status: 'ready' | 'running' | 'missing' | 'warning' | string;
   installed: boolean;
   bundled: boolean;
@@ -266,6 +335,89 @@ interface RuntimeDependencyReport {
   dependencies: RuntimeDependencyStatus[];
 }
 
+interface DatabaseProbeResult {
+  ok: boolean;
+  skipped: boolean;
+  detail: string;
+}
+
+interface DatabaseFileState {
+  path: string;
+  exists: boolean;
+  bytes?: number | null;
+  modifiedAt?: string | null;
+  readonly?: boolean | null;
+}
+
+interface DatabaseHealthEntry {
+  id: string;
+  fileName: string;
+  role: string;
+  status: string;
+  fatalToStartup: boolean;
+  primaryPath: string;
+  activePath: string;
+  activeRecovery: boolean;
+  expectedPrimaryJournal: string;
+  expectedRecoveryJournal: string;
+  primaryFile: DatabaseFileState;
+  walFile: DatabaseFileState;
+  shmFile: DatabaseFileState;
+  recoveryFile: DatabaseFileState;
+  journalMode?: string | null;
+  quickCheck: DatabaseProbeResult;
+  writeProbe: DatabaseProbeResult;
+  likelyCause?: string | null;
+}
+
+interface DatabaseRecoveryFile {
+  name: string;
+  path: string;
+  bytes: number;
+  modifiedAt?: string | null;
+}
+
+interface DatabaseRecoveryCleanupItem {
+  name: string;
+  path: string;
+  bytes: number;
+  modifiedAt?: string | null;
+  classification: string;
+  recommendedAction: string;
+  reason: string;
+}
+
+interface DatabaseRecoveryCleanupPlan {
+  generatedAt: string;
+  appDataDir: string;
+  allPrimaryDatabasesGreen: boolean;
+  items: DatabaseRecoveryCleanupItem[];
+  recommendations: string[];
+}
+
+interface KeyStoreHealthStatus {
+  available: boolean;
+  status: string;
+  degradedReason?: string | null;
+}
+
+interface DatabaseHealthReport {
+  generatedAt: string;
+  appDataDir: string;
+  overallStatus: string;
+  keyStoreProcessState: KeyStoreHealthStatus;
+  databases: DatabaseHealthEntry[];
+  recoveryFiles: DatabaseRecoveryFile[];
+  startupLogTail: string[];
+  lastStartupDbSignal?: string | null;
+  recommendations: string[];
+}
+
+interface ProviderInfo {
+  name: string;
+  provider_type: string;
+}
+
 const formatOfflineBytes = (bytes: number) => {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
   if (bytes >= 1024 ** 4) return `${(bytes / 1024 ** 4).toFixed(2)} TB`;
@@ -279,6 +431,15 @@ const runtimeStatusStyle = (status?: string): CSSProperties => {
   if (normalized === 'running') return { color: 'var(--color-success)', borderColor: 'rgba(52,211,153,0.35)', background: 'rgba(52,211,153,0.10)' };
   if (normalized === 'ready') return { color: 'var(--color-accent)', borderColor: 'rgba(124,92,255,0.35)', background: 'rgba(124,92,255,0.12)' };
   if (normalized === 'warning') return { color: 'var(--color-warning)', borderColor: 'rgba(251,191,36,0.35)', background: 'rgba(251,191,36,0.10)' };
+  if (normalized === 'inventory_only') return { color: 'var(--color-text-secondary)', borderColor: 'rgba(148,163,184,0.35)', background: 'rgba(148,163,184,0.10)' };
+  if (normalized === 'unsupported') return { color: 'var(--color-text-dim)', borderColor: 'rgba(148,163,184,0.25)', background: 'rgba(148,163,184,0.08)' };
+  return { color: 'var(--color-error)', borderColor: 'rgba(248,113,113,0.35)', background: 'rgba(248,113,113,0.10)' };
+};
+
+const databaseStatusStyle = (status?: string): CSSProperties => {
+  const normalized = (status ?? '').toLowerCase();
+  if (normalized === 'ok') return { color: 'var(--color-success)', borderColor: 'rgba(52,211,153,0.35)', background: 'rgba(52,211,153,0.10)' };
+  if (normalized.includes('warning') || normalized.includes('recovery') || normalized.includes('degraded')) return { color: 'var(--color-warning)', borderColor: 'rgba(251,191,36,0.35)', background: 'rgba(251,191,36,0.10)' };
   return { color: 'var(--color-error)', borderColor: 'rgba(248,113,113,0.35)', background: 'rgba(248,113,113,0.10)' };
 };
 
@@ -317,6 +478,53 @@ const fitChipStyle = (fit?: string): CSSProperties => {
   if (normalized === 'risky') return { background: 'rgba(251,191,36,0.12)', color: 'var(--color-warning)' };
   if (normalized === 'unsupported') return { background: 'rgba(248,113,113,0.13)', color: 'var(--color-error)' };
   return { background: 'rgba(255,255,255,0.06)', color: 'var(--color-text-secondary)' };
+};
+
+const setupCatalogueSourceLabel = (entry: CatalogueModel) => (
+  entry.source === 'ollama'
+    ? 'Managed Ollama pull'
+    : entry.hf_repo
+      ? `Hugging Face: ${entry.hf_repo}`
+      : 'Hugging Face catalogue entry'
+);
+
+const setupLicenseState = (entry: CatalogueModel) => {
+  const notes = (entry.license_notes ?? '').trim();
+  const lower = notes.toLowerCase();
+  if (entry.source === 'huggingface' && /gated|token|accept|license/.test(lower)) {
+    return `${notes || 'Hugging Face model card terms apply'}; token or license acceptance may be required.`;
+  }
+  if (entry.source === 'huggingface') {
+    return notes || 'Review the Hugging Face model card before downloading or redistributing.';
+  }
+  return notes || 'Review upstream model/runtime terms before redistribution.';
+};
+
+const setupPrivacyCostState = (entry: CatalogueModel) => (
+  entry.source === 'ollama'
+    ? 'Local after download; no per-token provider charge.'
+    : 'Local model files after download; no provider inference charge unless you route prompts to a hosted service.'
+);
+
+const setupFirstRunEstimate = (entry: CatalogueModel, fit?: ModelHardwareFitResult) => {
+  if (fit?.fit === 'unsupported') return 'Not recommended on this machine until hardware/runtime changes.';
+  const downloadBytes = entry.download_size_bytes ?? 0;
+  if (downloadBytes <= 0) return 'Depends on the selected runtime and network speed.';
+  if (downloadBytes < 2 * 1024 ** 3) return 'Usually a few minutes on a normal broadband connection.';
+  if (downloadBytes < 8 * 1024 ** 3) return 'Often 10-30 minutes, plus first runtime warm-up.';
+  return 'Large download; expect 30+ minutes on slower connections.';
+};
+
+const setupAssetMatchesIntent = (asset: LocalInventoryAsset, intent: ModelSetupIntent) => {
+  const capability = (asset.capability || '').toLowerCase();
+  const state = (asset.state || '').toLowerCase();
+  if (['chat', 'code', 'document', 'ide', 'swarm', 'voice'].includes(intent)) {
+    return state === 'ready_chat' || state === 'ready_gguf' || capability.includes('chat') || capability.includes('code');
+  }
+  if (intent === 'image') return state === 'ready_image' || capability.includes('image');
+  if (intent === 'music') return state === 'ready_audio' || capability.includes('audio') || capability.includes('music');
+  if (intent === 'video') return state === 'ready_video' || capability.includes('video');
+  return false;
 };
 
 function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab: string) => void; gpuVram?: { name: string; dedicated_mb: number; source: string }[] }) {
@@ -397,6 +605,18 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
   const [runtimeDependencyStatus, setRuntimeDependencyStatus] = useState('');
   const [runtimeDependencyBusy, setRuntimeDependencyBusy] = useState(false);
   const [runtimeDependencyActionBusy, setRuntimeDependencyActionBusy] = useState<string | null>(null);
+  const [databaseHealthReport, setDatabaseHealthReport] = useState<DatabaseHealthReport | null>(null);
+  const [databaseHealthStatus, setDatabaseHealthStatus] = useState('');
+  const [databaseHealthBusy, setDatabaseHealthBusy] = useState(false);
+  const [databaseCleanupPlan, setDatabaseCleanupPlan] = useState<DatabaseRecoveryCleanupPlan | null>(null);
+  const [databaseCleanupStatus, setDatabaseCleanupStatus] = useState('');
+  const [databaseCleanupBusy, setDatabaseCleanupBusy] = useState(false);
+  const [configuredProviders, setConfiguredProviders] = useState<ProviderInfo[]>([]);
+  const [registeredModels, setRegisteredModels] = useState<ModelRecord[]>([]);
+  const [setupIntent, setSetupIntent] = useState<ModelSetupIntent>('chat');
+  const [setupCenterStatus, setSetupCenterStatus] = useState('');
+  const [setupActionBusy, setSetupActionBusy] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine);
 
   // Maps modelId → category that initiated the pull, so duplicate model IDs across
   // categories always update the correct card (not just the first match).
@@ -466,12 +686,18 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
   }, [catalogue, states, hardwareFitByKey]);
 
   const refreshRegistered = useCallback(async () => {
-    const existing = await invoke<any[]>('list_models').catch(() => []);
+    const existing = await invoke<ModelRecord[]>('list_models').catch(() => []);
+    setRegisteredModels(existing);
     setRegisteredModelNames(new Set(
       existing
         .filter(m => m.endpoint_url === OLLAMA_BASE_URL)
         .map(m => m.model_name)
     ));
+  }, []);
+
+  const loadConfiguredProviders = useCallback(async () => {
+    const providers = await invoke<ProviderInfo[]>('list_configured_providers').catch(() => []);
+    setConfiguredProviders(providers);
   }, []);
 
   const refreshInstalled = useCallback(async () => {
@@ -496,6 +722,53 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
       setRuntimeDependencyStatus(`Runtime dependency check failed: ${String(e)}`);
     } finally {
       setRuntimeDependencyBusy(false);
+    }
+  }, []);
+
+  const loadDatabaseHealthStatus = useCallback(async () => {
+    setDatabaseHealthBusy(true);
+    setDatabaseHealthStatus('Checking database health...');
+    try {
+      const report = await invoke<DatabaseHealthReport>('get_database_health_report');
+      setDatabaseHealthReport(report);
+      const problemCount = report.databases.filter(db => db.status.toLowerCase() !== 'ok').length;
+      setDatabaseHealthStatus(problemCount === 0
+        ? 'All tracked databases passed health checks.'
+        : `${problemCount} database area(s) need attention. See details below.`);
+    } catch (e) {
+      setDatabaseHealthStatus(`Database health check failed: ${String(e)}`);
+    } finally {
+      setDatabaseHealthBusy(false);
+    }
+  }, []);
+
+  const handleCopyDatabaseDiagnostics = useCallback(async () => {
+    if (!databaseHealthReport || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    await navigator.clipboard.writeText(JSON.stringify({
+      databaseHealthReport,
+      databaseCleanupPlan,
+    }, null, 2));
+    setDatabaseHealthStatus('Database diagnostics copied.');
+  }, [databaseHealthReport, databaseCleanupPlan]);
+
+  const handlePreviewDatabaseCleanup = useCallback(async () => {
+    setDatabaseCleanupBusy(true);
+    setDatabaseCleanupStatus('Preparing recovery cleanup preview...');
+    try {
+      const plan = await invoke<DatabaseRecoveryCleanupPlan>('get_database_recovery_cleanup_plan');
+      setDatabaseCleanupPlan(plan);
+      const archiveCandidates = plan.items.filter(item => item.recommendedAction === 'archive_candidate_after_backup').length;
+      if (plan.items.length === 0) {
+        setDatabaseCleanupStatus('No recovery files found.');
+      } else if (archiveCandidates === 0) {
+        setDatabaseCleanupStatus('Recovery files are present, but none are safe archive candidates yet.');
+      } else {
+        setDatabaseCleanupStatus(`${archiveCandidates} recovery file(s) can be archived after a verified backup.`);
+      }
+    } catch (e) {
+      setDatabaseCleanupStatus(`Database cleanup preview failed: ${String(e)}`);
+    } finally {
+      setDatabaseCleanupBusy(false);
     }
   }, []);
 
@@ -532,69 +805,81 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     }
   }, [loadRuntimeDependencyStatus, runtimeSetupCommand]);
 
-  const handleStarterPackDownload = useCallback(async () => {
+  const handleStarterPackDownload = useCallback(async (mode: StarterPackMode = 'full') => {
     if (!bootstrapStatus?.starter_pack) return;
     starterPackCancelRequestedRef.current = false;
     setStarterPackCancelRequested(false);
     setStarterPackBusy(true);
     setStarterPackSkipped(false);
-    setStarterPackStatus('Preparing Starter Pack...');
+    setStarterPackStatus(mode === 'cpu_first' ? 'Preparing CPU-safe Starter Pack...' : 'Preparing Starter Pack...');
     try {
       setStarterPackStatus('Checking DugBee voice assets...');
       void invoke('start_bee_tts_server')
         .then(() => loadRuntimeDependencyStatus())
         .catch(() => loadRuntimeDependencyStatus());
 
-      let status = await invoke<string>('check_ollama_status').catch(() => 'not_installed');
-      if (status === 'not_installed') {
-        setStarterPackStatus('Installing Ollama runtime...');
-        setOllamaInstalling(true);
-        await invoke('download_and_install_ollama');
-        status = await invoke<string>('check_ollama_status').catch(() => 'installed_not_running');
-      }
-      if (status === 'installed_not_running') {
-        setStarterPackStatus('Starting Ollama...');
-        await invoke('launch_ollama');
-        await new Promise(resolve => setTimeout(resolve, 3000));
-      }
-
-      const ollamaModel = bootstrapStatus.starter_pack.ollama.model_name;
-      if (!bootstrapStatus.starter_pack.ollama.installed && ollamaModel) {
-        setStarterPackStatus(`Downloading ${bootstrapStatus.starter_pack.ollama.label}...`);
-        activePullCategory.current[ollamaModel] = 'Chat Models';
-        await invoke('pull_ollama_model', { modelName: ollamaModel });
+      const downloadLlamaCppStarter = async () => {
+        const llamaCpp = bootstrapStatus.starter_pack.llama_cpp;
         if (starterPackCancelRequestedRef.current) {
           throw new Error('Starter Pack setup canceled by user.');
         }
-        await invoke('create_model', {
-          input: {
-            display_name: bootstrapStatus.starter_pack.ollama.label,
-            provider_type: 'ollama',
-            endpoint_url: OLLAMA_BASE_URL,
-            source_class: 'local_llm',
-            api_key: null,
-            model_name: ollamaModel,
-            enabled: true,
-            supports_streaming: true,
-            cert_fingerprint: null,
-            cost_tier: 'free',
-            shareable: false,
-            max_context_tokens: null,
-          },
-        }).catch(() => {});
-      }
-
-      const llamaCpp = bootstrapStatus.starter_pack.llama_cpp;
-      if (starterPackCancelRequestedRef.current) {
-        throw new Error('Starter Pack setup canceled by user.');
-      }
-      if (!llamaCpp.installed && llamaCpp.source) {
-        setStarterPackStatus(`Downloading ${llamaCpp.label}...`);
+        setStarterPackStatus(`Preparing CPU-safe ${llamaCpp.label}...`);
         await invoke('ensure_bitnet_engine').catch(() => {});
-        await invoke('download_bitnet_gguf', {
-          hfRepo: llamaCpp.source,
-          localName: llamaCpp.model_name,
-        });
+        if (!llamaCpp.installed && llamaCpp.source) {
+          setStarterPackStatus(`Downloading ${llamaCpp.label}...`);
+          await invoke('download_bitnet_gguf', {
+            hfRepo: llamaCpp.source,
+            localName: llamaCpp.model_name,
+          });
+        }
+      };
+
+      const downloadOllamaStarter = async () => {
+        let status = await invoke<string>('check_ollama_status').catch(() => 'not_installed');
+        if (status === 'not_installed') {
+          setStarterPackStatus('Installing managed external Ollama runtime...');
+          setOllamaInstalling(true);
+          await invoke('download_and_install_ollama');
+          status = await invoke<string>('check_ollama_status').catch(() => 'installed_not_running');
+        }
+        if (status === 'installed_not_running') {
+          setStarterPackStatus('Starting Ollama...');
+          await invoke('launch_ollama');
+          await new Promise(resolve => setTimeout(resolve, 3000));
+        }
+
+        const ollamaModel = bootstrapStatus.starter_pack.ollama.model_name;
+        if (!bootstrapStatus.starter_pack.ollama.installed && ollamaModel) {
+          setStarterPackStatus(`Downloading ${bootstrapStatus.starter_pack.ollama.label}...`);
+          activePullCategory.current[ollamaModel] = 'Chat Models';
+          await invoke('pull_ollama_model', { modelName: ollamaModel });
+          if (starterPackCancelRequestedRef.current) {
+            throw new Error('Starter Pack setup canceled by user.');
+          }
+          await invoke('create_model', {
+            input: {
+              display_name: bootstrapStatus.starter_pack.ollama.label,
+              provider_type: 'ollama',
+              endpoint_url: OLLAMA_BASE_URL,
+              source_class: 'local_llm',
+              api_key: null,
+              model_name: ollamaModel,
+              enabled: true,
+              supports_streaming: true,
+              cert_fingerprint: null,
+              cost_tier: 'free',
+              shareable: false,
+              max_context_tokens: null,
+            },
+          }).catch(() => {});
+        }
+      };
+
+      if (mode === 'cpu_first') {
+        await downloadLlamaCppStarter();
+      } else {
+        await downloadOllamaStarter();
+        await downloadLlamaCppStarter();
       }
 
       setStarterPackStatus('Starter Pack installed. Refreshing local model list...');
@@ -602,7 +887,10 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
       await refreshBootstrapStatus();
       await invoke('dugbee_discover_brains').catch(() => {});
       await loadRuntimeDependencyStatus();
-      setStarterPackStatus('Starter Pack ready.');
+      setStarterPackStatus(mode === 'cpu_first'
+        ? 'CPU-safe Starter Pack ready. Ollama remains optional from this panel.'
+        : 'Starter Pack ready.'
+      );
     } catch (e) {
       const message = String(e);
       setStarterPackStatus(message.toLowerCase().includes('canceled')
@@ -767,6 +1055,8 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     loadCatalogue();
     refreshBootstrapStatus();
     loadRuntimeDependencyStatus();
+    loadDatabaseHealthStatus();
+    loadConfiguredProviders();
     invoke<string>('check_ollama_status')
       .then(s => {
         const status = s as 'running' | 'installed_not_running' | 'not_installed';
@@ -796,6 +1086,18 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     });
     return () => { unlistenInstall.then(f => f()); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncOnlineState = () => setIsOnline(navigator.onLine);
+    syncOnlineState();
+    window.addEventListener('online', syncOnlineState);
+    window.addEventListener('offline', syncOnlineState);
+    return () => {
+      window.removeEventListener('online', syncOnlineState);
+      window.removeEventListener('offline', syncOnlineState);
+    };
   }, []);
 
   const handleApplyPath = async () => {
@@ -1098,6 +1400,94 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     }
   };
 
+  const handleSetupCatalogueRecommendation = async (category: string) => {
+    const models = catalogue[category] ?? [];
+    const modelId = states[category]?.selectedModel;
+    const entry = models.find(m => m.id === modelId) ?? models[0];
+    if (!entry) return;
+
+    if (!isOnline) {
+      setSetupCenterStatus('Online downloads are unavailable. Use Offline Installer Export or import an existing local GGUF/checkpoint.');
+      return;
+    }
+
+    const busyKey = `catalog:${category}`;
+    setSetupActionBusy(busyKey);
+    setSetupCenterStatus(`Preparing ${entry.label} for ${category.toLowerCase()}...`);
+    try {
+      if (entry.source === 'ollama') {
+        let status = await invoke<string>('check_ollama_status').catch(() => 'not_installed');
+        if (status === 'not_installed') {
+          setSetupCenterStatus('Installing the managed external Ollama runtime, then More AI will pull the selected model.');
+          setOllamaInstalling(true);
+          await invoke('download_and_install_ollama');
+          status = await invoke<string>('check_ollama_status').catch(() => 'installed_not_running');
+        }
+        if (status === 'installed_not_running') {
+          setSetupCenterStatus('Starting Ollama, then More AI will pull the selected model.');
+          await invoke('launch_ollama');
+          await new Promise(resolve => setTimeout(resolve, 3000));
+        }
+        setOllamaStatus('running');
+      }
+
+      await handleDownload(category);
+      await refreshInstalled();
+      await refreshRegistered();
+      await refreshBootstrapStatus();
+      await loadConfiguredProviders();
+      setSetupCenterStatus(`${entry.label} setup command finished. Model inventory is refreshing now.`);
+    } catch (e) {
+      setSetupCenterStatus(`Setup needs attention: ${String(e)}`);
+    } finally {
+      setOllamaInstalling(false);
+      setSetupActionBusy(null);
+    }
+  };
+
+  const handleCancelCategoryDownload = async (category: string) => {
+    const models = catalogue[category] ?? [];
+    const modelId = states[category]?.selectedModel;
+    const entry = models.find(m => m.id === modelId) ?? models[0];
+    if (!entry) return;
+    if (entry.source === 'huggingface') {
+      setSetupCenterStatus('This Hugging Face downloader does not expose a safe pause/cancel control yet. Retry is available if the transfer fails.');
+      return;
+    }
+    const ollamaName = entry.ollama_name ?? entry.id;
+    setSetupCenterStatus(`Canceling ${ollamaName} pull...`);
+    await invoke('cancel_ollama_pull', { modelName: ollamaName }).catch(e => {
+      setSetupCenterStatus(`Cancel request failed: ${String(e)}`);
+    });
+  };
+
+  const handleImportInventoryAsset = async (asset: LocalInventoryAsset) => {
+    if (asset.state !== 'ready_gguf') {
+      setSetupCenterStatus(asset.next_action || 'This local asset is inventory-only and cannot be imported as a runnable chat model yet.');
+      return;
+    }
+    const localName = asset.filename.replace(/\.gguf$/i, '');
+    const confirmed = window.confirm(
+      `Import ${asset.filename} into More AI's BitNet models folder?\n\nThis copies the GGUF file from its current location and registers it as a local llama.cpp model.`
+    );
+    if (!confirmed) return;
+    const busyKey = `import:${asset.id}`;
+    setSetupActionBusy(busyKey);
+    setSetupCenterStatus(`Importing ${asset.filename}...`);
+    try {
+      await invoke('ensure_bitnet_engine').catch(() => {});
+      await invoke<string>('import_gguf_file', { filePath: asset.path, localName });
+      await refreshBootstrapStatus();
+      await refreshRegistered();
+      await invoke('dugbee_discover_brains').catch(() => {});
+      setSetupCenterStatus(`${asset.filename} imported and registered for local chat/IDE use.`);
+    } catch (e) {
+      setSetupCenterStatus(`Import failed: ${String(e)}`);
+    } finally {
+      setSetupActionBusy(null);
+    }
+  };
+
   // BitNet/TriLM models live in the llama-server engine (port 11435), not in Ollama.
   // They may appear in `list_local_ollama_models` if the user previously ran
   // `ollama create bitnet-…`. Filter them out of the Ollama UI section so they
@@ -1111,6 +1501,25 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
   const bitnetInOllama   = installedModels.filter(m =>  isLlamaCpp(m.name));
   const dugbeeVoiceDependency = runtimeDependencyReport?.dependencies.find(d => d.id === 'dugbee_voice_assets');
   const starterPackNeedsRetry = /needs attention|canceled/i.test(starterPackStatus);
+  const bestDedicatedGpuMb = gpuVram.reduce((best, gpu) => Math.max(best, gpu.dedicated_mb ?? 0), 0);
+  const cpuFirstStarterRecommended = bestDedicatedGpuMb < 2048;
+  const recommendedStarterMode: StarterPackMode = cpuFirstStarterRecommended ? 'cpu_first' : 'full';
+  const setupIntentConfig = MODEL_SETUP_INTENTS.find(intent => intent.id === setupIntent) ?? MODEL_SETUP_INTENTS[0];
+  const setupCategories = SETUP_INTENT_CATEGORIES[setupIntent] ?? [];
+  const setupDependencies = (runtimeDependencyReport?.dependencies ?? [])
+    .filter(dep => (SETUP_INTENT_DEPENDENCIES[setupIntent] ?? []).includes(dep.id));
+  const setupAssets = (bootstrapStatus?.inventory.assets ?? [])
+    .filter(asset => setupAssetMatchesIntent(asset, setupIntent))
+    .slice(0, 4);
+  const setupInventoryStates = bootstrapStatus?.inventory.inventory_state_counts ?? {};
+  const setupCatalogueCount = Object.values(catalogue).reduce((sum, models) => sum + models.length, 0);
+  const configuredProviderNames = configuredProviders.map(provider => provider.name).join(', ');
+  const onlineReadyModels = registeredModels.filter(model => (
+    model.enabled
+    && model.source_class === 'online_api'
+    && !['ollama', 'llama_cpp', 'local_diffusion', 'bridge', 'test_adapter'].includes(model.provider_type)
+  ));
+  const hasHostedApiPath = HOSTED_API_SETUP_INTENTS.has(setupIntent);
 
   return (
     <>
@@ -1122,6 +1531,337 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
       </div>
 
       {/* ── Get models 3 ways ── */}
+      <div
+        className="gov-card"
+        data-testid="model-setup-center"
+        style={{ maxWidth: 860, marginBottom: 20, borderColor: 'rgba(52, 211, 153, 0.32)' }}
+      >
+        <div className="gov-card-header" style={{ background: 'rgba(52, 211, 153, 0.07)', gap: 12 }}>
+          <div>
+            <h3>{t('settings.modelSetupCenterTitle', 'Model Setup Center')}</h3>
+            <div style={{ marginTop: 4, fontSize: 11, color: 'var(--color-text-dim)' }}>
+              Intent-first setup. Source/vendor details stay in Advanced details until you need them.
+            </div>
+          </div>
+          <button
+            className="btn-secondary"
+            data-testid="model-setup-refresh"
+            onClick={() => {
+              void loadCatalogue();
+              void refreshBootstrapStatus();
+              void loadRuntimeDependencyStatus();
+              void refreshRegistered();
+              void loadConfiguredProviders();
+            }}
+            disabled={catalogueLoading || runtimeDependencyBusy}
+            style={{ padding: '7px 12px', fontSize: 12 }}
+          >
+            Refresh Setup Scan
+          </button>
+        </div>
+        <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div
+            data-testid="model-setup-center-sources"
+            style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: 8 }}
+          >
+            <div data-testid="model-setup-source-catalogue" style={starterTrackStyle}>
+              <div style={{ fontSize: 10, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Curated manifest</div>
+              <div style={{ fontSize: 13, color: 'var(--color-text-primary)', fontWeight: 700 }}>{setupCatalogueCount} model route(s)</div>
+            </div>
+            <div data-testid="model-setup-source-runtime" style={starterTrackStyle}>
+              <div style={{ fontSize: 10, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Runtime manifest</div>
+              <div style={{ fontSize: 13, color: 'var(--color-text-primary)', fontWeight: 700 }}>
+                {runtimeDependencyReport ? `${runtimeDependencyReport.installed_count} ready / ${runtimeDependencyReport.missing_count} missing` : 'checking'}
+              </div>
+            </div>
+            <div data-testid="model-setup-source-hardware" style={starterTrackStyle}>
+              <div style={{ fontSize: 10, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Hardware scan</div>
+              <div style={{ fontSize: 13, color: 'var(--color-text-primary)', fontWeight: 700 }}>
+                {gpuVram.length > 0 ? `${gpuVram.length} GPU adapter(s)` : 'CPU-first profile'}
+              </div>
+            </div>
+            <div data-testid="model-setup-source-inventory" style={starterTrackStyle}>
+              <div style={{ fontSize: 10, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Local inventory</div>
+              <div style={{ fontSize: 13, color: 'var(--color-text-primary)', fontWeight: 700 }}>
+                {(bootstrapStatus?.inventory.assets ?? []).length} asset(s)
+              </div>
+            </div>
+            <div data-testid="model-setup-source-provider-keys" style={starterTrackStyle}>
+              <div style={{ fontSize: 10, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Provider keys</div>
+              <div style={{ fontSize: 13, color: 'var(--color-text-primary)', fontWeight: 700 }}>
+                {configuredProviders.length > 0 ? `${configuredProviders.length} provider(s)` : 'none configured'}
+              </div>
+            </div>
+            <div data-testid="model-setup-source-network" style={starterTrackStyle}>
+              <div style={{ fontSize: 10, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Network</div>
+              <div style={{ fontSize: 13, color: isOnline ? 'var(--color-success)' : 'var(--color-warning)', fontWeight: 700 }}>
+                {isOnline ? 'online downloads available' : 'offline mode'}
+              </div>
+            </div>
+          </div>
+
+          <div data-testid="model-setup-intents" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {MODEL_SETUP_INTENTS.map(intent => (
+              <button
+                key={intent.id}
+                data-testid="model-setup-intent"
+                data-setup-intent={intent.id}
+                className={setupIntent === intent.id ? 'btn-download' : 'btn-secondary'}
+                onClick={() => setSetupIntent(intent.id)}
+                style={{ padding: '7px 12px', fontSize: 12 }}
+                title={intent.summary}
+              >
+                {intent.label}
+              </button>
+            ))}
+          </div>
+
+          <div data-testid="model-setup-current-intent" style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+            <strong style={{ color: 'var(--color-text-primary)' }}>{setupIntentConfig.label}:</strong> {setupIntentConfig.summary}
+          </div>
+
+          {!isOnline && (
+            <div
+              data-testid="model-setup-offline-fallback"
+              style={{ border: '1px solid rgba(251,191,36,0.35)', borderRadius: 8, padding: 12, background: 'rgba(251,191,36,0.08)', color: 'var(--color-text-secondary)', fontSize: 12, lineHeight: 1.5 }}
+            >
+              Online model downloads are unavailable. You can still import existing local GGUF/checkpoint files or build an offline export from a connected machine.
+              <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button className="btn-secondary" onClick={handleEstimateOfflineExport} disabled={offlineExportBusy} style={{ padding: '6px 10px', fontSize: 11 }}>
+                  Estimate Offline Export
+                </button>
+                {onNavigate && (
+                  <button className="btn-secondary" onClick={() => onNavigate('ai')} style={{ padding: '6px 10px', fontSize: 11 }}>
+                    Open AI Registry
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div data-testid="model-setup-recommendations" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
+            {setupCategories.map(category => {
+              const models = catalogue[category] ?? [];
+              const selectedId = states[category]?.selectedModel;
+              const entry = models.find(m => m.id === selectedId) ?? models[0];
+              if (!entry) return (
+                <div key={category} data-testid="model-setup-recommendation" style={starterTrackStyle}>
+                  <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>{category}</div>
+                  <div style={{ fontSize: 13, color: 'var(--color-text-primary)', fontWeight: 700, marginTop: 4 }}>No curated recommendation loaded yet</div>
+                  <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 8 }}>Refresh the setup scan or open the full catalogue below.</div>
+                </div>
+              );
+              const st = states[category];
+              const hardwareFit = hardwareFitByKey[catalogueFitKey(category, entry)];
+              const busyKey = `catalog:${category}`;
+              const isBusy = setupActionBusy === busyKey || !!st?.isPulling;
+              const progress = entry.source === 'huggingface' ? st?.hfProgress?.percent : st?.progress?.percent;
+              const canCancel = !!st?.isPulling && entry.source !== 'huggingface';
+              return (
+                <div key={category} data-testid="model-setup-recommendation" data-setup-category={category} style={starterTrackStyle}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', marginBottom: 6 }}>
+                    <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>{category}</div>
+                    <span data-testid="model-setup-hardware-fit" style={{ borderRadius: 999, padding: '2px 7px', fontSize: 10, fontWeight: 700, textTransform: 'uppercase', ...fitChipStyle(hardwareFit?.fit) }}>
+                      {hardwareFit?.fit ?? 'checking'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 14, color: 'var(--color-text-primary)', fontWeight: 800 }}>{entry.label}</div>
+                  <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45, marginTop: 7 }}>
+                    {entry.description || `Recommended ${setupIntentConfig.label.toLowerCase()} option from the curated setup manifest.`}
+                  </div>
+                  <details data-testid="model-setup-advanced-details" style={{ marginTop: 10, fontSize: 11, color: 'var(--color-text-secondary)' }}>
+                    <summary style={{ cursor: 'pointer', color: 'var(--color-accent)', fontWeight: 700 }}>Advanced details</summary>
+                    <div style={{ display: 'grid', gap: 5, marginTop: 8 }}>
+                      <div><strong>Runtime:</strong> {(entry.runtime_target || 'local runtime').replace(/_/g, ' ')}</div>
+                      <div><strong>Source:</strong> {setupCatalogueSourceLabel(entry)}</div>
+                      <div><strong>Download:</strong> {formatOfflineBytes(entry.download_size_bytes ?? 0)}</div>
+                      <div><strong>Installed:</strong> {formatOfflineBytes(entry.installed_size_bytes ?? 0)}</div>
+                      <div><strong>Hardware fit:</strong> {hardwareFit?.fit ?? 'checking'}{hardwareFit?.reason ? ` - ${hardwareFit.reason}` : ''}</div>
+                      <div><strong>License/token:</strong> {setupLicenseState(entry)}</div>
+                      <div><strong>Privacy/cost:</strong> {setupPrivacyCostState(entry)}</div>
+                      <div><strong>First-run time:</strong> {setupFirstRunEstimate(entry, hardwareFit)}</div>
+                    </div>
+                  </details>
+                  {isBusy && progress != null && (
+                    <div style={{ marginTop: 10 }}>
+                      <div className="pull-progress-bar-track">
+                        <div className="pull-progress-bar-fill" style={{ width: `${progress ?? 0}%` }} />
+                      </div>
+                      <div className="pull-progress-status">
+                        <span>{entry.source === 'huggingface' ? 'Downloading Hugging Face files' : 'Pulling Ollama model'}</span>
+                        <span className="pull-progress-pct">{progress.toFixed(1)}%</span>
+                      </div>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+                    <button
+                      className="btn-download"
+                      data-testid="model-setup-primary-action"
+                      onClick={() => handleSetupCatalogueRecommendation(category)}
+                      disabled={isBusy || (!isOnline && (entry.download_size_bytes ?? 0) > 0)}
+                      style={{ padding: '7px 12px', fontSize: 12 }}
+                    >
+                      {isBusy ? 'Working...' : entry.source === 'huggingface' ? 'Download Model' : 'Setup Local Model'}
+                    </button>
+                    {canCancel && (
+                      <button className="btn-secondary" data-testid="model-setup-cancel-action" onClick={() => handleCancelCategoryDownload(category)} style={{ padding: '7px 12px', fontSize: 12 }}>
+                        Cancel
+                      </button>
+                    )}
+                    {st?.error && (
+                      <button className="btn-secondary" data-testid="model-setup-retry-action" onClick={() => handleSetupCatalogueRecommendation(category)} disabled={isBusy} style={{ padding: '7px 12px', fontSize: 12 }}>
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {setupAssets.length > 0 && (
+              <div data-testid="model-setup-local-inventory-card" style={starterTrackStyle}>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase', marginBottom: 6 }}>Existing local files</div>
+                <div style={{ fontSize: 13, color: 'var(--color-text-primary)', fontWeight: 800 }}>
+                  {setupAssets.length} matching local asset(s)
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 10 }}>
+                  {setupAssets.map(asset => {
+                    const busyKey = `import:${asset.id}`;
+                    return (
+                      <div key={asset.id} data-testid="model-setup-local-asset" style={{ border: '1px solid rgba(148,163,184,0.22)', borderRadius: 6, padding: 8, background: 'rgba(0,0,0,0.18)' }}>
+                        <div style={{ fontSize: 12, color: 'var(--color-text-primary)', fontWeight: 700, wordBreak: 'break-word' }}>{asset.filename}</div>
+                        <div style={{ fontSize: 11, color: 'var(--color-text-secondary)', marginTop: 3 }}>{asset.state.replace(/_/g, ' ')} - {asset.reason}</div>
+                        <details data-testid="model-setup-local-asset-details" style={{ marginTop: 6, fontSize: 11, color: 'var(--color-text-secondary)' }}>
+                          <summary style={{ cursor: 'pointer', color: 'var(--color-accent)', fontWeight: 700 }}>Advanced details</summary>
+                          <div style={{ marginTop: 6, display: 'grid', gap: 4 }}>
+                            <div><strong>Runtime:</strong> {asset.runtime_target || 'inventory'}</div>
+                            <div><strong>Source:</strong> {asset.source}</div>
+                            <div><strong>Size:</strong> {formatOfflineBytes(asset.size_bytes)}</div>
+                            <div><strong>Next action:</strong> {asset.next_action}</div>
+                            <div style={{ wordBreak: 'break-word' }}><strong>Path:</strong> {asset.path}</div>
+                          </div>
+                        </details>
+                        <div style={{ marginTop: 8 }}>
+                          <button
+                            className={asset.state === 'ready_gguf' ? 'btn-download' : 'btn-secondary'}
+                            data-testid="model-setup-import-gguf"
+                            onClick={() => handleImportInventoryAsset(asset)}
+                            disabled={setupActionBusy === busyKey}
+                            style={{ padding: '6px 10px', fontSize: 11 }}
+                          >
+                            {setupActionBusy === busyKey ? 'Importing...' : asset.state === 'ready_gguf' ? 'Import GGUF' : 'View Next Action'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {setupDependencies.map(dep => {
+              const setupCommand = runtimeSetupCommand(dep);
+              const busy = runtimeDependencyActionBusy === dep.id;
+              return (
+                <div key={dep.id} data-testid="model-setup-runtime-card" data-runtime-id={dep.id} style={starterTrackStyle}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                    <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>{dep.kind.replace(/_/g, ' ')}</div>
+                    <span style={{ ...runtimeStatusStyle(dep.status), border: '1px solid', borderRadius: 999, padding: '2px 7px', fontSize: 10, textTransform: 'uppercase', fontWeight: 700 }}>{dep.status}</span>
+                  </div>
+                  <div style={{ fontSize: 13, color: 'var(--color-text-primary)', fontWeight: 800, marginTop: 6 }}>{dep.label}</div>
+                  <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45, marginTop: 7 }}>{dep.missing_user_message || dep.details}</div>
+                  <details data-testid="model-setup-runtime-details" style={{ marginTop: 10, fontSize: 11, color: 'var(--color-text-secondary)' }}>
+                    <summary style={{ cursor: 'pointer', color: 'var(--color-accent)', fontWeight: 700 }}>Advanced details</summary>
+                    <div style={{ display: 'grid', gap: 5, marginTop: 8 }}>
+                      <div><strong>Runtime:</strong> {dep.label}</div>
+                      <div><strong>Source:</strong> {dep.ownership_label || dep.ownership_mode}</div>
+                      <div><strong>Download:</strong> Runtime-specific; More AI will show progress where the command supports it.</div>
+                      <div><strong>Installed:</strong> {dep.installed ? 'ready' : 'not ready'}</div>
+                      <div><strong>License/token:</strong> {dep.license_notes || 'Runtime license terms apply.'}</div>
+                      <div><strong>Privacy/cost:</strong> {dep.managed ? 'Managed by More AI setup; no paid inference call.' : 'User/platform provided.'}</div>
+                      <div><strong>First-run time:</strong> {dep.installed ? 'Already available.' : 'Depends on runtime size and machine speed.'}</div>
+                    </div>
+                  </details>
+                  {setupCommand && (
+                    <button
+                      className="btn-secondary"
+                      data-testid="model-setup-runtime-action"
+                      onClick={() => handleRuntimeDependencyAction(dep)}
+                      disabled={busy || runtimeDependencyBusy}
+                      style={{ padding: '7px 12px', fontSize: 12, marginTop: 12 }}
+                    >
+                      {busy ? 'Working...' : dep.installed ? 'Repair / Start' : 'Install / Repair'}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+
+            {hasHostedApiPath && (
+              <div data-testid="model-setup-provider-route" style={starterTrackStyle}>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase', marginBottom: 6 }}>Hosted/API option</div>
+                <div style={{ fontSize: 13, color: 'var(--color-text-primary)', fontWeight: 800 }}>
+                  {configuredProviders.length > 0 ? `${configuredProviders.length} configured provider route(s)` : 'Add a free or paid provider route'}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45, marginTop: 8 }}>
+                  {configuredProviders.length > 0
+                    ? `Ready providers: ${configuredProviderNames}. More AI will only use them after you choose a model or approve the workflow.`
+                    : 'Use OpenRouter or direct provider keys for stronger models when local hardware is limited. Free API routes can be used when your account/provider offers them.'}
+                </div>
+                <details data-testid="model-setup-provider-details" style={{ marginTop: 10, fontSize: 11, color: 'var(--color-text-secondary)' }}>
+                  <summary style={{ cursor: 'pointer', color: 'var(--color-accent)', fontWeight: 700 }}>Advanced details</summary>
+                  <div style={{ display: 'grid', gap: 5, marginTop: 8 }}>
+                    <div><strong>Runtime:</strong> Hosted API / OpenRouter / direct provider.</div>
+                    <div><strong>Source:</strong> User-configured provider account; keys are stored in the secure key store and never returned to React.</div>
+                    <div><strong>Download:</strong> 0 MB local model download.</div>
+                    <div><strong>Installed:</strong> {onlineReadyModels.length} keyed online model route(s) registered.</div>
+                    <div><strong>Hardware fit:</strong> Not limited by local GPU/VRAM.</div>
+                    <div><strong>License/token:</strong> Provider account/API key required.</div>
+                    <div><strong>Privacy/cost:</strong> Prompts leave this computer; free, metered, or paid based on the provider account and selected model.</div>
+                    <div><strong>First-run time:</strong> Usually immediate after key setup and provider sync.</div>
+                  </div>
+                </details>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+                  {onNavigate && (
+                    <>
+                      <button className="btn-download" data-testid="model-setup-open-openrouter" onClick={() => onNavigate('openrouter')} style={{ padding: '7px 12px', fontSize: 12 }}>
+                        Open OpenRouter
+                      </button>
+                      <button className="btn-secondary" data-testid="model-setup-open-registry" onClick={() => onNavigate('ai')} style={{ padding: '7px 12px', fontSize: 12 }}>
+                        Open AI Registry
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {Object.keys(setupInventoryStates).length > 0 && (
+            <div data-testid="model-setup-inventory-state-summary" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {Object.entries(setupInventoryStates).map(([state, count]) => (
+                <span key={state} style={{ border: '1px solid rgba(148,163,184,0.25)', borderRadius: 999, padding: '3px 8px', fontSize: 11, color: 'var(--color-text-secondary)', background: 'rgba(148,163,184,0.08)' }}>
+                  {state.replace(/_/g, ' ')}: {count}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div data-testid="model-setup-download-safety" style={{ fontSize: 11, color: 'var(--color-text-dim)', lineHeight: 1.5 }}>
+            No download, model import, runtime repair, or hosted provider setup starts from this panel until you press an action button. Automated test harnesses are isolated from compiled release builds.
+          </div>
+
+          {setupCenterStatus && (
+            <div
+              data-testid="model-setup-status"
+              style={{ fontSize: 12, color: /failed|attention|unavailable|not expose/i.test(setupCenterStatus) ? 'var(--color-warning)' : 'var(--color-text-secondary)', lineHeight: 1.5 }}
+            >
+              {setupCenterStatus}
+            </div>
+          )}
+        </div>
+      </div>
+
       {bootstrapStatus?.starter_required && !starterPackSkipped && (
         <div
           className="gov-card"
@@ -1135,6 +1875,86 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
             <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.6, margin: 0 }}>
               {bootstrapStatus.notice || bootstrapStatus.starter_pack.message}
             </p>
+            <div
+              data-testid="first-run-setup-wizard"
+              style={{ border: '1px solid rgba(52,211,153,0.24)', borderRadius: 8, padding: 12, background: 'rgba(52,211,153,0.06)', display: 'flex', flexDirection: 'column', gap: 10 }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                <div>
+                  <div style={{ fontSize: 13, color: 'var(--color-text-primary)', fontWeight: 800 }}>
+                    First-run setup choices
+                  </div>
+                  <div data-testid="first-run-recommendation" style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45, marginTop: 4 }}>
+                    {cpuFirstStarterRecommended
+                      ? 'No dedicated GPU was detected, so More AI recommends the CPU-safe llama.cpp / BitNet starter first. Ollama is optional.'
+                      : 'This machine can use the full local Starter Pack. More AI will still install the CPU-safe fallback so local AI has a backup path.'}
+                  </div>
+                </div>
+                <span style={{ border: '1px solid rgba(148,163,184,0.25)', borderRadius: 999, padding: '3px 8px', fontSize: 11, color: 'var(--color-text-secondary)', background: 'rgba(0,0,0,0.16)' }}>
+                  {bestDedicatedGpuMb > 0 ? `${Math.round(bestDedicatedGpuMb / 1024)} GB detected VRAM` : 'CPU-first'}
+                </span>
+              </div>
+              <div data-testid="first-run-setup-choices" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
+                <button
+                  className="btn-secondary"
+                  data-testid="first-run-use-existing-models"
+                  onClick={() => {
+                    setStarterPackStatus('Refreshing local inventory before downloading anything.');
+                    void refreshBootstrapStatus();
+                    void refreshRegistered();
+                  }}
+                  disabled={starterPackBusy}
+                  style={{ padding: 10, fontSize: 12, textAlign: 'left' }}
+                >
+                  Use existing local models
+                </button>
+                <button
+                  className={recommendedStarterMode === 'cpu_first' ? 'btn-download' : 'btn-secondary'}
+                  data-testid="first-run-install-cpu-starter"
+                  onClick={() => handleStarterPackDownload('cpu_first')}
+                  disabled={starterPackBusy}
+                  style={{ padding: 10, fontSize: 12, textAlign: 'left' }}
+                >
+                  Install CPU-safe starter
+                </button>
+                <button
+                  className={recommendedStarterMode === 'full' ? 'btn-download' : 'btn-secondary'}
+                  data-testid="first-run-install-full-starter"
+                  onClick={() => handleStarterPackDownload('full')}
+                  disabled={starterPackBusy}
+                  style={{ padding: 10, fontSize: 12, textAlign: 'left' }}
+                >
+                  Install full local Starter Pack
+                </button>
+                <button
+                  className="btn-secondary"
+                  data-testid="first-run-use-hosted-api"
+                  onClick={() => {
+                    setStarterPackStatus('Hosted/API setup selected. Add a provider key or OpenRouter route; local Starter Pack remains available here.');
+                    onNavigate?.('openrouter');
+                  }}
+                  disabled={starterPackBusy}
+                  style={{ padding: 10, fontSize: 12, textAlign: 'left' }}
+                >
+                  Use hosted/API models
+                </button>
+                <button
+                  className="btn-secondary"
+                  data-testid="first-run-skip-starter"
+                  onClick={() => {
+                    setStarterPackSkipped(true);
+                    setStarterPackStatus('Starter Pack skipped. More AI remains usable for non-model work; add a local model or provider key when you are ready.');
+                  }}
+                  disabled={starterPackBusy}
+                  style={{ padding: 10, fontSize: 12, textAlign: 'left' }}
+                >
+                  Skip for now
+                </button>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--color-text-dim)', lineHeight: 1.45 }}>
+                Large downloads start only after you choose one of the install buttons. Cancel stops supported Ollama/BitNet transfers; retry remains available after a failed or canceled setup.
+              </div>
+            </div>
             <div style={{ fontSize: 12, color: 'var(--color-text-dim)', lineHeight: 1.5 }}>
               Scan found {bootstrapStatus.inventory.huggingface_cache_model_count} Hugging Face cache model(s),
               {' '}{bootstrapStatus.inventory.more_ai_hf_model_count} More AI HF model folder(s),
@@ -1144,6 +1964,47 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
               Live LM Studio: {bootstrapStatus.inventory.lm_studio_live_server_count} server(s),
               {' '}{bootstrapStatus.inventory.lm_studio_live_model_count} runnable model(s).
             </div>
+            {Object.keys(bootstrapStatus.inventory.inventory_state_counts ?? {}).length > 0 && (
+              <div
+                data-testid="first-run-inventory-states"
+                style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}
+              >
+                {Object.entries(bootstrapStatus.inventory.inventory_state_counts).map(([state, count]) => (
+                  <span
+                    key={state}
+                    style={{
+                      border: '1px solid rgba(148,163,184,0.25)',
+                      borderRadius: 999,
+                      padding: '3px 8px',
+                      fontSize: 11,
+                      color: 'var(--color-text-secondary)',
+                      background: 'rgba(148,163,184,0.08)',
+                    }}
+                  >
+                    {state.replace(/_/g, ' ')}: {count}
+                  </span>
+                ))}
+              </div>
+            )}
+            {(bootstrapStatus.inventory.assets ?? []).length > 0 && (
+              <div
+                data-testid="first-run-inventory-assets"
+                style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11, color: 'var(--color-text-secondary)' }}
+              >
+                {bootstrapStatus.inventory.assets.slice(0, 4).map(asset => (
+                  <div key={asset.id} style={{ border: '1px solid var(--color-border)', borderRadius: 6, padding: '7px 9px', background: 'rgba(255,255,255,0.03)' }}>
+                    <div style={{ color: 'var(--color-text-primary)', fontWeight: 700 }}>{asset.filename}</div>
+                    <div>{asset.state.replace(/_/g, ' ')} - {asset.reason}</div>
+                    <div style={{ color: 'var(--color-text-dim)', wordBreak: 'break-word' }}>{asset.next_action}</div>
+                  </div>
+                ))}
+                {bootstrapStatus.inventory.assets.length > 4 && (
+                  <div style={{ color: 'var(--color-text-dim)' }}>
+                    {bootstrapStatus.inventory.assets.length - 4} more local asset(s) are in diagnostics inventory.
+                  </div>
+                )}
+              </div>
+            )}
             {bootstrapStatus.warnings[0] && (
               <div style={{ fontSize: 12, color: 'var(--color-warning)', lineHeight: 1.5 }}>
                 {bootstrapStatus.warnings[0]}
@@ -1222,7 +2083,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <button
                 className="btn-download"
-                onClick={handleStarterPackDownload}
+                onClick={() => handleStarterPackDownload(recommendedStarterMode)}
                 disabled={starterPackBusy}
                 style={{ padding: '9px 18px', fontSize: 13 }}
               >
@@ -1253,7 +2114,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                 <button
                   className="btn-secondary"
                   data-testid="starter-pack-retry"
-                  onClick={handleStarterPackDownload}
+                  onClick={() => handleStarterPackDownload(recommendedStarterMode)}
                   disabled={starterPackBusy}
                   style={{ padding: '8px 14px', fontSize: 12 }}
                 >
@@ -1435,7 +2296,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
             <div style={{ marginTop: 4, fontSize: 11, color: 'var(--color-text-dim)' }}>
               {runtimeDependencyReport
                 ? `Manifest ${runtimeDependencyReport.manifest_version} - ${runtimeDependencyReport.manifest_last_updated}`
-                : 'Checks bundled and managed runtimes'}
+                : 'Checks bundled, managed, guided, and inventory-only runtimes'}
             </div>
           </div>
           <button
@@ -1450,7 +2311,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
         </div>
         <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
           <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.55, margin: 0 }}>
-            More AI checks the pieces needed for local AI, image generation, voice, media, browser bridge, and GPU guidance. Missing items show the exact setup action when More AI can repair them directly.
+            More AI checks the pieces needed for local AI, image generation, voice, media, browser bridge, and GPU guidance. Each row says whether the runtime is bundled in More AI, managed as an external install, guided/user-provided, or inventory-only. Missing items show the exact setup action when More AI can repair them directly.
           </p>
 
           {runtimeDependencyReport && (
@@ -1506,6 +2367,22 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                       >
                         {dep.status}
                       </span>
+                      <span
+                        data-testid="runtime-dependency-ownership"
+                        title={dep.ownership_label || dep.ownership_mode}
+                        style={{
+                          border: '1px solid rgba(148,163,184,0.25)',
+                          borderRadius: 999,
+                          padding: '2px 7px',
+                          fontSize: 10,
+                          color: 'var(--color-text-secondary)',
+                          background: 'rgba(148,163,184,0.08)',
+                          textTransform: 'uppercase',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {(dep.ownership_mode || 'runtime').replace(/_/g, ' ')}
+                      </span>
                       <span style={{ fontSize: 10, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>{(dep.kind ?? 'runtime').replace(/_/g, ' ')}</span>
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>{dep.details}</div>
@@ -1536,6 +2413,275 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
           {runtimeDependencyStatus && (
             <div style={{ fontSize: 12, color: runtimeDependencyStatus.toLowerCase().includes('failed') ? 'var(--color-danger)' : 'var(--color-text-secondary)', lineHeight: 1.5 }}>
               {runtimeDependencyStatus}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="gov-card" data-testid="database-health-card" style={{ maxWidth: 760, marginBottom: 20, borderColor: 'rgba(52,211,153,0.28)' }}>
+        <div className="gov-card-header" style={{ background: 'rgba(52,211,153,0.08)', gap: 12 }}>
+          <div>
+            <h3>{t('settings.databaseHealthTitle', 'Database Health')}</h3>
+            <div style={{ marginTop: 4, fontSize: 11, color: 'var(--color-text-dim)' }}>
+              {databaseHealthReport
+                ? `Generated ${new Date(databaseHealthReport.generatedAt).toLocaleString()}`
+                : 'Checks main state, keys, score, memory, provenance, and recovery files'}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            <button
+              className="btn-secondary"
+              data-testid="database-cleanup-preview"
+              onClick={handlePreviewDatabaseCleanup}
+              disabled={databaseCleanupBusy}
+              style={{ padding: '7px 12px', fontSize: 12 }}
+            >
+              {databaseCleanupBusy ? 'Previewing...' : 'Preview Cleanup'}
+            </button>
+            <button
+              className="btn-secondary"
+              data-testid="database-health-copy"
+              onClick={handleCopyDatabaseDiagnostics}
+              disabled={!databaseHealthReport}
+              style={{ padding: '7px 12px', fontSize: 12 }}
+            >
+              Copy Diagnostics
+            </button>
+            <button
+              className="btn-secondary"
+              data-testid="database-health-refresh"
+              onClick={loadDatabaseHealthStatus}
+              disabled={databaseHealthBusy}
+              style={{ padding: '7px 12px', fontSize: 12 }}
+            >
+              {databaseHealthBusy ? 'Checking...' : 'Refresh DB'}
+            </button>
+          </div>
+        </div>
+        <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.55, margin: 0 }}>
+            More AI verifies every persistent SQLite store, WAL/SHM sidecar, active recovery database, reversible write probe, and startup DB signal. This panel is redacted and does not read API keys.
+          </p>
+
+          {databaseHealthReport && (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8 }}>
+                <div style={{ border: '1px solid var(--color-border)', borderRadius: 6, padding: 10, background: 'rgba(255,255,255,0.03)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Healthy</div>
+                  <div data-testid="database-health-ok-count" style={{ fontSize: 14, color: 'var(--color-success)', fontWeight: 700 }}>
+                    {databaseHealthReport.databases.filter(db => db.status.toLowerCase() === 'ok').length}
+                  </div>
+                </div>
+                <div style={{ border: '1px solid var(--color-border)', borderRadius: 6, padding: 10, background: 'rgba(255,255,255,0.03)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Attention</div>
+                  <div data-testid="database-health-problem-count" style={{ fontSize: 14, color: 'var(--color-warning)', fontWeight: 700 }}>
+                    {databaseHealthReport.databases.filter(db => db.status.toLowerCase() !== 'ok').length}
+                  </div>
+                </div>
+                <div style={{ border: '1px solid var(--color-border)', borderRadius: 6, padding: 10, background: 'rgba(255,255,255,0.03)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>Recovery</div>
+                  <div data-testid="database-health-recovery-count" style={{ fontSize: 14, color: databaseHealthReport.recoveryFiles.length ? 'var(--color-warning)' : 'var(--color-success)', fontWeight: 700 }}>
+                    {databaseHealthReport.recoveryFiles.length}
+                  </div>
+                </div>
+              </div>
+
+              <div data-testid="database-health-key-store" style={{ border: '1px solid rgba(148,163,184,0.25)', borderRadius: 8, padding: 10, background: 'rgba(0,0,0,0.18)' }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <strong style={{ color: 'var(--color-text-primary)', fontSize: 13 }}>Key Store</strong>
+                  <span
+                    style={{
+                      ...databaseStatusStyle(databaseHealthReport.keyStoreProcessState.available ? 'ok' : 'degraded'),
+                      border: '1px solid',
+                      borderRadius: 999,
+                      padding: '2px 7px',
+                      fontSize: 10,
+                      textTransform: 'uppercase',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {databaseHealthReport.keyStoreProcessState.status}
+                  </span>
+                </div>
+                {databaseHealthReport.keyStoreProcessState.degradedReason && (
+                  <div style={{ marginTop: 5, fontSize: 12, color: 'var(--color-warning)', lineHeight: 1.45 }}>
+                    {databaseHealthReport.keyStoreProcessState.degradedReason}
+                  </div>
+                )}
+              </div>
+
+              <div data-testid="database-health-list" style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 360, overflowY: 'auto' }}>
+                {databaseHealthReport.databases.map(db => (
+                  <div
+                    key={db.id}
+                    data-testid="database-health-row"
+                    style={{
+                      border: '1px solid var(--color-border)',
+                      borderRadius: 8,
+                      padding: 10,
+                      background: 'rgba(0,0,0,0.18)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
+                      <strong style={{ color: 'var(--color-text-primary)', fontSize: 13 }}>{db.fileName}</strong>
+                      <span
+                        data-testid="database-health-status"
+                        style={{
+                          ...databaseStatusStyle(db.status),
+                          border: '1px solid',
+                          borderRadius: 999,
+                          padding: '2px 7px',
+                          fontSize: 10,
+                          textTransform: 'uppercase',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {db.status}
+                      </span>
+                      {db.activeRecovery && (
+                        <span style={{ fontSize: 10, color: 'var(--color-warning)', textTransform: 'uppercase', fontWeight: 700 }}>Live recovery</span>
+                      )}
+                      <span style={{ fontSize: 10, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>{db.journalMode ?? 'journal unknown'}</span>
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>{db.role}</div>
+                    <div style={{ marginTop: 5, fontSize: 11, color: 'var(--color-text-dim)', fontFamily: 'var(--font-mono)', wordBreak: 'break-all' }}>
+                      Active: {db.activePath}
+                    </div>
+                    <div style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 11 }}>
+                      <span style={{ color: db.quickCheck.ok ? 'var(--color-success)' : 'var(--color-warning)' }}>
+                        quick_check: {db.quickCheck.skipped ? 'skipped' : db.quickCheck.ok ? 'ok' : 'failed'}
+                      </span>
+                      <span style={{ color: db.writeProbe.ok ? 'var(--color-success)' : 'var(--color-warning)' }}>
+                        write_probe: {db.writeProbe.skipped ? 'skipped' : db.writeProbe.ok ? 'ok' : 'failed'}
+                      </span>
+                      <span style={{ color: db.walFile.exists || db.shmFile.exists ? 'var(--color-text-secondary)' : 'var(--color-text-dim)' }}>
+                        sidecars: {db.walFile.exists ? 'WAL' : '-'} / {db.shmFile.exists ? 'SHM' : '-'}
+                      </span>
+                    </div>
+                    {db.likelyCause && (
+                      <div style={{ marginTop: 6, fontSize: 12, color: 'var(--color-warning)', lineHeight: 1.45 }}>
+                        {db.likelyCause}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {databaseCleanupPlan && (
+                <div
+                  data-testid="database-cleanup-plan"
+                  style={{
+                    border: '1px solid rgba(250,204,21,0.25)',
+                    borderRadius: 8,
+                    padding: 10,
+                    background: 'rgba(250,204,21,0.06)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <strong style={{ color: 'var(--color-text-primary)', fontSize: 13 }}>Recovery Cleanup Preview</strong>
+                    <span
+                      style={{
+                        color: databaseCleanupPlan.allPrimaryDatabasesGreen ? 'var(--color-success)' : 'var(--color-warning)',
+                        border: '1px solid currentColor',
+                        borderRadius: 999,
+                        padding: '2px 7px',
+                        fontSize: 10,
+                        textTransform: 'uppercase',
+                        fontWeight: 700,
+                      }}
+                    >
+                      {databaseCleanupPlan.allPrimaryDatabasesGreen ? 'Primary DBs green' : 'Keep diagnostics'}
+                    </span>
+                    <span style={{ fontSize: 11, color: 'var(--color-text-dim)' }}>
+                      Dry run generated {new Date(databaseCleanupPlan.generatedAt).toLocaleString()}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+                    This preview does not delete or move files. Archive candidates should only be moved after a verified backup.
+                  </div>
+                  {databaseCleanupPlan.items.length === 0 ? (
+                    <div style={{ fontSize: 12, color: 'var(--color-success)', lineHeight: 1.45 }}>
+                      No recovery files were found in the app-data database folder.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
+                      {databaseCleanupPlan.items.map(item => (
+                        <div
+                          key={`${item.name}-${item.path}`}
+                          data-testid="database-cleanup-item"
+                          style={{
+                            border: '1px solid rgba(148,163,184,0.2)',
+                            borderRadius: 6,
+                            padding: 8,
+                            background: 'rgba(0,0,0,0.16)',
+                          }}
+                        >
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <strong style={{ color: 'var(--color-text-primary)', fontSize: 12 }}>{item.name}</strong>
+                            <span
+                              data-testid="database-cleanup-action"
+                              style={{
+                                color: item.recommendedAction === 'archive_candidate_after_backup' ? 'var(--color-warning)' : 'var(--color-text-secondary)',
+                                border: '1px solid currentColor',
+                                borderRadius: 999,
+                                padding: '2px 7px',
+                                fontSize: 10,
+                                textTransform: 'uppercase',
+                                fontWeight: 700,
+                              }}
+                            >
+                              {item.recommendedAction.replaceAll('_', ' ')}
+                            </span>
+                          </div>
+                          <div style={{ marginTop: 4, fontSize: 11, color: 'var(--color-text-dim)', fontFamily: 'var(--font-mono)', wordBreak: 'break-all' }}>
+                            {item.path}
+                          </div>
+                          <div style={{ marginTop: 4, fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+                            {item.reason}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {databaseCleanupPlan.recommendations.map((rec, idx) => (
+                    <div key={`${idx}-${rec}`} style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+                      {rec}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(databaseHealthReport.recommendations.length > 0 || databaseHealthReport.lastStartupDbSignal) && (
+                <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {databaseHealthReport.lastStartupDbSignal && (
+                    <div data-testid="database-health-last-signal" style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+                      Last startup DB signal: {databaseHealthReport.lastStartupDbSignal}
+                    </div>
+                  )}
+                  {databaseHealthReport.recommendations.map((rec, idx) => (
+                    <div key={`${idx}-${rec}`} style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+                      {rec}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
+          {databaseHealthStatus && (
+            <div style={{ fontSize: 12, color: databaseHealthStatus.toLowerCase().includes('failed') ? 'var(--color-danger)' : 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+              {databaseHealthStatus}
+            </div>
+          )}
+          {databaseCleanupStatus && (
+            <div
+              data-testid="database-cleanup-status"
+              style={{ fontSize: 12, color: databaseCleanupStatus.toLowerCase().includes('failed') ? 'var(--color-danger)' : 'var(--color-text-secondary)', lineHeight: 1.5 }}
+            >
+              {databaseCleanupStatus}
             </div>
           )}
         </div>

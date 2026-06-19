@@ -33,6 +33,7 @@ except AttributeError:
 
 import asyncio
 import json
+import os
 import platform
 import secrets
 import shutil
@@ -53,7 +54,15 @@ import uvicorn
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 PORT    = 7874
+# Writable Bee voice state intentionally lives outside Tauri app data at
+# ~/.more_ai/bee. App data is reserved for app DBs/logs; executable scripts load
+# from bundled resources in release or the source checkout in dev/no-bundle.
 BEE_DIR = Path.home() / ".more_ai" / "bee"
+BEE_SCRIPT_SOURCE = os.environ.get("MORE_AI_BEE_TTS_SCRIPT_SOURCE", "unknown")
+BEE_SCRIPT_PATH = os.environ.get("MORE_AI_BEE_TTS_SCRIPT_PATH", str(Path(__file__).resolve()))
+BEE_PYTHON_PATH = os.environ.get("MORE_AI_BEE_TTS_PYTHON_PATH", sys.executable)
+BEE_LOG_DIR = os.environ.get("MORE_AI_BEE_TTS_LOG_DIR", "")
+EDGE_TTS_DISABLED = os.environ.get("MORE_AI_BEE_TTS_DISABLE_EDGE", "").strip().lower() in {"1", "true", "yes", "on"}
 
 # ── Microsoft Edge Neural TTS ─────────────────────────────────────────────────
 
@@ -201,12 +210,72 @@ _edge_success_count: int = 0
 _piper_success_count: int = 0
 _fallback_count: int = 0
 
+def _classify_storage_error(exc: Exception) -> str:
+    msg = str(exc).lower()
+    if "access is denied" in msg or "permission denied" in msg or isinstance(exc, PermissionError):
+        return "permission_denied"
+    if "read-only" in msg or "readonly" in msg:
+        return "readonly"
+    if "no space" in msg or "disk full" in msg:
+        return "disk_full"
+    return type(exc).__name__
+
+def _probe_bee_storage() -> dict:
+    """Probe Bee TTS writable storage separately from SQLite database health."""
+    probe_path = BEE_DIR / ".bee_tts_write_probe.tmp"
+    try:
+        BEE_DIR.mkdir(parents=True, exist_ok=True)
+        probe_path.write_text("ok", encoding="utf-8")
+        probe_path.unlink(missing_ok=True)
+        return {
+            "ok": True,
+            "path": str(BEE_DIR),
+            "detail": "Bee TTS storage is writable.",
+            "likely_cause": None,
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "path": str(BEE_DIR),
+            "detail": f"{type(exc).__name__}: {exc}",
+            "likely_cause": _classify_storage_error(exc),
+        }
+
 
 # ── Edge TTS helpers ──────────────────────────────────────────────────────────
 
+def _piper_status_detail() -> dict:
+    voice_downloaded = _voice_downloaded(_active_piper_voice)
+    model_path = _voice_model_path(_active_piper_voice)
+    cfg_path = _voice_cfg_path(_active_piper_voice)
+    binary_ready = PIPER_EXE.exists()
+    repair_status = "ready" if binary_ready and voice_downloaded else "needs_download"
+    if binary_ready and not voice_downloaded:
+        repair_message = f"Download or repair Piper voice '{_active_piper_voice}' for offline DugBee speech."
+    elif not binary_ready:
+        repair_message = f"Download or repair Piper binary at {PIPER_EXE} for offline DugBee speech."
+    else:
+        repair_message = "Piper offline fallback assets are present."
+    return {
+        "piper_binary_path": str(PIPER_EXE),
+        "piper_binary_ready": binary_ready,
+        "piper_active_voice_downloaded": voice_downloaded,
+        "piper_active_voice_model_path": str(model_path),
+        "piper_active_voice_config_path": str(cfg_path),
+        "piper_repair_status": repair_status,
+        "piper_repair_message": repair_message,
+    }
+
+
 def _ensure_edge_tts() -> bool:
-    """Import edge_tts, installing it if missing.  Caches result globally."""
-    global _edge_available
+    """Import edge_tts from the bundled runtime.  Caches result globally."""
+    global _edge_available, _last_error, _last_fallback_reason
+    if EDGE_TTS_DISABLED:
+        _edge_available = False
+        _last_error = ""
+        _last_fallback_reason = "edge-tts disabled by MORE_AI_BEE_TTS_DISABLE_EDGE; Piper offline fallback will be used"
+        print(f"[Bee TTS] {_last_fallback_reason}", flush=True)
+        return False
     if _edge_available is not None:
         return _edge_available
 
@@ -214,19 +283,11 @@ def _ensure_edge_tts() -> bool:
         import edge_tts  # noqa: F401
         _edge_available = True
         print("[Bee TTS] edge-tts ready — Microsoft Neural voice active", flush=True)
-    except ImportError:
-        print("[Bee TTS] Installing edge-tts...", flush=True)
-        try:
-            subprocess.run(
-                [sys.executable, "-m", "pip", "install", "edge-tts", "--quiet"],
-                check=True, capture_output=True, timeout=120,
-            )
-            import edge_tts  # noqa: F401
-            _edge_available = True
-            print("[Bee TTS] edge-tts installed — Microsoft Neural voice active", flush=True)
-        except Exception as e:
-            print(f"[Bee TTS] edge-tts install failed: {e}", flush=True)
-            _edge_available = False
+    except ImportError as e:
+        _edge_available = False
+        _last_error = f"edge-tts import failed: {e}"
+        _last_fallback_reason = "edge-tts missing from bundled Python runtime; runtime pip install is disabled"
+        print(f"[Bee TTS] {_last_fallback_reason}. Rebuild python_env.zip with edge-tts.", flush=True)
 
     return bool(_edge_available)
 
@@ -591,10 +652,20 @@ async def health():
     preferred = f"edge-tts ({EDGE_VOICE})" if _edge_available else (
         f"piper ({_active_piper_voice})" if _piper_ready else "none"
     )
+    storage_probe = _probe_bee_storage()
     return {
         "status": "ok",
         "primary_engine": preferred,
+        "script_source": BEE_SCRIPT_SOURCE,
+        "script_path": BEE_SCRIPT_PATH,
+        "python_path": BEE_PYTHON_PATH,
+        "log_dir": BEE_LOG_DIR,
+        "tts_storage_root": str(BEE_DIR),
+        "tts_storage_probe": storage_probe,
+        "piper_voice_dir": str(_VOICE_DIR),
+        **_piper_status_detail(),
         "edge_available": bool(_edge_available),
+        "edge_tts_disabled": EDGE_TTS_DISABLED,
         "edge_voice": EDGE_VOICE,
         "piper_ready": _piper_ready,
         "piper_active_voice": _active_piper_voice,
@@ -616,10 +687,22 @@ async def diagnostics():
     preferred = f"edge-tts ({EDGE_VOICE})" if _edge_available else (
         f"piper ({_active_piper_voice})" if _piper_ready else "none"
     )
+    storage_probe = _probe_bee_storage()
     return {
         "server": "online",
         "preferred_engine": preferred,
+        "script_source": BEE_SCRIPT_SOURCE,
+        "script_path": BEE_SCRIPT_PATH,
+        "python_path": BEE_PYTHON_PATH,
+        "log_dir": BEE_LOG_DIR,
+        "tts_storage_root": str(BEE_DIR),
+        "tts_storage_probe": storage_probe,
+        "piper_voice_dir": str(_VOICE_DIR),
+        **_piper_status_detail(),
+        "edge_voice_prefs_file": str(_EDGE_VOICE_PREFS_FILE),
+        "piper_active_voice_file": str(_PIPER_ACTIVE_FILE),
         "edge_tts_available": bool(_edge_available),
+        "edge_tts_disabled": EDGE_TTS_DISABLED,
         "edge_voice": EDGE_VOICE,
         "edge_rate": EDGE_RATE,
         "piper_ready": _piper_ready,
@@ -824,8 +907,12 @@ if __name__ == "__main__":
     actual_port = args.port if args.port > 0 else PORT
 
     print(f"[Bee TTS] Starting on port {actual_port}...", flush=True)
+    print(f"[Bee TTS] script_source={BEE_SCRIPT_SOURCE}", flush=True)
+    print(f"[Bee TTS] script_path={BEE_SCRIPT_PATH}", flush=True)
+    print(f"[Bee TTS] python_path={BEE_PYTHON_PATH}", flush=True)
+    print(f"[Bee TTS] log_dir={BEE_LOG_DIR or 'not configured'}", flush=True)
 
-    # Install / verify edge-tts (primary engine)
+    # Verify bundled edge-tts (primary engine). Runtime pip install is disabled.
     _ensure_edge_tts()
 
     # Piper downloads happen in background so the server is immediately ready

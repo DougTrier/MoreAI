@@ -530,6 +530,13 @@ fn release_cancellation(opaque_token: Option<&String>) {
     }
 }
 
+fn offering_availability_allows_execution(status: &str) -> bool {
+    matches!(
+        status.trim().to_ascii_lowercase().as_str(),
+        "available" | "preview" | "unknown"
+    )
+}
+
 impl ModelExecutionGateway {
     /// Cancel every active gateway request registered under an opaque token.
     pub fn cancel(cancellation_token: &str) -> bool {
@@ -572,10 +579,7 @@ impl ModelExecutionGateway {
         // Step 1: Resolve offering
         let offering = Self::resolve_offering(pool, &request.offering_id).await?;
         if !offering.enabled
-            || !matches!(
-                offering.availability_status.as_str(),
-                "available" | "preview"
-            )
+            || !offering_availability_allows_execution(&offering.availability_status)
         {
             return Err(GatewayError {
                 error_type: GatewayErrorType::ModelNotFound,
@@ -928,16 +932,18 @@ impl ModelExecutionGateway {
                     })?;
 
                 let base = normalize_ollama_base_url(&route.base_url);
-                wait_for_ollama_ready(&client, &base).await.map_err(|e| GatewayError {
-                    error_type: GatewayErrorType::NetworkError,
-                    message: e,
-                    offering_id: request.offering_id.clone(),
-                    route_id: Some(route.route_id.clone()),
-                    adapter: Some("ollama_native".to_string()),
-                    http_status: None,
-                    provider_error_code: None,
-                    retryable: true,
-                })?;
+                wait_for_ollama_ready(&client, &base)
+                    .await
+                    .map_err(|e| GatewayError {
+                        error_type: GatewayErrorType::NetworkError,
+                        message: e,
+                        offering_id: request.offering_id.clone(),
+                        route_id: Some(route.route_id.clone()),
+                        adapter: Some("ollama_native".to_string()),
+                        http_status: None,
+                        provider_error_code: None,
+                        retryable: true,
+                    })?;
                 let url = format!("{base}/api/chat");
                 let mut messages: Vec<serde_json::Value> = history
                     .unwrap_or_default()
@@ -972,7 +978,10 @@ impl ModelExecutionGateway {
                             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                         }
                         match client.post(&url).json(&body).send().await {
-                            Ok(r) => { result = Some(r); break; }
+                            Ok(r) => {
+                                result = Some(r);
+                                break;
+                            }
                             Err(e) => {
                                 last_err = Some(GatewayError {
                                     error_type: GatewayErrorType::NetworkError,
@@ -1499,7 +1508,12 @@ impl ModelExecutionGateway {
         start: std::time::Instant,
         cancellation: Option<&CancellationToken>,
     ) -> Result<(serde_json::Value, u64), GatewayError> {
-        Self::ensure_not_cancelled(cancellation, &request.offering_id, Some(&route.route_id), Some(caps.adapter.as_str()))?;
+        Self::ensure_not_cancelled(
+            cancellation,
+            &request.offering_id,
+            Some(&route.route_id),
+            Some(caps.adapter.as_str()),
+        )?;
         let base = normalize_ollama_base_url(&route.base_url);
         wait_for_ollama_ready(client, &base)
             .await
@@ -1531,8 +1545,13 @@ impl ModelExecutionGateway {
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             }
             match client.post(&url).json(&body).send().await {
-                Ok(r) => { resp_opt = Some(r); break; }
-                Err(e) => { last_send_err = Some(e); }
+                Ok(r) => {
+                    resp_opt = Some(r);
+                    break;
+                }
+                Err(e) => {
+                    last_send_err = Some(e);
+                }
             }
         }
         let resp = match resp_opt {
@@ -2008,6 +2027,16 @@ mod tests {
         let llama = AdapterRegistry::capabilities(&TransportAdapter::LlamaCppOpenAiCompatible);
         assert!(matches!(ollama.auth_style, AuthStyle::None));
         assert!(matches!(llama.auth_style, AuthStyle::None));
+    }
+
+    #[test]
+    fn execution_allows_unprobed_unknown_offerings() {
+        assert!(offering_availability_allows_execution("available"));
+        assert!(offering_availability_allows_execution("preview"));
+        assert!(offering_availability_allows_execution("unknown"));
+        assert!(offering_availability_allows_execution(" UNKNOWN "));
+        assert!(!offering_availability_allows_execution("unavailable"));
+        assert!(!offering_availability_allows_execution("deprecated"));
     }
 
     #[test]

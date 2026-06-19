@@ -19,6 +19,10 @@ const modelUtils = read('src', 'lib', 'modelUtils.ts');
 const firstRunBootstrap = read('src-tauri', 'src', 'commands', 'first_run_bootstrap.rs');
 const runtimeDeps = read('src-tauri', 'src', 'commands', 'runtime_dependencies.rs');
 const offlineExport = read('src-tauri', 'src', 'commands', 'offline_export.rs');
+const dbHealth = read('src-tauri', 'src', 'commands', 'db_health.rs');
+const dbRs = read('src-tauri', 'src', 'db.rs');
+const startupRs = read('src-tauri', 'src', 'startup.rs');
+const installedStartupSmoke = read('scripts', 'test_installed_db_startup_smoke.ps1');
 const catalogue = read('src-tauri', 'src', 'commands', 'catalogue.rs');
 const imageServer = read('image_server.py');
 const imageEditor = read('src-tauri', 'src', 'commands', 'image_editor.rs');
@@ -46,11 +50,19 @@ assert.match(
   /npm run test:clean-machine-acceptance/,
   'runbook must document the scripted clean-machine release gate',
 );
+assert.match(runbook, /npm run test:db-health/, 'runbook must require DB health contract');
+assert.match(runbook, /npm run test:db-installed-startup/, 'runbook must require packaged EXE DB startup smoke');
+assert.match(runbook, /npm run test:migrations/, 'runbook must require migration contract');
 assert.match(runbook, /cannot pass/i, 'runbook must state the release-blocking nature of the gate');
 assert.match(runbook, /No terminal commands/i, 'runbook must keep the user-facing install path terminal-free');
+assert.match(runbook, /Database Health/i, 'runbook must include human-visible DB health verification');
 
 assert.match(firstRunBootstrap, /pub async fn run_first_run_ai_bootstrap/, 'first-run bootstrap command missing');
 assert.match(firstRunBootstrap, /scan_local_runtime_inventory/, 'first-run must scan local runtime inventory');
+assert.match(firstRunBootstrap, /LocalInventoryAsset/, 'first-run must expose classified local inventory assets');
+assert.match(firstRunBootstrap, /inventory_state_counts/, 'first-run must report inventory state counts');
+assert.match(firstRunBootstrap, /ready_gguf/, 'first-run must identify external GGUF files that can be imported');
+assert.match(firstRunBootstrap, /inventory_only/, 'first-run must keep unsupported or unverified assets out of runnable selectors');
 assert.match(firstRunBootstrap, /huggingface_cache_model_count/, 'first-run must scan Hugging Face cache');
 assert.match(firstRunBootstrap, /comfyui_checkpoint_count/, 'first-run must scan ComfyUI checkpoints');
 assert.match(firstRunBootstrap, /lm_studio_folder_model_count/, 'first-run must scan LM Studio folders');
@@ -68,6 +80,8 @@ assert.match(app, /data-testid="first-run-bootstrap-banner"/, 'app must show fir
 assert.match(appCss, /\.first-run-bootstrap-banner/, 'first-run banner styles missing');
 
 assert.match(settings, /data-testid="starter-pack-card"/, 'Settings must expose Starter Pack setup');
+assert.match(settings, /data-testid="first-run-inventory-states"/, 'Settings must show local inventory state counts');
+assert.match(settings, /data-testid="first-run-inventory-assets"/, 'Settings must show local inventory asset samples');
 assert.match(settings, /data-testid="starter-pack-tracks"/, 'Starter Pack must show separate tracks');
 assert.match(settings, /Voice assets/, 'Starter Pack must show voice assets as a track');
 assert.match(settings, /Local AI models/, 'Starter Pack must show local AI models as a track');
@@ -90,6 +104,18 @@ assert.match(runtimeDeps, /pub struct RuntimeDependencyReport/, 'runtime depende
 assert.match(settings, /data-testid="runtime-dependency-contract-card"/, 'Settings must expose dependency guidance');
 assert.match(settings, /data-testid="runtime-dependency-action"/, 'missing dependencies must expose repair actions');
 assert.match(settings, /Missing items show the exact setup action/i, 'dependency UI must use user-facing setup guidance');
+assert.match(dbHealth, /pub async fn get_database_health_report/, 'DB health command missing for clean-machine validation');
+assert.match(dbRs, /MOREAI_DB_APP_DATA_DIR/, 'clean-machine DB smoke must support an isolated DB app-data root');
+assert.match(startupRs, /resolve_database_app_data_dir/, 'startup log evidence must follow the isolated DB app-data root during smoke tests');
+assert.match(startupRs, /mark_frontend_startup_ready/, 'clean-machine startup must include a frontend shell readiness marker');
+assert.match(startupRs, /tts_status/, 'frontend readiness evidence must record DugBee TTS status');
+assert.match(installedStartupSmoke, /MOREAI_DB_APP_DATA_DIR/, 'packaged DB startup smoke must not require moving the user app-data folder');
+assert.match(installedStartupSmoke, /frontendReadySeen/, 'packaged startup smoke must distinguish DB ready from frontend ready');
+assert.match(installedStartupSmoke, /ttsStatus -eq "ready"/, 'packaged startup smoke must not pass while DugBee TTS remains in fallback');
+assert.doesNotMatch(installedStartupSmoke, /smoke-backup|Move-Item/, 'packaged DB startup smoke must not move the user live app-data profile');
+assert.match(settings, /data-testid="database-health-card"/, 'Settings must expose database health diagnostics');
+assert.match(settings, /data-testid="database-health-copy"/, 'Settings must allow copying DB diagnostics');
+assert.match(settings, /does not read API keys|redacted/i, 'DB diagnostics UI must explain that diagnostics are redacted');
 
 assert.match(modelUtils, /normalizeModelIdentity/, 'model identity normalizer missing');
 assert.match(modelUtils, /dedupeModelsByIdentity/, 'model dedupe helper missing');
@@ -132,5 +158,12 @@ assert.equal(
   'node scripts/test_clean_machine_acceptance_contract.cjs',
   'package.json must expose test:clean-machine-acceptance',
 );
+assert.equal(packageJson.scripts['test:db-health'], 'node scripts/test_db_health_contract.cjs', 'package.json must expose test:db-health');
+assert.equal(
+  packageJson.scripts['test:db-installed-startup'],
+  'powershell -ExecutionPolicy Bypass -File scripts/test_installed_db_startup_smoke.ps1',
+  'package.json must expose test:db-installed-startup'
+);
+assert.equal(packageJson.scripts['test:migrations'], 'node scripts/test_migration_contract.cjs', 'package.json must expose test:migrations');
 
-console.log('PASS: clean-machine acceptance contract covers first launch, model import, Starter Pack, selector hygiene, image setup, dependency guidance, offline export, and user-facing runbook gates.');
+console.log('PASS: clean-machine acceptance contract covers first launch, DB health, migration gates, model import, Starter Pack, selector hygiene, image setup, dependency guidance, offline export, and user-facing runbook gates.');

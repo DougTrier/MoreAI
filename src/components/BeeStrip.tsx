@@ -30,6 +30,7 @@ import VoiceControlCenter from './VoiceControlCenter';
 import { coeLocate, extractPointDirectives } from '../lib/coeLocate';
 import { answerCoeAppAwarenessQuestion, resolveHumanUiNavigationTarget } from '../lib/uiMap';
 import { queueAiWebViewOpen } from '../lib/aiWebViewOpenBridge';
+import { decodeOllamaTalkToId, isOllamaTalkToId } from '../lib/talkToModelIdentity';
 import {
   DUGBEE_JOKE_TOPICS,
   classifyDugBeePersonalityIntent,
@@ -65,9 +66,11 @@ import {
 } from '../lib/coeSessionMemoryContract';
 import {
   buildLocationAnswer,
+  buildManualLocationContext,
   buildLocationContextFromSavedProfile,
   classifyLocationRequest,
   requestPermissionedCurrentLocationContext,
+  type LocationContext,
   type SavedLocationProfile,
 } from '../lib/coeLocationContext';
 import {
@@ -144,6 +147,14 @@ type BeeState =
   | 'muted'
   | 'listening';
 
+type VoiceInputHealth =
+  | 'unknown'
+  | 'ready'
+  | 'listening'
+  | 'unavailable'
+  | 'denied'
+  | 'degraded';
+
 type BeeMotionMode = 'normal' | 'dance' | 'fire' | 'magic';
 
 interface CoeLatencyTurnMeta {
@@ -178,6 +189,28 @@ interface BeeResponse {
 }
 
 /** One voice exchange with a brain — displayed in the inline chat log */
+interface DugBeeDatabaseHealthEntry {
+  fileName: string;
+  status: string;
+  activeRecovery: boolean;
+  quickCheck: { ok: boolean; skipped: boolean; detail: string };
+  writeProbe: { ok: boolean; skipped: boolean; detail: string };
+  likelyCause?: string | null;
+}
+
+interface DugBeeDatabaseHealthReport {
+  overallStatus: string;
+  keyStoreProcessState: {
+    available: boolean;
+    status: string;
+    degradedReason?: string | null;
+  };
+  databases: DugBeeDatabaseHealthEntry[];
+  recoveryFiles: Array<{ name: string }>;
+  lastStartupDbSignal?: string | null;
+  recommendations: string[];
+}
+
 interface VoiceExchange {
   id: string;
   userText: string;
@@ -205,6 +238,19 @@ interface ParsedBeeReminderIntent {
   fireAt?: number;
   seconds?: number;
   label?: string;
+}
+
+function getBrowserSpeechRecognitionCtor(): typeof globalThis.SpeechRecognition | null {
+  if (typeof window === 'undefined') return null;
+  const speechWindow = window as unknown as {
+    SpeechRecognition?: typeof globalThis.SpeechRecognition;
+    webkitSpeechRecognition?: typeof globalThis.SpeechRecognition;
+  };
+  return speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition ?? null;
+}
+
+function isSpeechRecognitionPermissionError(error: string): boolean {
+  return error === 'not-allowed' || error === 'service-not-allowed';
 }
 
 interface HistoryRow {
@@ -358,7 +404,7 @@ function brainArgForWakeWordId(id: string): Record<string, unknown> | null {
     case 'openrouter_api': return { type: 'open_router', model: 'auto' };
     case 'antigravity':    return { type: 'desktop_bridge', app: 'antigravity' };
     default:
-      if (id.startsWith('ollama_')) return { type: 'ollama', model: id.slice(7).replace(/_/g, ':') };
+      if (isOllamaTalkToId(id)) return { type: 'ollama', model: decodeOllamaTalkToId(id) ?? id };
       return null;
   }
 }
@@ -394,6 +440,103 @@ function getDugBeeAppIdentityResponse(input: string): string | null {
     /\bwho\s+made\s+(?:this|the)\s+(?:app|application|program|software)\b/.test(text);
   if (!asksAppName) return null;
   return 'This application is More AI by Trier OS. DugBee is the voice and assistant layer inside it.';
+}
+
+function getDugBeeTimeDateResponse(input: string, now = new Date()): { response: string; intent: string } | null {
+  const text = stripDugBeeAddress(input)
+    .toLowerCase()
+    .replace(/[^a-z0-9\s']/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return null;
+
+  const asksTime = /\b(?:what(?:'s| is) the time|what time is it|current time|time right now|time now)\b/.test(text);
+  const asksDate = /\b(?:what(?:'s| is) (?:today's|the)? date|what date is it|what day is it|what(?:'s| is) today|today's date)\b/.test(text);
+  if (!asksTime && !asksDate) return null;
+
+  const timeLabel = now.toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  });
+  const dateLabel = now.toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
+
+  if (asksTime && asksDate) {
+    return {
+      response: `Today is ${dateLabel}, and the local time is ${timeLabel}.`,
+      intent: 'dugbee:time-date',
+    };
+  }
+  if (asksTime) {
+    return {
+      response: `The local time is ${timeLabel}.`,
+      intent: 'dugbee:time',
+    };
+  }
+  return {
+    response: `Today is ${dateLabel}.`,
+    intent: 'dugbee:date',
+  };
+}
+
+function isDugBeeDatabaseHealthQuestion(input: string): boolean {
+  const text = stripDugBeeAddress(input)
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return false;
+  const dbSignal =
+    /\b(?:database|databases|db|sqlite|migration|migrations|startup|start up|blank screen|recovery|wal|shm|key store|keys db|api keys|locked|readonly|read only|disk i o|disk io)\b/.test(text);
+  const askSignal =
+    /\b(?:what|why|how|check|status|health|diagnose|diagnostics|wrong|broken|failed|failing|problem|issue|repair|fix)\b/.test(text);
+  return dbSignal && askSignal;
+}
+
+function summarizeDugBeeDatabaseHealth(report: DugBeeDatabaseHealthReport): string {
+  const problemDbs = report.databases.filter(db => db.status.toLowerCase() !== 'ok');
+  const activeRecovery = report.databases.filter(db => db.activeRecovery);
+  const keyStore = report.keyStoreProcessState;
+
+  if (problemDbs.length === 0 && activeRecovery.length === 0 && keyStore.available && report.recoveryFiles.length === 0) {
+    return 'Database health is green. Main state, keys, score, memory, provenance, and agent memory all passed quick checks and write probes.';
+  }
+
+  const parts: string[] = [];
+  parts.push(`Database health is ${report.overallStatus}.`);
+  if (!keyStore.available) {
+    parts.push(`The key store is ${keyStore.status}${keyStore.degradedReason ? `: ${keyStore.degradedReason}` : '.'}`);
+  }
+  if (problemDbs.length > 0) {
+    const summary = problemDbs.slice(0, 4).map(db => {
+      const cause = db.likelyCause ? ` (${db.likelyCause})` : '';
+      const probe = !db.writeProbe.ok && !db.writeProbe.skipped
+        ? ` Write probe failed: ${db.writeProbe.detail}`
+        : !db.quickCheck.ok && !db.quickCheck.skipped
+          ? ` Quick check failed: ${db.quickCheck.detail}`
+          : '';
+      return `${db.fileName}: ${db.status}${cause}.${probe}`;
+    }).join(' ');
+    parts.push(`${problemDbs.length} database area${problemDbs.length === 1 ? '' : 's'} need attention: ${summary}`);
+  }
+  if (activeRecovery.length > 0) {
+    parts.push(`Live recovery is active for ${activeRecovery.map(db => db.fileName).join(', ')}.`);
+  }
+  if (report.recoveryFiles.length > 0) {
+    parts.push(`${report.recoveryFiles.length} recovery file${report.recoveryFiles.length === 1 ? '' : 's'} are present. Use Settings, Database Health, Preview Cleanup to see what can be archived after backup.`);
+  }
+  if (report.lastStartupDbSignal) {
+    parts.push(`Last startup DB signal: ${report.lastStartupDbSignal}`);
+  }
+  if (report.recommendations.length > 0) {
+    parts.push(report.recommendations[0]);
+  }
+  return parts.join(' ');
 }
 
 interface BeeMathAnswer {
@@ -813,8 +956,12 @@ function playBeeReminderSound(kind: BeeReminderKind): void {
       osc.stop(stop + 0.02);
       endAt = Math.max(endAt, offset + duration);
     }
-    window.setTimeout(() => { ctx.close().catch(() => {}); }, Math.ceil((endAt + 0.5) * 1000));
+    window.setTimeout(() => closeAudioContextQuietly(ctx), Math.ceil((endAt + 0.5) * 1000));
   } catch { /* AudioContext may be unavailable or blocked until user gesture. */ }
+}
+
+function playBeeReminderRingingPattern(kind: BeeReminderKind): void {
+  playBeeReminderSound(kind);
 }
 
 function getActiveAppTabForCoe(): string {
@@ -832,16 +979,42 @@ const ATTN_SPRING      = 0.007;
 const ATTN_DAMPING     = 0.82;
 const ATTN_HOVER_AMP   = 0.10;  // tiny hover buzz amplitude when holding position
 const TTS_STARTUP_GRACE_MS = 8000;
+const TTS_BACKGROUND_RETRY_INTERVAL_MS = 3000;
+const TTS_BACKGROUND_RETRY_MAX_MS = 120000;
 const TTS_ECHO_SUPPRESSION_MS = 1400;
 const TTS_WARMUP_TEXT = 'DugBee voice warmup.';
 const TTS_ENGINE_RESPONSE_HEADER = 'X-More-AI-TTS-Engine';
 const DEFAULT_BEE_TTS_ENGINE_LABEL = 'DugBee Local TTS';
 const WEB_SPEECH_TTS_ENGINE_LABEL = 'Web Speech API';
 const BEE_TOP_LAYER_Z_INDEX = 2147483647;
+const MIN_TTS_AUDIO_BYTES = 64;
 
 type TtsStartupStatus = 'warming' | 'ready' | 'fallback';
+type TtsWarmupOptions = { background?: boolean };
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+function closeAudioContextQuietly(ctx: AudioContext | null | undefined): void {
+  if (!ctx || ctx.state === 'closed') return;
+  void ctx.close().catch(() => {});
+}
+
+function isUsableTtsAudioResponse(response: Response, buffer: ArrayBuffer): boolean {
+  if (buffer.byteLength < MIN_TTS_AUDIO_BYTES) return false;
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  if (contentType.startsWith('audio/')) return true;
+
+  const bytes = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 12));
+  const isWav = bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
+  const isId3Mp3 = bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33;
+  const isMp3Frame = bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
+  return isWav || isId3Mp3 || isMp3Frame;
+}
+
+function describeTtsAudioResponse(response: Response, buffer: ArrayBuffer): string {
+  const contentType = response.headers.get('content-type') || 'missing content-type';
+  return `${buffer.byteLength} bytes, ${contentType}`;
+}
 
 function splitSpellingTtsUnits(text: string): string[] {
   const units = text
@@ -1335,6 +1508,250 @@ function resolveWebShortcut(input: string): WebShortcut | null {
   return null;
 }
 
+interface WeatherRadarWebViewTarget {
+  url: string;
+  label: string;
+  locationLabel: string;
+  centered: boolean;
+}
+
+interface CoeWeatherAlertItem {
+  id: string;
+  event: string;
+  headline: string;
+  severity: string;
+  urgency: string;
+  certainty: string;
+  areaDesc: string;
+  effective?: string | null;
+  expires?: string | null;
+  sent?: string | null;
+  description?: string | null;
+  instruction?: string | null;
+  web?: string | null;
+  senderName?: string | null;
+}
+
+interface CoeWeatherAlertsToolResult {
+  tool: 'weather.alerts';
+  status: 'ok' | 'no_alerts' | 'needs_location' | 'error';
+  provider: string;
+  sourceUrl: string;
+  generatedAt: string;
+  locationLabel: string;
+  locationConfidence: string;
+  cacheTtlMs: number;
+  alerts: CoeWeatherAlertItem[];
+  error: string | null;
+}
+
+interface WeatherAlertNotice {
+  alert: CoeWeatherAlertItem;
+  result: CoeWeatherAlertsToolResult;
+  locationContext: LocationContext | null;
+}
+
+interface WeatherAlertLookupAnswer {
+  status: CoeWeatherAlertsToolResult['status'];
+  response: string;
+  speechText: string;
+  result: CoeWeatherAlertsToolResult | null;
+  locationContext: LocationContext | null;
+}
+
+const WEATHER_RADAR_WEBVIEW_LABEL = 'Local weather radar';
+const WEATHER_RADAR_URL_BASE = 'https://www.windy.com/';
+const DUGBEE_WEATHER_ALERT_CHECK_MS = 5 * 60 * 1000;
+const DUGBEE_WEATHER_ALERT_LAST_SEEN_KEY = 'dugbee_weather_alert_last_seen_v1';
+
+function isWeatherRadarRequest(input: string): boolean {
+  const normalized = normalizeQuickNav(input);
+  if (!normalized) return false;
+  const hasRadarWord = /\b(?:radar|doppler|nexrad)\b/.test(normalized);
+  const hasWeatherWord = /\b(?:weather|storm|storms|rain|raining|snow|snowing|precipitation|local|nearby|map|maps)\b/.test(normalized);
+  const hasLocationPhrase = /\b(?:in|near|for|around|my area|near me)\b/.test(normalized);
+  const weatherMapAction = /\b(?:weather|storm|rain|precipitation)\b.*\bmaps?\b|\bmaps?\b.*\b(?:weather|storm|rain|precipitation)\b/.test(normalized);
+  const plainRadarAction = /^(?:radar|weather radar|local radar|show weather radar|open weather radar|radar map|radar maps|show radar map|open radar map|weather map|weather maps|open weather map|show weather map)$/.test(normalized);
+  return weatherMapAction || (hasRadarWord && (hasWeatherWord || hasLocationPhrase || plainRadarAction));
+}
+
+function extractWeatherRadarManualLocation(input: string): LocationContext | null {
+  const match = input.match(/\b(?:weather\s+)?(?:radar|doppler|nexrad|storm radar|rain radar)\b.*\b(?:in|near|for|around)\s+([^?.!]+)$/i);
+  return match ? buildManualLocationContext(match[1]) : null;
+}
+
+function weatherRadarCoordinatePair(context: LocationContext | null | undefined): { lat: number; lon: number } | null {
+  const lat = context?.lat;
+  const lon = context?.lon;
+  if (typeof lat !== 'number' || typeof lon !== 'number') return null;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  return { lat, lon };
+}
+
+function weatherRadarLocationLabel(context: LocationContext | null | undefined): string {
+  return context?.label
+    || [context?.city, context?.state].filter(Boolean).join(', ')
+    || context?.zip
+    || context?.timezone
+    || 'your area';
+}
+
+function buildWeatherRadarWebViewTarget(context: LocationContext | null | undefined): WeatherRadarWebViewTarget {
+  const coordinates = weatherRadarCoordinatePair(context);
+  const locationLabel = weatherRadarLocationLabel(context);
+  if (!coordinates) {
+    return {
+      url: `${WEATHER_RADAR_URL_BASE}?radar`,
+      label: WEATHER_RADAR_WEBVIEW_LABEL,
+      locationLabel,
+      centered: false,
+    };
+  }
+
+  const lat = coordinates.lat.toFixed(4);
+  const lon = coordinates.lon.toFixed(4);
+  return {
+    url: `${WEATHER_RADAR_URL_BASE}?radar,${lat},${lon},8`,
+    label: WEATHER_RADAR_WEBVIEW_LABEL,
+    locationLabel,
+    centered: true,
+  };
+}
+
+function isWeatherAlertRequest(input: string): boolean {
+  const normalized = normalizeQuickNav(input);
+  if (!normalized) return false;
+  const alertPhrase = /\b(?:weather|storm|storms|tornado|tornados|tornadoes|severe weather|severe thunderstorm|flash flood|flood|winter storm|blizzard|hurricane)\s+(?:alerts?|warnings?|watches?|advisories?|outlooks?)\b/.test(normalized);
+  const directPhrase = /\b(?:any|active|current|local|nearby|new)?\s*(?:weather\s+)?(?:alerts?|warnings?|watches?|advisories?)\b/.test(normalized);
+  const askPhrase = /\b(?:are there|is there|do we have|check|show|tell me)\b.*\b(?:alerts?|warnings?|watches?|advisories?|tornado warning|severe weather)\b/.test(normalized);
+  const tornadoSafetyPhrase = /\b(?:tornado|tornados|tornadoes|funnel cloud|funnel clouds)\b/.test(normalized);
+  return alertPhrase || directPhrase || askPhrase || tornadoSafetyPhrase;
+}
+
+function extractWeatherAlertManualLocation(input: string): LocationContext | null {
+  const match = input.match(/\b(?:weather\s+)?(?:alerts?|warnings?|watches?|advisories?|outlooks?|severe weather|tornado warning|storm warning)\b.*\b(?:in|near|for|around)\s+([^?.!]+)$/i);
+  return match ? buildManualLocationContext(match[1]) : null;
+}
+
+function buildWeatherAlertsLookupInput(
+  queryText: string,
+  context: LocationContext | null | undefined,
+): Record<string, unknown> {
+  return {
+    tool: 'weather.alerts',
+    queryText,
+    locationLabel: context?.label,
+    locationConfidence: context?.confidence,
+    city: context?.city,
+    state: context?.state,
+    country: context?.country,
+    zip: context?.zip,
+    timezone: context?.timezone,
+    lat: context?.lat,
+    lon: context?.lon,
+  };
+}
+
+function weatherAlertPriority(alert: CoeWeatherAlertItem): number {
+  const event = `${alert.event} ${alert.headline}`.toLowerCase();
+  if (event.includes('tornado warning')) return 0;
+  if (event.includes('severe thunderstorm warning') || event.includes('flash flood warning')) return 1;
+  if (alert.severity === 'Extreme') return 0;
+  if (alert.severity === 'Severe') return 1;
+  if (alert.severity === 'Moderate') return 2;
+  if (alert.severity === 'Minor') return 3;
+  return 4;
+}
+
+function primaryWeatherAlert(alerts: CoeWeatherAlertItem[]): CoeWeatherAlertItem | null {
+  if (!alerts.length) return null;
+  return [...alerts].sort((a, b) => weatherAlertPriority(a) - weatherAlertPriority(b))[0] ?? null;
+}
+
+function weatherAlertKey(alert: CoeWeatherAlertItem): string {
+  return [
+    alert.id || alert.headline || alert.event,
+    alert.expires || alert.effective || '',
+  ].join('|');
+}
+
+function readLastWeatherAlertKey(): string | null {
+  try { return localStorage.getItem(DUGBEE_WEATHER_ALERT_LAST_SEEN_KEY); } catch { return null; }
+}
+
+function rememberLastWeatherAlertKey(key: string): void {
+  try { localStorage.setItem(DUGBEE_WEATHER_ALERT_LAST_SEEN_KEY, key); } catch { /* ignore */ }
+}
+
+function shouldPopWeatherAlert(alert: CoeWeatherAlertItem, lastKey: string | null, manual: boolean): boolean {
+  if (manual) return true;
+  if (weatherAlertKey(alert) === lastKey) return false;
+  const priority = weatherAlertPriority(alert);
+  return priority <= 2 || /\b(?:watch|warning)\b/i.test(`${alert.event} ${alert.headline}`);
+}
+
+function weatherAlertLocationLabel(
+  result: CoeWeatherAlertsToolResult | null,
+  context: LocationContext | null | undefined,
+): string {
+  return result?.locationLabel || weatherRadarLocationLabel(context);
+}
+
+function formatWeatherAlertDate(value: string | null | undefined): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+}
+
+function weatherAlertDetailUrl(alert: CoeWeatherAlertItem, result: CoeWeatherAlertsToolResult): string {
+  return alert.web || result.sourceUrl || 'https://www.weather.gov/alerts';
+}
+
+function composeWeatherAlertAnswer(
+  result: CoeWeatherAlertsToolResult | null,
+  context: LocationContext | null | undefined,
+): WeatherAlertLookupAnswer {
+  if (!result) {
+    const response = 'I could not check weather alerts just now. The weather alert service did not return a usable response.';
+    return { status: 'error', response, speechText: response, result: null, locationContext: context ?? null };
+  }
+
+  if (result.status === 'needs_location') {
+    const response = 'I need a saved location before I can check local weather alerts. Add city, state, or ZIP in Settings > My Profile; Windows location does not need to be on.';
+    return { status: result.status, response, speechText: response, result, locationContext: context ?? null };
+  }
+
+  if (result.status === 'error') {
+    const response = `I could not reach National Weather Service alerts just now. ${result.error ?? 'Please try again shortly.'}`;
+    return { status: result.status, response, speechText: response, result, locationContext: context ?? null };
+  }
+
+  const place = weatherAlertLocationLabel(result, context);
+  const alert = primaryWeatherAlert(result.alerts);
+  if (!alert) {
+    const response = `No active National Weather Service alerts for ${place} right now. I will keep checking in the background when a saved location is available.`;
+    return { status: 'no_alerts', response, speechText: response, result, locationContext: context ?? null };
+  }
+
+  const expires = formatWeatherAlertDate(alert.expires);
+  const expiresText = expires ? ` Expires ${expires}.` : '';
+  const countText = result.alerts.length === 1 ? '1 active weather alert' : `${result.alerts.length} active weather alerts`;
+  const response = `${countText} for ${place}: ${alert.headline || alert.event}.${expiresText}`;
+  const instruction = alert.instruction?.split(/\r?\n/).map(line => line.trim()).filter(Boolean)[0];
+  const speechText = `Weather alert for ${place}. ${alert.headline || alert.event}.${instruction ? ` ${instruction}` : ''}`;
+  return { status: 'ok', response, speechText, result, locationContext: context ?? null };
+}
+
+function weatherAlertLevel(alert: CoeWeatherAlertItem): 'extreme' | 'severe' | 'moderate' | 'minor' {
+  const priority = weatherAlertPriority(alert);
+  if (priority <= 0) return 'extreme';
+  if (priority === 1) return 'severe';
+  if (priority === 2) return 'moderate';
+  return 'minor';
+}
+
 function isLikelyMisheardWorkspaceNav(input: string): boolean {
   const normalized = normalizeQuickNav(input);
   if (!normalized || resolveQuickNav(input)) return false;
@@ -1655,6 +2072,7 @@ export default function BeeStrip() {
   const [responseText, setResponseText] = useState('');
   const [intentLabel, setIntentLabel]   = useState('');
   const [inputValue, setInputValue]     = useState('');
+  const [weatherAlertNotice, setWeatherAlertNotice] = useState<WeatherAlertNotice | null>(null);
   const [beeReminders, setBeeReminders] = useState<BeeReminder[]>([]);
   const [reminderNow, setReminderNow] = useState(() => Date.now());
   const [isMuted, setIsMuted] = useState<boolean>(() => {
@@ -1667,7 +2085,10 @@ export default function BeeStrip() {
   const [coeSpeechMode, setCoeSpeechMode] = useState<CoeSpeechMode>(() => {
     try { return parseCoeSpeechMode(localStorage.getItem('coe_speech_mode')); } catch { return 'normal'; }
   });
-  // micStatus tracked internally; VCC Audio Test shows the state to the user
+  // Voice input is a separate browser/WebView2 SpeechRecognition path from DugBee TTS.
+  // Track it directly so unavailable or denied mic input never looks like a dead button.
+  const [voiceInputHealth, setVoiceInputHealth] = useState<VoiceInputHealth>('unknown');
+  const [voiceInputIssue, setVoiceInputIssue] = useState('');
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory]         = useState<HistoryRow[]>([]);
   const [historyDrawerStyle, setHistoryDrawerStyle] = useState<CSSProperties>({});
@@ -1694,6 +2115,11 @@ export default function BeeStrip() {
     conversationModeRef.current = conversationMode;
   }, [conversationMode]);
   useEffect(() => { isListeningRef.current = isListening; }, [isListening]);
+  useEffect(() => {
+    const supported = Boolean(getBrowserSpeechRecognitionCtor());
+    setVoiceInputHealth(supported ? 'ready' : 'unavailable');
+    setVoiceInputIssue(supported ? '' : beeVoiceContract.asr.unavailableMessage);
+  }, []);
   const [agentAttribution, setAgentAttribution] = useState<string | null>(null); // "Claude" | "ChatGPT" | null
 
   // ── Voice chat log — running Q&A with the selected brain ─────────────────────
@@ -1713,6 +2139,8 @@ export default function BeeStrip() {
   const [diagLoading, setDiagLoading] = useState(false);
   const [diagAction, setDiagAction]   = useState<string | null>(null); // 'starting'|'killing'|'testing'|null
   const [diagError, setDiagError]     = useState<string | null>(null); // last start/stop error message
+  const [diagVoiceTestResult, setDiagVoiceTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [diagLiveGateResult, setDiagLiveGateResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [diagPos, setDiagPos]         = useState({ top: 0, left: 0 });
   const diagBtnRef                    = useRef<HTMLButtonElement>(null);
   // Voice Library
@@ -1746,7 +2174,11 @@ export default function BeeStrip() {
   const liveContextCacheRef = useRef<Map<string, { expiresAt: number; answer: CoeLiveContextAnswer }>>(new Map());
   const recentIntentsRef = useRef<CoeSessionIntentSummary[]>([]);
   const recentIntentSessionRef = useRef<string | null>(null);
+  const weatherAlertCheckInFlightRef = useRef(false);
+  const lastWeatherAlertKeyRef = useRef<string | null>(readLastWeatherAlertKey());
   const ringingReminderIdsRef = useRef<Set<string>>(new Set());
+  const reminderRingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const reminderRingKindRef = useRef<BeeReminderKind | null>(null);
   const voiceConversationStateRef = useRef<CoeVoiceConversationState>('idle');
   const coeSpeechModeRef = useRef<CoeSpeechMode>(coeSpeechMode);
   const lastVoiceDocumentTaskRef = useRef<LastVoiceDocumentTask | null>(null);
@@ -1821,6 +2253,9 @@ export default function BeeStrip() {
   const ttsReadyRef = useRef(false);
   const ttsEngineLabelRef = useRef(DEFAULT_BEE_TTS_ENGINE_LABEL);
   const ttsStartupPromiseRef = useRef<Promise<boolean> | null>(null);
+  const ttsStartupSeqRef = useRef(0);
+  const ttsFallbackRetryStartedAtRef = useRef<number | null>(null);
+  const beePortRef = useRef(7874);
   const voiceBargeInStopRef = useRef<(() => void) | null>(null);
   const voiceBargeInUnavailableRef = useRef(false);
   const voiceBargeInCooldownUntilRef = useRef(0);
@@ -2229,7 +2664,7 @@ export default function BeeStrip() {
         master.gain.setTargetAtTime(0.0001, now, 0.04);
       } catch { /* ignore */ }
       window.setTimeout(() => {
-        try { ctx.close(); } catch { /* ignore */ }
+        closeAudioContextQuietly(ctx);
       }, 180);
     };
     timeout = window.setTimeout(stop, durationMs);
@@ -2551,6 +2986,11 @@ export default function BeeStrip() {
     const nextEngineLabel = (engineLabel || '').trim()
       || (status === 'fallback' ? WEB_SPEECH_TTS_ENGINE_LABEL : ttsEngineLabelRef.current)
       || DEFAULT_BEE_TTS_ENGINE_LABEL;
+    if (status === 'ready') {
+      ttsFallbackRetryStartedAtRef.current = null;
+    } else if (status === 'fallback' && ttsFallbackRetryStartedAtRef.current === null) {
+      ttsFallbackRetryStartedAtRef.current = Date.now();
+    }
     ttsEngineLabelRef.current = nextEngineLabel;
     setTtsEngineLabel(nextEngineLabel);
     setTtsStartupStatus(status);
@@ -2572,13 +3012,19 @@ export default function BeeStrip() {
     }));
   }, []);
 
-  const startPremiumTtsWarmup = useCallback((): Promise<boolean> => {
+  const startPremiumTtsWarmup = useCallback((options: TtsWarmupOptions = {}): Promise<boolean> => {
     if (ttsReadyRef.current) return Promise.resolve(true);
     if (ttsStartupPromiseRef.current) return ttsStartupPromiseRef.current;
 
+    const background = options.background === true;
+    const startupSeq = ttsStartupSeqRef.current + 1;
+    ttsStartupSeqRef.current = startupSeq;
     const startup = (async () => {
-      markTtsStartupStatus('warming', DEFAULT_BEE_TTS_ENGINE_LABEL);
+      if (!background) {
+        markTtsStartupStatus('warming', DEFAULT_BEE_TTS_ENGINE_LABEL);
+      }
       const deadline = Date.now() + TTS_STARTUP_GRACE_MS;
+      let lastWarmupError = '';
 
       try {
         await invoke('start_bee_tts_server');
@@ -2587,11 +3033,12 @@ export default function BeeStrip() {
       }
 
       while (Date.now() < deadline) {
-        let port = beePort;
+        let port = beePortRef.current || beePort;
         try {
           const nextPort = await invoke<number>('bee_tts_port');
           if (nextPort > 0) {
             port = nextPort;
+            beePortRef.current = nextPort;
             setBeePort(nextPort);
           }
         } catch { /* keep current port */ }
@@ -2613,7 +3060,11 @@ export default function BeeStrip() {
               signal: AbortSignal.timeout(warmupMs),
             });
             if (warmRes.ok) {
-              await warmRes.arrayBuffer().catch(() => undefined);
+              const warmBuffer = await warmRes.arrayBuffer();
+              if (!isUsableTtsAudioResponse(warmRes, warmBuffer)) {
+                throw new Error(`bee_server /speak warmup returned unusable audio (${describeTtsAudioResponse(warmRes, warmBuffer)})`);
+              }
+              if (ttsStartupSeqRef.current !== startupSeq) return false;
               ttsReadyRef.current = true;
               markTtsStartupStatus(
                 'ready',
@@ -2621,21 +3072,31 @@ export default function BeeStrip() {
               );
               return true;
             }
+            lastWarmupError = `bee_server /speak warmup returned ${warmRes.status}`;
           }
-        } catch {
+        } catch (err) {
+          lastWarmupError = err instanceof Error ? err.message : String(err);
           // The server is still starting. Keep polling during the startup grace.
         }
 
         await wait(350);
       }
 
+      if (ttsStartupSeqRef.current !== startupSeq) return false;
+      if (lastWarmupError) {
+        console.warn('[BeeStrip] Bee TTS warmup did not produce usable local audio:', lastWarmupError);
+      }
       ttsReadyRef.current = false;
-      markTtsStartupStatus('fallback', WEB_SPEECH_TTS_ENGINE_LABEL);
+      if (!background) {
+        markTtsStartupStatus('fallback', WEB_SPEECH_TTS_ENGINE_LABEL);
+      }
       return false;
     })();
 
     ttsStartupPromiseRef.current = startup.finally(() => {
-      if (!ttsReadyRef.current) ttsStartupPromiseRef.current = null;
+      if (ttsStartupSeqRef.current === startupSeq && !ttsReadyRef.current) {
+        ttsStartupPromiseRef.current = null;
+      }
     });
     return ttsStartupPromiseRef.current;
   }, [beePort, markTtsStartupStatus]);
@@ -2650,8 +3111,51 @@ export default function BeeStrip() {
   }, [startPremiumTtsWarmup]);
 
   useEffect(() => {
+    beePortRef.current = beePort;
+  }, [beePort]);
+
+  useEffect(() => {
     void startPremiumTtsWarmup();
   }, [startPremiumTtsWarmup]);
+
+  useEffect(() => {
+    if (ttsStartupStatus !== 'fallback' || ttsReadyRef.current) return;
+    let cancelled = false;
+    const retryStartedAt = ttsFallbackRetryStartedAtRef.current ?? Date.now();
+    ttsFallbackRetryStartedAtRef.current = retryStartedAt;
+
+    const retryLocalTts = async () => {
+      while (
+        !cancelled
+        && !ttsReadyRef.current
+        && Date.now() - retryStartedAt < TTS_BACKGROUND_RETRY_MAX_MS
+      ) {
+        await wait(TTS_BACKGROUND_RETRY_INTERVAL_MS);
+        if (cancelled || ttsReadyRef.current) break;
+        const recovered = await startPremiumTtsWarmup({ background: true });
+        if (recovered || cancelled || ttsReadyRef.current) break;
+      }
+    };
+
+    void retryLocalTts();
+    return () => { cancelled = true; };
+  }, [ttsStartupStatus, startPremiumTtsWarmup]);
+
+  useEffect(() => {
+    const handleRetryLocalTts = () => {
+      ttsReadyRef.current = false;
+      ttsStartupPromiseRef.current = null;
+      ttsFallbackRetryStartedAtRef.current = null;
+      if (ttsFetchAbortRef.current) {
+        try { ttsFetchAbortRef.current.abort(); } catch { /* ignore */ }
+        ttsFetchAbortRef.current = null;
+      }
+      markTtsStartupStatus('warming', DEFAULT_BEE_TTS_ENGINE_LABEL);
+      void startPremiumTtsWarmup();
+    };
+    window.addEventListener('dugbee:tts-retry-local', handleRetryLocalTts);
+    return () => window.removeEventListener('dugbee:tts-retry-local', handleRetryLocalTts);
+  }, [markTtsStartupStatus, startPremiumTtsWarmup]);
 
   // ── TTS — Edge Neural (via bee_server) → Web Speech fallback ───────────────
   //
@@ -2736,7 +3240,8 @@ export default function BeeStrip() {
       }, Math.max(15000, Math.min(60000, (ttsUtterances.length * 6000) + (spellingPauseMs * Math.max(0, ttsUtterances.length - 1)))));
 
       const fetchTtsAudioBuffer = async (utteranceText: string): Promise<{ buffer: ArrayBuffer; engineLabel: string | null }> => {
-        const res = await fetch(`http://127.0.0.1:${beePort}/speak`, {
+        const port = beePortRef.current || beePort;
+        const res = await fetch(`http://127.0.0.1:${port}/speak`, {
           method: 'POST',
           headers,
           body: JSON.stringify({ text: utteranceText }),
@@ -2744,7 +3249,11 @@ export default function BeeStrip() {
         });
         if (!res.ok) throw new Error(`bee_server /speak returned ${res.status}`);
         const engineLabel = res.headers.get(TTS_ENGINE_RESPONSE_HEADER);
-        return { buffer: await res.arrayBuffer(), engineLabel };
+        const buffer = await res.arrayBuffer();
+        if (!isUsableTtsAudioResponse(res, buffer)) {
+          throw new Error(`bee_server /speak returned unusable audio (${describeTtsAudioResponse(res, buffer)})`);
+        }
+        return { buffer, engineLabel };
       };
 
       if (activeSpeechMode === 'spelling' && ttsUtterances.length > 1) {
@@ -2767,7 +3276,7 @@ export default function BeeStrip() {
             );
           }
           stopVoiceBargeInMonitor();
-          try { ctx.close(); } catch { /* ignore */ }
+          closeAudioContextQuietly(ctx);
           if (speakTimeout !== null) window.clearTimeout(speakTimeout);
           if (ttsFetchAbortRef.current === speakAbort) ttsFetchAbortRef.current = null;
           ttsStopRef.current = null;
@@ -2784,8 +3293,6 @@ export default function BeeStrip() {
         };
 
         try {
-          ttsReadyRef.current = true;
-          markTtsStartupStatus('ready');
           window.speechSynthesis?.cancel();
           setBeeState('speaking');
           voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_started');
@@ -2838,7 +3345,7 @@ export default function BeeStrip() {
           return;
         } catch (spellingErr) {
           if (stopped || speakSeq !== ttsSpeakSeqRef.current) return;
-          try { ctx.close(); } catch { /* ignore */ }
+          closeAudioContextQuietly(ctx);
           if (speakTimeout !== null) window.clearTimeout(speakTimeout);
           if (ttsFetchAbortRef.current === speakAbort) ttsFetchAbortRef.current = null;
           ttsStopRef.current = null;
@@ -2849,10 +3356,12 @@ export default function BeeStrip() {
 
       const audioBuffers: { buffer: ArrayBuffer; engineLabel: string | null }[] = [];
       let serverStatus: number | null = null;
+      let serverFailure: string | null = null;
       for (const utteranceText of ttsUtterances) {
         try {
           audioBuffers.push(await fetchTtsAudioBuffer(utteranceText));
         } catch (fetchErr) {
+          serverFailure = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
           serverStatus = fetchErr instanceof Error && /returned (\d+)/.test(fetchErr.message)
             ? Number(fetchErr.message.match(/returned (\d+)/)?.[1])
             : null;
@@ -2883,7 +3392,7 @@ export default function BeeStrip() {
         ttsStopRef.current = () => {
           stopped = true;
           stopVoiceBargeInMonitor();
-          try { ctx.close(); } catch { /* ignore */ }
+          closeAudioContextQuietly(ctx);
           if (speakSeq === ttsSpeakSeqRef.current) {
             setBeeState('idle');
             voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_finished');
@@ -2909,7 +3418,7 @@ export default function BeeStrip() {
               if (audioResult.engineLabel) markTtsStartupStatus('ready', audioResult.engineLabel);
               const decoded = await ctx.decodeAudioData(audioResult.buffer);
               if (speakSeq !== ttsSpeakSeqRef.current) {
-                try { ctx.close(); } catch { /* ignore */ }
+                closeAudioContextQuietly(ctx);
                 resolvePlayback();
                 return;
               }
@@ -2949,7 +3458,7 @@ export default function BeeStrip() {
                 Date.now() + TTS_ECHO_SUPPRESSION_MS,
               );
             }
-            try { ctx.close(); } catch { /* ignore */ }
+            closeAudioContextQuietly(ctx);
             ttsStopRef.current = null;
             resolvePlayback();
             await playbackDone;
@@ -2958,7 +3467,7 @@ export default function BeeStrip() {
 
           const decoded = await ctx.decodeAudioData(arrayBuf);
           if (speakSeq !== ttsSpeakSeqRef.current) {
-            try { ctx.close(); } catch { /* ignore */ }
+            closeAudioContextQuietly(ctx);
             resolvePlayback();
             return;
           }
@@ -2989,13 +3498,13 @@ export default function BeeStrip() {
                 Date.now() + TTS_ECHO_SUPPRESSION_MS,
               );
             }
-            try { ctx.close(); } catch { /* ignore */ }
+            closeAudioContextQuietly(ctx);
             ttsStopRef.current = null;
             resolvePlayback(); // audio done — unblock caller
           };
         } catch (decodeErr) {
           console.error('[BeeStrip] AudioContext decode failed:', decodeErr);
-          ctx.close();
+          closeAudioContextQuietly(ctx);
           ttsStopRef.current = null;
           resolvePlayback();
           throw decodeErr; // fall through to Web Speech
@@ -3004,7 +3513,11 @@ export default function BeeStrip() {
         await playbackDone; // wait until audio finishes or is stopped
         return;
       } else {
-        console.warn('[BeeStrip] bee_server /speak returned', serverStatus, '— falling back to Web Speech');
+        console.warn(
+          '[BeeStrip] bee_server /speak did not return all requested audio buffers:',
+          serverFailure || serverStatus || 'unknown failure',
+          '-- falling back to Web Speech',
+        );
       }
     } catch (err) {
       if (speakTimeout !== null) window.clearTimeout(speakTimeout);
@@ -3110,7 +3623,6 @@ export default function BeeStrip() {
     for (const reminder of due) {
       if (ringingReminderIdsRef.current.has(reminder.id)) continue;
       ringingReminderIdsRef.current.add(reminder.id);
-      playBeeReminderSound(reminder.kind);
       const response = reminder.kind === 'alarm'
         ? `Alarm: ${reminder.label}.`
         : `Timer done: ${reminder.label}.`;
@@ -3120,6 +3632,36 @@ export default function BeeStrip() {
       if (!isMuted) void speakRef.current(response, { allowBargeIn: false });
     }
   }, [beeReminders, reminderNow, isMuted]);
+
+  useEffect(() => {
+    const ringing = beeReminders.filter(reminder => reminder.status === 'ringing');
+    if (!ringing.length || isMuted) {
+      if (reminderRingIntervalRef.current) {
+        clearInterval(reminderRingIntervalRef.current);
+        reminderRingIntervalRef.current = null;
+      }
+      reminderRingKindRef.current = null;
+      return;
+    }
+
+    const preferredKind: BeeReminderKind = ringing.some(reminder => reminder.kind === 'alarm') ? 'alarm' : 'timer';
+    if (reminderRingIntervalRef.current && reminderRingKindRef.current === preferredKind) return;
+
+    if (reminderRingIntervalRef.current) clearInterval(reminderRingIntervalRef.current);
+    reminderRingKindRef.current = preferredKind;
+    playBeeReminderRingingPattern(preferredKind);
+    reminderRingIntervalRef.current = setInterval(() => {
+      playBeeReminderRingingPattern(preferredKind);
+    }, preferredKind === 'alarm' ? 3300 : 2600);
+
+    return () => {
+      if (reminderRingIntervalRef.current) {
+        clearInterval(reminderRingIntervalRef.current);
+        reminderRingIntervalRef.current = null;
+      }
+      reminderRingKindRef.current = null;
+    };
+  }, [beeReminders, isMuted]);
 
   const markCoeFirstText = useCallback(() => {
     const active = coeLatencyTurnRef.current;
@@ -3142,6 +3684,80 @@ export default function BeeStrip() {
     });
     coeLatencyTurnRef.current = null;
   }, []);
+
+  const lookupDugBeeWeatherAlerts = useCallback(async (
+    queryText: string,
+    options: { manual?: boolean } = {},
+  ): Promise<WeatherAlertLookupAnswer> => {
+    const useBackgroundGuard = options.manual !== true;
+    if (useBackgroundGuard && weatherAlertCheckInFlightRef.current) {
+      const response = 'I am already checking local weather alerts. One moment.';
+      return { status: 'error', response, speechText: response, result: null, locationContext: null };
+    }
+
+    if (useBackgroundGuard) weatherAlertCheckInFlightRef.current = true;
+    try {
+      let savedProfile: SavedLocationProfile | null = null;
+      try {
+        savedProfile = await invoke<SavedLocationProfile | null>('get_location_profile');
+      } catch {
+        savedProfile = null;
+      }
+
+      const manualLocationContext = options.manual ? extractWeatherAlertManualLocation(queryText) : null;
+      const savedLocationContext = buildLocationContextFromSavedProfile(savedProfile);
+      const locationContext = resolveLiveContextLocation(queryText, [manualLocationContext, savedLocationContext]);
+
+      if (locationContext.source === 'unknown') {
+        const response = 'I need a saved location before I can monitor local weather alerts. Add city, state, or ZIP in Settings > My Profile; Windows location can stay off.';
+        return { status: 'needs_location', response, speechText: response, result: null, locationContext };
+      }
+
+      let result: CoeWeatherAlertsToolResult | null = null;
+      try {
+        result = await invoke<CoeWeatherAlertsToolResult>('lookup_weather_alerts_live_context', {
+          input: buildWeatherAlertsLookupInput(queryText, locationContext),
+        });
+      } catch (error) {
+        const response = `I could not reach National Weather Service alerts just now. ${String(error)}`;
+        return { status: 'error', response, speechText: response, result: null, locationContext };
+      }
+
+      const answer = composeWeatherAlertAnswer(result, locationContext);
+      const alert = primaryWeatherAlert(result.alerts);
+      if (alert && shouldPopWeatherAlert(alert, lastWeatherAlertKeyRef.current, options.manual === true)) {
+        const key = weatherAlertKey(alert);
+        lastWeatherAlertKeyRef.current = key;
+        rememberLastWeatherAlertKey(key);
+        setWeatherAlertNotice({ alert, result, locationContext });
+        if (!options.manual) {
+          setBeeState('alert');
+          setIntentLabel('weather.alerts');
+          setResponseText(answer.response);
+          if (!isMuted) void speakRef.current(answer.speechText, { allowBargeIn: false });
+        }
+      }
+
+      return answer;
+    } finally {
+      if (useBackgroundGuard) weatherAlertCheckInFlightRef.current = false;
+    }
+  }, [isMuted]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      if (cancelled) return;
+      await lookupDugBeeWeatherAlerts('background weather alert check');
+    };
+    const initial = window.setTimeout(check, 4500);
+    const interval = window.setInterval(check, DUGBEE_WEATHER_ALERT_CHECK_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initial);
+      window.clearInterval(interval);
+    };
+  }, [lookupDugBeeWeatherAlerts]);
 
   useEffect(() => {
     const onCoeSpeakText = (event: Event) => {
@@ -3652,6 +4268,33 @@ export default function BeeStrip() {
       return;
     }
 
+    const timeDateResponse = getDugBeeTimeDateResponse(cleanedTrimmed);
+    if (timeDateResponse) {
+      await answerLocalDugBeeSkill(timeDateResponse.response, timeDateResponse.intent, 'dugbee_time_date');
+      return;
+    }
+
+    if (isDugBeeDatabaseHealthQuestion(cleanedTrimmed)) {
+      try {
+        const report = await invoke<DugBeeDatabaseHealthReport>('get_database_health_report');
+        await answerLocalDugBeeSkill(
+          summarizeDugBeeDatabaseHealth(report),
+          'system:database-health',
+          'dugbee_database_health',
+        );
+      } catch (err) {
+        await answerLocalDugBeeSkill(
+          `I could not read Database Health right now: ${String(err)}. Open Settings, Database Health, then Copy Diagnostics for the detailed report.`,
+          'system:database-health',
+          'dugbee_database_health',
+          'alert',
+          undefined,
+          'failed',
+        );
+      }
+      return;
+    }
+
     const mathAnswer = getDugBeeMathResponse(cleanedTrimmed);
     if (mathAnswer) {
       await answerLocalDugBeeSkill(mathAnswer.response, 'dugbee:math', 'dugbee_math');
@@ -3881,6 +4524,91 @@ export default function BeeStrip() {
         finishCoeLatencyTurn('ok');
         return;
       }
+    }
+
+    const weatherAlertRequest = isWeatherAlertRequest(cleanedTrimmed);
+    if (weatherAlertRequest) {
+      setBeeState('thinking');
+      setIntentLabel('weather.alerts');
+      const answer = await lookupDugBeeWeatherAlerts(cleanedTrimmed, { manual: true });
+      setBeeState(answer.status === 'ok' ? 'alert' : answer.status === 'no_alerts' ? 'speaking' : 'alert');
+      setResponseText(answer.response);
+      markCoeFirstText();
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'user',
+        inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
+        intent: null, intentConfidence: null, latencyMs: null,
+      }).catch(() => {});
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: cleanedTrimmed, responseText: answer.response, responseSource: 'weather_alerts_nws',
+        intent: 'weather.alerts', intentConfidence: answer.status === 'ok' ? 0.98 : 0.75, latencyMs: null,
+      }).catch(() => {});
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', answer.response);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'weather',
+        tool: 'weather.alerts',
+        source: 'live_context',
+        locationContext: answer.locationContext,
+        label: answer.result?.provider ?? 'National Weather Service alerts',
+        tab: coeTab,
+      }));
+      if (!isMuted && coeSpeakReplies) await speak(answer.speechText, { allowBargeIn: false });
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn(answer.status === 'error' ? 'failed' : 'ok');
+      return;
+    }
+
+    const weatherRadarRequest = isWeatherRadarRequest(cleanedTrimmed);
+    if (weatherRadarRequest) {
+      setBeeState('thinking');
+      setIntentLabel('weather.radar');
+      let savedProfile: SavedLocationProfile | null = null;
+      try {
+        savedProfile = await invoke<SavedLocationProfile | null>('get_location_profile');
+      } catch {
+        savedProfile = null;
+      }
+
+      const manualLocationContext = extractWeatherRadarManualLocation(cleanedTrimmed);
+      const savedLocationContext = buildLocationContextFromSavedProfile(savedProfile);
+      const radarLocationContext = resolveLiveContextLocation(cleanedTrimmed, [manualLocationContext, savedLocationContext]);
+
+      const radarTarget = buildWeatherRadarWebViewTarget(radarLocationContext);
+      const response = radarTarget.centered
+        ? `Opening local weather radar for ${radarTarget.locationLabel} in AI WebView.`
+        : 'Opening the weather map in AI WebView.';
+      setResponseText(response);
+      markCoeFirstText();
+      setIntentLabel('weather.radar');
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'user',
+        inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
+        intent: null, intentConfidence: null, latencyMs: null,
+      }).catch(() => {});
+      invoke('bee_log_turn', {
+        sessionId: sessionId.current, turn: 'bee',
+        inputText: cleanedTrimmed, responseText: response, responseSource: 'weather_radar_webview',
+        intent: 'weather.radar', intentConfidence: radarTarget.centered ? 0.95 : 0.7, latencyMs: 0,
+      }).catch(() => {});
+      logCoeTurn('user', cleanedTrimmed);
+      logCoeTurn('assistant', response);
+      rememberIntent(buildSessionIntentSummary({
+        topic: 'app',
+        tool: 'app.navigation',
+        source: 'quick_nav',
+        locationContext: radarLocationContext,
+        label: radarTarget.label,
+        tab: 'webview',
+      }));
+      window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'webview' }));
+      queueAiWebViewOpen({ url: radarTarget.url, label: radarTarget.label, source: 'dugbee-weather-radar' });
+      setBeeState('happy');
+      if (!isMuted && coeSpeakReplies) await speak(response, { allowBargeIn: false });
+      else setBeeState(isMuted ? 'muted' : 'idle');
+      finishCoeLatencyTurn('ok');
+      return;
     }
 
     const liveContextIntent = classifyLiveContextRequest(cleanedTrimmed, toRecentLiveIntents(recentIntentsRef.current));
@@ -4474,7 +5202,7 @@ export default function BeeStrip() {
               xai_api: 'xai', openrouter_api: 'open_router',
               bitnet: 'bit_net',
             };
-            const currentType = idToType[currentId] ?? (currentId.startsWith('ollama_') ? 'ollama' : '');
+            const currentType = idToType[currentId] ?? (isOllamaTalkToId(currentId) ? 'ollama' : '');
             if (currentType && currentType === wakeType) needsBrainSwitch = false;
           }
         } catch { /* non-fatal — fall through to switch */ }
@@ -4497,7 +5225,7 @@ export default function BeeStrip() {
         } catch (e) { console.warn('[BeeStrip] routing phrase escalate set failed:', e); }
 
         // For local brains: if the server isn't running, start it before asking
-        const isLocal = brainId === 'bitnet' || brainId.startsWith('ollama_');
+        const isLocal = brainId === 'bitnet' || isOllamaTalkToId(brainId);
         if (isLocal) {
           try {
             const alive = await invoke<boolean>('dugbee_ping_brain', { brainId });
@@ -4581,7 +5309,7 @@ export default function BeeStrip() {
         if (effectiveBrainId === 'xai_api')        return 'Grok';
         if (effectiveBrainId === 'openrouter_api') return 'OpenRouter';
         if (effectiveBrainId === 'bitnet')         return 'BitNet';
-        if (effectiveBrainId.startsWith('ollama_')) return effectiveBrainId.slice(7).replace(/_/g, ':');
+        if (isOllamaTalkToId(effectiveBrainId)) return decodeOllamaTalkToId(effectiveBrainId) ?? effectiveBrainId;
         try { return localStorage.getItem('bee_talk_to_label') ?? 'Chat'; } catch { return 'Chat'; }
       })();
       setResponseText(`📤 Sent to ${friendlyName} in Chat`);
@@ -4646,7 +5374,7 @@ export default function BeeStrip() {
           if (id === 'xai_api')        return { icon: '✦', name: 'Grok' };
           if (id === 'openrouter_api') return { icon: '🔀', name: 'OpenRouter' };
           if (id === 'bitnet')         return { icon: '⚡', name: 'BitNet' };
-          if (id.startsWith('ollama_')) return { icon: '🦙', name: `Ollama · ${id.slice(7).replace(/_/g, ':')}` };
+          if (isOllamaTalkToId(id)) return { icon: '🦙', name: `Ollama · ${decodeOllamaTalkToId(id) ?? id}` };
           // Catalog model UUID — use stored display label
           const lbl = (() => { try { return localStorage.getItem('bee_talk_to_label') ?? ''; } catch { return ''; } })();
           return { icon: '🤖', name: lbl || id };
@@ -4719,7 +5447,10 @@ export default function BeeStrip() {
   const refreshBeePort = useCallback(async () => {
     try {
       const port = await invoke<number>('bee_tts_port');
-      if (port > 0) setBeePort(port);
+      if (port > 0) {
+        beePortRef.current = port;
+        setBeePort(port);
+      }
       return port;
     } catch { return 7874; }
   }, []);
@@ -4783,7 +5514,7 @@ export default function BeeStrip() {
       }
       return !prev;
     });
-  }, [fetchDiag]);
+  }, [beePort, fetchDiag]);
 
   const startBeeServer = useCallback(async () => {
     setDiagAction('starting');
@@ -4834,9 +5565,11 @@ export default function BeeStrip() {
 
   const testBeeVoice = useCallback(async () => {
     setDiagAction('testing');
+    setDiagVoiceTestResult(null);
     try {
       const headers = await beeTtsJsonHeaders();
-      const res = await fetch(`http://127.0.0.1:${beePort}/speak`, {
+      const port = beePortRef.current || beePort;
+      const res = await fetch(`http://127.0.0.1:${port}/speak`, {
         method: 'POST',
         headers,
         body: JSON.stringify({ text: "DugBee voice test. Neural voice confirmed." }),
@@ -4844,18 +5577,71 @@ export default function BeeStrip() {
       });
       if (res.ok) {
         const buf = await res.arrayBuffer();
+        if (!isUsableTtsAudioResponse(res, buf)) {
+          throw new Error(`Bee TTS returned unusable audio (${describeTtsAudioResponse(res, buf)}).`);
+        }
         const ctx = new AudioContext();
-        const decoded = await ctx.decodeAudioData(buf);
+        const decoded = await ctx.decodeAudioData(buf.slice(0));
         const src = ctx.createBufferSource();
         src.buffer = decoded;
         src.connect(ctx.destination);
         src.start(0);
-        src.onended = () => ctx.close();
+        src.onended = () => {
+          closeAudioContextQuietly(ctx);
+        };
+        setDiagVoiceTestResult({
+          ok: true,
+          message: `Decoded ${decoded.duration.toFixed(2)}s of ${res.headers.get(TTS_ENGINE_RESPONSE_HEADER) || 'Bee TTS'} audio and started playback.`,
+        });
+      } else {
+        throw new Error(`Bee TTS /speak returned HTTP ${res.status}.`);
       }
     } catch (e) {
       console.warn('[BeeStrip] voice test failed:', e);
+      setDiagVoiceTestResult({
+        ok: false,
+        message: `Audio decode/playback failed: ${e instanceof Error ? e.message : String(e)}. Check Bee TTS logs and repair Edge/Piper assets.`,
+      });
     }
     setTimeout(async () => { await fetchDiag(); setDiagAction(null); }, 1500);
+  }, [beePort, fetchDiag]);
+
+  const runBeeTtsLiveGate = useCallback(async () => {
+    setDiagAction('live gate');
+    setDiagError(null);
+    setDiagLiveGateResult(null);
+    try {
+      const report = await invoke<{
+        ok: boolean;
+        port: number;
+        diagnostics_status?: number | null;
+        diagnostics_server?: string | null;
+        speak_status?: number | null;
+        audio_bytes: number;
+        engine_header?: string | null;
+        script_source?: string | null;
+        log_dir?: string | null;
+        failure?: string | null;
+      }>('bee_tts_live_diagnostics_gate');
+      if (report.ok) {
+        setDiagLiveGateResult({
+          ok: true,
+          message: `Live gate passed on port ${report.port}: ${report.audio_bytes} bytes from ${report.engine_header || 'Bee TTS'} (${report.script_source || 'unknown script source'}).`,
+        });
+      } else {
+        setDiagLiveGateResult({
+          ok: false,
+          message: `Live gate failed on port ${report.port}: ${report.failure || 'unknown failure'}; diagnostics=${report.diagnostics_status ?? 'n/a'} server=${report.diagnostics_server || 'unknown'} speak=${report.speak_status ?? 'n/a'}.`,
+        });
+      }
+    } catch (e) {
+      setDiagLiveGateResult({
+        ok: false,
+        message: `Live gate command failed: ${e instanceof Error ? e.message : String(e)}.`,
+      });
+    }
+    await fetchDiag();
+    setDiagAction(null);
   }, [fetchDiag]);
 
   // ── Voice Library ────────────────────────────────────────────────────────────
@@ -4864,12 +5650,13 @@ export default function BeeStrip() {
     setVoiceLibLoading(true);
     try {
       const headers = await beeTtsAuthHeaders();
+      const port = beePortRef.current || beePort;
       const [piperRes, edgeRes] = await Promise.all([
-        fetch(`http://127.0.0.1:${beePort}/voices`, {
+        fetch(`http://127.0.0.1:${port}/voices`, {
           headers,
           signal: AbortSignal.timeout(4000),
         }),
-        fetch(`http://127.0.0.1:${beePort}/voices/edge`, {
+        fetch(`http://127.0.0.1:${port}/voices/edge`, {
           headers,
           signal: AbortSignal.timeout(4000),
         }),
@@ -4893,7 +5680,8 @@ export default function BeeStrip() {
     try {
       const jsonHeaders = await beeTtsJsonHeaders();
       const authHeaders = await beeTtsAuthHeaders();
-      await fetch(`http://127.0.0.1:${beePort}/voices/download`, {
+      const port = beePortRef.current || beePort;
+      await fetch(`http://127.0.0.1:${port}/voices/download`, {
         method: 'POST',
         headers: jsonHeaders,
         body: JSON.stringify({ voice_id: voiceId }),
@@ -4903,7 +5691,8 @@ export default function BeeStrip() {
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       pollTimerRef.current = setInterval(async () => {
         try {
-          const r = await fetch(`http://127.0.0.1:${beePort}/voices/progress/${voiceId}`,
+          const pollPort = beePortRef.current || port;
+          const r = await fetch(`http://127.0.0.1:${pollPort}/voices/progress/${voiceId}`,
             { headers: authHeaders, signal: AbortSignal.timeout(3000) });
           if (r.ok) {
             const d = await r.json();
@@ -4931,7 +5720,8 @@ export default function BeeStrip() {
     setVoiceAction(voiceId);
     try {
       const headers = await beeTtsJsonHeaders();
-      const r = await fetch(`http://127.0.0.1:${beePort}/voices/activate`, {
+      const port = beePortRef.current || beePort;
+      const r = await fetch(`http://127.0.0.1:${port}/voices/activate`, {
         method: 'POST',
         headers,
         body: JSON.stringify({ voice_id: voiceId }),
@@ -4951,7 +5741,8 @@ export default function BeeStrip() {
     setVoiceAction(voiceId);
     try {
       const headers = await beeTtsJsonHeaders();
-      const r = await fetch(`http://127.0.0.1:${beePort}/voices/set_edge_voice`, {
+      const port = beePortRef.current || beePort;
+      const r = await fetch(`http://127.0.0.1:${port}/voices/set_edge_voice`, {
         method: 'POST',
         headers,
         body: JSON.stringify({ voice: voiceId }),
@@ -4977,7 +5768,10 @@ export default function BeeStrip() {
 
   // Cleanup poll timer on unmount
   useEffect(() => {
-    return () => { if (pollTimerRef.current) clearInterval(pollTimerRef.current); };
+    return () => {
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+      if (reminderRingIntervalRef.current) clearInterval(reminderRingIntervalRef.current);
+    };
   }, []);
 
   // ── Mute ────────────────────────────────────────────────────────────────────
@@ -5025,11 +5819,12 @@ export default function BeeStrip() {
       return;
     }
 
-    const SR =
-      (window as unknown as { SpeechRecognition?: typeof globalThis.SpeechRecognition }).SpeechRecognition ??
-      (window as unknown as { webkitSpeechRecognition?: typeof globalThis.SpeechRecognition }).webkitSpeechRecognition;
+    const SR = getBrowserSpeechRecognitionCtor();
     if (!SR) {
       console.warn('[DugBee] SpeechRecognition not available in this browser');
+      if (conversationModeRef.current) setConversationMode(false);
+      setVoiceInputHealth('unavailable');
+      setVoiceInputIssue(beeVoiceContract.asr.unavailableMessage);
       setBeeState('alert');
       setIntentLabel('voice input unavailable');
       setResponseText(beeVoiceContract.asr.unavailableMessage);
@@ -5050,10 +5845,14 @@ export default function BeeStrip() {
     let noSpeechRestart = false;
     let handledFinalResult = false;
     let latestInterimText = '';
+    let endedWithBlockingError = false;
+    let preserveVoiceInputIssue = false;
 
     rec.onstart = () => {
       voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'mic_started');
       isListeningRef.current = true;
+      setVoiceInputHealth('listening');
+      setVoiceInputIssue('');
       setIsListening(true);
       setBeeState('listening');
     };
@@ -5125,15 +5924,39 @@ export default function BeeStrip() {
         // >= threshold ms of silence: let this one-shot push-to-talk session end.
         silenceStartRef.current = null;
         noSpeechRestart = false;
+        const message = t('bee.voiceInput.noSpeech', 'I did not hear anything. Check the selected microphone or try again.');
+        preserveVoiceInputIssue = true;
+        setVoiceInputHealth('ready');
+        setVoiceInputIssue(message);
+        setBeeState('alert');
+        setIntentLabel('voice:no speech');
+        setResponseText(message);
+        setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 5000);
       } else if (event.error === 'aborted') {
         silenceStartRef.current = null;
         noSpeechRestart = false;
+        if (!preserveVoiceInputIssue) {
+          setVoiceInputHealth(getBrowserSpeechRecognitionCtor() ? 'ready' : 'unavailable');
+          setVoiceInputIssue('');
+        }
       } else {
         console.warn('[DugBee PTT] error:', event.error);
+        endedWithBlockingError = true;
+        preserveVoiceInputIssue = true;
         voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'error');
+        const permissionBlocked = isSpeechRecognitionPermissionError(event.error);
+        const message = permissionBlocked
+          ? t(
+              'bee.voiceInput.permissionDenied',
+              'Microphone or browser speech recognition permission was denied. Allow microphone access for More AI, then try push-to-talk again.',
+            )
+          : `${beeVoiceContract.asr.degradedMessage} (${event.error})`;
+        if (permissionBlocked && conversationModeRef.current) setConversationMode(false);
+        setVoiceInputHealth(permissionBlocked ? 'denied' : 'degraded');
+        setVoiceInputIssue(message);
         setBeeState('alert');
         setIntentLabel('voice input degraded');
-        setResponseText(`${beeVoiceContract.asr.degradedMessage} (${event.error})`);
+        setResponseText(message);
         setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 5000);
       }
       stopListening();
@@ -5143,6 +5966,9 @@ export default function BeeStrip() {
       recognitionRef.current = null;
       isListeningRef.current = false;
       setIsListening(false);
+      if (!endedWithBlockingError) {
+        setVoiceInputHealth(getBrowserSpeechRecognitionCtor() ? 'ready' : 'unavailable');
+      }
       setBeeState(prev => prev === 'listening' ? 'idle' : prev);
       if (!handledFinalResult && latestInterimText && !noSpeechRestart) {
         const fallbackText = normalizeDugBeeVoiceTranscript(latestInterimText);
@@ -5175,13 +6001,20 @@ export default function BeeStrip() {
     recognitionRef.current = rec;
     try { rec.start(); } catch (e) {
       console.warn('[DugBee PTT] start failed:', e);
+      if (conversationModeRef.current) setConversationMode(false);
+      const message = t(
+        'bee.voiceInput.startFailed',
+        'Browser speech recognition could not start. Check microphone permission and try push-to-talk again.',
+      );
+      setVoiceInputHealth('degraded');
+      setVoiceInputIssue(message);
       setBeeState('alert');
       setIntentLabel('voice input degraded');
-      setResponseText(beeVoiceContract.asr.degradedMessage);
+      setResponseText(message);
       setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 5000);
       stopListening();
     }
-  }, [isMuted, stopListening, handleSubmit]);
+  }, [isMuted, stopListening, handleSubmit, t]);
 
   // Keep ref current so the conv-mode auto-reopen can always call latest startPTT
   startPTTRef.current = startPTT;
@@ -5347,8 +6180,8 @@ export default function BeeStrip() {
     if (id === 'mistral_api')    return { icon: '🌬️', name: 'Mistral',        trigger: 'OK Mistral -',   isLocal: false };
     if (id === 'xai_api')        return { icon: '✦',  name: 'Grok',           trigger: 'OK Grok -',      isLocal: false };
     if (id === 'openrouter_api') return { icon: '🔀', name: 'OpenRouter',     trigger: 'OK OpenRouter -',isLocal: false };
-    if (id.startsWith('ollama_')) {
-      const model = id.slice('ollama_'.length).replace(/_/g, ':');
+    if (isOllamaTalkToId(id)) {
+      const model = decodeOllamaTalkToId(id) ?? id;
       return { icon: '🦙', name: `Ollama · ${model}`, trigger: 'OK Ollama -', isLocal: true };
     }
     // CLI bridge apps
@@ -5388,6 +6221,26 @@ export default function BeeStrip() {
     ttsStartupStatus === 'ready' ? '#86efac' :
     ttsStartupStatus === 'fallback' ? '#fca5a5' :
     '#facc15';
+  const voiceInputStatusLabel =
+    voiceInputHealth === 'listening' ? t('bee.voiceInput.listening', 'Hearing') :
+    voiceInputHealth === 'unavailable' ? t('bee.voiceInput.unavailable', 'Voice unavailable') :
+    voiceInputHealth === 'denied' ? t('bee.voiceInput.denied', 'Mic denied') :
+    voiceInputHealth === 'degraded' ? t('bee.voiceInput.degraded', 'Voice issue') :
+    voiceInputHealth === 'unknown' ? t('bee.voiceInput.checking', 'Checking mic') :
+    '';
+  const voiceInputStatusVisible =
+    isListening ||
+    voiceInputHealth === 'unavailable' ||
+    voiceInputHealth === 'denied' ||
+    voiceInputHealth === 'degraded';
+  const voiceInputStatusTitle = voiceInputIssue || beeVoiceContract.asr.shortHint;
+  const pttTitle = isListening
+    ? t('bee.voiceInput.cancel', 'Listening... click to cancel')
+    : voiceInputIssue
+      ? voiceInputIssue
+      : brainLabel
+        ? `${beeVoiceContract.asr.statusLabel}: speak to ${brainLabel.name} via DugBee`
+        : `${beeVoiceContract.asr.statusLabel}: speak to DugBee (built-in skills)`;
   const stripClass = [
     'bee-strip',
     beeMotion === 'dance' ? 'bee-strip--disco' : '',
@@ -5404,16 +6257,54 @@ export default function BeeStrip() {
     beeMotion !== 'normal' ? `bee-motion--${beeMotion}` : '',
     beeVanished ? 'bee-vanished' : '',
   ].filter(Boolean).join(' ');
+  const weatherAlertNoticeLevel = weatherAlertNotice
+    ? weatherAlertLevel(weatherAlertNotice.alert)
+    : 'minor';
+  const beeFloaterTransform = `translate(${posRef.current.x}px, ${posRef.current.y}px)`;
+  const beeFloaterNode = (
+    <div
+      ref={floaterRef}
+      className={floaterClass}
+      data-testid="dugbee-floater"
+      data-roaming={beeRoaming ? 'true' : 'false'}
+      style={{
+        transform: beeFloaterTransform,
+        zIndex: beeRoaming ? BEE_TOP_LAYER_Z_INDEX : undefined,
+      }}
+      aria-hidden="true"
+    >
+      <div
+        className={avatarClass}
+        onMouseDown={onBeeAvatarMouseDown}
+        onClick={(e) => {
+          if (beeRoamingRef.current) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+          inputRef.current?.focus();
+        }}
+        title={beeRoaming ? 'Drag DugBee to place him. Say "go home" or "get back in the box" to return.' : t('bee.focus', 'Click to focus the Bee input')}
+      >
+        <img src={theBeeImg} alt="Bee Bot" className="bee-avatar-img" draggable={false} />
+        <div className="bee-think-ring" aria-hidden="true" />
+        <div className="bee-alert-dot"  aria-hidden="true" />
+        <div className="bee-mute-badge" aria-hidden="true">🔕</div>
+      </div>
+    </div>
+  );
 
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
-    <div
-      className={stripClass}
-      ref={stripRef}
-      style={{ height: stripHeight }}
-      role="complementary"
-      aria-label="Bee Bot assistant"
-    >
+    <>
+      <div
+        className={stripClass}
+        data-testid="dugbee-strip"
+        ref={stripRef}
+        style={{ height: stripHeight }}
+        role="complementary"
+        aria-label="Bee Bot assistant"
+      >
       {/* ── Bottom drag handle — resize height ── */}
       <div
         className="bee-resize-h"
@@ -5422,64 +6313,44 @@ export default function BeeStrip() {
         aria-hidden="true"
       />
 
-      {/* ── Floating bee — position:absolute, roams full strip width ── */}
-      <div
-        ref={floaterRef}
-        className={floaterClass}
-        style={{ transform: `translate(${HOME_X}px, ${homeYRef.current}px)` }}
-        aria-hidden="true"
-      >
-        <div
-          className={avatarClass}
-          onMouseDown={onBeeAvatarMouseDown}
-          onClick={(e) => {
-            if (beeRoamingRef.current) {
-              e.preventDefault();
-              e.stopPropagation();
-              return;
-            }
-            inputRef.current?.focus();
-          }}
-          title={beeRoaming ? 'Drag DugBee to place him. Say "go home" or "get back in the box" to return.' : t('bee.focus', 'Click to focus the Bee input')}
-        >
-          <img src={theBeeImg} alt="Bee Bot" className="bee-avatar-img" draggable={false} />
-          <div className="bee-think-ring" aria-hidden="true" />
-          <div className="bee-alert-dot"  aria-hidden="true" />
-          <div className="bee-mute-badge" aria-hidden="true">🔕</div>
-        </div>
-      </div>
+      {/* ── Floating bee — inline while boxed; body portal while escaped ── */}
+      {!beeRoaming && beeFloaterNode}
 
       {/* ── Response text — fills the strip ── */}
       <div className="bee-content">
         {visibleBeeReminders.length > 0 && (
           <div className="bee-reminder-stack" aria-label="DugBee timers and alarms">
-            {visibleBeeReminders.map(reminder => (
-              <div
-                key={reminder.id}
-                className={`bee-reminder-card bee-reminder-card--${reminder.kind} bee-reminder-card--${reminder.status}`}
-              >
-                <span className="bee-reminder-kind">
-                  {reminder.kind === 'alarm' ? 'ALARM' : 'TIMER'}
-                </span>
-                <span className="bee-reminder-body">
-                  <span className="bee-reminder-label">{reminder.label}</span>
-                  <span className="bee-reminder-time">{formatBeeReminderDisplay(reminder, reminderNow)}</span>
-                </span>
-                <button
-                  type="button"
-                  className="bee-reminder-cancel"
-                  title={`Cancel ${reminder.kind}`}
-                  aria-label={`Cancel ${reminder.kind}`}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    cancelBeeReminder(reminder.id);
-                  }}
+            {visibleBeeReminders.map(reminder => {
+              const reminderAction = reminder.status === 'ringing' ? 'Stop' : 'Cancel';
+              return (
+                <div
+                  key={reminder.id}
+                  className={`bee-reminder-card bee-reminder-card--${reminder.kind} bee-reminder-card--${reminder.status}`}
+                  data-testid={`dugbee-${reminder.kind}-card`}
                 >
-                  ×
-                </button>
-              </div>
-            ))}
+                  <span className="bee-reminder-kind">
+                    {reminder.kind === 'alarm' ? 'ALARM' : 'TIMER'}
+                  </span>
+                  <span className="bee-reminder-body">
+                    <span className="bee-reminder-label">{reminder.label}</span>
+                    <span className="bee-reminder-time">{formatBeeReminderDisplay(reminder, reminderNow)}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className={`bee-reminder-cancel${reminder.status === 'ringing' ? ' bee-reminder-stop' : ''}`}
+                    title={`${reminderAction} ${reminder.kind}`}
+                    aria-label={`${reminderAction} ${reminder.kind}`}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      cancelBeeReminder(reminder.id);
+                    }}
+                  >
+                    {reminder.status === 'ringing' ? 'Stop' : '×'}
+                  </button>
+                </div>
+              );
+            })}
             {hiddenBeeReminderCount > 0 && (
               <span className="bee-reminder-more">+{hiddenBeeReminderCount}</span>
             )}
@@ -5499,7 +6370,7 @@ export default function BeeStrip() {
                 {agentAttribution === 'Claude' ? '🟣' : agentAttribution === 'ChatGPT' ? '🟢' : '🔵'} {agentAttribution} says
               </div>
             )}
-            <div className={responseClass}>{displayText}</div>
+            <div className={responseClass} data-testid="dugbee-response">{displayText}</div>
             {intentLabel && <div className="bee-intent-badge">{intentLabel}</div>}
           </>
         )}
@@ -5524,6 +6395,7 @@ export default function BeeStrip() {
             <input
               ref={inputRef}
               className="bee-input"
+              data-testid="dugbee-input"
               type="text"
               placeholder={brainLabel ? `Ask ${brainLabel.name} via DugBee…` : t('bee.placeholder', 'Ask DugBee…')}
               value={inputValue}
@@ -5535,6 +6407,7 @@ export default function BeeStrip() {
             />
             <button
               className="bee-send-btn"
+              data-testid="dugbee-send"
               onClick={handleSendClick}
               disabled={!inputValue.trim() || effectiveState === 'thinking'}
               title={t('bee.btn.ask', 'Ask')}
@@ -5590,29 +6463,54 @@ export default function BeeStrip() {
 
           {/* ── Push-to-Talk mic button ── */}
           <button
-            className={`bee-ptt-btn${isListening ? ' bee-ptt-btn--active' : ''}`}
+            className={[
+              'bee-ptt-btn',
+              isListening ? 'bee-ptt-btn--active' : '',
+              voiceInputHealth === 'unavailable' || voiceInputHealth === 'denied' || voiceInputHealth === 'degraded'
+                ? 'bee-ptt-btn--problem'
+                : '',
+            ].filter(Boolean).join(' ')}
             onClick={() => startPTT({ manual: true })}
-            title={isListening
-              ? 'Listening… click to cancel'
-              : brainLabel
-                ? `${beeVoiceContract.asr.statusLabel}: speak to ${brainLabel.name} via DugBee`
-                : `${beeVoiceContract.asr.statusLabel}: speak to DugBee (built-in skills)`}
+            title={pttTitle}
             aria-label={isListening ? 'Cancel voice input' : 'Push to talk'}
             aria-pressed={isListening}
             style={{ flexShrink: 0 }}
           >{isListening ? '🎙️' : '🎤'}</button>
 
+          {voiceInputStatusVisible && (
+            <span
+              className={`bee-voice-input-status bee-voice-input-status--${voiceInputHealth}`}
+              title={voiceInputStatusTitle}
+              aria-live="polite"
+            >
+              {voiceInputStatusLabel}
+            </span>
+          )}
+
           {/* ── Conversation mode toggle ── */}
           <button
             className={`bee-conv-btn${conversationMode ? ' bee-conv-btn--active' : ''}`}
-            onClick={() => setConversationMode(v => {
-              if (v) {
+            onClick={() => {
+              if (conversationMode) {
                 convPendingRef.current = false;
                 stopListening();
-                return false;
+                setConversationMode(false);
+                return;
               }
-              return true;
-            })}
+              if (!getBrowserSpeechRecognitionCtor()) {
+                const message = beeVoiceContract.asr.unavailableMessage;
+                setVoiceInputHealth('unavailable');
+                setVoiceInputIssue(message);
+                setBeeState('alert');
+                setIntentLabel('voice input unavailable');
+                setResponseText(message);
+                setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 5000);
+                return;
+              }
+              setVoiceInputHealth('ready');
+              setVoiceInputIssue('');
+              setConversationMode(true);
+            }}
             title={conversationMode
               ? `${beeVoiceContract.conversation.shortHint}${brainLabel ? ` Active target: ${brainLabel.name}.` : ''} Click to stop.`
               : `${beeVoiceContract.conversation.shortHint}${brainLabel ? ` Target: ${brainLabel.name}.` : ''}`}
@@ -5705,9 +6603,10 @@ export default function BeeStrip() {
             {ttsStatusLabel}
           </span>
 
-          <div style={{ display: 'none', flexShrink: 0 }}>
+          <div style={{ flexShrink: 0 }}>
             <button
               ref={diagBtnRef}
+              data-testid="bee-tts-diagnostics-button"
               className={`bee-diag-btn${showDiag ? ' bee-diag-btn--active' : ''}`}
               onClick={() => toggleDiag()}
               title="Voice diagnostics — current engine, latency, fallback reason"
@@ -5755,6 +6654,12 @@ export default function BeeStrip() {
                     disabled={!!diagAction}
                     title="Send a test phrase to the voice server"
                   >{diagAction === 'testing' ? '…' : '🔊 Test'}</button>
+                  <button
+                    className="bee-diag-ctrl bee-diag-ctrl--test"
+                    onClick={runBeeTtsLiveGate}
+                    disabled={!!diagAction}
+                    title="Run the native Bee TTS live diagnostics gate"
+                  >{diagAction === 'live gate' ? '…' : '✓ Gate'}</button>
                 </div>
                 {diagAction && (
                   <div className="bee-diag-row" style={{ color: '#f6ad55', fontSize: '0.73rem' }}>
@@ -5765,6 +6670,23 @@ export default function BeeStrip() {
                   <div className="bee-diag-row bee-diag-row--error" style={{ fontSize: '0.72rem' }}>
                     <span className="bee-diag-key">⚠ Error</span>
                     <span className="bee-diag-val bee-diag-val--err" style={{ wordBreak: 'break-all' }}>{diagError}</span>
+                  </div>
+                )}
+
+                {diagVoiceTestResult && !diagAction && (
+                  <div className={`bee-diag-row ${diagVoiceTestResult.ok ? '' : 'bee-diag-row--error'}`} data-testid="bee-tts-audio-decode-result" style={{ fontSize: '0.72rem' }}>
+                    <span className="bee-diag-key">Audio decode</span>
+                    <span className={`bee-diag-val bee-diag-val--${diagVoiceTestResult.ok ? 'ok' : 'err'}`} style={{ wordBreak: 'break-all' }}>
+                      {diagVoiceTestResult.message}
+                    </span>
+                  </div>
+                )}
+                {diagLiveGateResult && !diagAction && (
+                  <div className={`bee-diag-row ${diagLiveGateResult.ok ? '' : 'bee-diag-row--error'}`} data-testid="bee-tts-live-gate-result" style={{ fontSize: '0.72rem' }}>
+                    <span className="bee-diag-key">Live gate</span>
+                    <span className={`bee-diag-val bee-diag-val--${diagLiveGateResult.ok ? 'ok' : 'err'}`} style={{ wordBreak: 'break-all' }}>
+                      {diagLiveGateResult.message}
+                    </span>
                   </div>
                 )}
 
@@ -5794,6 +6716,30 @@ export default function BeeStrip() {
                         {diagData.piper_ready ? '✓ ready' : '✗ not ready'}
                       </span>
                     </div>
+                    {diagData.piper_binary_path && (
+                      <div className="bee-diag-row" data-testid="bee-tts-piper-binary">
+                        <span className="bee-diag-key">Piper binary</span>
+                        <span className={`bee-diag-val bee-diag-val--${diagData.piper_binary_ready ? 'ok' : 'warn'}`} style={{ wordBreak: 'break-all' }}>
+                          {diagData.piper_binary_ready ? 'present' : 'missing'}: {String(diagData.piper_binary_path)}
+                        </span>
+                      </div>
+                    )}
+                    {diagData.piper_active_voice_model_path && (
+                      <div className="bee-diag-row" data-testid="bee-tts-piper-active-voice">
+                        <span className="bee-diag-key">Piper voice</span>
+                        <span className={`bee-diag-val bee-diag-val--${diagData.piper_active_voice_downloaded ? 'ok' : 'warn'}`} style={{ wordBreak: 'break-all' }}>
+                          {diagData.piper_active_voice_downloaded ? 'downloaded' : 'needs download'}: {String(diagData.piper_active_voice_model_path)}
+                        </span>
+                      </div>
+                    )}
+                    {diagData.piper_repair_message && (
+                      <div className={`bee-diag-row ${diagData.piper_repair_status === 'ready' ? '' : 'bee-diag-row--warn'}`} data-testid="bee-tts-piper-repair">
+                        <span className="bee-diag-key">Piper repair</span>
+                        <span className={`bee-diag-val bee-diag-val--${diagData.piper_repair_status === 'ready' ? 'ok' : 'warn'}`} style={{ wordBreak: 'break-all' }}>
+                          {String(diagData.piper_repair_message)}
+                        </span>
+                      </div>
+                    )}
                     <div className="bee-diag-row">
                       <span className="bee-diag-key">Last latency</span>
                       <span className="bee-diag-val">{diagData.last_latency_ms ? `${Number(diagData.last_latency_ms).toFixed(0)} ms` : '—'}</span>
@@ -5802,6 +6748,55 @@ export default function BeeStrip() {
                       <span className="bee-diag-key">Calls (edge/piper/web)</span>
                       <span className="bee-diag-val">{Number(diagData.edge_success_count ?? 0)}/{Number(diagData.piper_success_count ?? 0)}/{Number(diagData.web_fallback_count ?? 0)}</span>
                     </div>
+                    <div className="bee-diag-row" data-testid="bee-tts-selected-port">
+                      <span className="bee-diag-key">Selected port</span>
+                      <span className="bee-diag-val">{beePort}</span>
+                    </div>
+                    {diagData.script_source && (
+                      <div className="bee-diag-row" data-testid="bee-tts-script-source">
+                        <span className="bee-diag-key">Script source</span>
+                        <span className="bee-diag-val">{String(diagData.script_source)}</span>
+                      </div>
+                    )}
+                    {diagData.script_path && (
+                      <div className="bee-diag-row" data-testid="bee-tts-script-path">
+                        <span className="bee-diag-key">Script path</span>
+                        <span className="bee-diag-val" style={{ wordBreak: 'break-all' }}>{String(diagData.script_path)}</span>
+                      </div>
+                    )}
+                    {diagData.python_path && (
+                      <div className="bee-diag-row" data-testid="bee-tts-python-path">
+                        <span className="bee-diag-key">Python path</span>
+                        <span className="bee-diag-val" style={{ wordBreak: 'break-all' }}>{String(diagData.python_path)}</span>
+                      </div>
+                    )}
+                    {diagData.log_dir && (
+                      <div className="bee-diag-row" data-testid="bee-tts-log-dir">
+                        <span className="bee-diag-key">Log folder</span>
+                        <span className="bee-diag-val" style={{ wordBreak: 'break-all' }}>{String(diagData.log_dir)}</span>
+                      </div>
+                    )}
+                    {diagData.tts_storage_root && (
+                      <div className="bee-diag-row" data-testid="bee-tts-storage-root">
+                        <span className="bee-diag-key">Bee TTS storage</span>
+                        <span className="bee-diag-val" style={{ wordBreak: 'break-all' }}>{String(diagData.tts_storage_root)}</span>
+                      </div>
+                    )}
+                    {(() => {
+                      const probe = diagData.tts_storage_probe as Record<string, unknown> | undefined;
+                      if (!probe) return null;
+                      const ok = probe.ok === true;
+                      const detail = String(probe.detail ?? (ok ? 'writable' : 'unavailable'));
+                      const likelyCause = probe.likely_cause ? ` (${String(probe.likely_cause)})` : '';
+                      return (
+                        <div className={`bee-diag-row ${ok ? '' : 'bee-diag-row--error'}`} data-testid="bee-tts-storage-probe">
+                          <span className="bee-diag-key">TTS write probe</span>
+                          <span className={`bee-diag-val bee-diag-val--${ok ? 'ok' : 'err'}`} style={{ wordBreak: 'break-all' }}>
+                            {ok ? 'writable' : `blocked${likelyCause}`}: {detail}
+                          </span>
+                        </div>
+                      );
+                    })()}
                     {diagData.last_error && (
                       <div className="bee-diag-row bee-diag-row--error">
                         <span className="bee-diag-key">Last error</span>
@@ -6035,6 +7030,81 @@ export default function BeeStrip() {
         document.body
       )}
 
+      {weatherAlertNotice && createPortal(
+        <div
+          className="bee-weather-alert-overlay"
+          role="alertdialog"
+          aria-modal="false"
+          aria-label="National Weather Service alert"
+        >
+          <div className={`bee-weather-alert-card bee-weather-alert-card--${weatherAlertNoticeLevel}`}>
+            <div className="bee-weather-alert-banner">
+              <span className="bee-weather-alert-banner__label">
+                {weatherAlertNotice.alert.event || 'Weather Alert'}
+              </span>
+              <span className="bee-weather-alert-banner__place">
+                {weatherAlertLocationLabel(weatherAlertNotice.result, weatherAlertNotice.locationContext)}
+              </span>
+              <button
+                type="button"
+                className="bee-weather-alert-close"
+                onClick={() => setWeatherAlertNotice(null)}
+                aria-label="Dismiss weather alert"
+                title="Dismiss"
+              >
+                ×
+              </button>
+            </div>
+            <div className="bee-weather-alert-body">
+              <div className="bee-weather-alert-headline">
+                {weatherAlertNotice.alert.headline || weatherAlertNotice.alert.event}
+              </div>
+              <div className="bee-weather-alert-meta">
+                <span>{weatherAlertNotice.alert.severity || 'Alert'}</span>
+                {weatherAlertNotice.alert.urgency && <span>{weatherAlertNotice.alert.urgency}</span>}
+                {weatherAlertNotice.alert.expires && (
+                  <span>Expires {formatWeatherAlertDate(weatherAlertNotice.alert.expires)}</span>
+                )}
+              </div>
+              {weatherAlertNotice.alert.instruction && (
+                <div className="bee-weather-alert-instruction">
+                  {weatherAlertNotice.alert.instruction}
+                </div>
+              )}
+              {!weatherAlertNotice.alert.instruction && weatherAlertNotice.alert.description && (
+                <div className="bee-weather-alert-instruction">
+                  {weatherAlertNotice.alert.description}
+                </div>
+              )}
+              <div className="bee-weather-alert-actions">
+                <button
+                  type="button"
+                  className="bee-weather-alert-action bee-weather-alert-action--primary"
+                  onClick={() => {
+                    window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'webview' }));
+                    queueAiWebViewOpen({
+                      url: weatherAlertDetailUrl(weatherAlertNotice.alert, weatherAlertNotice.result),
+                      label: `NWS ${weatherAlertNotice.alert.event || 'Weather Alert'}`,
+                      source: 'dugbee-weather-alert',
+                    });
+                  }}
+                >
+                  Open NWS Details
+                </button>
+                <button
+                  type="button"
+                  className="bee-weather-alert-action"
+                  onClick={() => setWeatherAlertNotice(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
       {/* ── Voice Control Center — slide-up panel above the bee strip ── */}
       {showVCC && createPortal(
         <VoiceControlCenter
@@ -6057,6 +7127,11 @@ export default function BeeStrip() {
         />,
         document.body
       )}
-    </div>
+      </div>
+      {beeRoaming && typeof document !== 'undefined' && createPortal(
+        beeFloaterNode,
+        document.body,
+      )}
+    </>
   );
 }

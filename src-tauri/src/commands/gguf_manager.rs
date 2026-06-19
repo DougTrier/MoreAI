@@ -35,7 +35,7 @@ pub struct LocalGgufFile {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HfGgufModel {
-    pub id: String,        // e.g. "bartowski/Llama-3.2-3B-Instruct-GGUF"
+    pub id: String, // e.g. "bartowski/Llama-3.2-3B-Instruct-GGUF"
     pub author: String,
     pub name: String,
     pub downloads: u64,
@@ -113,7 +113,12 @@ fn lmstudio_model_dirs() -> Vec<std::path::PathBuf> {
     if let Some(home) = dirs::home_dir() {
         dirs.push(home.join(".lmstudio").join("models"));
         // LM Studio also sometimes uses this path
-        dirs.push(home.join("AppData").join("Roaming").join("LM Studio").join("models"));
+        dirs.push(
+            home.join("AppData")
+                .join("Roaming")
+                .join("LM Studio")
+                .join("models"),
+        );
         // Common user-configured paths
         dirs.push(home.join("lm-studio").join("models"));
         dirs.push(home.join("LMStudio").join("models"));
@@ -141,7 +146,9 @@ fn huggingface_cache_dirs() -> Vec<std::path::PathBuf> {
 
 fn scan_dir_for_ggufs(dir: &std::path::Path, source: &str) -> Vec<LocalGgufFile> {
     let mut results = Vec::new();
-    let Ok(walker) = std::fs::read_dir(dir) else { return results; };
+    let Ok(walker) = std::fs::read_dir(dir) else {
+        return results;
+    };
 
     for entry in walker.flatten() {
         let path = entry.path();
@@ -153,7 +160,8 @@ fn scan_dir_for_ggufs(dir: &std::path::Path, source: &str) -> Vec<LocalGgufFile>
             }
         } else if path.extension().and_then(|e| e.to_str()) == Some("gguf") {
             let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            let filename = path.file_name()
+            let filename = path
+                .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("")
                 .to_string();
@@ -177,9 +185,15 @@ fn make_display_name(filename: &str) -> String {
     // Remove common quant suffixes for display, keep the model name clean
     let parts: Vec<&str> = base.split('-').collect();
     // Find where the quant tag starts (Q4_K_M, Q8_0, etc.)
-    let name_parts: Vec<&str> = parts.iter()
-        .take_while(|p| !p.starts_with('Q') && !p.starts_with('q')
-            && !p.starts_with("IQ") && **p != "f16" && **p != "f32")
+    let name_parts: Vec<&str> = parts
+        .iter()
+        .take_while(|p| {
+            !p.starts_with('Q')
+                && !p.starts_with('q')
+                && !p.starts_with("IQ")
+                && **p != "f16"
+                && **p != "f32"
+        })
         .cloned()
         .collect();
 
@@ -193,10 +207,8 @@ fn make_display_name(filename: &str) -> String {
 fn quant_label_from_filename(filename: &str) -> String {
     let lower = filename.to_lowercase();
     for tag in &[
-        "q4_k_m", "q4_k_s", "q5_k_m", "q5_k_s", "q6_k", "q8_0",
-        "q4_0", "q4_1", "q2_k", "q3_k_s", "q3_k_m", "q3_k_l",
-        "iq4_xs", "iq3_s", "iq2_m", "tq1_0", "tq2_0",
-        "f16", "f32", "bf16",
+        "q4_k_m", "q4_k_s", "q5_k_m", "q5_k_s", "q6_k", "q8_0", "q4_0", "q4_1", "q2_k", "q3_k_s",
+        "q3_k_m", "q3_k_l", "iq4_xs", "iq3_s", "iq2_m", "tq1_0", "tq2_0", "f16", "f32", "bf16",
     ] {
         if lower.contains(tag) {
             return tag.to_uppercase();
@@ -220,11 +232,20 @@ async fn get_ollama_model_names() -> Vec<String> {
         return vec![];
     };
     #[derive(Deserialize)]
-    struct TagsResp { models: Vec<OllamaModel> }
+    struct TagsResp {
+        models: Vec<OllamaModel>,
+    }
     #[derive(Deserialize)]
-    struct OllamaModel { name: String }
-    let Ok(tags) = resp.json::<TagsResp>().await else { return vec![]; };
-    tags.models.into_iter().map(|m| m.name.split(':').next().unwrap_or("").to_string()).collect()
+    struct OllamaModel {
+        name: String,
+    }
+    let Ok(tags) = resp.json::<TagsResp>().await else {
+        return vec![];
+    };
+    tags.models
+        .into_iter()
+        .map(|m| m.name.split(':').next().unwrap_or("").to_string())
+        .collect()
 }
 
 // ── Tauri Commands ────────────────────────────────────────────────────────────
@@ -241,7 +262,11 @@ pub async fn scan_local_gguf_files() -> Result<Vec<LocalGgufFile>, String> {
     for dir in lmstudio_model_dirs() {
         let mut files = scan_dir_for_ggufs(&dir, "lmstudio");
         for f in &mut files {
-            let base = f.filename.trim_end_matches(".gguf").to_lowercase().replace(['_', '.'], "-");
+            let base = f
+                .filename
+                .trim_end_matches(".gguf")
+                .to_lowercase()
+                .replace(['_', '.'], "-");
             f.already_in_ollama = ollama_names.iter().any(|n| {
                 n.to_lowercase().replace(['_', '.'], "-").contains(&base)
                     || base.contains(&n.to_lowercase().replace(['_', '.'], "-"))
@@ -253,10 +278,14 @@ pub async fn scan_local_gguf_files() -> Result<Vec<LocalGgufFile>, String> {
     for dir in huggingface_cache_dirs() {
         let mut files = scan_dir_for_ggufs(&dir, "huggingface_cache");
         for f in &mut files {
-            let base = f.filename.trim_end_matches(".gguf").to_lowercase().replace(['_', '.'], "-");
-            f.already_in_ollama = ollama_names.iter().any(|n| {
-                n.to_lowercase().replace(['_', '.'], "-").contains(&base)
-            });
+            let base = f
+                .filename
+                .trim_end_matches(".gguf")
+                .to_lowercase()
+                .replace(['_', '.'], "-");
+            f.already_in_ollama = ollama_names
+                .iter()
+                .any(|n| n.to_lowercase().replace(['_', '.'], "-").contains(&base));
         }
         all.extend(files);
     }
@@ -265,10 +294,14 @@ pub async fn scan_local_gguf_files() -> Result<Vec<LocalGgufFile>, String> {
     if more_ai_dir.exists() {
         let mut files = scan_dir_for_ggufs(&more_ai_dir, "more_ai");
         for f in &mut files {
-            let base = f.filename.trim_end_matches(".gguf").to_lowercase().replace(['_', '.'], "-");
-            f.already_in_ollama = ollama_names.iter().any(|n| {
-                n.to_lowercase().replace(['_', '.'], "-").contains(&base)
-            });
+            let base = f
+                .filename
+                .trim_end_matches(".gguf")
+                .to_lowercase()
+                .replace(['_', '.'], "-");
+            f.already_in_ollama = ollama_names
+                .iter()
+                .any(|n| n.to_lowercase().replace(['_', '.'], "-").contains(&base));
         }
         all.extend(files);
     }
@@ -293,13 +326,16 @@ pub async fn import_gguf_to_ollama(
     model_name: String,
 ) -> Result<(), String> {
     let emit = |stage: &str, pct: f64, done: bool, err: Option<String>| {
-        let _ = app.emit("gguf:import_progress", GgufImportProgress {
-            stage: stage.to_string(),
-            model_name: model_name.clone(),
-            percent: pct,
-            done,
-            error: err,
-        });
+        let _ = app.emit(
+            "gguf:import_progress",
+            GgufImportProgress {
+                stage: stage.to_string(),
+                model_name: model_name.clone(),
+                percent: pct,
+                done,
+                error: err,
+            },
+        );
     };
 
     // Validate path
@@ -350,7 +386,9 @@ pub async fn import_gguf_to_ollama(
         while let Some(pos) = buf.find('\n') {
             let line = buf[..pos].trim().to_string();
             buf.drain(..=pos);
-            if line.is_empty() { continue; }
+            if line.is_empty() {
+                continue;
+            }
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(&line) {
                 let status = json["status"].as_str().unwrap_or("").to_string();
                 if let Some(err) = json["error"].as_str() {
@@ -369,7 +407,9 @@ pub async fn import_gguf_to_ollama(
     let now = chrono::Utc::now().to_rfc3339();
     let id = uuid::Uuid::new_v4().to_string();
     let display = model_name
-        .split(':').next().unwrap_or(&model_name)
+        .split(':')
+        .next()
+        .unwrap_or(&model_name)
         .replace(['-', '_'], " ");
 
     let _ = sqlx::query!(
@@ -423,33 +463,45 @@ pub async fn search_hf_gguf_catalog(
         return Err(format!("HuggingFace returned HTTP {}", resp.status()));
     }
 
-    let models: Vec<HfApiModel> = resp.json().await
+    let models: Vec<HfApiModel> = resp
+        .json()
+        .await
         .map_err(|e| format!("Failed to parse HuggingFace response: {e}"))?;
 
-    let results = models.into_iter().map(|m| {
-        let repo_id = if m.model_id.is_empty() { m.id.clone() } else { m.model_id.clone() };
-        let name = repo_id.split('/').last().unwrap_or(&repo_id).to_string();
-        let base_model = m.card_data.and_then(|cd| {
-            cd.base_model.and_then(|v| {
-                if let serde_json::Value::String(s) = &v { Some(s.clone()) }
-                else if let serde_json::Value::Array(arr) = &v {
-                    arr.first().and_then(|s| s.as_str()).map(|s| s.to_string())
-                } else { None }
-            })
-        });
-        HfGgufModel {
-            id: repo_id,
-            author: m.author,
-            name,
-            downloads: m.downloads,
-            likes: m.likes,
-            description: String::new(),
-            tags: m.tags,
-            created_at: m.created_at,
-            updated_at: m.last_modified,
-            base_model,
-        }
-    }).collect();
+    let results = models
+        .into_iter()
+        .map(|m| {
+            let repo_id = if m.model_id.is_empty() {
+                m.id.clone()
+            } else {
+                m.model_id.clone()
+            };
+            let name = repo_id.split('/').last().unwrap_or(&repo_id).to_string();
+            let base_model = m.card_data.and_then(|cd| {
+                cd.base_model.and_then(|v| {
+                    if let serde_json::Value::String(s) = &v {
+                        Some(s.clone())
+                    } else if let serde_json::Value::Array(arr) = &v {
+                        arr.first().and_then(|s| s.as_str()).map(|s| s.to_string())
+                    } else {
+                        None
+                    }
+                })
+            });
+            HfGgufModel {
+                id: repo_id,
+                author: m.author,
+                name,
+                downloads: m.downloads,
+                likes: m.likes,
+                description: String::new(),
+                tags: m.tags,
+                created_at: m.created_at,
+                updated_at: m.last_modified,
+                base_model,
+            }
+        })
+        .collect();
 
     Ok(results)
 }
@@ -475,7 +527,9 @@ pub async fn list_gguf_files_for_repo(
         }
     }
 
-    let resp = req.send().await
+    let resp = req
+        .send()
+        .await
         .map_err(|e| format!("Cannot reach HuggingFace: {e}"))?;
 
     if matches!(resp.status().as_u16(), 401 | 403 | 404) {
@@ -489,11 +543,17 @@ pub async fn list_gguf_files_for_repo(
     }
 
     #[derive(Deserialize)]
-    struct ModelInfo { siblings: Vec<HfFileMeta> }
-    let info: ModelInfo = resp.json().await
+    struct ModelInfo {
+        siblings: Vec<HfFileMeta>,
+    }
+    let info: ModelInfo = resp
+        .json()
+        .await
         .map_err(|e| format!("Cannot parse HF response: {e}"))?;
 
-    let mut files: Vec<HfGgufFile> = info.siblings.into_iter()
+    let mut files: Vec<HfGgufFile> = info
+        .siblings
+        .into_iter()
         .filter(|f| f.rfilename.to_lowercase().ends_with(".gguf"))
         .map(|f| {
             let size_mb = f.size.map(|s| (s as f64) / (1024.0 * 1024.0));
@@ -511,8 +571,11 @@ pub async fn list_gguf_files_for_repo(
 
     // Sort: recommended first, then by size
     files.sort_by(|a, b| {
-        b.recommended.cmp(&a.recommended)
-            .then_with(|| a.size_bytes.unwrap_or(u64::MAX).cmp(&b.size_bytes.unwrap_or(u64::MAX)))
+        b.recommended.cmp(&a.recommended).then_with(|| {
+            a.size_bytes
+                .unwrap_or(u64::MAX)
+                .cmp(&b.size_bytes.unwrap_or(u64::MAX))
+        })
     });
 
     Ok(files)
@@ -530,22 +593,30 @@ pub async fn download_and_import_gguf(
     model_name: String,
 ) -> Result<(), String> {
     let emit = |stage: &str, pct: f64, done: bool, err: Option<String>| {
-        let _ = app.emit("gguf:import_progress", GgufImportProgress {
-            stage: stage.to_string(),
-            model_name: model_name.clone(),
-            percent: pct,
-            done,
-            error: err,
-        });
+        let _ = app.emit(
+            "gguf:import_progress",
+            GgufImportProgress {
+                stage: stage.to_string(),
+                model_name: model_name.clone(),
+                percent: pct,
+                done,
+                error: err,
+            },
+        );
     };
 
     // Retrieve optional HF token
-    let hf_token = crate::key_store::retrieve_key("__hf_token__").await.unwrap_or_default();
-    let hf_token = if hf_token.is_empty() { None } else { Some(hf_token) };
+    let hf_token = crate::key_store::retrieve_key("__hf_token__")
+        .await
+        .unwrap_or_default();
+    let hf_token = if hf_token.is_empty() {
+        None
+    } else {
+        Some(hf_token)
+    };
 
     let save_dir = more_ai_gguf_dir();
-    std::fs::create_dir_all(&save_dir)
-        .map_err(|e| format!("Cannot create GGUF directory: {e}"))?;
+    std::fs::create_dir_all(&save_dir).map_err(|e| format!("Cannot create GGUF directory: {e}"))?;
 
     let safe_filename = filename.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
     let dest_path = save_dir.join(&safe_filename);
@@ -590,19 +661,24 @@ pub async fn download_and_import_gguf(
 
     let total = resp.content_length().unwrap_or(0);
     let mut downloaded: u64 = 0;
-    let mut out = tokio::fs::File::create(&dest_path).await
+    let mut out = tokio::fs::File::create(&dest_path)
+        .await
         .map_err(|e| format!("Cannot create output file: {e}"))?;
     let mut stream = resp.bytes_stream();
     let mut last_emit = std::time::Instant::now();
 
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("Stream error: {e}"))?;
-        out.write_all(&chunk).await.map_err(|e| format!("Write error: {e}"))?;
+        out.write_all(&chunk)
+            .await
+            .map_err(|e| format!("Write error: {e}"))?;
         downloaded += chunk.len() as u64;
         if last_emit.elapsed().as_millis() >= 300 {
             let pct = if total > 0 {
                 2.0 + ((downloaded as f64 / total as f64) * 65.0)
-            } else { 30.0 };
+            } else {
+                30.0
+            };
             emit(&format!("Downloading... {:.1}%", pct), pct, false, None);
             last_emit = std::time::Instant::now();
         }

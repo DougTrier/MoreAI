@@ -1,12 +1,12 @@
 # Build Metrics - More AI by Trier OS
 
 **Version:** 1.0.8  
-**Updated:** 2026-06-10
+**Updated:** 2026-06-18
 **Project started:** 2026-05-12 (first commit: `c21a131`)  
 **Platform:** Tauri 2 (Rust + WebView2) + React 19 + TypeScript + SQLite  
 **Maintained by:** Doug Trier / Trier OS
 
-This snapshot was refreshed from the live repository, fresh `dist/assets` output from `npm run build`, `package.json`, `npm ls --depth=0`, `npm run e2e`, `node scripts\scan_ipc.cjs`, direct tracked-source counts, and the 2026-06-10 release packaging pass. The current release artifacts include the shared Python runtime, ACE-Step music runtime, Playwright browser archive when present, BitNet engine when present, and release manifest resources injected by `scripts\build-release.ps1`.
+This snapshot was refreshed from the live repository, fresh `dist/assets` output from `npm run build`, `package.json`, `npm ls --depth=0`, `npm run e2e`, `node scripts\scan_ipc.cjs`, direct tracked-source counts, the 2026-06-14 pre-installer verification pass, and the 2026-06-18 DB stabilization pass. The current release artifacts include the shared Python runtime, ACE-Step music runtime, Playwright browser archive when present, BitNet engine when present, and release manifest resources injected by `scripts\build-release.ps1`.
 
 ---
 
@@ -54,8 +54,8 @@ The measured set is based on tracked repository files and excludes `node_modules
 | Distinct frontend literal invokes | 962 |
 | Frontend invokes missing Rust handlers | 0 |
 | Rust command modules in `src-tauri/src/commands` | 287 |
-| SQLite migration files | 285 |
-| Latest migration | `0308_external_app_api_contract.sql` |
+| SQLite migration files | 288 |
+| Latest migration | `0311_repair_model_selection_view_v2.sql` |
 | Playwright spec files | 12 |
 | i18n JSON files | 24 |
 | Manual body translation files | 11 |
@@ -78,28 +78,30 @@ Current production assets show the Phase 12 frontend split: the app shell is muc
 
 | Asset | Bytes | MiB | Notes |
 |---|---:|---:|---|
-| `index-CXb633EZ.js` | 2,529,900 | 2.41 | Current app shell JS |
-| `IdeWorkspace-jRmE0S_q.js` | 3,913,929 | 3.73 | Deferred IDE workspace |
-| `ChatWorkspace-ctNYrWAL.js` | 961,004 | 0.92 | Deferred chat workspace |
+| `index-CS6OqMkC.js` | 2,653,091 | 2.53 | Current app shell JS |
+| `IdeWorkspace-nAtzi-NO.js` | 3,906,881 | 3.73 | Deferred IDE workspace |
+| `ChatWorkspace-DYxQPHqN.js` | 962,362 | 0.92 | Deferred chat workspace |
+| `index-CIzz4Q8R.js` | 406,905 | 0.39 | Deferred dependency chunk |
+| `index-C0ssU7OU.js` | 6,860 | 0.01 | Deferred helper chunk |
 | `ts.worker-Ct8xGfhc.js` | 6,034,986 | 5.76 | Monaco TypeScript worker |
 | `css.worker-DvvB8wZy.js` | 1,030,946 | 0.98 | Monaco CSS worker |
 | `html.worker-DQ8-lMZb.js` | 693,661 | 0.66 | Monaco HTML worker |
 | `json.worker-CZ0dlvk8.js` | 383,595 | 0.37 | Monaco JSON worker |
 | `editor.worker-CZyr7Ur9.js` | 252,315 | 0.24 | Monaco editor worker |
-| `wardley-L42UT6IY-C_UIqO6y.js` | 612,514 | 0.58 | Deferred visualization dependency |
-| `mermaid.core-BHMDRqOH.js` | 588,196 | 0.56 | Deferred Mermaid dependency |
-| `index-BFJo00wo.css` | 111,205 | 0.11 | Current app shell CSS |
-| `IdeWorkspace-Clk-RhI2.css` | 232,498 | 0.22 | Deferred IDE workspace CSS |
-| `ChatWorkspace-BnbI9Mbd.css` | 79,452 | 0.08 | Deferred chat workspace CSS |
+| `wardley-L42UT6IY-DyttIvvf.js` | 612,514 | 0.58 | Deferred visualization dependency |
+| `mermaid.core-Fm7Uc3Nm.js` | 588,196 | 0.56 | Deferred Mermaid dependency |
+| `index-D08msNG8.css` | 117,060 | 0.11 | Current app shell CSS |
+| `IdeWorkspace-BJB_-Opf.css` | 233,174 | 0.22 | Deferred IDE workspace CSS |
+| `ChatWorkspace-DoDCvkgK.css` | 79,584 | 0.08 | Deferred chat workspace CSS |
 
 ### Phase 12 Performance Delta
 
 | Metric | Before Phase 12 | Current asset output / last measured runtime result |
 |---|---:|---:|
-| Main JS bundle | 9.358 MiB | 2.41 MiB |
+| Main JS bundle | 9.358 MiB | 2.53 MiB |
 | Main CSS bundle | 0.914 MiB | 0.11 MiB |
-| Total JS shipped | 23.539 MiB | 22.974 MiB |
-| Total CSS shipped | 0.915 MiB | 0.946 MiB |
+| Total JS shipped | 23.539 MiB | 22.261 MiB |
+| Total CSS shipped | 0.915 MiB | 0.964 MiB |
 | App shell ready average | 2,864 ms | 2,459 ms |
 | DOMContentLoaded | 1,602 ms | 320 ms |
 | JS heap used | 21.12 MiB | 12.27 MiB |
@@ -245,7 +247,10 @@ Root Python sidecar/agent files total 18 files and 9,375 lines.
 | OpenRouter 429 handling | A `429` is returned by OpenRouter or its upstream provider, but More AI can trigger it by sending too many OpenRouter requests simultaneously. The engine now reduces that burst pressure. |
 | CPP / BitNet voice models | llama.cpp / BitNet-style models reserved as DugBee Spokesperson are hidden from normal Chat selection while serving the voice lane. Voice/Talk To can still target them explicitly. |
 | Local model chat routing | Ollama models stream through the native Ollama gateway path instead of the OpenAI-compatible fallback path, avoiding bad `/api/v1/chat/completions` URLs. |
+| Runtime ownership | Ollama is a managed external runtime for this release: More AI installs, starts, stops, repairs, scans, and imports it, but does not bundle the Ollama engine. llama.cpp / BitNet is the More AI-owned CPU-safe runtime when `bitnet_engine\llama-server.exe` is present. |
 | DugBee TTS warm-up | Bee TTS may report `null` during startup and briefly fall back to Web Speech while the polished voice loads. This can resolve after warm-up; the UI should continue to show readiness rather than treating the first warning as permanent failure. |
+| Bee TTS storage diagnostics | Bee `/health` and `/diagnostics` expose the TTS storage root, write probe, Piper voice directory, and voice preference files separately from SQLite DB Health so voice-cache failures do not masquerade as database failures. |
+| DugBee database health answers | DugBee answers database/startup-health questions locally from `get_database_health_report`, including key-store degradation, recovery files, startup DB signals, and recommended fixes without depending on a model route. |
 
 ---
 
@@ -255,10 +260,13 @@ These gates are measurable release-candidate checks for the compilation/runtime 
 
 | Gate | Scenario | Pass Condition |
 |---|---|---|
+| CM-00 database health | Clean install or upgrade profile startup. | No database recovery dialog appears; Settings > Local LLM > Database Health reports no active live-recovery DB on clean profiles, no modified-applied-migration error, no degraded `keys.db`, and no readonly/locked WAL/SHM diagnostic. |
 | CM-01 clean install | Install on a clean Windows user profile with no terminal commands. | Installer completes, first launch reaches the app/onboarding shell, required app data directories and SQLite databases are created automatically, and no setup stack trace is shown. |
 | CM-02 DugBee voice readiness | First launch on a clean machine. | DugBee polished voice assets are ready within the configured grace window, or fallback is clearly labeled; diagnostics show the exact TTS engine in use. |
-| CM-03 runtime inventory | Open Settings / diagnostics after first launch. | Runtime manifest reports WebView2/browser prerequisites, embedded Python and wheels, DugBee voice assets, FFmpeg/media tools, Ollama, llama.cpp/BitNet, ComfyUI/image runner, and GPU-driver guidance as `installed`, `missing`, `needs_approval`, or `unsupported`, with one guided action for every missing dependency tied to a visible feature. |
+| CM-03 runtime inventory | Open Settings / diagnostics after first launch. | Runtime manifest reports WebView2/browser prerequisites, embedded Python and wheels, DugBee voice assets, FFmpeg/media tools, Ollama, llama.cpp/BitNet, ComfyUI/image runner, and GPU-driver guidance with both health state (`running`, `ready`, `warning`, `missing`, `unsupported`, or inventory-only guidance) and ownership state (`bundled_more_ai`, `managed_external`, `guided_external`, `host_platform`, or `inventory_only`), with one guided action for every missing dependency tied to a visible feature. |
 | CM-04 first-run scan before download | Launch with existing local AI assets seeded. | More AI scans Ollama, llama.cpp/BitNet, Hugging Face cache, LM Studio, ComfyUI, and More AI model folders before downloading; usable models are imported once into the correct registries/selectors. |
+| CM-04A local asset inventory | Launch with Hugging Face, LM Studio, ComfyUI, and More AI model folders populated. | First-run inventory reports asset rows and state counts using `ready_chat`, `ready_gguf`, `ready_image`, `ready_audio`, `ready_video`, `needs_runtime`, `inventory_only`, and `unsupported`; only `ready_chat` assets enter runnable selectors automatically, while external GGUF files show the More AI BitNet import action. |
+| CM-04B Model Setup Center | Open Settings -> Local LLM / Download Models on clean, offline, existing-model, low-RAM, CPU-only, GPU, and provider-key profiles. | One intent-first Model Setup Center recommends chat, code, image, music, video, voice, document, IDE, and swarm paths from the curated model manifest, runtime dependency manifest, hardware scoring, local inventory, configured provider-key status, and network availability. Primary cards keep source/vendor complexity behind Advanced details and expose only real setup actions. |
 | CM-05 no local models | Launch with no usable local models or provider keys. | App does not open into an empty AI dead end; it shows the approved Starter Pack notice, chooses one Ollama starter and one CPU-safe llama.cpp/BitNet fallback from hardware fit, and exposes progress plus Skip and Cancel controls. |
 | CM-06 hardware-fit warning | Attempt to install a model beyond detected RAM/VRAM/disk comfort. | Model catalog shows `good`, `acceptable`, `risky`, or `unsupported`; risky choices show a plain-language warning with the reason and let the user continue when the runtime can still attempt the model. |
 | CM-07 selector hygiene | Inspect Chat, DugBee, IDE, Picture Editor, and setup selectors after scan/import. | Primary selectors show only installed and runnable models for that surface; duplicates are collapsed; voice-only or reserved service models are hidden from normal Chat. |
@@ -274,7 +282,7 @@ Every release candidate should ship both a runtime manifest and a curated model 
 
 | Manifest | Required Fields |
 |---|---|
-| Runtime manifest | Runtime ID, display name, feature owner, bundled/managed/guided install mode, required/optional flag, current version, expected version or version range, install path or discovery source, health check command/endpoint, installed size, license/provenance, last verified date, current status, and repair/setup action. |
+| Runtime manifest | Runtime ID, display name, feature owner, explicit ownership mode, bundled/managed/guided install mode, required/optional flag, current version, expected version or version range, install path or discovery source, health check command/endpoint, installed size, license/provenance, last verified date, current health status, and repair/setup action. |
 | Model manifest | Stable model ID, display name, provider/source, runtime target, capabilities, input/output modalities, download size, installed size, RAM/VRAM/GPU/CPU/disk guidance, hardware-fit rules, quality tier, best-for tags, source URL, license notes, checksum or provenance, last verified date, deprecation status, and recommended replacement. |
 | Starter Pack subset | One hardware-fit Ollama chat starter, one CPU-safe llama.cpp/BitNet fallback, independent DugBee voice assets, selector registration targets, expected download size range, and rollback/repair metadata. |
 
@@ -297,29 +305,124 @@ npm run typecheck
 npm run lint
 npm run build
 npm run e2e:smoke
+npm run e2e:first-run-onboarding
 npm run e2e
+npm run test:release-packaging
+npm run test:db-health
+npm run test:migrations
+npm run test:phase10-regression
+npm run audit:manual
+npm run audit:i18n
+npm run audit:jsx-i18n
 node scripts\scan_ipc.cjs
 node scripts\test_frontend_lazy_tabs_contract.cjs
 node scripts\test_monaco_editor_contract.cjs
 node scripts\test_ide_agent_audit_contract.cjs
 node scripts\test_renderer_boundary_contract.cjs
+node scripts\test_model_setup_center_contract.cjs
 node scripts\measure_frontend_performance.cjs
 ```
 
-Document refresh checks run on 2026-06-10:
+Current verification checks run through 2026-06-14:
 
 - `npm run typecheck`: passed
 - `npm run lint`: passed
 - `npm run build`: passed; Vite reported non-fatal large-chunk and static/dynamic import warnings
-- `npm run e2e`: passed full Playwright traversal; 218 passed and 6 skipped
+- `npm run e2e`: passed full Playwright traversal; 230 passed and 6 skipped
 - `node scripts\scan_ipc.cjs`: 1,740 registered Rust handlers, 962 frontend literal invokes, 0 missing handlers
-- Current `dist/assets` inspected after a fresh production frontend build: 254 asset files, 22.974 MiB JS, 0.946 MiB CSS
-- Current migrations inspected: 285 SQL migrations, latest `0308_external_app_api_contract.sql`
+- Current `dist/assets` inspected after a fresh production frontend build: 255 asset files, 22.261 MiB JS, 0.964 MiB CSS
+- Current migrations inspected: 288 SQL migrations, latest `0311_repair_model_selection_view_v2.sql`
 - Current CSP and capability files inspected directly
 - Current Monaco worker/language-service wiring inspected directly
-- Rust `cargo` test suites were not rerun during this 2026-06-10 documentation refresh
+- `cargo check`: passed from `src-tauri`; full Rust unit/integration suites remain separate from this pre-installer gate
 
-Phase 12 validation already completed before this documentation refresh:
+Phase 7 Model Setup Center verification run on 2026-06-14:
+
+- `npm run test:model-setup-center`: passed
+- `npm run test:local-model-inventory`: passed
+- `npm run test:model-management`: passed
+- `npm run test:runtime-dependencies`: passed
+- `npm run test:clean-machine-acceptance`: passed
+
+Phase 8 First-Run Onboarding verification run on 2026-06-14:
+
+- `npm run e2e:first-run-onboarding`: passed; 8 Playwright profiles covered no local models, existing Ollama, existing LM Studio GGUF, existing Hugging Face GGUF, no GPU, offline, skipped Starter Pack, and returning user.
+- `npm run test:first-run-onboarding`: passed.
+- `npm run test:clean-machine-acceptance`: passed.
+- `npm run test:model-management`: passed.
+- `npm run typecheck`: passed.
+- First visible startup progress is asserted within 2 seconds in the first-run Playwright harness; longer backend work remains visible through startup phase rows.
+- Production EXE/MSI builds must continue using real runtime/model commands only. The first-run profiles in `e2e/mock-tauri.ts` are test-only and are not release fixtures.
+
+Phase 9 Installer Packaging verification run on 2026-06-14:
+
+- `npm run test:release-packaging`: passed.
+- `npm run typecheck`: passed.
+- `cargo check`: passed from `src-tauri`.
+- Installer art was regenerated for NSIS and Wix/MSI branding assets under `src-tauri\installer-assets`.
+- `release-resources-manifest.json` and `release-artifacts.json` are expected under `src-tauri\target\release\bundle` after release builds.
+- NSIS EXE remains the recommended installer. MSI remains blocked as an equal installer until clean external-machine Wix/MSI visual validation and launch-from-finish validation pass.
+- Release packaging guards production `src` and `src-tauri\src` against E2E-only globals and `mock-tauri` references so compiled EXE/MSI builds do not ship fake model success paths.
+
+DB Stabilization verification run on 2026-06-18:
+
+- `npm run test:db-health`: passed; covers shared SQLite opening, same-connection write probes, stable recovery names, redacted DB diagnostics, key-store degraded state, non-panicking side DB access, Settings DB Health UI exposure, cleanup preview, DugBee local DB/startup-health answers, and a live Python/sqlite3 filesystem-pressure fixture for WAL, locked/busy, and readonly behavior.
+- `npm run test:migrations`: passed; covers 288 migrations, duplicate-version blocking, documented gap tolerance, and modified-applied-migration startup guidance.
+- `npm run test:release-packaging`: passed after adding DB health and migration gates to the release process.
+- `npm run test:clean-machine-acceptance`: passed after adding DB Health and migration contract expectations to the clean-machine runbook.
+- `npm run typecheck`: passed after Settings DB Health UI wiring.
+- `cargo check`: passed from `src-tauri` after a Rust target cleanup/rebuild; Rust unit test execution remains separate from this DB contract evidence because the local Windows Rust test harness still exits with `STATUS_ENTRYPOINT_NOT_FOUND` before DB test code runs.
+
+Phase 10 Regression Wall verification run on 2026-06-14:
+
+- `npm run test:model-selectability`: passed.
+- `npm run test:local-model-inventory`: passed.
+- `npm run e2e:model-selection`: passed with 4 tests.
+- `npm run test:phase10-regression`: passed.
+- The wall includes model selection, model management, local inventory, Model Setup Center, release packaging, first-run onboarding, clean-machine acceptance, manual audit, i18n audit, JSX literal audit, model-selection E2E, and first-run onboarding E2E.
+- Manual audit remains strict green across 71 visible chapters and all 11 manual body files.
+- i18n strict audit remains key-complete across all 11 language files.
+- JSX literal audit remains advisory with 1939 potential unwrapped literals; this is tracked as translation-quality work rather than a missing-key failure.
+
+Phase 11 Documentation and Manual Truth verification run on 2026-06-14:
+
+- `node scripts\refresh_manual_currentness.cjs`: regenerated all 11 manual body files with 71 visible sections each.
+- `npm run audit:manual`: passed; same-as-English manual bodies 0, English headers in non-English manual bodies 0, stale-pattern hits 0.
+- `npm run audit:i18n`: passed strict coverage; all supported language files have 3,562 keys, 0 missing keys, and 0 extra keys.
+- `npm run audit:jsx-i18n`: advisory run completed with 1,939 potential unwrapped JSX literals.
+- `npm run test:setup-language`: passed.
+- English and Chinese manual spot checks confirmed current first-run/model setup wording, Ollama managed-external wording, BitNet/llama.cpp CPU-safe wording, and the compiled EXE/MSI no-mock rule.
+
+Phase 12 Pre-Installer Build Verification run on 2026-06-14:
+
+- `npm run typecheck`: passed.
+- `npm run lint`: passed after fixing one unused catch parameter in `src\components\GgufBrowserPanel.tsx`.
+- `npm run test:release-packaging`: passed.
+- `npm run test:phase10-regression`: passed after the model-selection E2E matrix was serialized and the generic Playwright bridge default was restored to returning-user mode unless a first-run profile is explicitly requested.
+- `npm run e2e:smoke`: passed with 4 tests.
+- `npm run e2e`: passed full traversal with 230 passed and 6 skipped.
+- `cargo check`: passed from `src-tauri`.
+- `npm run build`: passed. Accepted warnings are known chunking/performance warnings: mixed static/dynamic imports for manual/Tauri modules and large deferred chunks for Monaco, IDE, Chat, Mermaid, Wardley, and the app shell.
+- No automated verification step executed live paid provider calls; money-sensitive model routes stayed behind no-money test bridges, dry-run contracts, or local-only inventory scans.
+
+Phase 13 IDE / Orchestra release-blocker verification run on 2026-06-16:
+
+- `cargo check`: passed from `src-tauri`.
+- `npm run typecheck`: passed.
+- `node scripts\test_ide_release_blockers_contract.cjs`: passed.
+- `npm run e2e:ide-release-blockers`: passed with 4 Playwright tests.
+- `npm run e2e:smoke`: passed with 4 Playwright tests after serializing the smoke spec to avoid cold Vite lazy-chunk contention.
+- `npm run e2e:model-selection`: passed with 4 Playwright tests.
+- `npm run build`: passed after the IDE Orchestra changes. Accepted warnings remain the known Vite chunking/performance warnings: mixed static/dynamic imports for manual/Tauri modules and large deferred chunks for Monaco, IDE, Chat, Mermaid, Wardley, and the app shell.
+- Conductor/Orchestra workers now dispatch through the governed IDE agent loop instead of staged worker completions. The orchestrator remains tool-free for planning, audit, repair dispatch, and synthesis.
+- Recursive worker-to-subagent delegation is implemented as the governed `delegate_subagent` tool with inherited permissions, max-depth limits, budget clamps, cancellation registry reuse, and `agent:subagent_started` / `agent:subagent_completed` visibility events.
+- IDE Conductor runs now render a live progress message while backend workers, tools, repairs, audits, and subagents are active, then replace it with the final audited report.
+- A bounded audit-out repair pass is implemented: worker evidence is audited by the orchestrator, rejected results can dispatch governed repair workers, and final session status is `completed` only when worker/repair execution completed and the final audit accepted the result.
+- Governed `run_command` execution now emits periodic `agent:thinking` progress while commands run, reports non-zero shell exits as tool errors with stdout/stderr preserved, kills descendant processes on timeout/cancel, and lets Stop cancel command-approval waits.
+- After the command hardening, `cargo check` and `node scripts\test_ide_release_blockers_contract.cjs` passed again. `cargo test governed_command --lib` compiled the test binary but failed to launch it in this dev environment with `STATUS_ENTRYPOINT_NOT_FOUND`, so executable governed-command unit runtime is not counted as green here.
+- Remaining IDE release blocker is installed-build live-provider/local-model validation on a clean machine. The no-money harness proves routing, permissions, recursive delegation wiring, audit-out UI, and regression guards without spending provider money.
+
+Earlier frontend-splitting validation already completed before this release-readiness documentation refresh:
 
 - `npm run typecheck`
 - `npm run lint`
@@ -334,6 +437,10 @@ Phase 12 validation already completed before this documentation refresh:
 ## Release Installer Note
 
 The current v1.0.8 installers were rebuilt on 2026-06-10 using `scripts\build-release.ps1 -UseExistingRuntimeZips` after refreshing the ACE-Step music runtime and applying the installed-machine hardening pass for Ollama readiness, FFmpeg download recovery, and hidden Windows child processes. This supersedes the older app-shell-size installer note.
+
+As of the 2026-06-14 packaging audit, NSIS EXE is the recommended installer. MSI remains release-blocked as an equal installer until Wix/MSI text bleed-through and launch-from-finish behavior are fixed and visually validated at 100%, 125%, and 150% Windows scaling.
+
+Installed-build blocker note from 2026-06-15, updated 2026-06-16: Chat works on the tested installed machine, but the release candidate remains blocked until the IDE fixes are proven in an installed build. The local source build now routes Conductor/Orchestra workers through governed full-tool IDE agents, exposes recursive `delegate_subagent` tooling with inherited permissions and max-depth limits, performs an orchestrator audit-out pass, can dispatch repair workers, hardens governed command progress/cancel/error reporting, and refreshes agent-created files in the IDE tree under the focused no-money/static harness. Remaining release gates are live installed-build validation with a configured free provider route or local model, IDE run_command behavior under real provider/tool traffic, recursive delegation exercised by a real provider/local model, and MSI/EXE clean-machine relaunch verification.
 
 Release installer output folder:
 
@@ -351,6 +458,15 @@ The ACE-Step runtime zip was inspected and contains `Lib\site-packages\acestep\p
 
 Installer branding requirement: the EXE/MSI icon must use the More AI icon assets from `src-tauri/icons`, and installer UI branding must use the More AI artwork in `src-tauri/installer-assets`. See `docs/RELEASE_BUILD_PROCESS.md` for the repeatable build process, output locations, branding requirements, and rationale.
 
+New release builds now also emit:
+
+```text
+src-tauri\target\release\bundle\release-resources-manifest.json
+src-tauri\target\release\bundle\release-artifacts.json
+```
+
+`release-artifacts.json` records installer sizes, SHA-256 hashes, `recommended_installer: "nsis_exe"`, and `msi_release_status: "blocked_pending_visual_and_launch_validation"`.
+
 ---
 
 ## Current Build Commands
@@ -364,6 +480,17 @@ npm run typecheck
 
 # Production frontend build
 npm run build
+
+# Release packaging contract
+npm run test:release-packaging
+
+# No-money regression wall
+npm run test:phase10-regression
+
+# Manual and language audits
+npm run audit:manual
+npm run audit:i18n
+npm run audit:jsx-i18n
 
 # Production Tauri release build on Windows
 .\scripts\build-release.ps1
@@ -381,4 +508,4 @@ npm run e2e:smoke
 
 ---
 
-*More AI by Trier OS v1.0.8 - Build Metrics - Updated 2026-06-10*
+*More AI by Trier OS v1.0.8 - Build Metrics - Updated 2026-06-15*

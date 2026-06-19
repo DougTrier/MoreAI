@@ -47,11 +47,9 @@
 //!   query_ledger(...)                       -> Vec<LedgerEvent>
 //!   what_changed_briefing(workspace_path)   -> String
 
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
-use std::str::FromStr;
 use std::sync::OnceLock;
-use tauri::Manager;
 use uuid::Uuid;
 
 // ── Global pool ───────────────────────────────────────────────────────────────
@@ -66,6 +64,13 @@ pub fn get_memory_pool() -> &'static SqlitePool {
     MEMORY_POOL
         .get()
         .expect("[More AI] Agent memory DB pool accessed before initialization")
+}
+
+pub fn try_get_memory_pool() -> Result<&'static SqlitePool, String> {
+    MEMORY_POOL.get().ok_or_else(|| {
+        "[More AI] Agent memory database is unavailable; IDE memory features are degraded."
+            .to_string()
+    })
 }
 
 // ── Ledger event types ────────────────────────────────────────────────────────
@@ -172,28 +177,21 @@ pub struct SessionSummaryInput {
 /// Open (or create) `agent_memory.db` in the app data directory.
 /// Creates all tables. Safe to call every startup — all DDL uses IF NOT EXISTS.
 pub async fn init_agent_memory_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
+    let app_data_dir = crate::db::resolve_database_app_data_dir(app)?;
 
     std::fs::create_dir_all(&app_data_dir)
         .map_err(|e| format!("Failed to create app data dir: {e}"))?;
 
     let db_path = app_data_dir.join("agent_memory.db");
-
-    let connect_options =
-        SqliteConnectOptions::from_str(&format!("sqlite://{}", db_path.display()))
-            .map_err(|e| format!("Invalid agent memory DB path: {e}"))?
-            .create_if_missing(true)
-            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-            .foreign_keys(false);
-
-    let pool = SqlitePoolOptions::new()
-        .max_connections(4)
-        .connect_with(connect_options)
-        .await
-        .map_err(|e| format!("Failed to open agent memory DB: {e}"))?;
+    let pool = crate::db::open_recoverable_sqlite_pool(
+        &app_data_dir,
+        "agent_memory.db",
+        "agent_memory.live-recovery.db",
+        4,
+        false,
+        "agent memory",
+    )
+    .await?;
 
     let ddl: &[&str] = &[
         // ── Tier 1: Working memory (current session agent_note calls) ──────────
@@ -382,7 +380,12 @@ pub async fn append_ledger_event(
     let now = chrono::Utc::now().to_rfc3339();
     let payload_str = payload.map(|v| v.to_string());
 
-    let pool = get_memory_pool();
+    let Ok(pool) = try_get_memory_pool() else {
+        eprintln!(
+            "[More AI] agent_memory: ledger append skipped because agent_memory.db is unavailable"
+        );
+        return id;
+    };
     let _ = sqlx::query(
         "INSERT INTO agent_event_ledger (id, session_id, event_type, payload, created_at)
          VALUES (?, ?, ?, ?, ?)",
@@ -408,7 +411,12 @@ pub async fn query_ledger(
     event_type: Option<&str>,
     limit: i64,
 ) -> Vec<LedgerEvent> {
-    let pool = get_memory_pool();
+    let Ok(pool) = try_get_memory_pool() else {
+        eprintln!(
+            "[More AI] agent_memory: ledger query skipped because agent_memory.db is unavailable"
+        );
+        return Vec::new();
+    };
 
     // Resolve anchor timestamps from UUIDs
     let from_ts: Option<String> = if let Some(uid) = from_uuid {
@@ -477,7 +485,12 @@ pub async fn store_working_memory(session_id: &str, note: &str) {
 pub async fn store_working_memory_typed(session_id: &str, note: &str, note_type: &str) {
     let id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
-    let pool = get_memory_pool();
+    let Ok(pool) = try_get_memory_pool() else {
+        eprintln!(
+            "[More AI] agent_memory: working memory write skipped because agent_memory.db is unavailable"
+        );
+        return;
+    };
 
     let _ = sqlx::query(
         "INSERT INTO working_memory (id, session_id, note, note_type, created_at)
@@ -507,7 +520,12 @@ pub async fn get_notes_for_file(file_path: &str) -> Vec<String> {
     if file_path.is_empty() {
         return Vec::new();
     }
-    let pool = get_memory_pool();
+    let Ok(pool) = try_get_memory_pool() else {
+        eprintln!(
+            "[More AI] agent_memory: file note lookup skipped because agent_memory.db is unavailable"
+        );
+        return Vec::new();
+    };
 
     // Extract the bare filename for a looser search (e.g. "lib.rs" matches "src-tauri/src/lib.rs")
     let filename = std::path::Path::new(file_path)
@@ -545,7 +563,12 @@ pub async fn get_notes_for_file(file_path: &str) -> Vec<String> {
 pub async fn store_peer_message(content: &str, from_session: Option<&str>) -> String {
     let id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
-    let pool = get_memory_pool();
+    let Ok(pool) = try_get_memory_pool() else {
+        eprintln!(
+            "[More AI] agent_memory: peer message write skipped because agent_memory.db is unavailable"
+        );
+        return id;
+    };
 
     let _ = sqlx::query(
         "INSERT INTO peer_messages (id, content, from_session, created_at, dismissed)
@@ -570,7 +593,12 @@ pub async fn store_peer_message(content: &str, from_session: Option<&str>) -> St
 
 /// Fetch all undismissed peer messages, newest first.
 pub async fn get_pending_peer_messages() -> Vec<PeerMessage> {
-    let pool = get_memory_pool();
+    let Ok(pool) = try_get_memory_pool() else {
+        eprintln!(
+            "[More AI] agent_memory: peer message lookup skipped because agent_memory.db is unavailable"
+        );
+        return Vec::new();
+    };
 
     let rows = sqlx::query(
         "SELECT id, content, from_session, created_at, dismissed
@@ -632,7 +660,12 @@ pub async fn build_peer_message_context() -> String {
 /// Also: appends SESSION_END to the ledger.
 /// Fire-and-forget — called from agent:done handler.
 pub async fn write_session_summary(input: SessionSummaryInput) {
-    let pool = get_memory_pool();
+    let Ok(pool) = try_get_memory_pool() else {
+        eprintln!(
+            "[More AI] agent_memory: session summary write skipped because agent_memory.db is unavailable"
+        );
+        return;
+    };
     let now = chrono::Utc::now();
     let now_str = now.to_rfc3339();
     // 90-day expiry
@@ -903,7 +936,9 @@ async fn persist_project_memory(workspace_path: &str, findings: &[String], date_
 /// Build the memory injection block for the agent system prompt.
 /// Includes all three tiers. Capped to avoid bloating context.
 pub async fn inject_memory_context(workspace_path: &str) -> String {
-    let pool = get_memory_pool();
+    let Ok(pool) = try_get_memory_pool() else {
+        return "\n\n---\n## Memory Store Status\n\nAgent memory is degraded because agent_memory.db is unavailable. Do not claim prior memory was loaded; continue with current workspace context and mention the degraded memory store if memory matters.\n---".to_string();
+    };
     let mut parts: Vec<String> = Vec::new();
 
     // ── Operational Scars (constitutional — never decay, always surface first) ──
@@ -1076,7 +1111,9 @@ pub async fn inject_memory_context(workspace_path: &str) -> String {
 /// Generate a briefing about what happened since the last session.
 /// Pulls from: ledger events + git log.
 pub async fn what_changed_briefing(workspace_path: &str) -> String {
-    let pool = get_memory_pool();
+    let Ok(pool) = try_get_memory_pool() else {
+        return "Agent memory is degraded because agent_memory.db is unavailable; no prior-session briefing could be loaded.".to_string();
+    };
 
     // Find the last SESSION_END timestamp
     let last_session_ts: Option<String> = sqlx::query_scalar(
@@ -1256,7 +1293,12 @@ pub const TEMPERAMENTS: &[&str] = &[
 /// `.more_ai/project_personality.json`. Requires ≥ 5 sessions.
 /// Called fire-and-forget at the end of every agent session.
 pub async fn compute_project_temperament(workspace_path: &str) {
-    let pool = get_memory_pool();
+    let Ok(pool) = try_get_memory_pool() else {
+        eprintln!(
+            "[More AI] agent_memory: temperament calculation skipped because agent_memory.db is unavailable"
+        );
+        return;
+    };
     if workspace_path.is_empty() {
         return;
     }
@@ -1460,7 +1502,10 @@ pub fn read_project_personality(workspace_path: &str) -> Option<serde_json::Valu
 /// Mark a lesson as contradicted. Drops confidence_score by 0.20.
 /// Called when an outcome signal shows the lesson was wrong.
 pub async fn contradict_lesson(lesson_id: &str) {
-    let pool = get_memory_pool();
+    let Ok(pool) = try_get_memory_pool() else {
+        eprintln!("[More AI] agent_memory: skipped contradict_lesson because agent_memory.db is unavailable");
+        return;
+    };
     let now = chrono::Utc::now().to_rfc3339();
     let _ = sqlx::query(
         "UPDATE long_term_lessons
@@ -1484,7 +1529,7 @@ pub async fn list_session_summaries(
     workspace_path: String,
     limit: Option<i64>,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
     let limit = limit.unwrap_or(20).min(100);
 
     let rows = sqlx::query(
@@ -1528,7 +1573,7 @@ pub async fn list_session_summaries(
 /// List active long-term lessons.
 #[tauri::command]
 pub async fn list_long_term_lessons() -> Result<Vec<serde_json::Value>, String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
 
     let rows = sqlx::query(
         "SELECT id, lesson, times_confirmed, times_contradicted,
@@ -1560,7 +1605,7 @@ pub async fn list_long_term_lessons() -> Result<Vec<serde_json::Value>, String> 
 /// Use for catastrophic events: data corruption, migration failures, security incidents.
 #[tauri::command]
 pub async fn mark_as_scar(lesson_id: String, scar_date: Option<String>) -> Result<(), String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
     let date = scar_date.unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
     sqlx::query(
         "UPDATE long_term_lessons
@@ -1578,7 +1623,7 @@ pub async fn mark_as_scar(lesson_id: String, scar_date: Option<String>) -> Resul
 /// Remove the scar designation from a lesson (it reverts to a normal lesson).
 #[tauri::command]
 pub async fn unmark_scar(lesson_id: String) -> Result<(), String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
     sqlx::query("UPDATE long_term_lessons SET is_scar = 0, scar_date = NULL WHERE id = ?")
         .bind(&lesson_id)
         .execute(pool)
@@ -1647,7 +1692,7 @@ pub async fn query_agent_ledger(
 /// Add a lesson manually (human-authored).
 #[tauri::command]
 pub async fn add_long_term_lesson(lesson: String) -> Result<String, String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
     let id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -1671,7 +1716,7 @@ pub async fn add_long_term_lesson(lesson: String) -> Result<String, String> {
 /// Delete a lesson (sets active = 0).
 #[tauri::command]
 pub async fn retire_long_term_lesson(lesson_id: String) -> Result<(), String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
     sqlx::query("UPDATE long_term_lessons SET active = 0 WHERE id = ?")
         .bind(&lesson_id)
         .execute(pool)
@@ -1683,7 +1728,7 @@ pub async fn retire_long_term_lesson(lesson_id: String) -> Result<(), String> {
 /// Fetch working memory (Tier-1 notes) for a specific session (H1-1).
 #[tauri::command]
 pub async fn get_working_memory(session_id: String) -> Result<Vec<WorkingNote>, String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
 
     let rows = sqlx::query(
         "SELECT id, session_id, note, note_type, created_at
@@ -1715,7 +1760,7 @@ pub async fn get_working_memory(session_id: String) -> Result<Vec<WorkingNote>, 
 /// List all undismissed peer messages (H2-1 — for the Notes panel).
 #[tauri::command]
 pub async fn list_peer_messages() -> Result<Vec<PeerMessage>, String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
 
     let rows = sqlx::query(
         "SELECT id, content, from_session, created_at, dismissed
@@ -1744,7 +1789,7 @@ pub async fn list_peer_messages() -> Result<Vec<PeerMessage>, String> {
 /// Mark a peer message as dismissed (H2-1).
 #[tauri::command]
 pub async fn dismiss_peer_message(id: String) -> Result<(), String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
     sqlx::query("UPDATE peer_messages SET dismissed = 1 WHERE id = ?")
         .bind(&id)
         .execute(pool)
@@ -1804,7 +1849,7 @@ pub struct MemoryBadgeCounts {
 
 #[tauri::command]
 pub async fn get_memory_badge() -> Result<MemoryBadgeCounts, String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
     let lessons: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM long_term_lessons WHERE active = 1")
             .fetch_one(pool)
@@ -1847,7 +1892,7 @@ pub async fn get_sync_history(
     workspace_path: String,
     limit: Option<i64>,
 ) -> Result<Vec<SyncHistoryEntry>, String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
     let lim = limit.unwrap_or(10).min(50);
     let rows = sqlx::query(
         "SELECT date, sync_score, momentum_score, reorientation_count, audit_quality, task, outcome
@@ -1906,7 +1951,7 @@ pub async fn get_session_history(
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Vec<SessionHistoryEntry>, String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
     let lim = limit.unwrap_or(20).min(100);
     let off = offset.unwrap_or(0);
 
@@ -2002,7 +2047,7 @@ pub async fn get_session_history(
 /// Get the full messages JSON for a specific session (for the replay view).
 #[tauri::command]
 pub async fn get_session_messages(session_id: String) -> Result<Option<String>, String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
     let row: Option<String> =
         sqlx::query_scalar("SELECT messages FROM session_messages WHERE session_id = ?")
             .bind(&session_id)
@@ -2027,7 +2072,7 @@ pub struct OutcomeCheckResult {
 /// This is called at app startup (fire-and-forget).
 #[tauri::command]
 pub async fn check_pending_outcomes(workspace_path: String) -> Result<OutcomeCheckResult, String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
     let now = chrono::Utc::now();
     let cutoff = (now - chrono::Duration::hours(24)).to_rfc3339();
 
@@ -2143,7 +2188,10 @@ async fn check_git_revert(workspace_path: &str, files: &[String], since_date: &s
     let mut args = vec!["log", "--oneline", &since_arg, "--"];
     args.extend_from_slice(&file_args);
     let mut git_cmd = tokio::process::Command::new("git");
-    #[cfg(windows)] { git_cmd.creation_flags(0x0800_0000); }
+    #[cfg(windows)]
+    {
+        git_cmd.creation_flags(0x0800_0000);
+    }
     let out = git_cmd
         .current_dir(workspace_path)
         .args(&args)
@@ -2177,7 +2225,7 @@ pub struct DebateClaimInput {
 
 #[tauri::command]
 pub async fn store_debate_outcome(input: DebateOutcomeInput) -> Result<(), String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
     let now = chrono::Utc::now().to_rfc3339();
 
     for claim in &input.claims {
@@ -2313,7 +2361,7 @@ pub async fn get_latest_retrospective(
 
 #[tauri::command]
 pub async fn export_session_html(session_id: String) -> Result<String, String> {
-    let pool = get_memory_pool();
+    let pool = try_get_memory_pool()?;
 
     // Get summary
     let summary_row = sqlx::query(

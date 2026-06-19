@@ -1,6 +1,25 @@
 import { expect, Page } from '@playwright/test';
 import { mockTauriIPC } from './mock-tauri';
 
+type FirstRunE2EProfile =
+  | 'no-model'
+  | 'existing-ollama'
+  | 'existing-lmstudio-gguf'
+  | 'existing-hf-gguf'
+  | 'no-gpu'
+  | 'offline'
+  | 'skipped-starter'
+  | 'returning-user';
+
+interface SetupAppOptions {
+  firstRunProfile?: FirstRunE2EProfile;
+  forceOffline?: boolean;
+  waitForWorkspace?: boolean;
+  initialTab?: TabId;
+  expectStartupShellWithinMs?: number;
+  beeTtsReadyAfterMs?: number;
+}
+
 type TabId =
   | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'metrics' | 'settings' | 'manual'
   | 'emailrep' | 'docextractor' | 'briefing' | 'adversary' | 'playbooks' | 'agent'
@@ -63,10 +82,29 @@ function makeSilentWavBuffer(durationSeconds = 0.08, sampleRate = 8000): Buffer 
   return buffer;
 }
 
-export async function setupApp(page: Page) {
+export async function setupApp(page: Page, options: SetupAppOptions = {}) {
   page.on('pageerror', err => console.error('PAGE ERROR:', err.message));
   const silentWav = makeSilentWavBuffer();
+  let beeTtsFirstProbeAt: number | null = null;
+  const beeTtsReadyAfterMs = Math.max(0, options.beeTtsReadyAfterMs ?? 0);
+  const isBeeTtsReady = () => {
+    if (beeTtsReadyAfterMs <= 0) return true;
+    if (beeTtsFirstProbeAt === null) beeTtsFirstProbeAt = Date.now();
+    return Date.now() - beeTtsFirstProbeAt >= beeTtsReadyAfterMs;
+  };
   await page.route('http://127.0.0.1:7874/diagnostics**', async route => {
+    if (!isBeeTtsReady()) {
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          server: 'starting',
+          last_error: 'Mock Bee TTS is still warming',
+          last_fallback_reason: 'delayed sidecar fixture',
+        }),
+      });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -74,20 +112,55 @@ export async function setupApp(page: Page) {
         server: 'online',
         engine: 'mock',
         engine_label: 'Mock Bee TTS',
+        script_source: 'source_checkout',
+        script_path: 'G:\\More AI by Trier OS\\bee_server.py',
+        python_path: 'G:\\More AI by Trier OS\\src-tauri\\resources\\python_env\\python.exe',
+        log_dir: 'C:\\Users\\Doug\\AppData\\Roaming\\com.trieross.more-ai\\logs',
+        tts_storage_root: 'C:\\Users\\Doug\\.more_ai\\bee',
+        tts_storage_probe: { ok: true, detail: 'Bee TTS storage is writable.', likely_cause: null },
+        piper_binary_path: 'C:\\Users\\Doug\\.more_ai\\bee\\piper.exe',
+        piper_binary_ready: true,
+        piper_active_voice_downloaded: true,
+        piper_active_voice_model_path: 'C:\\Users\\Doug\\.more_ai\\bee\\voices\\en_US-lessac-medium.onnx',
+        piper_active_voice_config_path: 'C:\\Users\\Doug\\.more_ai\\bee\\voices\\en_US-lessac-medium.onnx.json',
+        piper_repair_status: 'ready',
+        piper_repair_message: 'Piper offline fallback assets are present.',
         last_error: null,
         latency_ms: 12,
       }),
     });
   });
   await page.route('http://127.0.0.1:7874/speak', async route => {
+    if (!isBeeTtsReady()) {
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Mock Bee TTS is still warming' }),
+      });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: 'audio/wav',
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Expose-Headers': 'X-More-AI-TTS-Engine',
+        'X-More-AI-TTS-Engine': 'Mock Bee TTS',
+      },
       body: silentWav,
     });
   });
   await page.addInitScript(mockTauriIPC);
-  await page.addInitScript(() => {
+  await page.addInitScript(({ firstRunProfile, forceOffline, initialTab }) => {
+    if (firstRunProfile) {
+      (window as any).__MORE_AI_E2E_FIRST_RUN_PROFILE__ = firstRunProfile;
+    }
+    if (forceOffline) {
+      Object.defineProperty(navigator, 'onLine', {
+        value: false,
+        configurable: true,
+      });
+    }
     Object.defineProperty(navigator, 'mediaDevices', {
       value: {
         getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }),
@@ -126,8 +199,13 @@ export async function setupApp(page: Page) {
     localStorage.setItem('ide_first_run_complete', 'true');
     localStorage.setItem('ide_first_agent_complete', 'true');
     localStorage.setItem('ide_workspace_path', 'G:\\More AI by Trier OS');
-    localStorage.setItem('ide_local_model_ids', JSON.stringify(['test-2']));
-    localStorage.setItem('ide_online_model_ids', JSON.stringify([]));
+    if (firstRunProfile) {
+      localStorage.removeItem('ide_local_model_ids');
+      localStorage.removeItem('ide_online_model_ids');
+    } else {
+      localStorage.setItem('ide_local_model_ids', JSON.stringify(['test-2']));
+      localStorage.setItem('ide_online_model_ids', JSON.stringify([]));
+    }
     localStorage.setItem('ide_mode', 'manual');
     localStorage.setItem('ide_agent_submode', 'chat');
     localStorage.setItem('coe_active', 'true');
@@ -135,14 +213,40 @@ export async function setupApp(page: Page) {
     localStorage.setItem('coe_startup_welcome_quiet', 'true');
     localStorage.setItem('coe_startup_welcome_seen', 'true');
     sessionStorage.setItem('coe_startup_welcome_dismissed_session', 'e2e');
-    localStorage.setItem('chat_local_model_ids', JSON.stringify(['test-2']));
-    localStorage.setItem('chat_online_model_ids', JSON.stringify([]));
+    if (firstRunProfile) {
+      localStorage.removeItem('chat_local_model_ids');
+      localStorage.removeItem('chat_online_model_ids');
+    } else {
+      localStorage.setItem('chat_local_model_ids', JSON.stringify(['test-2']));
+      localStorage.setItem('chat_online_model_ids', JSON.stringify([]));
+    }
     localStorage.removeItem('chat_peer_model_id');
-    localStorage.removeItem('app_active_tab');
+    if (initialTab) {
+      localStorage.setItem('app_active_tab', initialTab);
+    } else {
+      localStorage.removeItem('app_active_tab');
+    }
     localStorage.removeItem('app_expanded_cat');
+  }, {
+    firstRunProfile: options.firstRunProfile ?? null,
+    forceOffline: options.forceOffline ?? false,
+    initialTab: options.initialTab ?? null,
   });
-  await page.goto('/');
+  // The app is a Vite-powered SPA; the browser `load` event can lag behind the
+  // actual usable shell while large lazy chunks/assets finish compiling. The
+  // shared Suspense boundary also keeps showing the workspace fallback until the
+  // initial Chat workspace resolves, so the setup contract is: shell visible,
+  // primary navigation available, and no workspace still hidden behind the
+  // fallback. That mirrors when a human can safely start changing tabs.
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  if (options.expectStartupShellWithinMs) {
+    await expect(page.getByTestId('first-run-progress-shell')).toBeVisible({ timeout: options.expectStartupShellWithinMs });
+  }
   await expect(page.locator('.app-shell')).toBeVisible({ timeout: 10000 });
+  await expect(page.locator('#btn-manual')).toBeVisible({ timeout: 10000 });
+  if (options.waitForWorkspace !== false) {
+    await expect(page.locator('.workspace-loading')).toBeHidden({ timeout: 20000 });
+  }
 }
 
 export async function navigateByEvent(page: Page, tab: TabId) {

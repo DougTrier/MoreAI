@@ -59,7 +59,23 @@ pub struct LocalRuntimeInventory {
     pub lm_studio_live_server_count: usize,
     pub lm_studio_live_model_count: usize,
     pub discovered_image_asset_count: usize,
+    pub inventory_state_counts: HashMap<String, usize>,
+    pub assets: Vec<LocalInventoryAsset>,
     pub scanned_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalInventoryAsset {
+    pub id: String,
+    pub source: String,
+    pub path: String,
+    pub filename: String,
+    pub state: String,
+    pub runtime_target: String,
+    pub capability: String,
+    pub reason: String,
+    pub next_action: String,
+    pub size_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -115,6 +131,27 @@ pub async fn run_first_run_ai_bootstrap(
         inventory.lm_studio_folder_model_count,
         inventory.lm_studio_live_server_count
     ));
+    if let Some(count) = inventory.inventory_state_counts.get("ready_gguf").copied() {
+        if count > 0 {
+            actions.push(format!(
+                "Found {count} external GGUF file(s) in LM Studio, Hugging Face, or local folders. They are compatible with More AI's llama.cpp / BitNet import path, but are not silently copied on first launch."
+            ));
+        }
+    }
+    if let Some(count) = inventory.inventory_state_counts.get("ready_chat").copied() {
+        if count > 0 {
+            actions.push(format!(
+                "Found {count} GGUF file(s) already inside the More AI BitNet model folder and ready for local chat."
+            ));
+        }
+    }
+    if let Some(count) = inventory.inventory_state_counts.get("unsupported").copied() {
+        if count > 0 {
+            warnings.push(format!(
+                "Found {count} local asset(s) that are not directly runnable by the current local runtimes. They remain inventory-only until a supported runner/import path exists."
+            ));
+        }
+    }
     let mut imported_lm_studio = 0usize;
     for server in &lm_studio_servers {
         for model in &server.models {
@@ -417,18 +454,22 @@ fn scan_local_runtime_inventory(app: &AppHandle) -> LocalRuntimeInventory {
     if let Some(home) = dirs::home_dir() {
         let hf_cache = home.join(".cache").join("huggingface").join("hub");
         inventory.huggingface_cache_model_count = count_hf_cache_model_dirs(&hf_cache);
+        collect_inventory_assets(&mut inventory, &hf_cache, "huggingface_cache");
         push_scanned_path(&mut inventory, &hf_cache);
 
         let more_ai_models = home.join(".more_ai").join("models");
         inventory.more_ai_managed_model_count = count_model_weight_files(&more_ai_models);
+        collect_inventory_assets(&mut inventory, &more_ai_models, "more_ai_managed");
         push_scanned_path(&mut inventory, &more_ai_models);
 
         let lm_cache = home.join(".cache").join("lm-studio").join("models");
         inventory.lm_studio_folder_model_count += count_model_weight_files(&lm_cache);
+        collect_inventory_assets(&mut inventory, &lm_cache, "lm_studio_folder");
         push_scanned_path(&mut inventory, &lm_cache);
 
         for path in comfyui_checkpoint_candidates_from_home(&home) {
             inventory.comfyui_checkpoint_count += count_model_weight_files(&path);
+            collect_inventory_assets(&mut inventory, &path, "comfyui_checkpoint");
             push_scanned_path(&mut inventory, &path);
         }
     }
@@ -436,22 +477,26 @@ fn scan_local_runtime_inventory(app: &AppHandle) -> LocalRuntimeInventory {
     if let Ok(app_data) = app.path().app_data_dir() {
         let more_ai_hf = app_data.join("hf_models");
         inventory.more_ai_hf_model_count = count_child_dirs(&more_ai_hf);
+        collect_inventory_assets(&mut inventory, &more_ai_hf, "more_ai_hf");
         push_scanned_path(&mut inventory, &more_ai_hf);
 
         for folder in ["models", "image_models", "video_models", "music_models"] {
             let path = app_data.join(folder);
             inventory.more_ai_managed_model_count += count_model_weight_files(&path);
+            collect_inventory_assets(&mut inventory, &path, "more_ai_managed");
             push_scanned_path(&mut inventory, &path);
         }
     }
 
     for path in lm_studio_platform_candidates() {
         inventory.lm_studio_folder_model_count += count_model_weight_files(&path);
+        collect_inventory_assets(&mut inventory, &path, "lm_studio_folder");
         push_scanned_path(&mut inventory, &path);
     }
 
     for path in comfyui_platform_candidates() {
         inventory.comfyui_checkpoint_count += count_model_weight_files(&path);
+        collect_inventory_assets(&mut inventory, &path, "comfyui_checkpoint");
         push_scanned_path(&mut inventory, &path);
     }
 
@@ -460,7 +505,278 @@ fn scan_local_runtime_inventory(app: &AppHandle) -> LocalRuntimeInventory {
         + count_hf_imageish_cache_dirs();
     inventory.scanned_paths.sort();
     inventory.scanned_paths.dedup();
+    inventory.assets.sort_by(|a, b| a.path.cmp(&b.path));
+    inventory.assets.dedup_by(|a, b| a.path == b.path);
+    inventory.inventory_state_counts.clear();
+    for asset in &inventory.assets {
+        *inventory
+            .inventory_state_counts
+            .entry(asset.state.clone())
+            .or_insert(0) += 1;
+    }
     inventory
+}
+
+fn collect_inventory_assets(inventory: &mut LocalRuntimeInventory, root: &Path, source: &str) {
+    if !root.exists() {
+        return;
+    }
+    for entry in WalkDir::new(root)
+        .follow_links(false)
+        .max_depth(6)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .take(300)
+    {
+        if let Some(asset) = classify_inventory_asset(entry.path(), source) {
+            inventory.assets.push(asset);
+        }
+    }
+}
+
+fn classify_inventory_asset(path: &Path, source: &str) -> Option<LocalInventoryAsset> {
+    let filename = path.file_name()?.to_string_lossy().to_string();
+    let lower_name = filename.to_ascii_lowercase();
+    let lower_path = path.to_string_lossy().to_ascii_lowercase();
+    let ext = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    if lower_name.ends_with(".incomplete") || lower_path.contains(".incomplete") {
+        return Some(make_inventory_asset(
+            path,
+            source,
+            "unsupported",
+            "unknown",
+            "partial_download",
+            "Partial Hugging Face download found; More AI will not register incomplete model files.",
+            "Resume or re-download the model before importing.",
+        ));
+    }
+
+    match ext.as_str() {
+        "gguf" => {
+            if is_inside_more_ai_bitnet_dir(path) {
+                Some(make_inventory_asset(
+                    path,
+                    source,
+                    "ready_chat",
+                    "llama_cpp_bitnet",
+                    "chat",
+                    "GGUF is already inside More AI's llama.cpp / BitNet model folder.",
+                    "Select the model in Chat, DugBee/COE, IDE, or Swarm.",
+                ))
+            } else {
+                Some(make_inventory_asset(
+                    path,
+                    source,
+                    "ready_gguf",
+                    "llama_cpp_bitnet",
+                    "chat",
+                    "Compatible GGUF found outside More AI's managed model folder.",
+                    "Import this GGUF into More AI's BitNet models folder before running it.",
+                ))
+            }
+        }
+        "safetensors" | "ckpt" => {
+            if looks_like_image_asset(&lower_path) || source == "comfyui_checkpoint" {
+                Some(make_inventory_asset(
+                    path,
+                    source,
+                    "ready_image",
+                    "comfyui_image_runner",
+                    "image",
+                    "Image checkpoint found; it can be used when a supported local image runner is configured.",
+                    "Start or install the local image runner, then refresh Picture Editor.",
+                ))
+            } else if looks_like_audio_asset(&lower_path) {
+                Some(make_inventory_asset(
+                    path,
+                    source,
+                    "ready_audio",
+                    "ace_step_or_voice_runtime",
+                    "audio",
+                    "Audio or music model asset found; it must be routed through the matching local audio runtime.",
+                    "Open Music Studio or Voice tools to attach the compatible runtime.",
+                ))
+            } else if looks_like_video_asset(&lower_path) {
+                Some(make_inventory_asset(
+                    path,
+                    source,
+                    "ready_video",
+                    "video_runtime",
+                    "video",
+                    "Video model asset found; it must be routed through a supported video runner.",
+                    "Open Video tools after installing or starting the supported runner.",
+                ))
+            } else {
+                Some(make_inventory_asset(
+                    path,
+                    source,
+                    "needs_runtime",
+                    "unknown_local_runner",
+                    "unknown",
+                    "Model weight found, but More AI cannot prove the correct local runner from the file alone.",
+                    "Keep as inventory until a compatible runner or manifest identifies it.",
+                ))
+            }
+        }
+        "bin" | "pt" | "pth" | "onnx" => Some(make_inventory_asset(
+            path,
+            source,
+            "inventory_only",
+            "unknown_local_runner",
+            "unknown",
+            "Generic model weight found. More AI will not register it into chat selectors without a verified runner and model manifest.",
+            "Use the model catalog or a compatible workspace-specific importer.",
+        )),
+        _ => None,
+    }
+}
+
+fn make_inventory_asset(
+    path: &Path,
+    source: &str,
+    state: &str,
+    runtime_target: &str,
+    capability: &str,
+    reason: &str,
+    next_action: &str,
+) -> LocalInventoryAsset {
+    let path_string = path.to_string_lossy().to_string();
+    let filename = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("model-file")
+        .to_string();
+    let size_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    LocalInventoryAsset {
+        id: format!("{}:{}", source, stable_inventory_key(&path_string)),
+        source: source.to_string(),
+        path: path_string,
+        filename,
+        state: state.to_string(),
+        runtime_target: runtime_target.to_string(),
+        capability: capability.to_string(),
+        reason: reason.to_string(),
+        next_action: next_action.to_string(),
+        size_bytes,
+    }
+}
+
+fn stable_inventory_key(path: &str) -> String {
+    let slug = path
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>();
+    slug.split('-')
+        .filter(|part| !part.is_empty())
+        .take(12)
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+fn is_inside_more_ai_bitnet_dir(path: &Path) -> bool {
+    let Some(home) = dirs::home_dir() else {
+        return false;
+    };
+    let bitnet_dir = home.join(".more_ai").join("models").join("bitnet");
+    path_starts_with_lossy(path, &bitnet_dir)
+}
+
+fn path_starts_with_lossy(path: &Path, root: &Path) -> bool {
+    let path_text = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let root_text = root
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    path_text.starts_with(&root_text)
+}
+
+fn looks_like_image_asset(lower_path: &str) -> bool {
+    [
+        "stable-diffusion",
+        "sdxl",
+        "flux",
+        "dreamshaper",
+        "controlnet",
+        "diffusion",
+        "checkpoint",
+        "comfyui",
+    ]
+    .iter()
+    .any(|needle| lower_path.contains(needle))
+}
+
+fn looks_like_audio_asset(lower_path: &str) -> bool {
+    ["ace-step", "music", "audio", "voice", "rvc", "bark", "tts"]
+        .iter()
+        .any(|needle| lower_path.contains(needle))
+}
+
+fn looks_like_video_asset(lower_path: &str) -> bool {
+    ["video", "animatediff", "wan", "svd", "motion"]
+        .iter()
+        .any(|needle| lower_path.contains(needle))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_external_gguf_as_import_ready_not_runnable_chat() {
+        let path = PathBuf::from(r"C:\Users\Test\.cache\lm-studio\models\qwen2.5-3b-q4_k_m.gguf");
+        let asset = classify_inventory_asset(&path, "lm_studio_folder").expect("gguf asset");
+
+        assert_eq!(asset.state, "ready_gguf");
+        assert_eq!(asset.runtime_target, "llama_cpp_bitnet");
+        assert_eq!(asset.capability, "chat");
+        assert!(asset.next_action.contains("Import this GGUF"));
+    }
+
+    #[test]
+    fn classifies_image_checkpoint_for_image_runner() {
+        let path = PathBuf::from(r"C:\ComfyUI\models\checkpoints\sdxl-base.safetensors");
+        let asset = classify_inventory_asset(&path, "comfyui_checkpoint").expect("image asset");
+
+        assert_eq!(asset.state, "ready_image");
+        assert_eq!(asset.runtime_target, "comfyui_image_runner");
+        assert_eq!(asset.capability, "image");
+    }
+
+    #[test]
+    fn classifies_partial_huggingface_download_as_unsupported() {
+        let path = PathBuf::from(
+            r"C:\Users\Test\.cache\huggingface\hub\models--demo\blobs\123.incomplete",
+        );
+        let asset = classify_inventory_asset(&path, "huggingface_cache").expect("partial asset");
+
+        assert_eq!(asset.state, "unsupported");
+        assert_eq!(asset.capability, "partial_download");
+    }
+
+    #[test]
+    fn classifies_generic_transformer_weight_as_inventory_only() {
+        let path =
+            PathBuf::from(r"C:\Users\Test\.cache\huggingface\hub\models--demo\pytorch_model.bin");
+        let asset = classify_inventory_asset(&path, "huggingface_cache").expect("generic asset");
+
+        assert_eq!(asset.state, "inventory_only");
+        assert_eq!(asset.runtime_target, "unknown_local_runner");
+    }
 }
 
 fn push_scanned_path(inventory: &mut LocalRuntimeInventory, path: &Path) {

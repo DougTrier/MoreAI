@@ -306,7 +306,10 @@ async fn query_claude_cli(system_prompt: &str, user_input: &str) -> Result<Strin
 
     // Run with 20-second timeout (CLI may need to init a session)
     let mut claude_cmd = Command::new(&claude_path);
-    #[cfg(windows)] { claude_cmd.creation_flags(0x0800_0000); }
+    #[cfg(windows)]
+    {
+        claude_cmd.creation_flags(0x0800_0000);
+    }
     let output_result = timeout(
         Duration::from_secs(20),
         claude_cmd

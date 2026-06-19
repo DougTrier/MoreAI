@@ -24,52 +24,275 @@
 //!   init_keys_db(app: &AppHandle) -> Result<SqlitePool, String>
 //!     Opens keys.db (separate file), creates api_keys table if missing.
 
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::Duration;
 use tauri::Manager;
+
+pub(crate) const SQLITE_BUSY_TIMEOUT_MS: u64 = 5000;
+
+pub(crate) fn resolve_database_app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Ok(override_dir) = std::env::var("MOREAI_DB_APP_DATA_DIR") {
+        let trimmed = override_dir.trim();
+        if !trimmed.is_empty() {
+            return Ok(PathBuf::from(trimmed));
+        }
+    }
+
+    app.path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data directory: {e}"))
+}
+
+pub(crate) fn sqlite_connect_options(
+    db_path: &Path,
+    journal_mode: Option<SqliteJournalMode>,
+    foreign_keys: bool,
+    create_if_missing: bool,
+) -> Result<SqliteConnectOptions, String> {
+    let mut options = SqliteConnectOptions::from_str(&format!("sqlite://{}", db_path.display()))
+        .map_err(|e| format!("Invalid SQLite path {}: {e}", db_path.display()))?
+        .create_if_missing(create_if_missing)
+        .busy_timeout(Duration::from_millis(SQLITE_BUSY_TIMEOUT_MS))
+        .foreign_keys(foreign_keys);
+
+    if let Some(journal_mode) = journal_mode {
+        options = options.journal_mode(journal_mode);
+    }
+
+    Ok(options)
+}
+
+pub(crate) async fn open_sqlite_pool(
+    db_path: &Path,
+    max_connections: u32,
+    journal_mode: Option<SqliteJournalMode>,
+    foreign_keys: bool,
+    label: &str,
+) -> Result<SqlitePool, String> {
+    let connect_options = sqlite_connect_options(db_path, journal_mode, foreign_keys, true)?;
+
+    SqlitePoolOptions::new()
+        .max_connections(max_connections)
+        .connect_with(connect_options)
+        .await
+        .map_err(|e| {
+            format!(
+                "Failed to open {label} database at {}: {e}",
+                db_path.display()
+            )
+        })
+}
+
+pub(crate) async fn open_existing_sqlite_pool_for_diagnostics(
+    db_path: &Path,
+    read_only: bool,
+    label: &str,
+) -> Result<SqlitePool, String> {
+    let mut connect_options = sqlite_connect_options(db_path, None, false, false)?;
+    if read_only {
+        connect_options = connect_options.read_only(true);
+    }
+
+    SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(connect_options)
+        .await
+        .map_err(|e| {
+            format!(
+                "Failed to open existing {label} database at {}: {e}",
+                db_path.display()
+            )
+        })
+}
+
+pub(crate) async fn assert_write_transaction(pool: &SqlitePool, label: &str) -> Result<(), String> {
+    // Transactions are connection-local in SQLite. Run BEGIN and ROLLBACK on
+    // one acquired connection; using the pool for both lets SQLx choose two
+    // different connections and creates a false "no transaction is active".
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|e| format!("{label} database write probe could not acquire connection: {e}"))?;
+
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| format!("{label} database cannot start a write transaction: {e}"))?;
+    sqlx::query("ROLLBACK")
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| format!("{label} database write probe rollback failed: {e}"))?;
+    Ok(())
+}
+
+fn copy_primary_to_recovery(
+    primary_path: &Path,
+    recovery_path: &Path,
+    label: &str,
+) -> Result<(), String> {
+    if recovery_path.exists() {
+        println!(
+            "[More AI] Using existing {label} live recovery database at {}",
+            recovery_path.display()
+        );
+        return Ok(());
+    }
+
+    if let Some(parent) = recovery_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create {label} recovery directory: {e}"))?;
+    }
+
+    if primary_path.exists() {
+        fs::copy(primary_path, recovery_path).map_err(|e| {
+            format!(
+                "Failed to copy {label} database from {} to {}: {e}",
+                primary_path.display(),
+                recovery_path.display()
+            )
+        })?;
+        eprintln!(
+            "[More AI] Preserved readable {label} database by copying {} to {}",
+            primary_path.display(),
+            recovery_path.display()
+        );
+    } else {
+        eprintln!(
+            "[More AI] Primary {label} database is missing; creating live recovery database at {}",
+            recovery_path.display()
+        );
+    }
+
+    Ok(())
+}
+
+pub(crate) async fn open_recoverable_sqlite_pool(
+    app_data_dir: &Path,
+    primary_name: &str,
+    recovery_name: &str,
+    max_connections: u32,
+    foreign_keys: bool,
+    label: &str,
+) -> Result<SqlitePool, String> {
+    let primary_path = app_data_dir.join(primary_name);
+    let recovery_path = app_data_dir.join(recovery_name);
+
+    if recovery_path.exists() {
+        let pool = open_sqlite_pool(
+            &recovery_path,
+            max_connections,
+            Some(SqliteJournalMode::Delete),
+            foreign_keys,
+            label,
+        )
+        .await?;
+        assert_write_transaction(&pool, label).await?;
+        return Ok(pool);
+    }
+
+    match open_sqlite_pool(
+        &primary_path,
+        max_connections,
+        Some(SqliteJournalMode::Wal),
+        foreign_keys,
+        label,
+    )
+    .await
+    {
+        Ok(pool) => match assert_write_transaction(&pool, label).await {
+            Ok(()) => Ok(pool),
+            Err(write_error) => {
+                pool.close().await;
+                eprintln!(
+                    "[More AI] {label} database opened but failed write probe ({write_error}); switching to live recovery copy."
+                );
+                copy_primary_to_recovery(&primary_path, &recovery_path, label)?;
+                let recovery_pool = open_sqlite_pool(
+                    &recovery_path,
+                    max_connections,
+                    Some(SqliteJournalMode::Delete),
+                    foreign_keys,
+                    label,
+                )
+                .await?;
+                assert_write_transaction(&recovery_pool, label).await?;
+                Ok(recovery_pool)
+            }
+        },
+        Err(open_error) => {
+            eprintln!(
+                "[More AI] {label} database failed to open ({open_error}); switching to live recovery copy."
+            );
+            copy_primary_to_recovery(&primary_path, &recovery_path, label)?;
+            let recovery_pool = open_sqlite_pool(
+                &recovery_path,
+                max_connections,
+                Some(SqliteJournalMode::Delete),
+                foreign_keys,
+                label,
+            )
+            .await?;
+            assert_write_transaction(&recovery_pool, label).await?;
+            Ok(recovery_pool)
+        }
+    }
+}
+
+pub(crate) fn explain_migration_error(error: impl std::fmt::Display) -> String {
+    let detail = error.to_string();
+    let lower = detail.to_lowercase();
+    let immutable_hint = lower.contains("previously applied")
+        || lower.contains("has been modified")
+        || lower.contains("checksum");
+
+    if immutable_hint {
+        format!(
+            "Migration failed: {detail}\n\n\
+             More AI detected that a SQL migration already recorded in this user profile no longer matches the migration file bundled with this build. \
+             Applied migrations are immutable release artifacts: do not edit an existing numbered migration after it may have shipped. \
+             Add a new migration for follow-up schema changes, or repair this profile from a verified backup before launching again."
+        )
+    } else {
+        format!("Migration failed: {detail}")
+    }
+}
 
 /// Initialize the SQLite database and run all pending migrations.
 /// Called once during app setup. Returns the connection pool.
 pub async fn init_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
     // Resolve app data directory via Tauri — never hardcoded
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data directory: {e}"))?;
+    let app_data_dir = resolve_database_app_data_dir(app)?;
 
     // Create the directory if it doesn't exist (first launch)
     std::fs::create_dir_all(&app_data_dir)
         .map_err(|e| format!("Failed to create app data directory: {e}"))?;
 
-    let db_path = app_data_dir.join("more_ai.db");
-
-    // Build connection options: create file if missing, enable WAL mode
-    // for better concurrent read performance during streaming sessions.
-    // busy_timeout=5000ms: prevents SQLITE_BUSY from silently failing writes
-    // when swarm tasks (multiple models + receiver loops) concurrently write
-    // session_responses / swarm_messages during multi-turn conversations.
-    let connect_options =
-        SqliteConnectOptions::from_str(&format!("sqlite://{}", db_path.display()))
-            .map_err(|e| format!("Invalid SQLite path: {e}"))?
-            .create_if_missing(true)
-            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-            .busy_timeout(std::time::Duration::from_millis(5000))
-            .foreign_keys(true);
+    // Antivirus/security filters can quarantine SQLite WAL/SHM sidecars while
+    // leaving the base DB readable. In that state SQLite opens, but every write
+    // fails as "readonly". The recoverable opener proves the primary can take a
+    // write transaction before the pool is returned.
 
     // Build pool — 20 connections for a swarm-heavy desktop app.
     // With 8 models × (adapter + receiver) = 16 concurrent tasks per turn,
     // the old limit of 5 caused pool exhaustion that silently dropped writes.
-    let pool = SqlitePoolOptions::new()
-        .max_connections(20)
-        .connect_with(connect_options)
-        .await
-        .map_err(|e| format!("Failed to open database: {e}"))?;
+    let pool = open_recoverable_sqlite_pool(
+        &app_data_dir,
+        "more_ai.db",
+        "more_ai.live-recovery.db",
+        20,
+        true,
+        "main",
+    )
+    .await?;
 
     // Run all pending migrations in order — idempotent, safe on every launch
     sqlx::migrate!("./migrations")
         .run(&pool)
         .await
-        .map_err(|e| format!("Migration failed: {e}"))?;
+        .map_err(explain_migration_error)?;
 
     // Cleanup zombie sessions from previous crashed or aborted runs
     let _ = sqlx::query!(
@@ -108,28 +331,23 @@ pub async fn init_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
 /// migration checksums, no dependency on the main database lifecycle.
 /// Safe to call every startup; `CREATE TABLE IF NOT EXISTS` is idempotent.
 pub async fn init_keys_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data directory: {e}"))?;
+    let app_data_dir = resolve_database_app_data_dir(app)?;
 
     std::fs::create_dir_all(&app_data_dir)
         .map_err(|e| format!("Failed to create app data directory: {e}"))?;
 
-    let keys_path = app_data_dir.join("keys.db");
-
-    let connect_options =
-        SqliteConnectOptions::from_str(&format!("sqlite://{}", keys_path.display()))
-            .map_err(|e| format!("Invalid keys DB path: {e}"))?
-            .create_if_missing(true)
-            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-            .foreign_keys(false); // no cross-DB foreign keys
-
-    let pool = SqlitePoolOptions::new()
-        .max_connections(3)
-        .connect_with(connect_options)
-        .await
-        .map_err(|e| format!("Failed to open keys database: {e}"))?;
+    // keys.db is isolated from migrations, but it can still be blocked by a
+    // poisoned WAL sidecar. Use the same write-probed recovery path as the main
+    // database so saved key refs remain available after an AV false positive.
+    let pool = open_recoverable_sqlite_pool(
+        &app_data_dir,
+        "keys.db",
+        "keys.live-recovery.db",
+        3,
+        false, // no cross-DB foreign keys
+        "keys",
+    )
+    .await?;
 
     // Create the api_keys table — no migration system, just raw DDL.
     // Schema deliberately omits the REFERENCES models(id) constraint
@@ -159,28 +377,20 @@ pub async fn init_keys_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> 
 /// Initialize the operational memory database (separate from main DB and keys DB).
 /// Creates `operational_memory.db` in the app data directory with all memory tables.
 pub async fn init_memory_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data directory: {e}"))?;
+    let app_data_dir = resolve_database_app_data_dir(app)?;
 
     std::fs::create_dir_all(&app_data_dir)
         .map_err(|e| format!("Failed to create app data directory: {e}"))?;
 
-    let db_path = app_data_dir.join("operational_memory.db");
-
-    let connect_options =
-        SqliteConnectOptions::from_str(&format!("sqlite://{}", db_path.display()))
-            .map_err(|e| format!("Invalid memory DB path: {e}"))?
-            .create_if_missing(true)
-            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-            .foreign_keys(false);
-
-    let pool = SqlitePoolOptions::new()
-        .max_connections(3)
-        .connect_with(connect_options)
-        .await
-        .map_err(|e| format!("Failed to open memory database: {e}"))?;
+    let pool = open_recoverable_sqlite_pool(
+        &app_data_dir,
+        "operational_memory.db",
+        "operational_memory.live-recovery.db",
+        3,
+        false,
+        "operational memory",
+    )
+    .await?;
 
     let ddl_statements = [
         "CREATE TABLE IF NOT EXISTS personal_workflow_memory (

@@ -552,6 +552,10 @@ pub fn catalog_provider_types() -> Vec<&'static str> {
 /// exists in the models table. If a key is discoverable via the stable key ref,
 /// the model is inserted as enabled; otherwise it is skipped (no key = unusable).
 pub async fn ensure_catalog_models_for_provider(provider_type: &str, pool: &sqlx::SqlitePool) {
+    if !key_store::key_store_available() {
+        return;
+    }
+
     let entries = catalog_entries();
     let provider_entries: Vec<&CatalogEntry> = entries
         .iter()
@@ -628,6 +632,7 @@ pub async fn ensure_catalog_models_for_provider(provider_type: &str, pool: &sqlx
                     max_context_tokens = COALESCE(?, max_context_tokens),
                     supports_vision = ?,
                     availability_status = 'available',
+                    auth_status = 'unknown',
                     deprecated_at = NULL,
                     deprecated_reason = NULL,
                     last_seen_at = ?,
@@ -751,6 +756,10 @@ pub async fn ensure_catalog_models_for_provider(provider_type: &str, pool: &sqlx
 /// on all its enabled models. This ensures that transient failures from "Test All
 /// Online" never permanently block a provider from the swarm builder.
 pub async fn clear_stale_offline_for_keyed_providers(pool: &sqlx::SqlitePool) {
+    if !key_store::key_store_available() {
+        return;
+    }
+
     const DIRECT_PROVIDERS: &[&str] = &[
         "anthropic",
         "openai",
@@ -770,6 +779,8 @@ pub async fn clear_stale_offline_for_keyed_providers(pool: &sqlx::SqlitePool) {
         let _ = sqlx::query(
             "UPDATE models SET
                 enabled = 1,
+                availability_status = 'available',
+                auth_status = 'unknown',
                 health_status = CASE WHEN health_status = 'offline' THEN NULL ELSE health_status END,
                 updated_at = ?
              WHERE provider_type = ?
@@ -790,6 +801,8 @@ pub async fn clear_stale_offline_for_keyed_providers(pool: &sqlx::SqlitePool) {
         let _ = sqlx::query(
             "UPDATE models SET
                 enabled = 1,
+                availability_status = 'available',
+                auth_status = 'unknown',
                 health_status = CASE WHEN health_status = 'offline' THEN NULL ELSE health_status END,
                 updated_at = ?
              WHERE api_key_ref = 'openrouter_api_key'
@@ -815,6 +828,10 @@ pub async fn get_catalog_candidates(
     pool: &sqlx::SqlitePool,
 ) -> Vec<CatalogCandidate> {
     let mut candidates: Vec<CatalogCandidate> = Vec::new();
+
+    if !key_store::key_store_available() {
+        return candidates;
+    }
 
     // Collect unique provider types from the catalog (excluding custom_openai,
     // which goes through the models table directly in the swarm builder).

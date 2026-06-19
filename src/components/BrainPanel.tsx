@@ -14,6 +14,7 @@ import { listen } from '../lib/tauriEvents';
 import { useBrain, type BrainAction } from '../lib/brainContext';
 import { buildFullNavGuide } from '../lib/uiMap';
 import type { ModelRecord } from '../types/models';
+import { filterSelectableModels } from '../lib/modelUtils';
 import './BrainPanel.css';
 import { useTranslation } from '../i18n';
 
@@ -94,7 +95,9 @@ export default function BrainPanel({ isOpen, onClose, onNavigate }: BrainPanelPr
 
   useEffect(() => {
     const load = () => invoke<ModelRecord[]>('list_models')
-      .then(ms => setAllModels(ms.filter(m => m.enabled)))
+      // Central Brain sends normal chat prompts. Keep its defaults on the same
+      // runnable selector as Chat so hidden/offline provider rows cannot be chosen.
+      .then(ms => setAllModels(filterSelectableModels(ms, { purpose: 'chat' })))
       .catch(console.error);
     load();
     const unsub = listen('models:updated', load);
@@ -443,4 +446,3 @@ ${buildFullNavGuide()}`;
     </div>
   );
 }
-

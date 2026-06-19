@@ -1238,10 +1238,13 @@
   flex-direction: column;
   flex-shrink: 0;
   overflow: hidden;
+  min-height: 0;
+  max-height: 100%;
 }
 
 .ide-prompt-history {
   flex: 1;
+  min-height: 64px;
   padding: 1rem;
   overflow-y: auto;
   display: flex;
@@ -1308,6 +1311,12 @@
 }
 
 .ide-prompt-input-area {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: min(48vh, 430px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 1rem;
   border-top: 1px solid var(--color-border);
   background-color: rgba(0, 0, 0, 0.3);
@@ -1401,6 +1410,19 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  padding-top: 0.6rem;
+  margin-bottom: -0.25rem;
+  background: linear-gradient(180deg, rgba(0,0,0,0.05), rgba(0,0,0,0.82) 32%);
+  border-top: 1px solid rgba(255,255,255,0.08);
+}
+
+.ide-prompt-actions > * {
+  flex-shrink: 0;
 }
 
 .ide-btn-secondary, .ide-btn-primary {
@@ -1457,6 +1479,33 @@
   box-shadow: 0 0 12px rgba(248, 113, 113, 0.2);
 }
 
+.ide-btn-hard-stop {
+  background: rgba(127, 29, 29, 0.8);
+  border: 1px solid rgba(248, 113, 113, 0.85);
+  border-radius: var(--radius-md);
+  color: #fff;
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  padding: 0.4rem 0.85rem;
+  cursor: pointer;
+  box-shadow: 0 0 14px rgba(248, 113, 113, 0.22);
+  transition: all 0.15s ease;
+}
+
+.ide-btn-hard-stop:hover:not(:disabled) {
+  background: rgba(185, 28, 28, 0.95);
+  box-shadow: 0 0 18px rgba(248, 113, 113, 0.36);
+  transform: translateY(-1px);
+}
+
+.ide-btn-hard-stop:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
 .ide-btn-continue {
   background: rgba(52, 211, 153, 0.12);
   border: 1px solid rgba(52, 211, 153, 0.4);
@@ -1511,6 +1560,32 @@
 @keyframes ide-auto-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
+}
+
+@media (max-height: 760px) {
+  .ide-prompt-history {
+    padding: 0.65rem;
+    gap: 0.85rem;
+  }
+
+  .ide-prompt-input-area {
+    max-height: min(52vh, 360px);
+    padding: 0.65rem;
+  }
+
+  .ide-prompt-textarea {
+    min-height: 58px;
+    max-height: 96px;
+    padding: 0.55rem;
+  }
+
+  .ide-pending-writes-list {
+    max-height: 84px;
+  }
+
+  .ide-prompt-actions {
+    justify-content: flex-start;
+  }
 }
 
 /* ── Terminal Panel ── */
@@ -1746,6 +1821,7 @@
   border-radius: 6px;
   overflow: hidden;
   background: rgba(99, 102, 241, 0.05);
+  flex-shrink: 0;
 }
 
 .ide-pending-writes-header {
@@ -3914,17 +3990,20 @@
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.65);
-  z-index: 9000;
+  z-index: 2147483600;
   display: flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
+  padding: 16px;
 }
 .ide-write-confirm-dialog {
   background: var(--color-bg-surface, #0e1018);
   border: 1px solid rgba(99, 102, 241, 0.35);
   border-radius: 8px;
   width: min(680px, 96vw);
-  max-height: 85vh;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
   display: flex;
   flex-direction: column;
   overflow: hidden;

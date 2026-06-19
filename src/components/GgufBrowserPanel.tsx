@@ -290,7 +290,8 @@ function BrowseTab() {
     try {
       const files = await invoke<HfGgufFile[]>('list_gguf_files_for_repo', { repoId: modelId });
       setRepoFiles(prev => ({ ...prev, [modelId]: files }));
-    } catch (e) {
+    } catch (_e) {
+      // Keep catalog browsing usable when a repo blocks or fails file listing.
       setRepoFiles(prev => ({ ...prev, [modelId]: [] }));
     } finally {
       setLoadingFiles(null);

@@ -266,7 +266,7 @@ export default function P2PModelBar({ onModelsChange, statusLabel }: P2PModelBar
   const popoverStyle = (ref: React.RefObject<HTMLElement | null>): React.CSSProperties => ({
     position: 'fixed',
     ...popoverPos(ref),
-    zIndex: 9999,
+    zIndex: 2147483100,
     background: 'var(--color-bg-surface, #1c1c2e)',
     border: '1px solid var(--color-border-active, rgba(255,255,255,0.14))',
     borderRadius: 10,
@@ -539,7 +539,7 @@ export default function P2PModelBar({ onModelsChange, statusLabel }: P2PModelBar
                 position: 'fixed',
                 top: (swarmBtnRef.current?.getBoundingClientRect().bottom ?? 0) + 6,
                 left: Math.max(8, Math.min((swarmBtnRef.current?.getBoundingClientRect().left ?? 0), window.innerWidth - 260 - 8)),
-                zIndex: 9999,
+                zIndex: 2147483100,
                 background: 'var(--color-bg-surface, #1c1c2e)',
                 border: '1px solid var(--color-border-active, rgba(255,255,255,0.14))',
                 borderRadius: 8,

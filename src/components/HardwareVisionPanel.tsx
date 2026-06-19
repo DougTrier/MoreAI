@@ -21,6 +21,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as dialogOpen } from '@tauri-apps/plugin-dialog';
+import type { ModelRecord } from '../types/models';
+import { filterSelectableModels } from '../lib/modelUtils';
 import './HardwareVisionPanel.css';
 import { useTranslation } from '../i18n';
 
@@ -56,14 +58,6 @@ interface HardwarePart {
   updated_at: string;
 }
 
-interface ModelEntry {
-  id: string;
-  display_name: string;
-  provider_type: string;
-  model_name: string;
-  enabled: boolean;
-}
-
 // ─────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────
@@ -71,10 +65,11 @@ interface ModelEntry {
 const VISION_PATTERNS = ['llava', 'moondream', 'qwen-vl', 'qwen2-vl', 'bakllava',
                           'minicpm-v', 'minicpm_v', 'internvl', 'intern-vl', 'vision', '-vl'];
 
-function isVisionModel(m: ModelEntry): boolean {
+function isVisionModel(m: ModelRecord): boolean {
   const n = m.model_name.toLowerCase();
-  return (m.provider_type === 'ollama' || m.provider_type === 'openai_compatible')
-    && VISION_PATTERNS.some(p => n.includes(p));
+  const localVlmProvider = m.provider_type === 'ollama' || m.provider_type === 'lm_studio' || m.source_class === 'local_llm';
+  const taggedForVision = m.supports_vision || (m.use_case_tags ?? []).some(tag => tag.toLowerCase() === 'vision');
+  return localVlmProvider && (taggedForVision || VISION_PATTERNS.some(p => n.includes(p)));
 }
 
 function confClass(c: number): 'high' | 'mid' | 'low' {
@@ -256,7 +251,7 @@ export default function HardwareVisionPanel() {
   const { t } = useTranslation();
   const [parts, setParts] = useState<HardwarePart[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [visionModels, setVisionModels] = useState<ModelEntry[]>([]);
+  const [visionModels, setVisionModels] = useState<ModelRecord[]>([]);
   const [selectedModelId, setSelectedModelId] = useState('');
   const [imagePath, setImagePath] = useState('');
   const [imageFilename, setImageFilename] = useState('');
@@ -276,8 +271,10 @@ export default function HardwareVisionPanel() {
 
   const loadModels = useCallback(async () => {
     try {
-      const all = await invoke<ModelEntry[]>('list_models');
-      const vision = all.filter(isVisionModel);
+      const all = await invoke<ModelRecord[]>('list_models');
+      // Hardware photo analysis stays local-only, but starts from the shared
+      // vision selector so disabled/offline/deprecated rows cannot be picked.
+      const vision = filterSelectableModels(all, { purpose: 'vision' }).filter(isVisionModel);
       setVisionModels(vision);
       if (vision.length > 0 && !selectedModelId) {
         setSelectedModelId(vision[0].id);
@@ -488,4 +485,3 @@ export default function HardwareVisionPanel() {
     </div>
   );
 }
-

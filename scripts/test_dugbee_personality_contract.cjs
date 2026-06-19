@@ -66,7 +66,15 @@ assert.match(beeStrip, /mousemove/);
 assert.match(beeStrip, /grabbing/);
 assert.match(beeStrip, /bee-floater--roaming/);
 assert.match(beeStrip, /bee-strip--roaming/);
+assert.match(beeStrip, /data-testid="dugbee-floater"/);
+assert.match(beeStrip, /data-roaming=\{beeRoaming \? 'true' : 'false'\}/);
+assert.match(beeStrip, /beeRoaming && typeof document !== 'undefined' && createPortal/);
+assert.match(beeStrip, /zIndex: beeRoaming \? BEE_TOP_LAYER_Z_INDEX : undefined/);
 assert.match(beeCss, /bee-floater--roaming[\s\S]*z-index:\s*2147483647/);
+assert.match(beeCss, /bee-weather-alert-overlay[\s\S]*position:\s*fixed[\s\S]*z-index:\s*2147483647[\s\S]*pointer-events:\s*none/);
+assert.match(beeCss, /bee-weather-alert-card[\s\S]*pointer-events:\s*auto/);
+assert.match(beeCss, /bee-diag-panel[\s\S]*z-index:\s*2147483647/);
+assert.match(beeCss, /bee-voice-log[\s\S]*z-index:\s*99000/);
 assert.match(beeStrip, /lastDugBeeJokeTopicRef/);
 assert.match(beeStrip, /lastDugBeeJokeTextRef/);
 assert.match(beeStrip, /DUGBEE_JOKE_TOPICS/);
@@ -89,7 +97,10 @@ assert.match(beeStrip, /colosseum/);
 assert.match(beeStrip, /personalityIntent\.source/);
 
 const personalityIndex = beeStrip.indexOf('const personalityIntent');
-const chatBridgeIndex = beeStrip.indexOf('if (effectiveBrainId !==');
+// BeeStrip now names the model-chat routing decision before branching so future
+// readers can understand why COE-active turns stay in the DugBee lane. Keep the
+// contract tied to that behavior marker instead of the older inline condition.
+const chatBridgeIndex = beeStrip.indexOf('const shouldRouteModelTurnToChat');
 assert.ok(personalityIndex > 0 && chatBridgeIndex > personalityIndex, 'DugBee banter must be handled before Talk To chat bridge.');
 
 assert.match(beeCss, /bee-glow--red/);

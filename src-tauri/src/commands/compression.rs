@@ -145,7 +145,9 @@ pub async fn compress_preview(text: String) -> Result<CompressionStats, String> 
 pub async fn get_compression_summary(
     session_id: Option<String>,
 ) -> Result<CompressionSummary, String> {
-    let pool = crate::score_store::get_score_pool();
+    let pool = crate::score_store::try_get_score_pool().map_err(|e| {
+        format!("Compression summary is unavailable because model_scores.db is degraded: {e}")
+    })?;
 
     // Ensure table exists on model_scores.db since migrations run on more_ai.db
     let _ = sqlx::query(include_str!("../../migrations/0207_compression_stats.sql"))

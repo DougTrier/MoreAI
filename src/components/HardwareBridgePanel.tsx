@@ -4,6 +4,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '../lib/tauriEvents';
+import type { ModelRecord } from '../types/models';
+import { filterSelectableModels } from '../lib/modelUtils';
 import './HardwareBridgePanel.css';
 import { useTranslation } from '../i18n';
 
@@ -56,13 +58,6 @@ interface SynthesisTemplate {
   name: string;
   label: string;
   description: string;
-}
-
-interface Model {
-  id: string;
-  display_name: string;
-  model_name: string;
-  endpoint_url: string;
 }
 
 type Tab = 'devices' | 'synthesis';
@@ -328,7 +323,7 @@ export default function HardwareBridgePanel() {
   const [selectedDevice, setSelectedDevice] = useState<DetectedDevice | null>(null);
   const [profile, setProfile] = useState<DeviceCapabilityProfile | null>(null);
   const [templates, setTemplates] = useState<SynthesisTemplate[]>([]);
-  const [models, setModels] = useState<Model[]>([]);
+  const [models, setModels] = useState<ModelRecord[]>([]);
   const [selectedTemplate, setSelectedTemplate] = useState('');
   const [selectedModel, setSelectedModel] = useState('');
   const [apps, setApps] = useState<SynthesizedApp[]>([]);
@@ -477,11 +472,12 @@ export default function HardwareBridgePanel() {
     }
   };
 
-  // Load models once
+  // Load runnable chat/text models once for device-app synthesis.
   useEffect(() => {
-    invoke<Model[]>('list_models').then(m => {
-      setModels(m.filter(x => x.endpoint_url));
-      if (m.length > 0) setSelectedModel(m[0].id);
+    invoke<ModelRecord[]>('list_models').then(m => {
+      const selectable = filterSelectableModels(m, { purpose: 'chat' });
+      setModels(selectable);
+      if (selectable.length > 0) setSelectedModel(selectable[0].id);
     }).catch(() => {});
   }, []);
 
@@ -693,4 +689,3 @@ export default function HardwareBridgePanel() {
     </div>
   );
 }
-

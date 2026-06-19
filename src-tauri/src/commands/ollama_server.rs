@@ -342,7 +342,10 @@ pub async fn ensure_ollama_running(app: &tauri::AppHandle) -> Result<(), String>
         }
     }
 
-    emit_log(app, "[More AI] Warning: Ollama auto-started but did not become healthy within 30 s.");
+    emit_log(
+        app,
+        "[More AI] Warning: Ollama auto-started but did not become healthy within 30 s.",
+    );
     emit_status(app, false);
     Err("Ollama auto-started but did not become healthy within 30 seconds.".to_string())
 }
