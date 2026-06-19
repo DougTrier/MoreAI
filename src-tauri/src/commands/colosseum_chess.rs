@@ -3,7 +3,7 @@
 //! Long-horizon strategy measuring: planning, long-context stability,
 //! rule retention (complex chess rules), and strategic scoring.
 
-use crate::score_store::get_score_pool;
+use crate::score_store::try_get_score_pool;
 use serde::{Deserialize, Serialize};
 
 // ─── Color / piece constants ──────────────────────────────────────────────────
@@ -920,7 +920,7 @@ pub fn new_state(white_player: &str, black_player: &str) -> ChessState {
 // ─── State persistence ────────────────────────────────────────────────────────
 
 pub async fn load_state(match_id: &str) -> Result<ChessState, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let json = sqlx::query_scalar::<_, String>(
         "SELECT state_json FROM colosseum_match_states WHERE match_id = ?",
     )
@@ -932,7 +932,7 @@ pub async fn load_state(match_id: &str) -> Result<ChessState, String> {
 }
 
 pub async fn save_state(match_id: &str, s: &ChessState) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let json = serde_json::to_string(s).map_err(|e| format!("serialize chess: {e}"))?;
     sqlx::query(
         "INSERT INTO colosseum_match_states (match_id, state_json, updated_at)

@@ -23,10 +23,8 @@
 //!   get_change_rate_for_catalog(...)       -> f64
 
 use sha2::{Digest, Sha256};
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
-use std::str::FromStr;
+use sqlx::sqlite::SqlitePool;
 use std::sync::OnceLock;
-use tauri::Manager;
 use uuid::Uuid;
 
 static PROVENANCE_POOL: OnceLock<SqlitePool> = OnceLock::new();
@@ -44,6 +42,13 @@ pub fn get_provenance_pool() -> &'static SqlitePool {
         .expect("[More AI] Provenance DB pool accessed before initialization completed")
 }
 
+pub fn try_get_provenance_pool() -> Result<&'static SqlitePool, String> {
+    PROVENANCE_POOL.get().ok_or_else(|| {
+        "[More AI] Provenance database is unavailable; code authorship tracking is degraded."
+            .to_string()
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Database initialization
 // ---------------------------------------------------------------------------
@@ -52,28 +57,20 @@ pub fn get_provenance_pool() -> &'static SqlitePool {
 /// schema tables and indexes. Safe to call on every startup — all DDL uses
 /// `IF NOT EXISTS`.
 pub async fn init_provenance_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data directory: {e}"))?;
+    let app_data_dir = crate::db::resolve_database_app_data_dir(app)?;
 
     std::fs::create_dir_all(&app_data_dir)
         .map_err(|e| format!("Failed to create app data directory: {e}"))?;
 
-    let db_path = app_data_dir.join("provenance.db");
-
-    let connect_options =
-        SqliteConnectOptions::from_str(&format!("sqlite://{}", db_path.display()))
-            .map_err(|e| format!("Invalid provenance DB path: {e}"))?
-            .create_if_missing(true)
-            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-            .foreign_keys(false);
-
-    let pool = SqlitePoolOptions::new()
-        .max_connections(3)
-        .connect_with(connect_options)
-        .await
-        .map_err(|e| format!("Failed to open provenance database: {e}"))?;
+    let pool = crate::db::open_recoverable_sqlite_pool(
+        &app_data_dir,
+        "provenance.db",
+        "provenance.live-recovery.db",
+        3,
+        false,
+        "provenance",
+    )
+    .await?;
 
     let ddl_statements: &[&str] = &[
         "CREATE TABLE IF NOT EXISTS code_blocks (
@@ -164,7 +161,8 @@ pub async fn record_code_block(
     session_id: &str,
     file_hint: &str,
 ) -> Result<String, String> {
-    let pool = get_provenance_pool();
+    let pool =
+        try_get_provenance_pool().map_err(|e| format!("provenance tracking unavailable: {e}"))?;
     let block_id = Uuid::new_v4().to_string();
     let written_at = chrono::Utc::now().to_rfc3339();
     let content_hash = sha256_hex(content);
@@ -232,7 +230,8 @@ pub async fn record_revision(
     original_content: &str,
     revised_content: &str,
 ) -> Result<(), String> {
-    let pool = get_provenance_pool();
+    let pool = try_get_provenance_pool()
+        .map_err(|e| format!("provenance revision tracking unavailable: {e}"))?;
     let revision_id = Uuid::new_v4().to_string();
     let revised_at = chrono::Utc::now().to_rfc3339();
     let original_hash = sha256_hex(original_content);
@@ -275,7 +274,12 @@ pub async fn record_revision(
 /// Formula per revision: `lines_changed / lines_total` (skips rows where
 /// `lines_total` is NULL or 0). Returns `0.0` if no revision data exists.
 pub async fn get_change_rate_for_catalog(catalog_id: &str) -> f64 {
-    let pool = get_provenance_pool();
+    let Ok(pool) = try_get_provenance_pool() else {
+        eprintln!(
+            "[More AI] provenance_store: change-rate lookup skipped because provenance.db is unavailable"
+        );
+        return 0.0;
+    };
 
     // Non-macro query_as — block_revisions lives in provenance.db, not the
     // compile-time migrations DB.

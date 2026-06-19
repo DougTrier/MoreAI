@@ -1,27 +1,32 @@
+use anyhow::{anyhow, Result};
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
-use anyhow::{Result, anyhow};
 
 pub fn verify_migration_sequence(migrations_dir: &str) -> Result<()> {
-    let mut entries: Vec<u32> = fs::read_dir(migrations_dir)?
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let name = e.file_name().into_string().ok()?;
-            name.split('_').next()?.parse::<u32>().ok()
-        })
-        .collect();
+    let mut versions: BTreeMap<u32, String> = BTreeMap::new();
 
-    entries.sort();
-    
-    // Check for gaps
-    for window in entries.windows(2) {
-        if window[1] != window[0] + 1 {
+    for entry in fs::read_dir(migrations_dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.ends_with(".sql") {
+            continue;
+        }
+
+        let Some(prefix) = name.split('_').next() else {
+            return Err(anyhow!("Migration file '{name}' is missing a numeric prefix"));
+        };
+        let version = prefix
+            .parse::<u32>()
+            .map_err(|_| anyhow!("Migration file '{name}' has a non-numeric prefix"))?;
+
+        if let Some(existing) = versions.insert(version, name.clone()) {
             return Err(anyhow!(
-                "Migration sequence gap detected between {} and {}",
-                window[0], window[1]
+                "Duplicate migration version {version:04}: '{existing}' and '{name}'"
             ));
         }
     }
-    
+
+    // SQLx tracks migrations by version and checksum, so historical gaps are
+    // safe and documented in migrations/MIGRATION_GAPS.md. Duplicates are not.
     Ok(())
 }

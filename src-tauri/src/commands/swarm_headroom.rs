@@ -44,6 +44,11 @@ const CPU_RESERVE_CORES: u32 = 2;
 /// runtime buffers that are not represented by model weights alone.
 const VRAM_FRAGMENTATION_RESERVE_PERCENT: u32 = 10;
 
+/// OpenRouter is a single routed account surface from More AI's perspective,
+/// even when it fronts many upstream model families. Keep auto-assigned
+/// Conductor teams from sending a parallel burst through that one account.
+const CONDUCTOR_OPENROUTER_WORKER_LIMIT: usize = 1;
+
 // ─── Struct ───────────────────────────────────────────────────────────────────
 
 /// The result of a headroom calculation for a given hardware profile + intent.
@@ -631,9 +636,13 @@ pub async fn get_conductor_team_recommendation(
     // Deduplicate by provider (one per family for diversity)
     let mut members: Vec<TeamMember> = Vec::new();
     let mut used_providers: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut openrouter_members = 0usize;
     for c in &candidates {
         if members.len() >= max {
             break;
+        }
+        if c.provider == "openrouter" && openrouter_members >= CONDUCTOR_OPENROUTER_WORKER_LIMIT {
+            continue;
         }
         if used_providers.contains(&c.provider) {
             continue;
@@ -659,11 +668,19 @@ pub async fn get_conductor_team_recommendation(
             task_match: c.task_match,
         });
         used_providers.insert(c.provider.clone());
+        if c.provider == "openrouter" {
+            openrouter_members += 1;
+        }
     }
-    // Fill remaining slots allowing same provider if needed
+    // Fill remaining slots allowing same provider if needed. OpenRouter remains
+    // capped because all OpenRouter rows share one routed account and are the
+    // provider most likely to rate-limit during parallel agent bursts.
     for c in &candidates {
         if members.len() >= max {
             break;
+        }
+        if c.provider == "openrouter" && openrouter_members >= CONDUCTOR_OPENROUTER_WORKER_LIMIT {
+            continue;
         }
         if members.iter().any(|m| m.model_id == c.model_id) {
             continue;
@@ -682,6 +699,9 @@ pub async fn get_conductor_team_recommendation(
             cost_tier: c.cost_tier.clone(),
             task_match: c.task_match,
         });
+        if c.provider == "openrouter" {
+            openrouter_members += 1;
+        }
     }
 
     Ok(ConductorTeamRecommendation {

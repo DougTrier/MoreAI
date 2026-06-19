@@ -1115,10 +1115,7 @@ fn set_build_status(
 fn detect_wsl2() -> Option<String> {
     let mut wsl_cmd = std::process::Command::new("wsl");
     crate::commands::process_utils::hide_window(&mut wsl_cmd);
-    let out = wsl_cmd
-        .args(["--list", "--quiet"])
-        .output()
-        .ok()?;
+    let out = wsl_cmd.args(["--list", "--quiet"]).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     // WSL2 lists distros on separate lines; pick the first non-empty one
     text.lines()

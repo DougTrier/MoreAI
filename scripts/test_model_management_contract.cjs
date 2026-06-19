@@ -8,15 +8,34 @@ const read = (...parts) => fs.readFileSync(path.join(root, ...parts), 'utf8');
 const modelListTable = read('src', 'components', 'ModelListTable.tsx');
 const modelListTableCss = read('src', 'components', 'ModelListTable.css');
 const modelSelect = read('src', 'components', 'ModelSelect.tsx');
+const modelSelectCss = read('src', 'components', 'ModelSelect.css');
 const chatWorkspace = read('src', 'components', 'ChatWorkspace.tsx');
+const chatWorkspaceCss = read('src', 'components', 'ChatWorkspace.css');
 const talkToEditModal = read('src', 'components', 'TalkToEditModal.tsx');
 const talkToSelector = read('src', 'components', 'TalkToSelector.tsx');
+const p2pModelBar = read('src', 'components', 'P2PModelBar.tsx');
+const browserWorkspace = read('src', 'components', 'BrowserWorkspace.tsx');
 const catalogWorkspace = read('src', 'components', 'CatalogWorkspace.tsx');
 const swarmWorkspace = read('src', 'components', 'SwarmModeWorkspace.tsx');
 const ideWorkspace = read('src', 'components', 'IdeWorkspace.tsx');
+const colosseumWorkspace = read('src', 'components', 'ColosseumWorkspace.tsx');
+const colosseumWorkspaceCss = read('src', 'components', 'ColosseumWorkspace.css');
+const orchestraWorkspace = read('src', 'components', 'OrchestraModeWorkspace.tsx');
+const brainPanel = read('src', 'components', 'BrainPanel.tsx');
+const easySwarmLocalButton = read('src', 'components', 'EasySwarmLocalButton.tsx');
+const growthWorkspace = read('src', 'components', 'GrowthWorkspace.tsx');
+const hardwareBridgePanel = read('src', 'components', 'HardwareBridgePanel.tsx');
+const hardwareVisionPanel = read('src', 'components', 'HardwareVisionPanel.tsx');
+const knowledgeWorkspace = read('src', 'components', 'KnowledgeWorkspace.tsx');
+const legacyProtocolPanel = read('src', 'components', 'LegacyProtocolPanel.tsx');
+const pictureEditorWorkspace = read('src', 'components', 'PictureEditorWorkspace.tsx');
+const schemaExtractorPanel = read('src', 'components', 'SchemaExtractorPanel.tsx');
+const skillBuilderWorkspace = read('src', 'components', 'SkillBuilderWorkspace.tsx');
+const skillCompiler = read('src', 'components', 'AgentBuilder', 'SkillCompiler.tsx');
 const modelRegistry = read('src', 'components', 'ModelRegistry.tsx');
 const modelUtils = read('src', 'lib', 'modelUtils.ts');
 const modelTypes = read('src', 'types', 'models.ts');
+const packageJson = JSON.parse(read('package.json'));
 const modelsCommands = read('src-tauri', 'src', 'commands', 'models.rs');
 const firstRunBootstrap = read('src-tauri', 'src', 'commands', 'first_run_bootstrap.rs');
 const ollamaCommands = read('src-tauri', 'src', 'commands', 'ollama.rs');
@@ -27,8 +46,13 @@ const tauriCommandsMod = read('src-tauri', 'src', 'commands', 'mod.rs');
 const appTsx = read('src', 'App.tsx');
 const appCss = read('src', 'App.css');
 const settingsWorkspace = read('src', 'components', 'SettingsWorkspace.tsx');
+const e2eMockTauri = read('e2e', 'mock-tauri.ts');
+const e2eModelSelectionMatrix = read('e2e', 'model-selection-matrix.spec.ts');
 
 assert.match(modelListTable, /displayMode\?: 'compact' \| 'full'/);
+assert.match(modelListTable, /data-testid="model-list-row"/);
+assert.match(modelListTable, /data-model-id=\{model\.id\}/);
+assert.match(modelListTable, /data-model-name=\{model\.display_name\}/);
 assert.match(modelListTable, /model-list-table-wrap--\$\{displayMode\}/);
 for (const column of ['model', 'route', 'context', 'cost', 'latency', 'bestFor', 'test', 'active']) {
   assert.ok(modelListTable.includes(`'${column}'`), `Shared model table missing column: ${column}`);
@@ -50,6 +74,8 @@ assert.match(modelUtils, /selectionStatus === 'occupied'/);
 assert.match(modelUtils, /model\.health_status === 'offline'/);
 assert.match(modelUtils, /availability === 'deprecated'/);
 assert.match(modelUtils, /reservedModelIds/);
+assert.match(modelUtils, /requiresExplicitLocalEndpoint/);
+assert.match(modelUtils, /This local runtime needs an explicit endpoint before it can run/);
 assert.match(modelUtils, /export function filterSelectableModels\(/);
 assert.match(modelUtils, /dedupeModelsByIdentity\(models, true\)\.filter/);
 assert.match(modelUtils, /export const MODEL_USE_CASE_OPTIONS/);
@@ -61,6 +87,11 @@ assert.match(modelUtils, /export function getRecommendedTier/);
 assert.match(modelUtils, /export function getRecommendedSortValue/);
 
 assert.match(modelSelect, /MODEL_USE_CASE_OPTIONS/);
+assert.match(modelSelect, /data-testid="model-select"/);
+assert.match(modelSelect, /data-testid="model-select-trigger"/);
+assert.match(modelSelect, /data-testid="model-select-option"/);
+assert.match(modelSelect, /data-model-id=\{m\.id\}/);
+assert.match(modelSelectCss, /\.ms-panel[\s\S]*z-index:\s*2147483000/);
 assert.match(modelSelect, /dedupeModelsByIdentity\(\[\.\.\.models, \.\.\.peerModels\], true\)/);
 assert.match(modelSelect, /modelMatchesUseCase\(m, purpose\)/);
 assert.match(modelSelect, /isModelSelectable\(m, \{ purpose \}\)/);
@@ -79,11 +110,22 @@ for (const [label, source] of [
 }
 
 assert.match(chatWorkspace, /filterSelectableModels/);
+assert.match(chatWorkspaceCss, /\.chat-model-centered-popup[\s\S]*z-index:\s*2147483100/);
+assert.match(chatWorkspace, /zIndex:\s*2147483090/);
+assert.match(chatWorkspace, /title="OpenRouter .*access 200\+ models through a single API key"/);
+assert.match(p2pModelBar, /zIndex:\s*2147483100/);
+assert.match(chatWorkspace, /const chatSelectableModels = filterSelectableModels\(models, \{ purpose: 'chat' \}\)/);
+assert.match(chatWorkspace, /const modelPool = modelsRef\.current\.length \? modelsRef\.current : models/);
+assert.match(chatWorkspace, /filterSelectableModels\(modelPool, \{ purpose: 'chat' \}\)/);
 assert.match(chatWorkspace, /const chatCapableLocalModels = localModelsForCategory\(localModels, 'chat'\)/);
 assert.match(chatWorkspace, /hiddenNonChatLocalCount/);
 assert.match(chatWorkspace, /local non-chat model/);
 assert.match(talkToEditModal, /filterSelectableModels\(all\)/);
 assert.match(talkToSelector, /isModelSelectable\(m\)/);
+assert.match(talkToSelector, /data-testid="talk-to-selector-button"/);
+assert.match(talkToSelector, /data-testid="talk-to-menu"/);
+assert.match(talkToSelector, /data-testid="talk-to-option"/);
+assert.match(talkToSelector, /data-talk-to-id=/);
 assert.match(talkToSelector, /import ModelRouteBadge from '\.\/ModelRouteBadge'/);
 assert.match(talkToSelector, /model\?: ModelRecord/);
 assert.match(talkToSelector, /<ModelRouteBadge model=\{e\.model\} \/>/);
@@ -92,6 +134,7 @@ assert.match(talkToSelector, /activeEntry\?\.label/);
 assert.match(talkToSelector, /const select = useCallback\(async \(entry: TalkToEntry\)/);
 assert.match(talkToSelector, /dugbee_brain_set_default/);
 assert.match(catalogWorkspace, /!myShowDisabled && !isModelSelectable\(m\)/);
+assert.match(catalogWorkspace, /data-testid="catalog-workspace"/);
 assert.match(swarmWorkspace, /filterSelectableModels\(await invoke<ModelRecord\[\]>\('list_models'\)\)/);
 assert.match(swarmWorkspace, /<ModelSelect/);
 
@@ -103,6 +146,49 @@ assert.match(ideWorkspace, /<ModelRouteBadge model=\{m\} \/>/);
 assert.match(ideWorkspace, /Output \$\/M/);
 assert.match(ideWorkspace, /ideModelCostValue = \(model: ModelRecord\)/);
 assert.match(ideWorkspace, /ideInstanceSortValue = \(model: ModelRecord\)/);
+
+assert.match(colosseumWorkspace, /filterSelectableModels\(all, \{ purpose: 'chat' \}\)/);
+assert.match(colosseumWorkspace, /data-testid="colosseum-agent-model-select"/);
+assert.match(colosseumWorkspace, /data-testid="colosseum-start-match-button"/);
+assert.match(colosseumWorkspaceCss, /\.col-viewer[\s\S]*z-index:\s*2147483200/);
+assert.match(colosseumWorkspace, /filterSelectableModels\(m\.value, \{ purpose: 'chat' \}\)/);
+assert.match(colosseumWorkspace, /setPlayerAId\(current =>/);
+assert.match(colosseumWorkspace, /setAgentRoleModelId\(current =>/);
+assert.match(orchestraWorkspace, /filterSelectableModels\(m, \{ purpose: 'chat' \}\)/);
+assert.match(browserWorkspace, /filterSelectableModels\(res, \{ purpose: 'chat' \}\)/);
+assert.match(brainPanel, /filterSelectableModels\(ms, \{ purpose: 'chat' \}\)/);
+assert.match(easySwarmLocalButton, /filterSelectableModels\(allModels, \{ purpose: 'chat' \}\)/);
+assert.match(growthWorkspace, /filterSelectableModels\(all, \{ purpose: 'chat' \}\)/);
+assert.match(hardwareBridgePanel, /filterSelectableModels\(m, \{ purpose: 'chat' \}\)/);
+assert.match(hardwareVisionPanel, /filterSelectableModels\(all, \{ purpose: 'vision' \}\)/);
+assert.match(knowledgeWorkspace, /filterSelectableModels\(all, \{ purpose: 'chat' \}\)/);
+assert.match(legacyProtocolPanel, /filterSelectableModels\(all, \{ purpose: 'chat' \}\)/);
+assert.match(pictureEditorWorkspace, /isModelSelectable\(model, \{ purpose: 'image_generation' \}\)/);
+assert.match(schemaExtractorPanel, /filterSelectableModels\(all, \{ purpose: 'chat' \}\)/);
+assert.match(skillBuilderWorkspace, /filterSelectableModels\(ms, \{ purpose: 'chat' \}\)/);
+assert.match(skillCompiler, /filterSelectableModels\(all, \{ purpose: 'chat' \}\)/);
+assert.equal(packageJson.scripts['test:model-selectability'], 'node scripts/test_model_selectability_matrix.cjs');
+assert.equal(packageJson.scripts['e2e:model-selection'], 'playwright test e2e/model-selection-matrix.spec.ts');
+assert.match(e2eMockTauri, /__MORE_AI_E2E_STRICT_NO_MONEY__/);
+assert.match(e2eMockTauri, /case 'issue_antigravity_challenge':/);
+assert.match(e2eModelSelectionMatrix, /SAFE_NO_MONEY_MODEL_IDS/);
+
+for (const [label, source] of [
+  ['App.tsx', appTsx],
+  ['ModelListTable.tsx', modelListTable],
+  ['ModelSelect.tsx', modelSelect],
+  ['ChatWorkspace.tsx', chatWorkspace],
+  ['TalkToSelector.tsx', talkToSelector],
+  ['CatalogWorkspace.tsx', catalogWorkspace],
+  ['SwarmModeWorkspace.tsx', swarmWorkspace],
+  ['IdeWorkspace.tsx', ideWorkspace],
+  ['ColosseumWorkspace.tsx', colosseumWorkspace],
+  ['OrchestraModeWorkspace.tsx', orchestraWorkspace],
+  ['models.rs', modelsCommands],
+  ['first_run_bootstrap.rs', firstRunBootstrap],
+]) {
+  assert.doesNotMatch(source, /__MORE_AI_E2E_/, `${label} must not contain E2E-only mock globals used by Playwright.`);
+}
 
 assert.match(modelRegistry, /<ModelRouteBadge model=\{model\}/);
 assert.match(modelRegistry, /model\.pricing_checked_at \?\? model\.pricing_updated_at/);
@@ -129,7 +215,13 @@ assert.match(firstRunBootstrap, /list_local_ollama_models\(\)/);
 assert.match(firstRunBootstrap, /scan_local_bitnet_models\(\)/);
 assert.match(firstRunBootstrap, /enforce_bitnet_routing/);
 assert.match(firstRunBootstrap, /LocalRuntimeInventory/);
+assert.match(firstRunBootstrap, /LocalInventoryAsset/);
+assert.match(firstRunBootstrap, /inventory_state_counts/);
+assert.match(firstRunBootstrap, /ready_gguf/);
+assert.match(firstRunBootstrap, /inventory_only/);
+assert.match(firstRunBootstrap, /needs_runtime/);
 assert.match(firstRunBootstrap, /scan_local_runtime_inventory/);
+assert.match(firstRunBootstrap, /collect_inventory_assets/);
 assert.match(firstRunBootstrap, /huggingface_cache_model_count/);
 assert.match(firstRunBootstrap, /comfyui_checkpoint_count/);
 assert.match(firstRunBootstrap, /lm_studio_folder_model_count/);
@@ -179,6 +271,8 @@ assert.match(settingsWorkspace, /Cancel Setup/);
 assert.match(settingsWorkspace, /cancel_ollama_pull/);
 assert.match(settingsWorkspace, /cancel_bitnet_gguf_download/);
 assert.match(settingsWorkspace, /Scan found/);
+assert.match(settingsWorkspace, /first-run-inventory-states/);
+assert.match(settingsWorkspace, /first-run-inventory-assets/);
 assert.match(settingsWorkspace, /bootstrapStatus\.inventory\.comfyui_checkpoint_count/);
 assert.match(settingsWorkspace, /lm_studio_live_server_count/);
 assert.match(settingsWorkspace, /pull_ollama_model/);

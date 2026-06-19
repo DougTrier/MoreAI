@@ -115,6 +115,7 @@ import {
   modelMatchesUseCase,
   type ModelUseCase,
 } from '../lib/modelUtils';
+import { decodeOllamaTalkToId, isOllamaTalkToId } from '../lib/talkToModelIdentity';
 import ModelListTable, { type ModelListColumnKey } from './ModelListTable';
 
 interface ChatWorkspaceProps {
@@ -913,6 +914,10 @@ export default function ChatWorkspace({
   const findTalkToChatModel = useCallback((talkToId: string | null | undefined): ModelRecord | undefined => {
     const id = talkToId?.trim();
     if (!id || id === 'dugbee_local') return undefined;
+    // TALK TO shorthands are executable Chat targets, not registry visibility rows.
+    // Keep this resolver on the shared chat-purpose contract so disabled/offline/
+    // deprecated/reserved entries cannot be resurrected by voice routing.
+    const chatSelectableModels = filterSelectableModels(models, { purpose: 'chat' });
 
     const providerMap: Record<string, string> = {
       'anthropic_api':  'anthropic',
@@ -926,29 +931,28 @@ export default function ChatWorkspace({
     };
 
     if (providerMap[id]) {
-      return models.find(m => m.provider_type === providerMap[id] && m.enabled);
+      return chatSelectableModels.find(m => m.provider_type === providerMap[id]);
     }
 
     if (id === 'bitnet') {
-      return models.find(m => m.provider_type === 'llama_cpp' && m.enabled);
+      return chatSelectableModels.find(m => m.provider_type === 'llama_cpp');
     }
 
-    if (id.startsWith('ollama_')) {
-      const encodedName = id.slice('ollama_'.length);
-      const legacyDecodedName = encodedName.replace(/_/g, ':');
-      return models.find(m => {
-        if (!m.enabled) return false;
+    if (isOllamaTalkToId(id)) {
+      const decodedName = decodeOllamaTalkToId(id);
+      if (!decodedName) return undefined;
+      const legacyEncodedName = id.startsWith('ollama_') ? id.slice('ollama_'.length) : '';
+      return chatSelectableModels.find(m => {
         const isOllama = m.provider_type === 'ollama' || m.source_class === 'local_llm';
         if (!isOllama) return false;
         return (
-          m.model_name === encodedName ||
-          m.model_name === legacyDecodedName ||
-          m.model_name.replace(/:/g, '_') === encodedName
+          m.model_name === decodedName ||
+          (legacyEncodedName.length > 0 && m.model_name.replace(/:/g, '_') === legacyEncodedName)
         );
       });
     }
 
-    return models.find(m => m.id === id && m.enabled);
+    return chatSelectableModels.find(m => m.id === id);
   }, [models]);
 
   const activateTalkToModelInChat = useCallback((found: ModelRecord) => {
@@ -1576,25 +1580,29 @@ export default function ChatWorkspace({
     const handler = (e: Event) => {
       const { talkToId, group } = (e as CustomEvent<{ talkToId: string; group: string }>).detail;
       let found: ModelRecord | undefined;
+      // The models state is already filtered during normal loads, but events can
+      // race with provider refreshes. Re-apply the shared chat selector here so
+      // direct UUIDs and provider aliases use the same runnable contract.
+      const modelPool = modelsRef.current.length ? modelsRef.current : models;
+      const chatSelectableModels = filterSelectableModels(modelPool, { purpose: 'chat' });
 
       if (PROVIDER_MAP[talkToId]) {
         // API shorthand — first enabled model of that provider type
-        found = models.find(m => m.provider_type === PROVIDER_MAP[talkToId] && m.enabled);
-      } else if (group === 'catalog' || (!talkToId.startsWith('ollama_') && talkToId !== 'bitnet')) {
+        found = chatSelectableModels.find(m => m.provider_type === PROVIDER_MAP[talkToId]);
+      } else if (group === 'catalog' || (!isOllamaTalkToId(talkToId) && talkToId !== 'bitnet')) {
         // Direct UUID (catalog model)
-        found = models.find(m => m.id === talkToId);
+        found = chatSelectableModels.find(m => m.id === talkToId);
       } else if (talkToId === 'bitnet') {
-        found = models.find(m => m.provider_type === 'llama_cpp' && m.enabled);
-      } else if (talkToId.startsWith('ollama_')) {
-        const ollamaName = talkToId.slice('ollama_'.length);
-        const ollamaDecodedName = ollamaName.replace(/_/g, ':');
-        found = models.find(m =>
+        found = chatSelectableModels.find(m => m.provider_type === 'llama_cpp');
+      } else if (isOllamaTalkToId(talkToId)) {
+        const ollamaDecodedName = decodeOllamaTalkToId(talkToId);
+        if (!ollamaDecodedName) return;
+        const legacyEncodedName = talkToId.startsWith('ollama_') ? talkToId.slice('ollama_'.length) : '';
+        found = chatSelectableModels.find(m =>
           (m.provider_type === 'ollama' || m.source_class === 'local_llm') &&
-          m.enabled &&
           (
-            m.model_name === ollamaName ||
             m.model_name === ollamaDecodedName ||
-            m.model_name.replace(/:/g, '_') === ollamaName
+            (legacyEncodedName.length > 0 && m.model_name.replace(/:/g, '_') === legacyEncodedName)
           )
         );
       }
@@ -3472,7 +3480,7 @@ export default function ChatWorkspace({
               {onlinePopoverOpen && createPortal(
                 <>
                   <div
-                    style={{ position: 'fixed', inset: 0, zIndex: 9998, background: 'rgba(0,0,0,0.75)' }}
+                    style={{ position: 'fixed', inset: 0, zIndex: 2147483090, background: 'rgba(0,0,0,0.75)' }}
                     onClick={() => setOnlinePopoverOpen(false)}
                   />
                 <div
@@ -3547,14 +3555,14 @@ export default function ChatWorkspace({
             <div className="model-bar-popover-wrap">
               <button
                 className={`model-bar-btn${openRouterModels.some(m => selectedOnlineIds.has(m.id)) ? ' active' : ''}`}
-                title="Select OpenRouter models — access 200+ models through a single API key"
+                title="OpenRouter — access 200+ models through a single API key"
                 onClick={() => { setOpenRouterPopoverOpen(v => !v); setLocalPopoverOpen(false); setOnlinePopoverOpen(false); setPeerPopoverOpen(false); }}
               >
                 OpenRouter{(() => { const n = openRouterModels.filter(m => selectedOnlineIds.has(m.id)).length; return n > 0 ? <span className="model-bar-btn-count">{n}</span> : null; })()}
               </button>
               {openRouterPopoverOpen && createPortal(
                 <>
-                  <div style={{ position: 'fixed', inset: 0, zIndex: 9998, background: 'rgba(0,0,0,0.75)' }} onClick={() => setOpenRouterPopoverOpen(false)} />
+                  <div style={{ position: 'fixed', inset: 0, zIndex: 2147483090, background: 'rgba(0,0,0,0.75)' }} onClick={() => setOpenRouterPopoverOpen(false)} />
                   <div ref={openRouterPanelRef} className="chat-model-centered-popup chat-online-model-popover" style={{ background: '#000' }} onMouseDown={e => e.stopPropagation()}>
                     <div className="chat-online-popover-header">
                       <span>OpenRouter Models</span>
@@ -3674,7 +3682,7 @@ export default function ChatWorkspace({
                   position: 'fixed',
                   top: (swarmDropdownRef.current?.getBoundingClientRect().bottom ?? 0) + 6,
                   left: Math.max(8, Math.min(swarmDropdownRef.current?.getBoundingClientRect().left ?? 0, window.innerWidth - 260 - 8)),
-                  zIndex: 9999,
+                  zIndex: 2147483100,
                   background: 'var(--color-bg-surface)',
                   border: '1px solid var(--color-border-active)',
                   borderRadius: 8, minWidth: 260,

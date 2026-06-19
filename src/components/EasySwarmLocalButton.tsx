@@ -5,6 +5,8 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from '../i18n';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '../lib/tauriEvents';
+import type { ModelRecord } from '../types/models';
+import { filterSelectableModels } from '../lib/modelUtils';
 import localSwarmImg from '../assets/LocalSwarm.png';
 import './EasySwarmLocalButton.css';
 
@@ -73,12 +75,13 @@ export default function EasySwarmLocalButton({ workspaceContext, onActivated }: 
       try {
         const [ollamaModels, allModels] = await Promise.all([
           invoke<any[]>('list_local_ollama_models'),
-          invoke<any[]>('list_models'),
+          invoke<ModelRecord[]>('list_models'),
         ]);
         const hasOllama = ollamaModels.length > 0;
-        const hasLlamaCpp = (allModels as any[]).some(
-          (m) => m.provider_type === 'llama_cpp' && m.enabled
-        );
+        // This shortcut advertises runnable local swarm capacity. Apply the
+        // shared chat selector before checking llama.cpp/BitNet rows.
+        const hasLlamaCpp = filterSelectableModels(allModels, { purpose: 'chat' })
+          .some((m) => m.provider_type === 'llama_cpp');
         setHasLocalModels(hasOllama || hasLlamaCpp);
       } catch {
         setHasLocalModels(null); // unknown — show retry state rather than false-positive active

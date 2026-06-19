@@ -186,14 +186,15 @@ pub async fn ping_model(model_id: String, pool: &sqlx::SqlitePool) -> Result<Hea
 
     let runtime = derive_runtime_source(&provider_type, &endpoint_url);
     let snap = model_snapshot_hash(&provider_type, &model_name, None, None, runtime, None);
+    let is_local_provider = matches!(
+        provider_type.as_str(),
+        "ollama" | "llama_cpp" | "vllm" | "bridge" | "bitnet"
+    );
 
     // Retrieve API key (empty string for local providers)
     // When api_key_ref is empty, the key was stored under the model UUID (add_model flow).
     // Fall back to model_id lookup so probe uses the same path as health_check_models.
-    let api_key = if matches!(
-        provider_type.as_str(),
-        "ollama" | "llama_cpp" | "vllm" | "bridge" | "bitnet"
-    ) {
+    let api_key = if is_local_provider {
         String::new()
     } else {
         let key_lookup = if api_key_ref.is_empty() {
@@ -201,28 +202,36 @@ pub async fn ping_model(model_id: String, pool: &sqlx::SqlitePool) -> Result<Hea
         } else {
             &api_key_ref
         };
-        crate::key_store::retrieve_key(key_lookup)
-            .await
-            .unwrap_or_default()
+        match crate::key_store::retrieve_key(key_lookup).await {
+            Ok(key) => key,
+            Err(e) => {
+                return Ok(HealthResult {
+                    model_id: model_id.clone(),
+                    availability_status: "unavailable".into(),
+                    auth_status: "missing".into(),
+                    health_status: "key_store_degraded".into(),
+                    runtime_source: runtime.into(),
+                    model_snapshot_hash: snap,
+                    latency_ms: None,
+                    deprecated_reason: Some(e),
+                    checked_at: now,
+                });
+            }
+        }
     };
 
     // No key available — probing without auth would yield a false 401 / 'invalid'.
     // Return an 'unknown' result without writing to the DB.
-    if api_key.is_empty()
-        && !matches!(
-            provider_type.as_str(),
-            "ollama" | "llama_cpp" | "vllm" | "bridge" | "bitnet"
-        )
-    {
+    if api_key.is_empty() && !is_local_provider {
         return Ok(HealthResult {
             model_id: model_id.clone(),
-            availability_status: "unknown".into(),
-            auth_status: "unknown".into(),
-            health_status: "unknown".into(),
+            availability_status: "unavailable".into(),
+            auth_status: "missing".into(),
+            health_status: "key_missing".into(),
             runtime_source: runtime.into(),
             model_snapshot_hash: snap,
             latency_ms: None,
-            deprecated_reason: None,
+            deprecated_reason: Some("No API key is stored for this model.".to_string()),
             checked_at: now,
         });
     }

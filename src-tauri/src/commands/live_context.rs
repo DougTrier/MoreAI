@@ -79,6 +79,56 @@ pub struct WeatherToolResult {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherAlertsLookupInput {
+    pub tool: String,
+    pub query_text: String,
+    pub location_label: Option<String>,
+    pub location_confidence: Option<String>,
+    pub city: Option<String>,
+    pub state: Option<String>,
+    pub country: Option<String>,
+    pub zip: Option<String>,
+    pub timezone: Option<String>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherAlertSummary {
+    pub id: String,
+    pub event: String,
+    pub headline: String,
+    pub severity: String,
+    pub urgency: String,
+    pub certainty: String,
+    pub area_desc: String,
+    pub effective: Option<String>,
+    pub expires: Option<String>,
+    pub sent: Option<String>,
+    pub description: Option<String>,
+    pub instruction: Option<String>,
+    pub web: Option<String>,
+    pub sender_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherAlertsToolResult {
+    pub tool: String,
+    pub status: String,
+    pub provider: String,
+    pub source_url: String,
+    pub generated_at: String,
+    pub location_label: String,
+    pub location_confidence: String,
+    pub cache_ttl_ms: u64,
+    pub alerts: Vec<WeatherAlertSummary>,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 struct ResolvedLocation {
     lat: f64,
@@ -94,7 +144,7 @@ fn clean(value: Option<&String>, max_len: usize) -> Option<String> {
 
 fn cache_ttl_ms(tool: &str) -> u64 {
     match tool {
-        "weather.current" | "weather.jacket_judgment" => 5 * 60 * 1000,
+        "weather.current" | "weather.jacket_judgment" | "weather.alerts" => 5 * 60 * 1000,
         "weather.precipitation_risk" => 10 * 60 * 1000,
         "weather.forecast" => 30 * 60 * 1000,
         _ => 5 * 60 * 1000,
@@ -122,6 +172,27 @@ fn empty_result(
         current: None,
         daily: Vec::new(),
         hourly: Vec::new(),
+        error,
+    }
+}
+
+fn empty_alerts_result(
+    input: &WeatherAlertsLookupInput,
+    status: &str,
+    error: Option<String>,
+) -> WeatherAlertsToolResult {
+    WeatherAlertsToolResult {
+        tool: input.tool.clone(),
+        status: status.to_string(),
+        provider: "National Weather Service".to_string(),
+        source_url: "https://api.weather.gov/alerts/active".to_string(),
+        generated_at: chrono::Utc::now().to_rfc3339(),
+        location_label: clean(input.location_label.as_ref(), 120)
+            .unwrap_or_else(|| "unknown location".to_string()),
+        location_confidence: clean(input.location_confidence.as_ref(), 40)
+            .unwrap_or_else(|| "unknown".to_string()),
+        cache_ttl_ms: cache_ttl_ms("weather.alerts"),
+        alerts: Vec::new(),
         error,
     }
 }
@@ -157,6 +228,97 @@ fn array_i64(value: &Value, key: &str, index: usize) -> Option<i64> {
         .and_then(|v| v.as_array())
         .and_then(|arr| arr.get(index))
         .and_then(|v| v.as_i64())
+}
+
+fn value_string(value: &Value, key: &str, max_len: usize) -> Option<String> {
+    value
+        .get(key)
+        .and_then(|v| v.as_str())
+        .and_then(|v| clean_text(Some(v), max_len))
+}
+
+fn feature_id(feature: &Value, props: &Value) -> String {
+    feature
+        .get("id")
+        .and_then(|v| v.as_str())
+        .or_else(|| props.get("id").and_then(|v| v.as_str()))
+        .or_else(|| feature.get("@id").and_then(|v| v.as_str()))
+        .and_then(|v| clean_text(Some(v), 240))
+        .unwrap_or_else(|| "nws-weather-alert".to_string())
+}
+
+fn alert_priority(alert: &WeatherAlertSummary) -> i32 {
+    let event = alert.event.to_ascii_lowercase();
+    if event.contains("tornado warning") {
+        return 0;
+    }
+    if event.contains("severe thunderstorm warning") || event.contains("flash flood warning") {
+        return 1;
+    }
+    match alert.severity.as_str() {
+        "Extreme" => 0,
+        "Severe" => 1,
+        "Moderate" => 2,
+        "Minor" => 3,
+        _ => 4,
+    }
+}
+
+fn parse_weather_alerts(json: &Value) -> Vec<WeatherAlertSummary> {
+    let mut alerts: Vec<WeatherAlertSummary> = json
+        .get("features")
+        .and_then(|v| v.as_array())
+        .map(|features| {
+            features
+                .iter()
+                .filter_map(|feature| {
+                    let props = feature.get("properties")?;
+                    let event = value_string(props, "event", 120)
+                        .unwrap_or_else(|| "Weather Alert".to_string());
+                    let headline =
+                        value_string(props, "headline", 300).unwrap_or_else(|| event.clone());
+                    Some(WeatherAlertSummary {
+                        id: feature_id(feature, props),
+                        event,
+                        headline,
+                        severity: value_string(props, "severity", 40).unwrap_or_default(),
+                        urgency: value_string(props, "urgency", 40).unwrap_or_default(),
+                        certainty: value_string(props, "certainty", 40).unwrap_or_default(),
+                        area_desc: value_string(props, "areaDesc", 400).unwrap_or_default(),
+                        effective: value_string(props, "effective", 80),
+                        expires: value_string(props, "expires", 80),
+                        sent: value_string(props, "sent", 80),
+                        description: value_string(props, "description", 1800),
+                        instruction: value_string(props, "instruction", 1400),
+                        web: value_string(props, "web", 260),
+                        sender_name: value_string(props, "senderName", 160),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    alerts.sort_by_key(alert_priority);
+    alerts.truncate(6);
+    alerts
+}
+
+fn weather_alerts_to_weather_input(input: &WeatherAlertsLookupInput) -> WeatherLookupInput {
+    WeatherLookupInput {
+        tool: input.tool.clone(),
+        query_text: input.query_text.clone(),
+        day_offset: 0,
+        forecast_days: 1,
+        location_label: input.location_label.clone(),
+        location_confidence: input.location_confidence.clone(),
+        city: input.city.clone(),
+        state: input.state.clone(),
+        country: input.country.clone(),
+        zip: input.zip.clone(),
+        timezone: input.timezone.clone(),
+        lat: input.lat,
+        lon: input.lon,
+    }
 }
 
 async fn resolve_location(
@@ -340,6 +502,55 @@ pub async fn lookup_weather_live_context(
         current,
         daily: parse_daily(&json),
         hourly: parse_hourly(&json),
+        error: None,
+    })
+}
+
+#[tauri::command]
+pub async fn lookup_weather_alerts_live_context(
+    input: WeatherAlertsLookupInput,
+) -> Result<WeatherAlertsToolResult, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .user_agent("More AI by Trier OS weather-alerts (contact@trierdesign.com)")
+        .build()
+        .map_err(|e| format!("weather alerts client could not start: {e}"))?;
+
+    let weather_input = weather_alerts_to_weather_input(&input);
+    let location = match resolve_location(&client, &weather_input).await {
+        Ok(Some(location)) => location,
+        Ok(None) => return Ok(empty_alerts_result(&input, "needs_location", None)),
+        Err(e) => return Ok(empty_alerts_result(&input, "error", Some(e))),
+    };
+
+    let lat = location.lat.to_string();
+    let lon = location.lon.to_string();
+    let source_url = format!("https://api.weather.gov/alerts/active?point={lat},{lon}");
+    let json: Value = client
+        .get(&source_url)
+        .header("Accept", "application/geo+json")
+        .send()
+        .await
+        .map_err(|e| format!("weather alerts request failed: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("weather alerts provider returned an error: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("weather alerts response was not usable JSON: {e}"))?;
+
+    let alerts = parse_weather_alerts(&json);
+    let status = if alerts.is_empty() { "no_alerts" } else { "ok" };
+
+    Ok(WeatherAlertsToolResult {
+        tool: input.tool,
+        status: status.to_string(),
+        provider: "National Weather Service".to_string(),
+        source_url,
+        generated_at: chrono::Utc::now().to_rfc3339(),
+        location_label: location.label,
+        location_confidence: location.confidence,
+        cache_ttl_ms: cache_ttl_ms("weather.alerts"),
+        alerts,
         error: None,
     })
 }

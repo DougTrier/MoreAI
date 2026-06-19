@@ -22,6 +22,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { canUseTauriInvoke, listen } from '../lib/tauriEvents';
 import type { ModelRecord, ProviderType } from '../types/models';
 import { isModelSelectable } from '../lib/modelUtils';
+import { decodeOllamaTalkToId, isOllamaTalkToId } from '../lib/talkToModelIdentity';
 import ModelRouteBadge from './ModelRouteBadge';
 import TalkToEditModal from './TalkToEditModal';
 import {
@@ -208,8 +209,8 @@ function brainForEntry(id: string, catalogModels: ModelRecord[]): Record<string,
     case 'openrouter_api': return { type: 'open_router', model: 'auto' };
     case 'bitnet':         return { type: 'bit_net',     model: 'bitnet' };
   }
-  if (id.startsWith('ollama_')) {
-    const model = id.slice('ollama_'.length).replace(/_/g, ':');
+  if (isOllamaTalkToId(id)) {
+    const model = decodeOllamaTalkToId(id) ?? id;
     return { type: 'ollama', model };
   }
   return { type: 'desktop_bridge', app: id };
@@ -419,6 +420,9 @@ export default function TalkToSelector() {
     try { localStorage.setItem('bee_talk_to_label', entry.label); } catch {}
     // Notify BeeStrip in the same window — window.storage only fires cross-tab
     window.dispatchEvent(new CustomEvent('bee:brain-changed', { detail: { id: entry.id, label: entry.label } }));
+    if (entry.id === 'dugbee_local') {
+      window.dispatchEvent(new CustomEvent('dugbee:tts-retry-local'));
+    }
     // Add this model to Chat's selected models so voice input lands there
     if (entry.id !== 'dugbee_local') {
       window.dispatchEvent(new CustomEvent('bee:add-to-chat', {
@@ -530,10 +534,11 @@ export default function TalkToSelector() {
   }, [coeBrainId]);
 
   // Release an Ollama model from VRAM. If it was the active brain, switch back to DugBee Local.
-  const releaseLocalModel = useCallback(async (e: TalkToEntry, event: React.MouseEvent) => {
+  const releaseLocalModel = useCallback(async (e: TalkToEntry, event: React.SyntheticEvent) => {
     event.stopPropagation();
-    if (!e.id.startsWith('ollama_')) return;
-    const modelName = e.id.slice('ollama_'.length).replace(/_/g, ':');
+    if (!isOllamaTalkToId(e.id)) return;
+    const modelName = decodeOllamaTalkToId(e.id);
+    if (!modelName) return;
     setReleasingId(e.id);
     try {
       await invoke('release_ollama_model', { modelName });
@@ -676,13 +681,29 @@ export default function TalkToSelector() {
     select,
   ]);
 
+  const ttsWrapClass = ['tts-wrap', `tts-wrap--voice-${dugBeeTtsStatus}`].join(' ');
+  const ttsButtonClass = [
+    'tts-btn',
+    open ? 'tts-btn--open' : '',
+    `tts-btn--voice-${dugBeeTtsStatus}`,
+  ].filter(Boolean).join(' ');
+  const ttsCoePanelClass = [
+    'tts-coe-panel',
+    coeActive ? 'tts-coe-panel--active' : '',
+    `tts-coe-panel--voice-${dugBeeTtsStatus}`,
+  ].filter(Boolean).join(' ');
+
   return (
-    <div className="tts-wrap" ref={wrapRef}>
+    <div className={ttsWrapClass} data-testid="talk-to-selector" data-dugbee-tts-status={dugBeeTtsStatus} ref={wrapRef}>
       <div className="tts-main-row">
       <span className="tts-label">Talk TO:</span>
       <button
         ref={btnRef}
-        className={`tts-btn${open ? ' tts-btn--open' : ''}`}
+        className={ttsButtonClass}
+        data-testid="talk-to-selector-button"
+        data-active-talk-to-id={active || ''}
+        data-dugbee-tts-status={dugBeeTtsStatus}
+        data-dugbee-tts-engine={dugBeeTtsEngineLabel}
         onClick={() => {
           if (!open) {
             updateMenuPosition();
@@ -704,12 +725,13 @@ export default function TalkToSelector() {
       </div>
 
       <div
-        className={`tts-coe-panel${coeActive ? ' tts-coe-panel--active' : ''}`}
+        className={ttsCoePanelClass}
+        data-dugbee-tts-status={dugBeeTtsStatus}
         data-testid="coe-brain-settings"
       >
         <div className="tts-coe-state" data-testid="coe-brain-status">
           <span>COE Brain: {coeBrainLabel}</span>
-          <span>DugBee Voice: active</span>
+          <span>{`DugBee Voice: ${dugBeeTtsStatus}`}</span>
         </div>
         <div className="tts-coe-controls">
           <select
@@ -789,6 +811,7 @@ export default function TalkToSelector() {
       {open && createPortal(
         <div
           className="tts-menu"
+          data-testid="talk-to-menu"
           style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, width: menuPos.width, maxHeight: menuPos.maxHeight, zIndex: 2147483647 }}
           role="listbox"
         >
@@ -804,6 +827,9 @@ export default function TalkToSelector() {
           {dugbeeEntry && (
             <button
               className={['tts-item tts-item--dugbee', dugbeeEntry.id === active ? 'tts-item--active' : ''].join(' ')}
+              data-testid="talk-to-option"
+              data-talk-to-id={dugbeeEntry.id}
+              data-talk-to-group={dugbeeEntry.group}
               onClick={() => select(dugbeeEntry)}
               title={`${dugbeeEntry.hint} Voice: ${dugBeeTtsStatus}. Engine: ${dugBeeTtsEngineLabel}.`}
               role="option"
@@ -832,6 +858,9 @@ export default function TalkToSelector() {
             <button
               key={e.id}
               className={['tts-item', e.id === active ? 'tts-item--active' : '', e.recommended ? 'tts-item--rec' : ''].join(' ')}
+              data-testid="talk-to-option"
+              data-talk-to-id={e.id}
+              data-talk-to-group={e.group}
               onClick={() => select(e)}
               title={e.hint}
               role="option"
@@ -851,13 +880,21 @@ export default function TalkToSelector() {
                 }
                 {e.recommended && <span className="tts-badge">★ Best fit</span>}
                 {!e.offline && !e.id.startsWith('bitnet') && releasingId !== e.id && startingId !== e.id && (
-                  <button
+                  <span
                     className="tts-release-btn"
                     onClick={(ev) => releaseLocalModel(e, ev)}
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'Enter' || ev.key === ' ') {
+                        ev.preventDefault();
+                        releaseLocalModel(e, ev);
+                      }
+                    }}
+                    role="button"
+                    tabIndex={0}
                     title="Release from memory — unloads this model from VRAM"
                   >
                     unload
-                  </button>
+                  </span>
                 )}
               </span>
               {e.id === active && <span className="tts-check">✓</span>}
@@ -872,6 +909,9 @@ export default function TalkToSelector() {
                 <button
                   key={e.id}
                   className={['tts-item', e.id === active ? 'tts-item--active' : ''].join(' ')}
+                  data-testid="talk-to-option"
+                  data-talk-to-id={e.id}
+                  data-talk-to-group={e.group}
                   onClick={() => select(e)}
                   title={e.hint}
                   role="option"
@@ -897,6 +937,9 @@ export default function TalkToSelector() {
             <button
               key={e.id}
               className={['tts-item', e.id === active ? 'tts-item--active' : ''].join(' ')}
+              data-testid="talk-to-option"
+              data-talk-to-id={e.id}
+              data-talk-to-group={e.group}
               onClick={() => select(e)}
               title={e.hint}
               role="option"

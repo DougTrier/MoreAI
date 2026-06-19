@@ -454,6 +454,18 @@ export interface ModelSelectableOptions {
   reservedModelIds?: Set<string> | string[];
 }
 
+function requiresExplicitLocalEndpoint(model: ModelRecord): boolean {
+  const provider = (model.provider_type ?? '').toLowerCase();
+  // Ollama has a product-owned default port path. These OpenAI-compatible local
+  // runtimes do not: without an endpoint, selecting them would silently route to
+  // the wrong server or fail late during execution.
+  return provider === 'lm_studio' || provider === 'llama_cpp' || provider === 'vllm';
+}
+
+function hasExplicitEndpoint(model: ModelRecord): boolean {
+  return Boolean(model.endpoint_url?.trim());
+}
+
 /**
  * True when a model route should be offered as a runnable picker choice.
  *
@@ -478,6 +490,7 @@ export function isModelSelectable(
   if (!options.allowUnavailable) {
     const availability = (model.availability_status ?? '').toLowerCase();
     if (availability === 'deprecated' || availability === 'unavailable') return false;
+    if (requiresExplicitLocalEndpoint(model) && !hasExplicitEndpoint(model)) return false;
   }
   if (!options.allowOffline && model.health_status === 'offline') return false;
   if (options.purpose && options.purpose !== 'all' && !modelMatchesUseCase(model, options.purpose)) return false;
@@ -507,6 +520,9 @@ export function getModelUnavailabilityReason(
   const availability = (model.availability_status ?? '').toLowerCase();
   if (!options.allowUnavailable && availability === 'deprecated') return 'This model is deprecated. Pick the recommended replacement when available.';
   if (!options.allowUnavailable && availability === 'unavailable') return 'This model is unavailable from its provider or local runtime.';
+  if (!options.allowUnavailable && requiresExplicitLocalEndpoint(model) && !hasExplicitEndpoint(model)) {
+    return 'This local runtime needs an explicit endpoint before it can run.';
+  }
   if (!options.allowOffline && model.health_status === 'offline') return 'This model is offline or its required runtime is not reachable.';
   if (options.purpose && options.purpose !== 'all' && !modelMatchesUseCase(model, options.purpose)) {
     return `This model is not classified for ${MODEL_USE_CASE_OPTIONS.find(option => option.value === options.purpose)?.label ?? options.purpose}.`;

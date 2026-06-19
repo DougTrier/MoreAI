@@ -534,4 +534,77 @@ if (Test-Path $BundleDir) {
     Get-ChildItem $BundleDir -Recurse -Include "*.msi","*.exe" | ForEach-Object {
         Write-Host "  $($_.FullName)  ($([math]::Round($_.Length/1MB,0)) MB)"
     }
+
+    $GeneratedAt = (Get-Date).ToUniversalTime().ToString("o")
+    $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
+
+    function New-ResourceManifestEntry {
+        param(
+            [string]$Source,
+            [string]$Destination
+        )
+        $sourcePath = Join-Path "$Root\src-tauri" $Source
+        $item = Get-Item -LiteralPath $sourcePath
+        if ($item.PSIsContainer) {
+            $files = @(Get-ChildItem -LiteralPath $sourcePath -Recurse -File)
+            $totalBytes = ($files | Measure-Object -Property Length -Sum).Sum
+            if ($null -eq $totalBytes) { $totalBytes = 0 }
+            return [ordered]@{
+                source = $Source
+                destination = $Destination
+                type = "directory"
+                size_bytes = [int64]$totalBytes
+                file_count = $files.Count
+                sha256 = $null
+            }
+        }
+        return [ordered]@{
+            source = $Source
+            destination = $Destination
+            type = "file"
+            size_bytes = [int64]$item.Length
+            file_count = 1
+            sha256 = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash.ToUpperInvariant()
+        }
+    }
+
+    $resourceManifest = [ordered]@{
+        generated_at = $GeneratedAt
+        bundle_dir = $BundleDir
+        resources = @($resources.Keys | Sort-Object | ForEach-Object {
+            New-ResourceManifestEntry -Source $_ -Destination $resources[$_]
+        })
+    }
+    $resourceManifestPath = Join-Path $BundleDir "release-resources-manifest.json"
+    [System.IO.File]::WriteAllText(
+        $resourceManifestPath,
+        ($resourceManifest | ConvertTo-Json -Depth 8),
+        $Utf8NoBom
+    )
+    Write-Host "  Resource manifest: $resourceManifestPath" -ForegroundColor Green
+
+    $artifactRows = @(Get-ChildItem $BundleDir -Recurse -Include "*.msi","*.exe" | Sort-Object FullName | ForEach-Object {
+        [ordered]@{
+            kind = if ($_.Extension -ieq ".msi") { "msi" } else { "nsis_exe" }
+            path = $_.FullName
+            file_name = $_.Name
+            size_bytes = [int64]$_.Length
+            size_mb = [math]::Round($_.Length / 1MB, 2)
+            sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToUpperInvariant()
+        }
+    })
+    $artifactManifest = [ordered]@{
+        generated_at = $GeneratedAt
+        bundle_dir = $BundleDir
+        recommended_installer = "nsis_exe"
+        msi_release_status = "blocked_pending_visual_and_launch_validation"
+        artifacts = $artifactRows
+    }
+    $artifactManifestPath = Join-Path $BundleDir "release-artifacts.json"
+    [System.IO.File]::WriteAllText(
+        $artifactManifestPath,
+        ($artifactManifest | ConvertTo-Json -Depth 8),
+        $Utf8NoBom
+    )
+    Write-Host "  Artifact manifest: $artifactManifestPath" -ForegroundColor Green
 }

@@ -1,10 +1,10 @@
 # More AI Compilation And Runtime Packaging Expectations
 
-Status: locked product expectation, with Doug's first-pass decisions captured
+Status: current release expectation and packaging truth
 
 Owner: Doug Trier
 
-Last updated: 2026-06-09
+Last updated: 2026-06-14
 
 ## Product Promise
 
@@ -29,20 +29,20 @@ The user should not need to know what Ollama, ComfyUI, Hugging Face, Piper, FFmp
 
 ## Quickest Win: First-Run AI Bootstrap
 
-More AI must never open into an empty AI experience. If the app launches and no usable AI model is available, the app should bootstrap the lightest practical local AI starter setup so the user can immediately use the application.
+More AI must never open into an empty AI experience. If the app launches and no usable AI model is available, the app should show visible startup progress and guide the user to a real model path: use existing local models, install a recommended local Starter Pack, use hosted/API models, or skip for now with clear consequences.
 
 The first-run bootstrap flow should be:
 
 - Scan first. More AI checks for existing local models and runtimes before downloading anything.
 - Import what already exists. Usable models from Ollama, llama.cpp, Hugging Face, LM Studio, ComfyUI, and More AI model folders should be classified and added to the correct selectors.
 - If usable models exist, do not force a starter download. The app should only repair missing runtime links needed to use the models.
-- If no usable local AI exists, start the Starter Pack setup after a clear notice.
-- Be honest during setup. The app should clearly explain that More AI does not ship large model weights inside the installer because of size, but it is downloading the lightest starter models so the user has a working base.
+- If no usable local AI exists, show the Starter Pack setup after a clear notice.
+- Be honest during setup. The app should clearly explain that More AI does not ship large model weights inside the installer because of size, and it should ask before downloading local starter models.
 - After bootstrap, direct the user to Settings > Local LLM for larger, higher-quality, or specialized model options.
 
 Suggested first-run message:
 
-> More AI is a multi-agent AI app, but we do not ship large AI models inside the installer. During setup we did not find any usable local models on this computer, so we are downloading the lightest starter models for Ollama and llama.cpp so you have a working base. Once setup is complete, visit Settings > Local LLM to choose larger or specialized models.
+> More AI is a multi-agent AI app, but we do not ship large AI models inside the installer. During setup we did not find any usable local models on this computer. You can install a recommended local Starter Pack, use a hosted/API model, import an existing GGUF model, or skip for now. If you install the Starter Pack, More AI will show download progress and keep Cancel and Skip available.
 
 ## Starter Pack Requirement
 
@@ -55,7 +55,7 @@ The Starter Pack should provide the minimum local AI baseline:
 - DugBee voice runtime and voice assets if missing.
 - Model registry entries wired into Chat, DugBee, and other compatible surfaces.
 
-The default installer should be application-size focused. Large model weights should not be bundled into the main installer. If the first-run scan finds no usable models, More AI should download the lightest starter models after telling the user what is happening and why.
+The default installer should be application-size focused. Large model weights should not be bundled into the main installer. If the first-run scan finds no usable models, More AI should offer the lightest practical starter models only after telling the user what is happening and why.
 
 DugBee polished voice is a core first-launch requirement and should be ready without waiting for the Starter Pack LLM downloads. Voice/TTS assets and local LLM chat models are separate dependency tracks.
 
@@ -129,8 +129,9 @@ Each group should provide:
 
 More AI should handle these as bundled, managed, or guided dependencies:
 
-- Ollama runtime: bundle when redistribution and installer size allow it, otherwise provide an in-app managed installer and updater.
+- Ollama runtime: managed external for the current release. More AI can install, start, stop, repair, scan, and import Ollama models, but the EXE/MSI must not claim Ollama is bundled unless a future legal/license/update-size task explicitly approves that change.
 - Ollama models: detect installed models, import usable models into More AI, and offer approved downloads from inside the app.
+- llama.cpp / BitNet runtime: More AI-owned CPU-safe path when `bitnet_engine\llama-server.exe` is present in release resources or extracted managed runtime.
 - ComfyUI or another local image runner: detect running installs, discover the active port by process and health checks, and offer an in-app setup path when missing.
 - Hugging Face model cache: scan known cache locations, classify downloaded model types, and make compatible image/chat/audio models usable without duplicate entries.
 - LM Studio and other local model apps: detect installed apps and running servers, then expose only usable models.
@@ -138,6 +139,10 @@ More AI should handle these as bundled, managed, or guided dependencies:
 - Voice stack: include DugBee Local TTS runtime assets and make diagnostics show the actual engine being used.
 - WebView2 or browser bridge dependencies: detect missing pieces and launch the official installer or bundled bootstrapper.
 - FFmpeg and media tools: include or managed-download known-good binaries when media features require them.
+
+## No Mock Or Fake Release Builds
+
+Mocks, fixtures, and simulated machine profiles are allowed only for tests and audits. Compiled EXE/MSI builds must call the real Tauri commands, use real runtime manifests, use real setup/import/download flows, and must not ship fake model success paths. The packaging contract checks that E2E-only globals and the mock Tauri bridge do not leak into production `src` or `src-tauri\src` code.
 
 ## Image Generation And Editor Expectations
 
@@ -190,10 +195,10 @@ A release candidate should pass this clean-machine test:
 - Launch the app with no terminal commands.
 - DugBee voice becomes ready and diagnostics show the actual engine.
 - The app creates required databases automatically.
-- The app detects or installs a local LLM runtime.
+- The app detects an existing local LLM runtime or offers a managed/guided install path.
 - The app scans for existing Ollama, llama.cpp, Hugging Face, LM Studio, ComfyUI, and More AI models.
 - Existing usable models are imported into the correct selectors without duplicates.
-- If no usable local AI model exists, the app installs or offers the Starter Pack with clear plain-language status.
+- If no usable local AI model exists, the app offers the Starter Pack with clear plain-language status and explicit download consent.
 - The user can download or import at least one local chat model from inside More AI and use it in Chat.
 - The user can detect or install a supported local image runner, or choose a hosted image API if hardware is not suitable.
 - Installed local models do not appear twice.
@@ -203,8 +208,8 @@ A release candidate should pass this clean-machine test:
 ## Resolved Decisions From Doug
 
 - Main installer scope: keep the main installer focused on the application and required runtimes, not bundled model weights.
-- Ollama: include or manage the Ollama runtime needed to run Ollama models. Starter model weights are downloaded only when no usable models are found.
-- Starter models: if no local models are found, More AI tells the user it is downloading the lightest Ollama and llama.cpp or BitNet starter models.
+- Ollama: manage the external Ollama runtime for this release; do not describe it as bundled.
+- Starter models: if no local models are found, More AI offers an Ollama starter and a llama.cpp or BitNet starter based on detected system specs, but downloads only after the user approves.
 - DugBee voice: polished DugBee voice should be available on first launch.
 - Image generation: Picture Editor remains useful as an editor by default. Image generation can use API models, OpenRouter, existing local models, or a guided local setup.
 - ComfyUI: support both paths. Detect and use existing ComfyUI models, and offer to download and configure ComfyUI and models when missing.

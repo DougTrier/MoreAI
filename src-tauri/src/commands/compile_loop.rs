@@ -137,13 +137,7 @@ pub async fn run_compile_loop(
         for f in &changed_files {
             let mut git_diff = Command::new("git");
             crate::commands::process_utils::hide_window_tokio(&mut git_diff);
-            let diff_out = git_diff
-                .arg("diff")
-                .arg("--")
-                .arg(f)
-                .output()
-                .await
-                .ok();
+            let diff_out = git_diff.arg("diff").arg("--").arg(f).output().await.ok();
 
             if let Some(out) = diff_out {
                 final_diff.push_str(&String::from_utf8_lossy(&out.stdout));

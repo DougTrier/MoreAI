@@ -3,6 +3,7 @@
   "productName": "More AI by Trier OS",
   "version": "1.0.8",
   "identifier": "com.trieross.more-ai",
+  "mainBinaryName": "MoreAI",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -44,6 +45,7 @@
     "targets": "all",
     "resources": {
       "../governance": "governance",
+      "../bee_server.py": "bee_server.py",
       "resources/model_registry.json": "model_registry.json",
       "resources/model_manifest.fallback.json": "model_manifest.fallback.json",
       "resources/dependency_manifest.json": "dependency_manifest.json"
@@ -68,6 +70,7 @@
         "compression": "lzma",
         "displayLanguageSelector": false,
         "languages": ["English"],
+        "installerIcon": "icons/icon.ico",
         "startMenuFolder": "More AI by Trier OS",
         "headerImage": "installer-assets/nsis_header.bmp",
         "sidebarImage": "installer-assets/nsis_sidebar.bmp"

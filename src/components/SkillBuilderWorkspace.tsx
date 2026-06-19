@@ -14,6 +14,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { type ModelRecord } from '../types/models';
+import { filterSelectableModels } from '../lib/modelUtils';
 import ModelSelect from './ModelSelect';
 import './SkillBuilderWorkspace.css';
 import { useTranslation } from '../i18n';
@@ -341,9 +342,9 @@ const SkillBuilderWorkspace: React.FC = () => {
   useEffect(() => {
     invoke<ModelRecord[]>('list_models')
       .then(ms => {
-        const textModels = ms.filter(m =>
-          !['local_image','local_video','local_audio'].includes((m as any).source_class ?? '')
-        );
+        // Skill design prompts are text-generation jobs. Use the same runnable
+        // selector as Chat instead of a hand-rolled "not image/audio" filter.
+        const textModels = filterSelectableModels(ms, { purpose: 'chat' });
         setModels(textModels);
         if (textModels.length > 0 && !genModelId) setGenModelId(textModels[0].id);
       })
@@ -881,4 +882,3 @@ const PLAN_PLACEHOLDER = `{
 }`;
 
 export default SkillBuilderWorkspace;
-

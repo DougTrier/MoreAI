@@ -1,5 +1,6 @@
 import { isCoeRecallRequest } from './coeSessionMemoryContract';
 import { classifyCoeVoiceDocumentRequest } from './coeVoiceDocumentContract';
+import { isOllamaTalkToId } from './talkToModelIdentity';
 
 export const COE_LATENCY_METRIC_EVENT = 'coe:latency-metric';
 export const COE_PREWARM_EVENT = 'coe:prewarm-brain';
@@ -154,7 +155,7 @@ export function firstCompleteSentence(text: string): string | null {
 
 export function isLocalCoeBrain(brainId: string | null | undefined): boolean {
   const id = (brainId ?? '').toLowerCase();
-  return id === 'bitnet' || id.startsWith('ollama_') || id.startsWith('llama_') || id.includes('llama.cpp');
+  return id === 'bitnet' || isOllamaTalkToId(id) || id.startsWith('llama_') || id.includes('llama.cpp');
 }
 
 export function classifyCoeFastPath(text: string): CoeFastPathDecision | null {

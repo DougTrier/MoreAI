@@ -4,9 +4,20 @@ Status: current release packaging runbook
 
 Owner: Doug Trier / Trier OS
 
-Last updated: 2026-06-10
+Last updated: 2026-06-15
 
 Applies to: More AI by Trier OS v1.0.8 Windows MSI and NSIS EXE builds
+
+## Current Installer Recommendation
+
+NSIS EXE is the recommended installer for the current release path.
+
+The MSI is still built for diagnosis and future validation, but it is release-blocked as an equal public installer until both defects reported from external-machine installs are fixed and revalidated:
+
+- Wix/MSI install screens showed default text bleeding through or overlapping the branded artwork.
+- MSI install completed but launch-from-installer did not reliably start the app, while the NSIS EXE install and Start Menu launch worked.
+
+Do not present MSI as equal to the NSIS EXE in release notes until the MSI passes the visual and launch validation gates below.
 
 ## Release Goal
 
@@ -45,6 +56,7 @@ Current release packaging expects these required resources:
 | `src-tauri\resources\model_manifest.fallback.json` | Offline-safe model manifest fallback. |
 | `src-tauri\resources\dependency_manifest.json` | Runtime dependency status and repair metadata. |
 | `src-tauri\resources\bee_templates.json` | DugBee/bee prompt and behavior templates. |
+| `src-tauri\resources\bee_server.py` | Bee TTS sidecar script loaded as a packaged resource in release builds. |
 | `src-tauri\resources\shell_skills.json` | Shell skill registry for built-in actions. |
 
 Optional resources are bundled when present:
@@ -58,6 +70,30 @@ Optional resources are bundled when present:
 | `src-tauri\resources\ffmpeg.exe` or `src-tauri\resources\ffmpeg` | Optional standalone FFmpeg binary. |
 
 If optional resources are missing, the build may still succeed, but the app must report the dependency truthfully and provide a guided setup or fallback path.
+
+## Runtime Ownership Decision
+
+For the current release, Ollama is packaged as a managed external runtime, not as a bundled More AI engine. More AI can install the external Ollama runtime, start and stop it, repair stale process state, scan existing model manifests, and import usable Ollama models into selectors. The installer must not claim Ollama is bundled unless a future task explicitly approves redistribution, update policy, rollback behavior, license notices, and installer-size impact.
+
+The More AI-owned CPU-safe local runtime path is llama.cpp / BitNet when `src-tauri\resources\bitnet_engine\llama-server.exe` is available. Release packaging may include that engine as an optional bundled resource, and diagnostics must identify it as the bundled More AI CPU-safe runtime. Compatible GGUF/BitNet models should prefer this path before requiring users to run LM Studio or another desktop app.
+
+The dependency manifest is the source of truth for these distinctions. Runtime rows should carry both health status (`running`, `ready`, `warning`, `missing`, or unsupported/inventory-only guidance) and ownership mode (`bundled_more_ai`, `managed_external`, `guided_external`, `host_platform`, or `inventory_only`).
+
+## DugBee Bee TTS Storage And Resources
+
+Bee TTS has three separate filesystem roles:
+
+- Executable script: release builds load `bee_server.py` from bundled Tauri resources. Dev/no-bundle builds may load the read-only source checkout fallback. Startup must not rewrite executable Python scripts into app data.
+- Writable voice assets: Piper binary/model files, active Piper voice, Edge voice preference, and Bee voice write probes live under `%USERPROFILE%\.more_ai\bee`.
+- App diagnostics: native startup logs, Bee launcher logs, and Python sidecar stdout/stderr live under the app-data logs folder, normally `%APPDATA%\com.trieross.more-ai\logs`.
+
+The Bee `/health` and `/diagnostics` endpoints expose `script_source`, `script_path`, `python_path`, `log_dir`, `tts_storage_root`, `tts_storage_probe`, and `piper_voice_dir`. Release acceptance should fail if an installed EXE reports `script_source: source_checkout`, because that means the packaged resource was not used.
+
+Installed startup acceptance must also collect `logs\frontend-startup-ready.json`. A passing clean-machine voice launch requires the frontend shell, DugBee strip, Talk To selector, and Bee TTS status to report `ready`. Web Speech fallback is allowed as an on-screen degraded state, but it is not a release-ready voice pass.
+
+Because malformed or insufficiently checked Codex-launched command lines have triggered local security software in this workspace, browser/dev-server smoke and installed PowerShell smoke must follow `docs\AV_SAFE_VERIFICATION_RUNBOOK.md`. Do not treat an antivirus-blocked, interrupted, quarantined, or malformed-command run as release evidence.
+
+When automated smoke is not safe to launch from Codex, use `docs\DUGBEE_TTS_LIVE_ACCEPTANCE_CHECKLIST.md` for a manual installed-app pass. It captures the same DugBee/TTS/weather/startup evidence without Codex starting Playwright, a dev server, or the installed EXE.
 
 ## ACE-Step Music Runtime
 
@@ -85,6 +121,12 @@ Not bundled by default:
 - Optional fully offline model packs unless the user explicitly exports one.
 
 The default installer should be application-size focused but runtime-ready. On first run, More AI scans for existing models, imports what is already usable, and offers guided downloads for missing model weights.
+
+## No Mock Or Fake Release Paths
+
+Compiled EXE/MSI builds must use real application code, real Tauri commands, real runtime manifests, and real setup/download/import flows. Test fixtures are allowed only in `e2e\`, contract scripts, or other explicitly test-only locations.
+
+Before packaging, `npm run test:release-packaging` checks that E2E-only globals and the mock Tauri bridge are not referenced from production `src\` or `src-tauri\src\` code. If that guard fails, stop the release and remove the test-only dependency from production code instead of hiding it behind installer conditionals.
 
 ## Full Build Flow
 
@@ -158,11 +200,31 @@ Required installer branding assets:
 
 Before shipping a release:
 
+- The installed desktop process must be `MoreAI.exe`. `tauri-app.exe` is a legacy development/package default and must not be the shipped app binary name.
 - The `.exe` installer file must show the More AI icon in Windows Explorer.
 - The `.msi` installer must use More AI branding where Windows Installer allows it.
 - Opening either installer must show More AI by Trier OS branding and More AI logo artwork, not the default Tauri, NSIS, Wix, or Windows placeholder visuals.
 - If the More AI logo changes, regenerate `src-tauri\icons\icon.ico`, the PNG icon set, and the installer BMP artwork before building the release.
 - The branding files must be checked as part of release verification before hashes are recorded.
+
+## Installer Visual And Launch Validation
+
+Before marking an installer release-ready, validate both installer families on a clean Windows profile at 100%, 125%, and 150% Windows display scaling:
+
+- 100% Windows display scaling.
+- 125% Windows display scaling.
+- 150% Windows display scaling.
+
+For each scaling level, capture the welcome, install-location, progress, finish, and launch-from-finish screens. Pass criteria:
+
+- More AI logo and name are visible.
+- No default Wix/NSIS/Tauri placeholder art is visible.
+- No installer text overlaps, clips, or bleeds through branded artwork.
+- The installer file and installed app show the More AI icon in Explorer, Start Menu, and taskbar.
+- Launch from the installer finish screen works, or the launch checkbox/button is disabled for that installer until fixed.
+- Launch from Start Menu and the install directory works after reboot.
+
+Until the MSI passes those checks, keep NSIS EXE as the recommended installer and keep MSI marked blocked in `release-artifacts.json`.
 
 ## Music Runtime Only
 
@@ -190,6 +252,9 @@ Minimum release verification used for the current package:
 
 ```powershell
 npm run typecheck
+npm run test:release-packaging
+npm run test:db-health
+npm run test:migrations
 npm run test:runtime-dependencies
 npm run test:coe-music
 
@@ -207,11 +272,28 @@ npm run lint
 npm run build
 npm run e2e
 npm run test:clean-machine-acceptance
+npm run test:db-health
+npm run test:db-upgrade-profile
+npm run test:db-installed-startup
+npm run test:migrations
 ```
+
+Database health is a release blocker. A candidate must not ship if clean-profile startup produces a DB recovery dialog, active `*.live-recovery.db` usage, modified-applied-migration error, degraded `keys.db`, or readonly/locked WAL/SHM diagnostics. Use Settings > Local LLM > Database Health or `npm run test:db-health` to capture redacted DB evidence before packaging. Use `npm run test:db-upgrade-profile` to prove a real SQLx-style older profile upgrades to the current migration set, and `npm run test:db-installed-startup` to launch the packaged EXE with `MOREAI_DB_APP_DATA_DIR` pointed at an isolated clean DB root under `test-results\db-startup-smoke`. The smoke test must not move, rename, or delete the current user's live app-data profile.
+
+Each successful `scripts\build-release.ps1` run writes:
+
+```text
+src-tauri\target\release\bundle\release-resources-manifest.json
+src-tauri\target\release\bundle\release-artifacts.json
+```
+
+`release-resources-manifest.json` lists the runtime/resource files injected into the Tauri bundle. `release-artifacts.json` records MSI/EXE file names, sizes, SHA-256 hashes, the recommended installer, and the current MSI release status.
 
 ## Current v1.0.8 Release Artifacts
 
 Built on 2026-06-10 using `.\scripts\build-release.ps1 -UseExistingRuntimeZips` after rebuilding the ACE-Step music runtime and applying the installed-machine hardening pass for Ollama readiness, FFmpeg download recovery, and hidden Windows child processes.
+
+Current release hold as of 2026-06-15: do not promote the current MSI/EXE as release-ready. External installed-machine testing confirmed Chat works, but IDE Orchestra fails immediately with DeepSeek V4 Pro selected as orchestrator, worker assignment does not happen, IDE Manual multi-agent command execution can hang while running commands, and the IDE file explorer does not refresh when agents create files. Resume release packaging only after these IDE blockers are reproduced, fixed at root cause, and verified on an installed build.
 
 | Artifact | Size | SHA-256 |
 |---|---:|---|

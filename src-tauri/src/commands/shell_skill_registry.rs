@@ -395,11 +395,7 @@ async fn terminate_process_tree(pid: u32) {
     let mut taskkill_cmd = Command::new("taskkill");
     crate::commands::process_utils::hide_window_tokio(&mut taskkill_cmd);
     taskkill_cmd.args(["/PID", &pid, "/T", "/F"]);
-    let _ = tokio::time::timeout(
-        Duration::from_secs(5),
-        taskkill_cmd.output(),
-    )
-    .await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), taskkill_cmd.output()).await;
 }
 
 #[cfg(not(target_os = "windows"))]

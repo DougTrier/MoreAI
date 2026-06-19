@@ -23,6 +23,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as dialogOpen } from '@tauri-apps/plugin-dialog';
+import type { ModelRecord } from '../types/models';
+import { filterSelectableModels } from '../lib/modelUtils';
 import './SchemaExtractorPanel.css';
 import { useTranslation } from '../i18n';
 
@@ -96,14 +98,6 @@ interface HardwareSchema {
   status: string;
   created_at: string;
   updated_at: string;
-}
-
-interface ModelEntry {
-  id: string;
-  display_name: string;
-  provider_type: string;
-  model_name: string;
-  enabled: boolean;
 }
 
 interface HardwarePart {
@@ -361,7 +355,7 @@ export default function SchemaExtractorPanel() {
   const { t } = useTranslation();
   const [schemas, setSchemas] = useState<HardwareSchema[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [models, setModels] = useState<ModelEntry[]>([]);
+  const [models, setModels] = useState<ModelRecord[]>([]);
   const [selectedModelId, setSelectedModelId] = useState('');
   const [parts, setParts] = useState<HardwarePart[]>([]);
   const [linkedPartId, setLinkedPartId] = useState('');
@@ -383,13 +377,12 @@ export default function SchemaExtractorPanel() {
   useEffect(() => {
     loadAll();
 
-    invoke<ModelEntry[]>('list_models').then(all => {
-      // Any text LLM will do; prefer non-vision, non-image models
-      const text = all.filter(m => m.enabled && (
-        m.provider_type === 'ollama' || m.provider_type === 'openai_compatible'
-      ));
-      setModels(text);
-      if (text.length > 0) setSelectedModelId(text[0].id);
+    invoke<ModelRecord[]>('list_models').then(all => {
+      // Schema extraction is a text LLM job. The shared selector excludes
+      // disabled/offline/wrong-purpose rows before this picker chooses a default.
+      const selectable = filterSelectableModels(all, { purpose: 'chat' });
+      setModels(selectable);
+      if (selectable.length > 0) setSelectedModelId(selectable[0].id);
     }).catch(() => {});
 
     invoke<HardwarePart[]>('list_hardware_parts', { limit: 50 }).then(ps => {
@@ -588,4 +581,3 @@ export default function SchemaExtractorPanel() {
     </div>
   );
 }
-

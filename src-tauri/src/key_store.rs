@@ -50,10 +50,51 @@ use std::sync::OnceLock;
 pub const KEYRING_SERVICE: &str = "more-ai-by-trier-os";
 
 static KEYS_POOL: OnceLock<SqlitePool> = OnceLock::new();
+static KEYS_INIT_ERROR: OnceLock<String> = OnceLock::new();
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyStoreHealthStatus {
+    pub available: bool,
+    pub status: String,
+    pub degraded_reason: Option<String>,
+}
 
 /// Called exactly once at app startup after `db::init_keys_db` returns.
 pub fn set_keys_pool(pool: SqlitePool) {
     let _ = KEYS_POOL.set(pool);
+}
+
+/// Called once when `keys.db` cannot initialize. The message is kept separate
+/// from API-key data and is safe to expose in redacted diagnostics.
+pub fn record_init_error(error: impl Into<String>) {
+    let _ = KEYS_INIT_ERROR.set(error.into());
+}
+
+pub fn key_store_available() -> bool {
+    KEYS_POOL.get().is_some()
+}
+
+pub fn key_store_health() -> KeyStoreHealthStatus {
+    let available = key_store_available();
+    KeyStoreHealthStatus {
+        available,
+        status: if available {
+            "ok".to_string()
+        } else {
+            "degraded".to_string()
+        },
+        degraded_reason: if available {
+            None
+        } else {
+            Some(
+                KEYS_INIT_ERROR
+                    .get()
+                    .cloned()
+                    .unwrap_or_else(|| "keys.db did not initialize during startup".to_string()),
+            )
+        },
+    }
 }
 
 /// Returns the keys pool, or an Err if the DB failed to initialize at startup.
@@ -61,9 +102,14 @@ pub fn set_keys_pool(pool: SqlitePool) {
 /// and lets callers return a descriptive error to the user instead.
 fn get_pool() -> Result<&'static SqlitePool, String> {
     KEYS_POOL.get().ok_or_else(|| {
-        "[More AI] Keys database is unavailable (initialization failed at startup). \
-         Restart the app or check disk space / permissions."
-            .to_string()
+        let detail = KEYS_INIT_ERROR
+            .get()
+            .map(|e| format!(" Startup detail: {e}"))
+            .unwrap_or_default();
+        format!(
+            "[More AI] Keys database is unavailable (initialization failed at startup). \
+             API/direct models cannot be treated as ready until keys.db is repaired or keys are re-saved.{detail}"
+        )
     })
 }
 

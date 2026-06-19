@@ -12,7 +12,7 @@
  *   AboutModal    — creator info and donation links
  */
 
-import { Suspense, lazy, useState, useEffect, useMemo, useRef } from 'react';
+import { Suspense, lazy, useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from './lib/tauriEvents';
@@ -197,6 +197,58 @@ interface FirstRunBootstrapStatus {
     next_action?: string;
   };
 }
+
+type StartupPhaseId =
+  | 'native_bridge'
+  | 'webview_ready'
+  | 'react_first_paint'
+  | 'db_ready'
+  | 'runtime_inventory'
+  | 'first_run_bootstrap'
+  | 'first_interactive';
+
+type StartupPhaseStatus = 'pending' | 'running' | 'done' | 'error';
+
+interface StartupPhase {
+  id: StartupPhaseId;
+  label: string;
+  status: StartupPhaseStatus;
+  detail: string;
+  valueMs: number | null;
+}
+
+interface FrontendStartupReadyReport {
+  appShellMounted: boolean;
+  dugbeeMounted: boolean;
+  talkToMounted: boolean;
+  ttsStatus: string;
+  ttsEngineLabel: string;
+  activeTab: string;
+  locationHref: string;
+  locationOrigin: string;
+  isDevUrl: boolean;
+  reason: string;
+  phaseSnapshot: StartupPhase[];
+}
+
+const STARTUP_PHASE_LABELS: Record<StartupPhaseId, string> = {
+  native_bridge: 'Native command bridge',
+  webview_ready: 'WebView ready',
+  react_first_paint: 'First visible UI',
+  db_ready: 'Database ready',
+  runtime_inventory: 'Runtime inventory',
+  first_run_bootstrap: 'First-run AI check',
+  first_interactive: 'Interactive shell',
+};
+
+const createInitialStartupPhases = (): StartupPhase[] => (Object.entries(STARTUP_PHASE_LABELS) as Array<[StartupPhaseId, string]>)
+  .map(([id, label]) => ({
+    id,
+    label,
+    status: id === 'native_bridge' ? 'running' : 'pending',
+    detail: id === 'native_bridge' ? 'Waiting for the first native command response.' : 'Queued',
+    valueMs: null,
+  }));
 
 interface NavTab { id: TabId; label: string; sub: string; title: string; }
 interface NavCategory { id: CategoryId; label: string; tabs: NavTab[]; }
@@ -398,6 +450,13 @@ function AppInner() {
   const [coeCommandNotice, setCoeCommandNotice] = useState('');
   const [firstRunBootstrapNotice, setFirstRunBootstrapNotice] = useState('');
   const [firstRunBootstrapStatus, setFirstRunBootstrapStatus] = useState<FirstRunBootstrapStatus | null>(null);
+  const startupStartedAtRef = useRef(performanceNow());
+  const startupPhaseStartedAtRef = useRef<Partial<Record<StartupPhaseId, number>>>({
+    native_bridge: startupStartedAtRef.current,
+  });
+  const frontendReadyReportedRef = useRef(false);
+  const [startupPhases, setStartupPhases] = useState<StartupPhase[]>(createInitialStartupPhases);
+  const [startupShellDismissed, setStartupShellDismissed] = useState(false);
   const [coeLatencyMetrics, setCoeLatencyMetrics] = useState<CoeLatencyMetric[]>([]);
   const [coeFastPathNotice, setCoeFastPathNotice] = useState<CoeFastPathDecision | null>(null);
   const [coeLocalModelStarting, setCoeLocalModelStarting] = useState<CoeLocalModelStartingDetail | null>(null);
@@ -482,6 +541,89 @@ function AppInner() {
     }
     return [...byId.values()];
   }, [coeBrainState.brainId, coeBrainState.brainLabel, coeBrainState.unavailable, coeTalkToEntries]);
+  const markStartupPhase = useCallback((id: StartupPhaseId, status: StartupPhaseStatus, detail: string, valueMs?: number | null) => {
+    const now = performanceNow();
+    if (status === 'running') {
+      startupPhaseStartedAtRef.current[id] = now;
+    }
+    const startedAt = startupPhaseStartedAtRef.current[id] ?? startupStartedAtRef.current;
+    const duration = valueMs ?? (status === 'done' || status === 'error' ? Math.max(0, Math.round(now - startedAt)) : null);
+    setStartupPhases(prev => prev.map(phase => (
+      phase.id === id
+        ? { ...phase, status, detail, valueMs: duration }
+        : phase
+    )));
+  }, []);
+  const reportFrontendStartupReady = useCallback((reason: string): boolean => {
+    if (frontendReadyReportedRef.current) return true;
+    const ttsStatus = (window as Window & {
+      __moreAiDugBeeTtsStatus?: { status?: string; engineLabel?: string; updatedAt?: number };
+    }).__moreAiDugBeeTtsStatus;
+    const report: FrontendStartupReadyReport = {
+      appShellMounted: Boolean(document.querySelector('.app-shell') && document.querySelector('.app-header') && document.querySelector('#btn-manual')),
+      dugbeeMounted: Boolean(document.querySelector('[data-testid="dugbee-strip"]')),
+      talkToMounted: Boolean(document.querySelector('[data-testid="talk-to-selector"]')),
+      ttsStatus: ttsStatus?.status ?? 'unknown',
+      ttsEngineLabel: ttsStatus?.engineLabel ?? 'unknown',
+      activeTab,
+      locationHref: window.location.href,
+      locationOrigin: window.location.origin,
+      isDevUrl: /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):1420$/i.test(window.location.origin),
+      reason,
+      phaseSnapshot: startupPhases,
+    };
+    if (!report.appShellMounted || !report.dugbeeMounted || !report.talkToMounted || report.ttsStatus !== 'ready') {
+      return false;
+    }
+    frontendReadyReportedRef.current = true;
+    window.dispatchEvent(new CustomEvent('more-ai:frontend-startup-ready', { detail: report }));
+    invoke('mark_frontend_startup_ready', { report }).catch(error => {
+      console.warn('[MoreAI] Could not write frontend startup ready marker:', error);
+    });
+    return true;
+  }, [activeTab, startupPhases]);
+  const startupShellVisible = !startupShellDismissed
+    && !startupPhases.some(phase => phase.id === 'first_interactive' && phase.status === 'done');
+
+  useEffect(() => {
+    if (frontendReadyReportedRef.current) return;
+
+    const tryReport = () => {
+      reportFrontendStartupReady('shell_tts_ready');
+    };
+    tryReport();
+    const interval = window.setInterval(tryReport, 500);
+    window.addEventListener('dugbee:tts-ready', tryReport);
+    window.addEventListener('dugbee:tts-fallback', tryReport);
+    window.addEventListener('dugbee:tts-warming', tryReport);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('dugbee:tts-ready', tryReport);
+      window.removeEventListener('dugbee:tts-fallback', tryReport);
+      window.removeEventListener('dugbee:tts-warming', tryReport);
+    };
+  }, [reportFrontendStartupReady, startupPhases]);
+
+  useEffect(() => {
+    markStartupPhase('webview_ready', 'done', `Document state: ${document.readyState}`, Math.round(performanceNow() - startupStartedAtRef.current));
+    markStartupPhase('react_first_paint', 'running', 'Rendering the first visible app shell.');
+    const raf = window.requestAnimationFrame(() => {
+      markStartupPhase('react_first_paint', 'done', 'First visible app shell painted.');
+    });
+
+    markStartupPhase('db_ready', 'running', 'Checking More AI app databases.');
+    invoke<boolean>('is_onboarding_completed')
+      .then(() => {
+        markStartupPhase('native_bridge', 'done', 'Native command bridge answered.');
+        markStartupPhase('db_ready', 'done', 'Database command returned successfully.');
+      })
+      .catch(e => {
+        markStartupPhase('native_bridge', 'error', `Native command bridge check failed: ${String(e)}`);
+        markStartupPhase('db_ready', 'error', `Database readiness check failed: ${String(e)}`);
+      });
+
+    return () => window.cancelAnimationFrame(raf);
+  }, [markStartupPhase]);
 
   // Persist navigation state so the app survives a refresh
   useEffect(() => { try { localStorage.setItem('app_active_tab', activeTab); } catch {} }, [activeTab]);
@@ -1121,48 +1263,73 @@ function AppInner() {
   // Starter Pack notice only when no usable local model is available.
   useEffect(() => {
     let cancelled = false;
-    invoke<{ name: string; dedicated_mb: number; source: string }[]>('get_vram_detail')
-      .then(setGpuVram)
-      .catch(() => {});
-
-    invoke<FirstRunBootstrapStatus>('run_first_run_ai_bootstrap')
-      .then(status => {
+    let timer: number | null = null;
+    const raf = window.requestAnimationFrame(() => {
+      timer = window.setTimeout(() => {
         if (cancelled) return;
-        setFirstRunBootstrapStatus(status);
-        if (status.notice) {
-          const visibleNotice = status.starter_required
-            ? `${status.notice} ${status.starter_pack?.next_action ?? 'Open Settings > Local LLM to continue.'}`
-            : status.notice;
-          setFirstRunBootstrapNotice(visibleNotice);
-          setCoeCommandNotice(status.starter_required
-            ? t('app.firstRunNoLocalModel', 'No usable local AI model was found. Settings > Local LLM has the Starter Pack setup.')
-            : status.notice);
-        }
-        if (status.starter_required) {
-          setSettingsSection('models');
-          setActiveTab('settings');
-          return;
-        }
-        invoke<boolean>('is_onboarding_completed').then(done => {
-          if (!cancelled && !done) {
-            setSettingsSection('models');
-            setActiveTab('settings');
-            invoke('set_onboarding_completed').catch(() => {});
-          }
-        }).catch(() => {});
-      })
-      .catch(() => {
-        invoke<boolean>('is_onboarding_completed').then(done => {
-          if (!cancelled && !done) {
-            setSettingsSection('models');
-            setActiveTab('settings');
-            invoke('set_onboarding_completed').catch(() => {});
-          }
-        }).catch(() => {});
-      });
-    return () => { cancelled = true; };
+        markStartupPhase('runtime_inventory', 'running', 'Scanning hardware, runtimes, and local model folders.');
+        markStartupPhase('first_run_bootstrap', 'running', 'Checking whether More AI already has a usable local AI path.');
+
+        invoke<{ name: string; dedicated_mb: number; source: string }[]>('get_vram_detail')
+          .then(details => {
+            if (!cancelled) setGpuVram(details);
+          })
+          .catch(() => {});
+
+        invoke<FirstRunBootstrapStatus>('run_first_run_ai_bootstrap')
+          .then(status => {
+            if (cancelled) return;
+            setFirstRunBootstrapStatus(status);
+            const scanned = status.inventory?.scanned_paths?.length ?? 0;
+            markStartupPhase('runtime_inventory', 'done', `Scanned ${scanned} local/runtime path(s).`);
+            markStartupPhase('first_run_bootstrap', 'done', status.starter_required
+              ? 'No usable local model was found; setup choices are ready.'
+              : 'Usable local AI path found or imported.');
+            if (status.notice) {
+              const visibleNotice = status.starter_required
+                ? `${status.notice} ${status.starter_pack?.next_action ?? 'Open Settings > Local LLM to continue.'}`
+                : status.notice;
+              setFirstRunBootstrapNotice(visibleNotice);
+              setCoeCommandNotice(status.starter_required
+                ? t('app.firstRunNoLocalModel', 'No usable local AI model was found. Settings > Local LLM has the Starter Pack setup.')
+                : status.notice);
+            }
+            markStartupPhase('first_interactive', 'done', 'Main shell is interactive; setup work is visible if more action is needed.');
+            if (status.starter_required) {
+              setSettingsSection('models');
+              setActiveTab('settings');
+              return;
+            }
+            invoke<boolean>('is_onboarding_completed').then(done => {
+              if (!cancelled && !done) {
+                setSettingsSection('models');
+                setActiveTab('settings');
+                invoke('set_onboarding_completed').catch(() => {});
+              }
+            }).catch(() => {});
+          })
+          .catch(e => {
+            if (cancelled) return;
+            markStartupPhase('runtime_inventory', 'error', `Runtime inventory check failed: ${String(e)}`);
+            markStartupPhase('first_run_bootstrap', 'error', `First-run AI check failed: ${String(e)}`);
+            markStartupPhase('first_interactive', 'done', 'Main shell is interactive; open Settings > Local LLM to repair setup.');
+            invoke<boolean>('is_onboarding_completed').then(done => {
+              if (!cancelled && !done) {
+                setSettingsSection('models');
+                setActiveTab('settings');
+                invoke('set_onboarding_completed').catch(() => {});
+              }
+            }).catch(() => {});
+          });
+      }, 0);
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(raf);
+      if (timer != null) window.clearTimeout(timer);
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [markStartupPhase]);
 
   const [ollamaRestarting, setOllamaRestarting] = useState(false);
 
@@ -1820,6 +1987,35 @@ function AppInner() {
       </header>
 
       {/* ── Body ── */}
+      {startupShellVisible && (
+        <div className="first-run-progress-shell" role="status" data-testid="first-run-progress-shell">
+          <div className="first-run-progress-shell__copy">
+            <strong>Starting More AI</strong>
+            <span>Loading the app shell first, then checking local models and setup readiness.</span>
+          </div>
+          <div className="first-run-progress-shell__steps" data-testid="startup-timing-phases">
+            {startupPhases.map(phase => (
+              <div
+                key={phase.id}
+                className={`first-run-progress-shell__step first-run-progress-shell__step--${phase.status}`}
+                data-testid="startup-timing-phase"
+                data-phase-id={phase.id}
+              >
+                <span>{phase.label}</span>
+                <small>{phase.status === 'done' && phase.valueMs != null ? `${phase.valueMs}ms` : phase.status}</small>
+              </div>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="first-run-progress-shell__hide"
+            onClick={() => setStartupShellDismissed(true)}
+          >
+            Hide
+          </button>
+        </div>
+      )}
+
       {firstRunBootstrapNotice && (
         <div className="first-run-bootstrap-banner" role="status" data-testid="first-run-bootstrap-banner">
           <span>{firstRunNoticeText}</span>

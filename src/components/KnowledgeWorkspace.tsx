@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as dialogOpen } from '@tauri-apps/plugin-dialog';
 import { type ModelRecord } from '../types/models';
+import { filterSelectableModels } from '../lib/modelUtils';
 import ModelSelect from './ModelSelect';
 import './KnowledgeWorkspace.css';
 import { useTranslation } from '../i18n';
@@ -72,7 +73,9 @@ export default function KnowledgeWorkspace() {
 
   useEffect(() => {
     invoke<ModelRecord[]>('list_models').catch(() => []).then(all => {
-      const f = all.filter(m => !['local_image','local_video','local_audio'].includes(m.source_class));
+      // Knowledge chat/research uses LLM text generation; the shared selector
+      // keeps stale local/API rows out of the default RAG model picker.
+      const f = filterSelectableModels(all, { purpose: 'chat' });
       setModels(f);
       if (f.length > 0) setModelId(f[0].id);
     });

@@ -67,6 +67,22 @@ const requiredWebAliases = [
   'trier os repo',
 ];
 
+const requiredWeatherRadarSnippets = [
+  'isWeatherRadarRequest',
+  'extractWeatherRadarManualLocation',
+  'buildWeatherRadarWebViewTarget',
+  'weatherMapAction',
+  'weather radar',
+  'local radar',
+  'show weather radar',
+  'weather map',
+  'radar map',
+  'weather.radar',
+  'dugbee-weather-radar',
+  'https://www.windy.com/',
+  'Opening local weather radar',
+];
+
 for (const alias of requiredNavAliases) {
   assert.ok(
     beeStrip.includes(alias),
@@ -81,9 +97,22 @@ for (const alias of requiredWebAliases) {
   );
 }
 
+for (const snippet of requiredWeatherRadarSnippets) {
+  assert.ok(
+    beeStrip.includes(snippet),
+    `DugBee weather radar WebView action should include: ${snippet}`,
+  );
+}
+
 assert.match(beeStrip, /function normalizeQuickNav\(input: string\): string/);
 assert.match(beeStrip, /const WEB_SHORTCUTS/);
 assert.match(beeStrip, /function resolveWebShortcut\(input: string\): WebShortcut \| null/);
+assert.match(beeStrip, /function isWeatherRadarRequest\(input: string\): boolean/);
+assert.match(beeStrip, /buildWeatherRadarWebViewTarget\(radarLocationContext\)/);
+assert.doesNotMatch(beeStrip, /I need coordinates to center the local weather radar/);
+assert.match(beeStrip, /Opening the weather map in AI WebView/);
+assert.match(beeStrip, /\?radar,\$\{lat\},\$\{lon\},8/);
+assert.match(beeStrip, /resolveLiveContextLocation\(cleanedTrimmed, \[manualLocationContext, savedLocationContext\]\)/);
 assert.match(beeStrip, /resolveWebShortcut\(cleanedTrimmed\)/);
 assert.match(beeStrip, /resolveQuickNav\(cleanedTrimmed\)/);
 assert.match(beeStrip, /resolveHumanUiNavigationTarget/);

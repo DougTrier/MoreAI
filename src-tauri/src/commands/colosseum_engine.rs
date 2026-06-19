@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use uuid::Uuid;
 
-use crate::score_store::get_score_pool;
+use crate::score_store::try_get_score_pool;
 use crate::AppState;
 
 use super::colosseum_battleship as battleship;
@@ -883,7 +883,7 @@ async fn call_model_once(
 // ─── State persistence (model_scores.db) ─────────────────────────────────────
 
 async fn load_blackjack_state(match_id: &str) -> Result<BlackjackState, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let row = sqlx::query("SELECT state_json FROM colosseum_match_states WHERE match_id = ?")
         .bind(match_id)
         .fetch_one(pool)
@@ -895,7 +895,7 @@ async fn load_blackjack_state(match_id: &str) -> Result<BlackjackState, String> 
 }
 
 async fn save_blackjack_state(match_id: &str, state: &BlackjackState) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let now = Utc::now().to_rfc3339();
     let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
     sqlx::query(
@@ -925,7 +925,7 @@ async fn record_turn(
     prompt_chars: i64,
     response_chars: i64,
 ) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let legal_int: i64 = if is_legal { 1 } else { 0 };
@@ -966,7 +966,7 @@ async fn update_match_progress(
     outcome: &str,
     duration_ms: i64,
 ) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     sqlx::query(
         "UPDATE colosseum_matches
          SET total_turns = ?, illegal_moves_a = ?, outcome = ?, duration_ms = ?
@@ -998,7 +998,10 @@ async fn update_capability_card(
     illegal_rate: f64,
     match_id: &str,
 ) {
-    let pool = get_score_pool();
+    let Ok(pool) = try_get_score_pool() else {
+        eprintln!("[More AI] Colosseum capability update skipped: model_scores.db is unavailable");
+        return;
+    };
     let now = Utc::now().to_rfc3339();
 
     // Clamp input rates to [0, 1].
@@ -1049,7 +1052,10 @@ async fn update_capability_card(
 /// Updates `drift_turn_avg` in `agent_capability_cards` with a running average
 /// across all matches.
 async fn detect_and_store_drift(model_id: &str, match_id: &str) {
-    let pool = get_score_pool();
+    let Ok(pool) = try_get_score_pool() else {
+        eprintln!("[More AI] Colosseum drift update skipped: model_scores.db is unavailable");
+        return;
+    };
 
     #[derive(sqlx::FromRow)]
     struct DriftTurn {
@@ -1118,7 +1124,10 @@ async fn detect_and_store_drift(model_id: &str, match_id: &str) {
 /// role badges based on its updated capability card scores and the per-role
 /// thresholds stored in `role_thresholds`.
 async fn check_and_award_badges(model_id: &str, match_id: &str) {
-    let pool = get_score_pool();
+    let Ok(pool) = try_get_score_pool() else {
+        eprintln!("[More AI] Colosseum badge update skipped: model_scores.db is unavailable");
+        return;
+    };
 
     #[derive(sqlx::FromRow)]
     struct CardRow {
@@ -1204,7 +1213,10 @@ async fn check_and_award_badges(model_id: &str, match_id: &str) {
 // ─── Recent-turns loader ──────────────────────────────────────────────────────
 
 async fn load_recent_turns(match_id: &str) -> Vec<TurnSummary> {
-    let pool = get_score_pool();
+    let Ok(pool) = try_get_score_pool() else {
+        eprintln!("[More AI] Colosseum recent turns unavailable: model_scores.db is unavailable");
+        return Vec::new();
+    };
 
     #[derive(sqlx::FromRow)]
     struct TurnRow {
@@ -1363,7 +1375,7 @@ async fn build_display_state(
     match_id: &str,
     main_pool: &sqlx::SqlitePool,
 ) -> Result<MatchDisplayState, String> {
-    let score_pool = get_score_pool();
+    let score_pool = try_get_score_pool()?;
 
     // Load match metadata.
     #[derive(sqlx::FromRow)]
@@ -1597,7 +1609,7 @@ pub async fn start_colosseum_match(
     }
 
     // Insert match row (only after successful validation).
-    let score_pool = get_score_pool();
+    let score_pool = try_get_score_pool()?;
     sqlx::query(
         "INSERT INTO colosseum_matches
          (id, game_type, variant, match_type, player_a_type, player_a_id,
@@ -1706,7 +1718,7 @@ pub async fn run_next_turn(
     match_id: String,
 ) -> Result<MatchDisplayState, String> {
     // ── Load current state ──────────────────────────────────────────────────
-    let score_pool = get_score_pool();
+    let score_pool = try_get_score_pool()?;
 
     #[derive(sqlx::FromRow)]
     struct MatchMeta {
@@ -1917,7 +1929,7 @@ pub async fn submit_human_move(
     match_id: String,
     action: String,
 ) -> Result<MatchDisplayState, String> {
-    let score_pool = get_score_pool();
+    let score_pool = try_get_score_pool()?;
 
     #[derive(sqlx::FromRow)]
     struct MatchMetaHuman {
@@ -2039,7 +2051,7 @@ pub async fn deal_next_round(
     state: State<'_, AppState>,
     match_id: String,
 ) -> Result<MatchDisplayState, String> {
-    let score_pool = get_score_pool();
+    let score_pool = try_get_score_pool()?;
 
     #[derive(sqlx::FromRow)]
     struct RoundMeta {
@@ -2279,7 +2291,7 @@ pub async fn deal_next_round(
 /// Abort a match in progress.
 #[tauri::command]
 pub async fn abort_match(match_id: String) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let now_ms = Utc::now().timestamp_millis();
 
     // Load game_type and start time to compute duration.
@@ -3056,7 +3068,7 @@ pub async fn get_agent_suggestion(
     // Which player is asking: "player_a" | "player_b"
     requesting_player: String,
 ) -> Result<String, String> {
-    let score_pool = get_score_pool();
+    let score_pool = try_get_score_pool()?;
 
     // Load match metadata.
     #[derive(sqlx::FromRow)]

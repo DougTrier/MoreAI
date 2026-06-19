@@ -2,252 +2,498 @@
   {
     "id": "greet_hello",
     "category": "greeting",
-    "triggers": ["hello", "hi", "hey", "howdy", "hiya", "sup"],
+    "triggers": [
+      "hello",
+      "hi",
+      "hey",
+      "howdy",
+      "hiya",
+      "sup"
+    ],
     "response": "Hey! I'm DugBee — your More AI guide. Ask me anything about the app, or say 'help' to get started.",
     "emoji": "👋"
   },
   {
     "id": "greet_who_are_you",
     "category": "greeting",
-    "triggers": ["who are you", "what are you", "what is bee", "are you an ai", "tell me about yourself", "introduce yourself"],
+    "triggers": [
+      "who are you",
+      "what are you",
+      "what is bee",
+      "are you an ai",
+      "tell me about yourself",
+      "introduce yourself"
+    ],
     "response": "I'm DugBee — the More AI by Trier OS application assistant. I have full contextual awareness of every feature in this app, including the built-in Manual. Ask me anything, or just tell me where you want to go and I'll take you there.",
     "emoji": "🐝"
   },
   {
     "id": "greet_name",
     "category": "greeting",
-    "triggers": ["what is your name", "what's your name", "your name", "who named you", "what are you called", "do you have a name", "what should i call you"],
+    "triggers": [
+      "what is your name",
+      "what's your name",
+      "your name",
+      "who named you",
+      "what are you called",
+      "do you have a name",
+      "what should i call you"
+    ],
     "response": "I'm DugBee — named after Doug Trier, the creator of More AI. I'm the application's built-in AI assistant with full awareness of every feature. Ask me anything or command me to take action on your behalf.",
     "emoji": "🐝"
   },
   {
     "id": "greet_what_can_you_do",
     "category": "greeting",
-    "triggers": ["what can you do", "what do you do", "your capabilities", "how can you help", "what are you capable of", "capabilities"],
+    "triggers": [
+      "what can you do",
+      "what do you do",
+      "your capabilities",
+      "how can you help",
+      "what are you capable of",
+      "capabilities"
+    ],
     "response": "I can explain any feature in the app, navigate you directly to any workspace, answer questions about settings and models, and tell you what's running right now. Just say 'take me to' anywhere and I'll get you there — with a quick confirm first for safety.",
     "emoji": "⚡"
   },
   {
     "id": "greet_morning",
     "category": "greeting",
-    "triggers": ["good morning", "morning", "good afternoon", "good evening", "good night"],
+    "triggers": [
+      "good morning",
+      "morning",
+      "good afternoon",
+      "good evening",
+      "good night"
+    ],
     "response": "Hey! DugBee here, ready when you are. What are we building today?",
     "emoji": "☀️"
   },
   {
     "id": "greet_bye",
     "category": "greeting",
-    "triggers": ["bye", "goodbye", "see you", "later", "cya", "good bye", "farewell"],
+    "triggers": [
+      "bye",
+      "goodbye",
+      "see you",
+      "later",
+      "cya",
+      "good bye",
+      "farewell"
+    ],
     "response": "Catch you later! I'll be right here whenever you need me. — DugBee",
     "emoji": "👋"
   },
   {
     "id": "bee_self_voice",
     "category": "bee",
-    "triggers": ["how does your voice work", "where does your voice come from", "what voice are you", "your voice", "tts", "text to speech", "who is speaking"],
+    "triggers": [
+      "how does your voice work",
+      "where does your voice come from",
+      "what voice are you",
+      "your voice",
+      "tts",
+      "text to speech",
+      "who is speaking"
+    ],
     "response": "My voice is powered by Microsoft Edge Neural TTS — the same Azure Cognitive Services engine behind Cortana and Microsoft Edge browser. The voice is called Jenny Neural, en-US. It's a genuine neural voice, not a robot. No API key required, uses the internet for synthesis.",
     "emoji": "🎙️"
   },
   {
     "id": "bee_self_mute",
     "category": "bee",
-    "triggers": ["mute", "unmute", "turn off voice", "turn on voice", "silence", "stop talking", "be quiet"],
+    "triggers": [
+      "mute",
+      "unmute",
+      "turn off voice",
+      "turn on voice",
+      "silence",
+      "stop talking",
+      "be quiet"
+    ],
     "response": "Hit the mute button on the right side of the Bee strip — it's the speaker icon. Your mute preference is saved and persists across sessions. I'll still show text responses while muted.",
     "emoji": "🔇"
   },
   {
     "id": "bee_self_resize",
     "category": "bee",
-    "triggers": ["resize bee", "make bee bigger", "make bee smaller", "bee strip size", "resize strip", "drag bee", "adjust bee"],
+    "triggers": [
+      "resize bee",
+      "make bee bigger",
+      "make bee smaller",
+      "bee strip size",
+      "resize strip",
+      "drag bee",
+      "adjust bee"
+    ],
     "response": "You can resize me in two directions: drag the handle at the bottom of the strip to change the height, and drag the left edge of the input panel to change its width. Both sizes are saved automatically.",
     "emoji": "↔️"
   },
   {
     "id": "bee_self_history",
     "category": "bee",
-    "triggers": ["bee history", "show history", "past questions", "conversation history", "what did i ask", "previous questions"],
+    "triggers": [
+      "bee history",
+      "show history",
+      "past questions",
+      "conversation history",
+      "what did i ask",
+      "previous questions"
+    ],
     "response": "Click the history icon in the Bee strip controls to open the conversation drawer — it shows your recent Q&A sessions. It slides up from the strip so it stays out of your way.",
     "emoji": "📜"
   },
   {
     "id": "bee_self_navigate",
     "category": "bee",
-    "triggers": ["can you navigate", "can you take me", "can you go to", "can you open", "navigate for me", "take me somewhere"],
+    "triggers": [
+      "can you navigate",
+      "can you take me",
+      "can you go to",
+      "can you open",
+      "navigate for me",
+      "take me somewhere"
+    ],
     "response": "Yes! Just say 'take me to' followed by any workspace — like 'take me to Colosseum' or 'go to settings'. I'll show you a quick confirm button first for safety, then navigate you straight there.",
     "emoji": "🧭"
   },
   {
     "id": "bee_self_simon_says",
     "category": "bee",
-    "triggers": ["simon says", "can you say", "can you speak", "repeat after me", "say something", "echo", "make you say", "read this aloud"],
+    "triggers": [
+      "simon says",
+      "can you say",
+      "can you speak",
+      "repeat after me",
+      "say something",
+      "echo",
+      "make you say",
+      "read this aloud"
+    ],
     "response": "Simon Says is my built-in echo command! Just type 'say [anything]' or 'Simon says [anything]' and I'll speak that exact text aloud in my neural voice. Try: 'say Welcome to More AI by Treer OS' — I'll say it right back to you.",
     "emoji": "🗣️"
   },
   {
     "id": "bee_self_what_is_dugbee",
     "category": "bee",
-    "triggers": ["what is dugbee", "who is dugbee", "dugbee", "tell me about dugbee"],
+    "triggers": [
+      "what is dugbee",
+      "who is dugbee",
+      "dugbee",
+      "tell me about dugbee"
+    ],
     "response": "That's me! DugBee is the built-in AI assistant for More AI by Trier OS. Named after Doug Trier, the platform's creator. I live in the strip at the top of the app and I know every feature, every tab, and every setting. Ask me anything.",
     "emoji": "🐝"
   },
   {
     "id": "help_general",
     "category": "help",
-    "triggers": ["help", "i need help", "i'm lost", "i'm confused", "not sure what to do", "what do i do", "where do i start"],
+    "triggers": [
+      "help",
+      "i need help",
+      "i'm lost",
+      "i'm confused",
+      "not sure what to do",
+      "what do i do",
+      "where do i start"
+    ],
     "response": "No problem — I'm DugBee and I know every corner of this app. Ask me about any workspace: Chat, IDE, Swarm, Music Studio, Voice Studio, AI Colosseum, and more. Or just tell me what you're trying to do and I'll point you there.",
     "emoji": "🗺️"
   },
   {
     "id": "help_getting_started",
     "category": "help",
-    "triggers": ["getting started", "how do i start", "new user", "just installed", "first time", "beginner", "onboard"],
+    "triggers": [
+      "getting started",
+      "how do i start",
+      "new user",
+      "just installed",
+      "first time",
+      "beginner",
+      "onboard"
+    ],
     "response": "Start by heading to Settings → Services to add your API keys. Then go to the AI tab to download a local model via Ollama, or just use Chat with a cloud model right away. Say 'take me to settings' and I'll navigate you there.",
     "emoji": "🚀"
   },
   {
     "id": "help_chat",
     "category": "help",
-    "triggers": ["explain chat", "how does chat work", "chat workspace", "how to chat", "how do i chat"],
+    "triggers": [
+      "explain chat",
+      "how does chat work",
+      "chat workspace",
+      "how to chat",
+      "how do i chat"
+    ],
     "response": "Chat is your direct conversation interface. Pick a model from the bar at the top — API models like Claude or Gemini, local Ollama models, or P2P peers. Type your prompt and hit Send. Streaming responses appear in real time.",
     "emoji": "💬"
   },
   {
     "id": "help_swarm",
     "category": "help",
-    "triggers": ["explain swarm", "how does swarm work", "swarm mode", "what is a swarm", "parallel agents", "multi-agent"],
+    "triggers": [
+      "explain swarm",
+      "how does swarm work",
+      "swarm mode",
+      "what is a swarm",
+      "parallel agents",
+      "multi-agent"
+    ],
     "response": "Swarm Mode runs multiple AI models on your prompt simultaneously. Each lane gets the same input and replies independently. A Conductor model merges the best answer. Find it in Build → Swarm Mode.",
     "emoji": "🔥"
   },
   {
     "id": "help_skills",
     "category": "help",
-    "triggers": ["skills", "playbook", "what is a skill", "how do skills work", "skill builder", "workflow", "automation"],
+    "triggers": [
+      "skills",
+      "playbook",
+      "what is a skill",
+      "how do skills work",
+      "skill builder",
+      "workflow",
+      "automation"
+    ],
     "response": "Skills are repeatable multi-step AI workflows — like a recipe for a task. Build them in Skill Builder, schedule them in Scheduler, or chain them in Multi-App Pipeline. Each step can use a different model.",
     "emoji": "🧩"
   },
   {
     "id": "help_models",
     "category": "help",
-    "triggers": ["what is a model", "what models", "models available", "which model", "model catalog", "model list"],
+    "triggers": [
+      "what is a model",
+      "what models",
+      "models available",
+      "which model",
+      "model catalog",
+      "model list"
+    ],
     "response": "You can use API models (Anthropic, Google, OpenAI, etc.) with your own keys, or local models via Ollama — those run entirely on your machine. The Model Catalog in the Platform section shows all available options.",
     "emoji": "🤖"
   },
   {
     "id": "help_ide",
     "category": "help",
-    "triggers": ["ide", "code editor", "write code", "code workspace", "coding", "monaco", "code completion"],
+    "triggers": [
+      "ide",
+      "code editor",
+      "write code",
+      "code workspace",
+      "coding",
+      "monaco",
+      "code completion"
+    ],
     "response": "The IDE (Build → Write Code) is a full Monaco-based code editor with AI assistance. It has an Agent Loop mode where the AI can read and write files directly, and a Conductor mode that orchestrates multiple specialist models together.",
     "emoji": "💻"
   },
   {
     "id": "help_orchestra",
     "category": "help",
-    "triggers": ["orchestra", "orchestra mode", "what is orchestra"],
+    "triggers": [
+      "orchestra",
+      "orchestra mode",
+      "what is orchestra"
+    ],
     "response": "Orchestra Mode orchestrates a sequential pipeline of four specialized agents: Researcher, Writer, Critic, and Publisher. Each uses its own configurable model. The Conductor assigns tasks and synthesizes the final output.",
     "emoji": "🎼"
   },
   {
     "id": "help_colosseum",
     "category": "colosseum",
-    "triggers": ["what is colosseum", "what is ai colosseum", "explain colosseum", "tell me about colosseum", "colosseum features"],
+    "triggers": [
+      "what is colosseum",
+      "what is ai colosseum",
+      "explain colosseum",
+      "tell me about colosseum",
+      "colosseum features"
+    ],
     "response": "AI Colosseum is the game arena where AI models compete against each other — or against you. It has seven built-in games: Blackjack, Wordle, Battleship, Monopoly, Chess, Connect Four, and Scrabble. Models earn Role Badges based on match performance. Requires Ollama for local model matches.",
     "emoji": "🏟️"
   },
   {
     "id": "help_colosseum_games",
     "category": "colosseum",
-    "triggers": ["what games are in colosseum", "colosseum games", "what can i play", "list the games", "games available"],
+    "triggers": [
+      "what games are in colosseum",
+      "colosseum games",
+      "what can i play",
+      "list the games",
+      "games available"
+    ],
     "response": "AI Colosseum has seven games: Blackjack, Wordle Premium, Battleship, Monopoly, Chess, Connect Four, and Scrabble. Each pits AI models against each other. You can also play Human vs Agent or Human vs Human matches.",
     "emoji": "🎮"
   },
   {
     "id": "help_colosseum_blackjack",
     "category": "colosseum",
-    "triggers": ["blackjack", "play blackjack", "blackjack game", "how does blackjack work"],
+    "triggers": [
+      "blackjack",
+      "play blackjack",
+      "blackjack game",
+      "how does blackjack work"
+    ],
     "response": "Blackjack in AI Colosseum puts an AI model as both dealer and player decision-maker. You can set 5, 10, 15, 20, or 25 rounds per match. Natural blackjack (21 on first two cards) is handled correctly. Scores accumulate across rounds.",
     "emoji": "🃏"
   },
   {
     "id": "help_colosseum_wordle",
     "category": "colosseum",
-    "triggers": ["wordle", "play wordle", "wordle game", "how does wordle work", "word game"],
+    "triggers": [
+      "wordle",
+      "play wordle",
+      "wordle game",
+      "how does wordle work",
+      "word game"
+    ],
     "response": "Wordle in AI Colosseum is the premium redesigned version — AI models guess the 5-letter word, showing their reasoning. You can watch the AI work through its guesses with color-coded letter feedback.",
     "emoji": "📝"
   },
   {
     "id": "help_colosseum_monopoly",
     "category": "colosseum",
-    "triggers": ["monopoly", "play monopoly", "monopoly game", "board game"],
+    "triggers": [
+      "monopoly",
+      "play monopoly",
+      "monopoly game",
+      "board game"
+    ],
     "response": "Monopoly in AI Colosseum features the full board in dollar currency, with AI models making real property purchase and trade decisions. Watch models develop strategies across the full game arc.",
     "emoji": "🏠"
   },
   {
     "id": "help_colosseum_badges",
     "category": "colosseum",
-    "triggers": ["role badge", "earn a badge", "what are badges", "badge system", "certification", "how to earn", "model badge"],
+    "triggers": [
+      "role badge",
+      "earn a badge",
+      "what are badges",
+      "badge system",
+      "certification",
+      "how to earn",
+      "model badge"
+    ],
     "response": "Role Badges are earned by AI models through Colosseum match performance. Badges include Conductor, Reviewer, Adversary, Coder, Writer, Analyst, and Strategist. A model with a 🏆 badge unlocks as a priority choice in Swarm and Orchestra Conductor dropdowns.",
     "emoji": "🏆"
   },
   {
     "id": "help_colosseum_hvh",
     "category": "colosseum",
-    "triggers": ["human vs human", "play with someone", "play against someone", "multiplayer colosseum", "two player"],
+    "triggers": [
+      "human vs human",
+      "play with someone",
+      "play against someone",
+      "multiplayer colosseum",
+      "two player"
+    ],
     "response": "Human vs Human mode in AI Colosseum lets two people play against each other using the app's P2P infrastructure — no AI required. Great for collaborative sessions or friendly competition.",
     "emoji": "🤝"
   },
   {
     "id": "help_colosseum_ollama",
     "category": "colosseum",
-    "triggers": ["why does colosseum need ollama", "ollama for games", "colosseum ollama", "local model for games"],
+    "triggers": [
+      "why does colosseum need ollama",
+      "ollama for games",
+      "colosseum ollama",
+      "local model for games"
+    ],
     "response": "Colosseum uses local Ollama models as the AI players — they run the game logic and make decisions entirely on your hardware. The Global Ollama Status Bar at the top of every page shows if Ollama is running and lets you start, stop, or restart it without leaving your current workspace.",
     "emoji": "🦙"
   },
   {
     "id": "help_agent_loop",
     "category": "ide",
-    "triggers": ["agent loop", "what is agent loop", "agentic ide", "agentic coding", "ai agent in ide", "autonomous coding"],
+    "triggers": [
+      "agent loop",
+      "what is agent loop",
+      "agentic ide",
+      "agentic coding",
+      "ai agent in ide",
+      "autonomous coding"
+    ],
     "response": "Agent Loop is the VS Code and Cursor-style autonomous coding mode in the IDE. The AI can read files, write files, run terminal commands, and search your codebase — all in a loop until the task is done. You set a tool call budget (default 500) and the agent works until it hits the goal or the budget.",
     "emoji": "🔄"
   },
   {
     "id": "help_conductor_mode",
     "category": "ide",
-    "triggers": ["conductor mode", "what is conductor mode", "ide conductor", "conductor toggle", "manual mode"],
+    "triggers": [
+      "conductor mode",
+      "what is conductor mode",
+      "ide conductor",
+      "conductor toggle",
+      "manual mode"
+    ],
     "response": "The IDE has two modes: Conductor Mode and Manual Mode. Conductor Mode lets a high-context model (400K+ window) orchestrate other specialist models automatically. Manual Mode gives you full control over which model handles each turn. Toggle between them with the switch in the IDE toolbar.",
     "emoji": "🎼"
   },
   {
     "id": "help_tool_budget",
     "category": "ide",
-    "triggers": ["tool call budget", "how many tool calls", "tool budget", "raise budget", "agent budget", "500 calls"],
+    "triggers": [
+      "tool call budget",
+      "how many tool calls",
+      "tool budget",
+      "raise budget",
+      "agent budget",
+      "500 calls"
+    ],
     "response": "The IDE Agent Loop has a configurable tool call budget — default 500, hard cap 5000. Use the budget picker in the IDE settings to raise or lower it. Each file read, file write, or terminal command counts as one tool call.",
     "emoji": "🔧"
   },
   {
     "id": "help_savings_meter",
     "category": "savings",
-    "triggers": ["savings meter", "how much have i saved", "money saved", "savings widget", "what is the savings meter", "green badge"],
+    "triggers": [
+      "savings meter",
+      "how much have i saved",
+      "money saved",
+      "savings widget",
+      "what is the savings meter",
+      "green badge"
+    ],
     "response": "The Savings Meter is the green card in the top nav. It tracks your cumulative savings — the difference between what you would have paid for equivalent API calls vs the $0 cost of running local models. Click it to open the full Work Ledger proof.",
     "emoji": "💚"
   },
   {
     "id": "help_work_ledger",
     "category": "savings",
-    "triggers": ["work ledger", "savings proof", "proof of savings", "ledger", "show ledger", "savings breakdown", "how is savings calculated"],
+    "triggers": [
+      "work ledger",
+      "savings proof",
+      "proof of savings",
+      "ledger",
+      "show ledger",
+      "savings breakdown",
+      "how is savings calculated"
+    ],
     "response": "The Work Ledger shows a run-by-run breakdown of every AI task: model used, tokens processed, retail cost at OpenRouter pricing, and local cost (zero for Ollama models). The total savings is the sum of all that delta. Open it by clicking the Savings Meter in the header.",
     "emoji": "📊"
   },
   {
     "id": "help_policy_engine",
     "category": "governance",
-    "triggers": ["policy engine", "agent policy", "command policy", "deny by default", "what is the policy engine", "agent permissions"],
+    "triggers": [
+      "policy engine",
+      "agent policy",
+      "command policy",
+      "deny by default",
+      "what is the policy engine",
+      "agent permissions"
+    ],
     "response": "The Agent Command Policy Engine (ARCH-001) enforces deny-by-default rules on every agent action before it executes. Admins define Execution Profiles that constrain what agents can and cannot do — file access, network calls, terminal commands. Violations are blocked and logged.",
     "emoji": "🛡️"
   },
   {
     "id": "nav_chat",
     "category": "navigation",
-    "triggers": ["go to chat", "open chat", "take me to chat", "navigate to chat", "show me chat"],
+    "triggers": [
+      "go to chat",
+      "open chat",
+      "take me to chat",
+      "navigate to chat",
+      "show me chat"
+    ],
     "response": "Taking you to Chat now.",
     "navigate_to": "chat",
     "emoji": "➡️"
@@ -255,7 +501,14 @@
   {
     "id": "nav_settings",
     "category": "navigation",
-    "triggers": ["go to settings", "open settings", "take me to settings", "navigate to settings", "where are settings", "show settings"],
+    "triggers": [
+      "go to settings",
+      "open settings",
+      "take me to settings",
+      "navigate to settings",
+      "where are settings",
+      "show settings"
+    ],
     "response": "Taking you to Settings now.",
     "navigate_to": "settings",
     "emoji": "⚙️"
@@ -263,7 +516,15 @@
   {
     "id": "nav_ide",
     "category": "navigation",
-    "triggers": ["go to ide", "open ide", "go to code", "open code editor", "take me to ide", "navigate to ide", "open the ide"],
+    "triggers": [
+      "go to ide",
+      "open ide",
+      "go to code",
+      "open code editor",
+      "take me to ide",
+      "navigate to ide",
+      "open the ide"
+    ],
     "response": "Taking you to the IDE now.",
     "navigate_to": "ide",
     "emoji": "➡️"
@@ -271,7 +532,13 @@
   {
     "id": "nav_music",
     "category": "navigation",
-    "triggers": ["go to music", "open music", "music studio", "take me to music", "navigate to music"],
+    "triggers": [
+      "go to music",
+      "open music",
+      "music studio",
+      "take me to music",
+      "navigate to music"
+    ],
     "response": "Taking you to Music Studio now.",
     "navigate_to": "music",
     "emoji": "🎵"
@@ -279,7 +546,13 @@
   {
     "id": "nav_voice",
     "category": "navigation",
-    "triggers": ["go to voice", "open voice", "voice studio", "take me to voice", "navigate to voice"],
+    "triggers": [
+      "go to voice",
+      "open voice",
+      "voice studio",
+      "take me to voice",
+      "navigate to voice"
+    ],
     "response": "Taking you to Voice Studio now.",
     "navigate_to": "voice",
     "emoji": "🎙️"
@@ -287,7 +560,13 @@
   {
     "id": "nav_swarm",
     "category": "navigation",
-    "triggers": ["go to swarm", "open swarm", "swarm mode", "take me to swarm", "navigate to swarm"],
+    "triggers": [
+      "go to swarm",
+      "open swarm",
+      "swarm mode",
+      "take me to swarm",
+      "navigate to swarm"
+    ],
     "response": "Taking you to Swarm Mode now.",
     "navigate_to": "swarm",
     "emoji": "➡️"
@@ -295,7 +574,19 @@
   {
     "id": "nav_colosseum",
     "category": "navigation",
-    "triggers": ["go to colosseum", "open colosseum", "take me to colosseum", "navigate to colosseum", "go to arena", "take me to arena", "take me to games", "open games", "go to blackjack", "go to wordle", "colosseum tab"],
+    "triggers": [
+      "go to colosseum",
+      "open colosseum",
+      "take me to colosseum",
+      "navigate to colosseum",
+      "go to arena",
+      "take me to arena",
+      "take me to games",
+      "open games",
+      "go to blackjack",
+      "go to wordle",
+      "colosseum tab"
+    ],
     "response": "Taking you to AI Colosseum now.",
     "navigate_to": "colosseum",
     "emoji": "🏟️"
@@ -303,7 +594,15 @@
   {
     "id": "nav_collaborate",
     "category": "navigation",
-    "triggers": ["go to collaborate", "open collaborate", "take me to collaborate", "go to p2p", "open p2p", "take me to p2p", "navigate to collaborate"],
+    "triggers": [
+      "go to collaborate",
+      "open collaborate",
+      "take me to collaborate",
+      "go to p2p",
+      "open p2p",
+      "take me to p2p",
+      "navigate to collaborate"
+    ],
     "response": "Taking you to Collaborate now.",
     "navigate_to": "collaborate",
     "emoji": "🤝"
@@ -311,7 +610,15 @@
   {
     "id": "nav_agents",
     "category": "navigation",
-    "triggers": ["go to agents", "agents hub", "llm settings", "agent settings", "api providers", "provider settings", "take me to agents"],
+    "triggers": [
+      "go to agents",
+      "agents hub",
+      "llm settings",
+      "agent settings",
+      "api providers",
+      "provider settings",
+      "take me to agents"
+    ],
     "response": "Taking you to Agents LLM/API now.",
     "navigate_to": "agents",
     "emoji": "➡️"
@@ -319,7 +626,13 @@
   {
     "id": "nav_scheduler",
     "category": "navigation",
-    "triggers": ["go to scheduler", "open scheduler", "take me to scheduler", "scheduled runs", "automation schedule"],
+    "triggers": [
+      "go to scheduler",
+      "open scheduler",
+      "take me to scheduler",
+      "scheduled runs",
+      "automation schedule"
+    ],
     "response": "Taking you to Scheduler now.",
     "navigate_to": "scheduler",
     "emoji": "📅"
@@ -327,7 +640,13 @@
   {
     "id": "nav_metrics",
     "category": "navigation",
-    "triggers": ["go to metrics", "open metrics", "take me to metrics", "usage stats", "navigate to metrics"],
+    "triggers": [
+      "go to metrics",
+      "open metrics",
+      "take me to metrics",
+      "usage stats",
+      "navigate to metrics"
+    ],
     "response": "Taking you to Metrics now.",
     "navigate_to": "metrics",
     "emoji": "📊"
@@ -335,7 +654,13 @@
   {
     "id": "nav_skills",
     "category": "navigation",
-    "triggers": ["go to skills", "open skills", "take me to skills", "skill builder", "go to skill builder"],
+    "triggers": [
+      "go to skills",
+      "open skills",
+      "take me to skills",
+      "skill builder",
+      "go to skill builder"
+    ],
     "response": "Taking you to Skill Builder now.",
     "navigate_to": "skills",
     "emoji": "🧩"
@@ -343,7 +668,13 @@
   {
     "id": "nav_translation",
     "category": "navigation",
-    "triggers": ["go to translation", "open translation", "take me to translation", "translate", "go to translate"],
+    "triggers": [
+      "go to translation",
+      "open translation",
+      "take me to translation",
+      "translate",
+      "go to translate"
+    ],
     "response": "Taking you to Translation now.",
     "navigate_to": "translation",
     "emoji": "🌐"
@@ -351,7 +682,14 @@
   {
     "id": "nav_browser",
     "category": "navigation",
-    "triggers": ["go to browser", "open browser", "take me to browser", "web agent", "go to web agent", "open web agent"],
+    "triggers": [
+      "go to browser",
+      "open browser",
+      "take me to browser",
+      "web agent",
+      "go to web agent",
+      "open web agent"
+    ],
     "response": "Taking you to AI Web Agent now.",
     "navigate_to": "browser",
     "emoji": "🌐"
@@ -359,7 +697,13 @@
   {
     "id": "nav_doc_extractor",
     "category": "navigation",
-    "triggers": ["go to document extractor", "open document extractor", "take me to documents", "doc extractor", "document tool"],
+    "triggers": [
+      "go to document extractor",
+      "open document extractor",
+      "take me to documents",
+      "doc extractor",
+      "document tool"
+    ],
     "response": "Taking you to Document Extractor now.",
     "navigate_to": "docextractor",
     "emoji": "📄"
@@ -367,7 +711,15 @@
   {
     "id": "nav_manual",
     "category": "navigation",
-    "triggers": ["open manual", "take me to manual", "go to manual", "where is the manual", "show manual", "open docs", "open documentation"],
+    "triggers": [
+      "open manual",
+      "take me to manual",
+      "go to manual",
+      "where is the manual",
+      "show manual",
+      "open docs",
+      "open documentation"
+    ],
     "response": "Taking you to the Manual now.",
     "navigate_to": "manual",
     "emoji": "📖"
@@ -375,7 +727,13 @@
   {
     "id": "nav_orchestra",
     "category": "navigation",
-    "triggers": ["go to orchestra", "open orchestra", "take me to orchestra", "navigate to orchestra", "orchestra mode"],
+    "triggers": [
+      "go to orchestra",
+      "open orchestra",
+      "take me to orchestra",
+      "navigate to orchestra",
+      "orchestra mode"
+    ],
     "response": "Taking you to Orchestra Mode now.",
     "navigate_to": "orchestra",
     "emoji": "🎼"
@@ -383,7 +741,15 @@
   {
     "id": "nav_execution_intel",
     "category": "navigation",
-    "triggers": ["go to intelligence", "open intelligence", "take me to intelligence", "execution intel", "go to execution intel", "open intel", "intelligence workspace"],
+    "triggers": [
+      "go to intelligence",
+      "open intelligence",
+      "take me to intelligence",
+      "execution intel",
+      "go to execution intel",
+      "open intel",
+      "intelligence workspace"
+    ],
     "response": "Taking you to Execution Intelligence now.",
     "navigate_to": "execution-intel",
     "emoji": "🧠"
@@ -391,7 +757,20 @@
   {
     "id": "nav_webview",
     "category": "navigation",
-    "triggers": ["go to ai webview", "open ai webview", "take me to ai webview", "ai webview", "go to webview", "open webview", "take me to webview", "webview tab", "shared browser", "co-navigate", "web view tab", "ai web view"],
+    "triggers": [
+      "go to ai webview",
+      "open ai webview",
+      "take me to ai webview",
+      "ai webview",
+      "go to webview",
+      "open webview",
+      "take me to webview",
+      "webview tab",
+      "shared browser",
+      "co-navigate",
+      "web view tab",
+      "ai web view"
+    ],
     "response": "Taking you to AI WebView now.",
     "navigate_to": "webview",
     "emoji": "🌐"
@@ -399,7 +778,14 @@
   {
     "id": "nav_multiapp",
     "category": "navigation",
-    "triggers": ["go to multi-app", "open multi-app", "take me to multi-app", "multi app pipeline", "pipeline engine", "multiapp"],
+    "triggers": [
+      "go to multi-app",
+      "open multi-app",
+      "take me to multi-app",
+      "multi app pipeline",
+      "pipeline engine",
+      "multiapp"
+    ],
     "response": "Taking you to Multi-App Pipeline now.",
     "navigate_to": "multiapp",
     "emoji": "⛓️"
@@ -407,7 +793,15 @@
   {
     "id": "nav_folderwatchers",
     "category": "navigation",
-    "triggers": ["go to folder watchers", "open folder watchers", "take me to folder watchers", "folder watcher", "folder watchers", "file watcher", "automated drops"],
+    "triggers": [
+      "go to folder watchers",
+      "open folder watchers",
+      "take me to folder watchers",
+      "folder watcher",
+      "folder watchers",
+      "file watcher",
+      "automated drops"
+    ],
     "response": "Taking you to Folder Watchers now.",
     "navigate_to": "folderwatchers",
     "emoji": "📂"
@@ -415,7 +809,15 @@
   {
     "id": "nav_playbooks",
     "category": "navigation",
-    "triggers": ["go to playbooks", "open playbooks", "take me to playbooks", "playbooks tab", "yaml contracts", "smart contracts", "playbook"],
+    "triggers": [
+      "go to playbooks",
+      "open playbooks",
+      "take me to playbooks",
+      "playbooks tab",
+      "yaml contracts",
+      "smart contracts",
+      "playbook"
+    ],
     "response": "Taking you to Playbooks now.",
     "navigate_to": "playbooks",
     "emoji": "📋"
@@ -423,7 +825,14 @@
   {
     "id": "nav_catalog",
     "category": "navigation",
-    "triggers": ["go to catalog", "open catalog", "take me to catalog", "model catalog", "model index", "catalog tab"],
+    "triggers": [
+      "go to catalog",
+      "open catalog",
+      "take me to catalog",
+      "model catalog",
+      "model index",
+      "catalog tab"
+    ],
     "response": "Taking you to the Model Catalog now.",
     "navigate_to": "catalog",
     "emoji": "📚"
@@ -431,7 +840,16 @@
   {
     "id": "nav_emailrep",
     "category": "navigation",
-    "triggers": ["go to email reputation", "open email reputation", "take me to email reputation", "dmarc", "dmarc monitor", "email reputation", "email health", "emailrep"],
+    "triggers": [
+      "go to email reputation",
+      "open email reputation",
+      "take me to email reputation",
+      "dmarc",
+      "dmarc monitor",
+      "email reputation",
+      "email health",
+      "emailrep"
+    ],
     "response": "Taking you to Email Reputation (DMARC Monitor) now.",
     "navigate_to": "emailrep",
     "emoji": "📧"
@@ -439,7 +857,14 @@
   {
     "id": "nav_docextractor",
     "category": "navigation",
-    "triggers": ["take me to doc extractor", "go to doc extractor", "open doc extractor", "document extractor", "doc extraction", "extract documents"],
+    "triggers": [
+      "take me to doc extractor",
+      "go to doc extractor",
+      "open doc extractor",
+      "document extractor",
+      "doc extraction",
+      "extract documents"
+    ],
     "response": "Taking you to Doc Extractor now.",
     "navigate_to": "docextractor",
     "emoji": "📄"
@@ -447,7 +872,17 @@
   {
     "id": "nav_editor",
     "category": "navigation",
-    "triggers": ["go to video editor", "open video editor", "take me to video editor", "video editor", "session editor", "session polish", "edit video", "video tab", "editor tab"],
+    "triggers": [
+      "go to video editor",
+      "open video editor",
+      "take me to video editor",
+      "video editor",
+      "session editor",
+      "session polish",
+      "edit video",
+      "video tab",
+      "editor tab"
+    ],
     "response": "Taking you to Video Editor now.",
     "navigate_to": "editor",
     "emoji": "🎬"
@@ -455,252 +890,537 @@
   {
     "id": "setup_api_key",
     "category": "setup",
-    "triggers": ["api key", "anthropic key", "openai key", "gemini key", "claude key", "add key", "enter key", "set key", "api credentials"],
+    "triggers": [
+      "api key",
+      "anthropic key",
+      "openai key",
+      "gemini key",
+      "claude key",
+      "add key",
+      "enter key",
+      "set key",
+      "api credentials"
+    ],
     "response": "API keys go in Settings → Services. Each provider (Anthropic, Google, OpenAI, etc.) has its own input field. Keys are stored encrypted and never leave your machine.",
     "emoji": "🔑"
   },
   {
     "id": "setup_download_model",
     "category": "setup",
-    "triggers": ["download model", "install model", "get model", "add model", "pull model", "which model should", "what model do i need"],
-    "response": "To install a local model, make sure Ollama is running (check the status indicator in the toolbar), then go to the AI tab and browse the catalog. Click a model to pull it. Most conversations work well with llama3, qwen2, or mistral.",
+    "triggers": [
+      "download model",
+      "install model",
+      "get model",
+      "add model",
+      "pull model",
+      "which model should",
+      "what model do i need"
+    ],
+    "response": "Open Settings > Local LLM and use Model Setup Center. Pick what you want to do, such as Chat, Code, Image, Music, Voice, IDE, or Swarm, and More AI will show the best real setup path. On a CPU-only machine I recommend the llama.cpp / BitNet instruct starter first; on stronger machines you can use the full local Starter Pack; hosted/API models are also fine when you have a key.",
     "emoji": "⬇️"
+  },
+  {
+    "id": "setup_starter_pack",
+    "category": "setup",
+    "triggers": [
+      "starter pack",
+      "first run setup",
+      "first-run setup",
+      "what starter model",
+      "what local model should i use",
+      "bitnet starter",
+      "cpu safe model",
+      "cpu-only model",
+      "no gpu model"
+    ],
+    "response": "For first run, More AI checks existing local models first. If no usable local chat model is found, use Settings > Local LLM. CPU-only systems should start with the llama.cpp / BitNet instruct starter because it is local, CPU-safe, and assistant-usable. The full Starter Pack adds Ollama as another local route. If your computer is too limited, add a free or paid hosted/API route such as OpenRouter or a direct provider key.",
+    "emoji": "ðŸ§­"
   },
   {
     "id": "setup_ollama",
     "category": "setup",
-    "triggers": ["ollama", "local model", "run locally", "offline model", "no internet", "local llm", "install ollama"],
-    "response": "Ollama runs local AI models on your hardware — no internet needed after download. If it's not running, click the Ollama status indicator in the toolbar to start it. Then pull any model from the AI catalog.",
+    "triggers": [
+      "ollama",
+      "local model",
+      "run locally",
+      "offline model",
+      "no internet",
+      "local llm",
+      "install ollama"
+    ],
+    "response": "Ollama is a managed external runtime in this release. More AI can install, start, stop, and pull Ollama models for you from Settings > Local LLM, but Ollama itself is not bundled inside the installer. If you do not have a dedicated GPU, try the CPU-safe llama.cpp / BitNet starter first and use Ollama as an optional local route.",
     "emoji": "🦙"
   },
   {
     "id": "setup_first_model",
     "category": "setup",
-    "triggers": ["no models", "no model installed", "how do i add a model", "add first model", "where do i get models"],
-    "response": "Install Ollama first (it's free at ollama.ai), then come back to the AI tab here and pull your first model. Or just add an API key in Settings → Services to use cloud models immediately — no download needed.",
+    "triggers": [
+      "no models",
+      "no model installed",
+      "how do i add a model",
+      "add first model",
+      "where do i get models"
+    ],
+    "response": "Go to Settings > Local LLM. Model Setup Center will scan for existing Ollama, LM Studio, Hugging Face, ComfyUI, and More AI model files before downloading anything. If nothing runnable is found, choose the CPU-safe BitNet starter, the full local Starter Pack, or a hosted/API route with your own key.",
     "emoji": "🤖"
   },
   {
     "id": "setup_configure",
     "category": "setup",
-    "triggers": ["configure", "setup", "set up", "how do i set up", "initial setup", "configuration"],
-    "response": "For basic setup: 1) Add API keys in Settings → Services. 2) Install Ollama for local models. 3) Open Chat and pick a model. That's it — you're ready to go.",
+    "triggers": [
+      "configure",
+      "setup",
+      "set up",
+      "how do i set up",
+      "initial setup",
+      "configuration"
+    ],
+    "response": "For basic setup: open Settings > Local LLM and use Model Setup Center. It checks existing local models, recommends a CPU-safe BitNet/llama.cpp starter when needed, offers the full local Starter Pack, and can route you to OpenRouter or direct API key setup. Downloads start only after you approve them.",
     "emoji": "🔧"
   },
   {
     "id": "setup_not_working",
     "category": "setup",
-    "triggers": ["not working", "something is broken", "error", "it's broken", "help me fix", "something went wrong", "problem"],
+    "triggers": [
+      "not working",
+      "something is broken",
+      "error",
+      "it's broken",
+      "help me fix",
+      "something went wrong",
+      "problem"
+    ],
     "response": "If something's not working, check: 1) Is Ollama running? (toolbar indicator). 2) Is the model downloaded? (AI catalog). 3) Is your API key valid? (Settings → Services). Tell me more about what you're seeing and I'll dig deeper.",
     "emoji": "🔍"
   },
   {
     "id": "setup_p2p",
     "category": "setup",
-    "triggers": ["p2p", "collaborate", "peer to peer", "share with someone", "invite someone", "multiplayer"],
+    "triggers": [
+      "p2p",
+      "collaborate",
+      "peer to peer",
+      "share with someone",
+      "invite someone",
+      "multiplayer"
+    ],
     "response": "P2P Collaborate (top nav) lets you work with another person in real time — shared chat, document editor, and WebRTC audio with push-to-talk. One person creates a session and shares the code. The other joins with it. No central server required.",
     "emoji": "🤝"
   },
   {
     "id": "p2p_ptt",
     "category": "collaborate",
-    "triggers": ["push to talk", "ptt", "voice in p2p", "voice in collaborate", "talk to peer", "speak to peer", "mic in collaborate", "audio in p2p", "voice chat p2p", "walkie talkie mode"],
+    "triggers": [
+      "push to talk",
+      "ptt",
+      "voice in p2p",
+      "voice in collaborate",
+      "talk to peer",
+      "speak to peer",
+      "mic in collaborate",
+      "audio in p2p",
+      "voice chat p2p",
+      "walkie talkie mode"
+    ],
     "response": "Push-to-talk (PTT) in P2P Collaborate lets you speak to your peer directly using WebRTC audio. Hold the PTT button while you talk — release to stop. No echo cancellation server required; audio goes peer-to-peer. Both sides need microphone permission granted.",
     "emoji": "🎙️"
   },
   {
     "id": "p2p_rtmp",
     "category": "collaborate",
-    "triggers": ["real-time video", "stream in p2p", "rtmp", "rtmp in p2p", "video stream", "live stream collaborate", "screen share p2p", "video in collaborate", "stream video peer", "broadcast in p2p"],
+    "triggers": [
+      "real-time video",
+      "stream in p2p",
+      "rtmp",
+      "rtmp in p2p",
+      "video stream",
+      "live stream collaborate",
+      "screen share p2p",
+      "video in collaborate",
+      "stream video peer",
+      "broadcast in p2p"
+    ],
     "response": "Real-time RTMP streaming in P2P Collaborate lets you push a live video or screen feed to your peer session. Start a session, then activate RTMP from the Collaborate toolbar. The stream uses your local RTMP endpoint — no third-party streaming platform required.",
     "emoji": "📡"
   },
   {
     "id": "status_running",
     "category": "status",
-    "triggers": ["what's running", "what is running", "current status", "app status", "running now", "active processes"],
+    "triggers": [
+      "what's running",
+      "what is running",
+      "current status",
+      "app status",
+      "running now",
+      "active processes"
+    ],
     "response": "I can see Ollama status in the toolbar indicator. For active skill runs or swarm sessions, check the Scheduler or Swarm Mode workspace — they show live run state. Want me to take you there?",
     "emoji": "📊"
   },
   {
     "id": "status_agents",
     "category": "status",
-    "triggers": ["active agents", "agents running", "what are the agents doing", "agent status", "running agents"],
+    "triggers": [
+      "active agents",
+      "agents running",
+      "what are the agents doing",
+      "agent status",
+      "running agents"
+    ],
     "response": "Active agents appear in the Swarm Mode or Orchestra Mode workspaces during a run. The Execution Intelligence workspace shows the live topology map of all active agents and their connections.",
     "emoji": "🕸️"
   },
   {
     "id": "status_last_run",
     "category": "status",
-    "triggers": ["last run", "previous run", "what happened", "what did i run", "recent run", "run history"],
+    "triggers": [
+      "last run",
+      "previous run",
+      "what happened",
+      "what did i run",
+      "recent run",
+      "run history"
+    ],
     "response": "Run history lives in Scheduler and the Metrics workspace. The Execution Intelligence workspace also shows a history of recent agent activity and execution topology snapshots.",
     "emoji": "📜"
   },
   {
     "id": "status_ollama",
     "category": "status",
-    "triggers": ["is ollama running", "ollama status", "ollama not running", "ollama stopped", "check ollama"],
+    "triggers": [
+      "is ollama running",
+      "ollama status",
+      "ollama not running",
+      "ollama stopped",
+      "check ollama"
+    ],
     "response": "The Ollama status bar is visible on every page in the app — it shows green when running. Click it to start, stop, or restart Ollama from any workspace without navigating away.",
     "emoji": "🦙"
   },
   {
     "id": "status_errors",
     "category": "status",
-    "triggers": ["any errors", "did something fail", "check for errors", "what went wrong", "error log", "failures"],
+    "triggers": [
+      "any errors",
+      "did something fail",
+      "check for errors",
+      "what went wrong",
+      "error log",
+      "failures"
+    ],
     "response": "Errors from agent runs show up in the Metrics workspace and the Execution Intelligence workspace. The Patch Capsule (I10) can automatically diagnose and retry failed build steps. Want me to take you there?",
     "emoji": "⚠️"
   },
   {
     "id": "cost_spending",
     "category": "cost",
-    "triggers": ["how much did i spend", "spending", "my costs", "cost so far", "usage cost", "money spent", "tokens used"],
+    "triggers": [
+      "how much did i spend",
+      "spending",
+      "my costs",
+      "cost so far",
+      "usage cost",
+      "money spent",
+      "tokens used"
+    ],
     "response": "Your running savings and spend estimate are in the Savings Meter — the green badge in the top nav. Click it to open the full Work Ledger with a run-by-run cost breakdown. The Metrics workspace has additional detail by model and session.",
     "emoji": "💰"
   },
   {
     "id": "cost_cap",
     "category": "cost",
-    "triggers": ["cost cap", "spending limit", "budget", "set a limit", "max spend", "cap my cost"],
+    "triggers": [
+      "cost cap",
+      "spending limit",
+      "budget",
+      "set a limit",
+      "max spend",
+      "cap my cost"
+    ],
     "response": "Cost caps are set per workflow in the Scheduler. The preflight system checks estimated cost before each run and blocks it if the cap would be exceeded — protecting you from surprise bills.",
     "emoji": "🛡️"
   },
   {
     "id": "cost_pricing",
     "category": "cost",
-    "triggers": ["how much does it cost", "pricing", "cost per token", "is it expensive", "what does it cost"],
+    "triggers": [
+      "how much does it cost",
+      "pricing",
+      "cost per token",
+      "is it expensive",
+      "what does it cost"
+    ],
     "response": "Cost depends on which model you use. Local Ollama models are completely free — zero cost per token. API models (Claude, GPT, Gemini) charge per token at provider rates. The Savings Meter in the header tracks your cumulative savings vs paying for all of it at retail.",
     "emoji": "💵"
   },
   {
     "id": "cost_save",
     "category": "cost",
-    "triggers": ["save money", "cheaper", "reduce cost", "lower cost", "spend less", "free tier", "cheapest"],
+    "triggers": [
+      "save money",
+      "cheaper",
+      "reduce cost",
+      "lower cost",
+      "spend less",
+      "free tier",
+      "cheapest"
+    ],
     "response": "Quickest wins: 1) Use local Ollama models for everyday tasks — completely free. 2) Use smaller models for simple jobs. 3) Route complex tasks to API only when needed. The Smart Router in Execution Intelligence automates this.",
     "emoji": "📉"
   },
   {
     "id": "cost_free",
     "category": "cost",
-    "triggers": ["what's free", "free models", "no cost", "zero cost", "use for free", "free option"],
+    "triggers": [
+      "what's free",
+      "free models",
+      "no cost",
+      "zero cost",
+      "use for free",
+      "free option"
+    ],
     "response": "All Ollama models are free — they run locally on your hardware with no API key. Just install Ollama and pull a model. Cloud API models cost per token, but you can set hard caps to stay in budget.",
     "emoji": "🆓"
   },
   {
     "id": "cost_tokens",
     "category": "cost",
-    "triggers": ["token", "tokens", "token count", "how many tokens", "context window", "context length"],
+    "triggers": [
+      "token",
+      "tokens",
+      "token count",
+      "how many tokens",
+      "context window",
+      "context length"
+    ],
     "response": "Token meters for the current session are in the toolbar — they show usage against the model's context window in real time. Each model has a different context limit; larger models handle longer conversations and more code.",
     "emoji": "🔢"
   },
   {
     "id": "tips_keyboard",
     "category": "tips",
-    "triggers": ["keyboard shortcut", "hotkey", "shortcut", "key combination", "keyboard tip"],
+    "triggers": [
+      "keyboard shortcut",
+      "hotkey",
+      "shortcut",
+      "key combination",
+      "keyboard tip"
+    ],
     "response": "In Chat, Enter sends and Shift+Enter adds a new line. In the IDE, standard Monaco shortcuts apply — Ctrl+Shift+P for command palette, Ctrl+/ to toggle comments. Full shortcut list is in the Manual.",
     "emoji": "⌨️"
   },
   {
     "id": "tips_faster",
     "category": "tips",
-    "triggers": ["faster", "speed up", "slow", "performance", "make it quicker", "response slow", "latency"],
+    "triggers": [
+      "faster",
+      "speed up",
+      "slow",
+      "performance",
+      "make it quicker",
+      "response slow",
+      "latency"
+    ],
     "response": "Fastest responses come from local Ollama models — no network round-trip. For API models, using a smaller model tier (Haiku vs Sonnet, Flash vs Pro) cuts latency significantly. The Inference Micro-Cache also deduplicates repeated identical prompts automatically.",
     "emoji": "⚡"
   },
   {
     "id": "tips_guided",
     "category": "tips",
-    "triggers": ["guided mode", "step by step", "simplified", "guide me", "walkthrough"],
+    "triggers": [
+      "guided mode",
+      "step by step",
+      "simplified",
+      "guide me",
+      "walkthrough"
+    ],
     "response": "Guided Mode simplifies the Chat workspace to a step-by-step experience. Toggle it with the Guided Mode button in the toolbar.",
     "emoji": "🧭"
   },
   {
     "id": "tips_daily_brief",
     "category": "tips",
-    "triggers": ["daily brief", "morning brief", "today's brief", "briefing", "what's new today"],
+    "triggers": [
+      "daily brief",
+      "morning brief",
+      "today's brief",
+      "briefing",
+      "what's new today"
+    ],
     "response": "Today's Brief is in the toolbar — the sun button. It gives you an AI-curated summary of your recent runs, pending schedules, and anything that needs your attention.",
     "emoji": "☀️"
   },
   {
     "id": "tips_manual",
     "category": "tips",
-    "triggers": ["manual", "documentation", "docs", "where is the guide", "how do i learn", "tutorial", "read more", "full guide"],
+    "triggers": [
+      "manual",
+      "documentation",
+      "docs",
+      "where is the guide",
+      "how do i learn",
+      "tutorial",
+      "read more",
+      "full guide"
+    ],
     "response": "The Manual is in Platform → Manual. It covers every feature in depth with full chapters, and is fully translated into 11 languages. Say 'take me to manual' and I'll navigate you there.",
     "emoji": "📖"
   },
   {
     "id": "tips_dark_mode",
     "category": "tips",
-    "triggers": ["dark mode", "light mode", "theme", "color scheme", "appearance", "change theme"],
+    "triggers": [
+      "dark mode",
+      "light mode",
+      "theme",
+      "color scheme",
+      "appearance",
+      "change theme"
+    ],
     "response": "More AI uses a dark theme by default — designed for long coding and creative sessions. The deep navy palette is easy on the eyes during extended work.",
     "emoji": "🌙"
   },
   {
     "id": "tips_provenance",
     "category": "tips",
-    "triggers": ["provenance", "who wrote this", "track changes", "authorship", "code origin", "who generated"],
+    "triggers": [
+      "provenance",
+      "who wrote this",
+      "track changes",
+      "authorship",
+      "code origin",
+      "who generated"
+    ],
     "response": "The Provenance system tracks which AI model generated each code block and when. It's visible in the IDE and Metrics workspace — you can see the full authorship chain of any generated artifact.",
     "emoji": "🔍"
   },
   {
     "id": "tips_red_team",
     "category": "tips",
-    "triggers": ["red team", "security test", "test security", "adversarial", "attack", "vulnerability"],
+    "triggers": [
+      "red team",
+      "security test",
+      "test security",
+      "adversarial",
+      "attack",
+      "vulnerability"
+    ],
     "response": "The Red Team workspace runs adversarial tests against your AI setups — a cognitive pressure-testing arena. Throw edge cases at your agents before they go into production.",
     "emoji": "🛡️"
   },
   {
     "id": "skill_open_app",
     "category": "os_skill",
-    "triggers": ["can you open apps", "can you launch apps", "open applications", "launch an app", "start an application", "can you open programs", "open program"],
+    "triggers": [
+      "can you open apps",
+      "can you launch apps",
+      "open applications",
+      "launch an app",
+      "start an application",
+      "can you open programs",
+      "open program"
+    ],
     "response": "Yes! Just say 'open [app name]' and I'll launch it. Try 'open Notepad', 'open Chrome', 'open Spotify', 'open Discord', 'open VS Code', or any app installed on your computer.",
     "emoji": "🚀"
   },
   {
     "id": "skill_weather_help",
     "category": "os_skill",
-    "triggers": ["can you check weather", "do you know the weather", "weather help", "can you tell me the weather", "check weather for me"],
+    "triggers": [
+      "can you check weather",
+      "do you know the weather",
+      "weather help",
+      "can you tell me the weather",
+      "check weather for me"
+    ],
     "response": "Yes — say 'weather in [city]' and I'll look it up. For example: 'weather in New York', 'weather in London', or just 'what's the weather today' for your local forecast.",
     "emoji": "🌤️"
   },
   {
     "id": "skill_distance_help",
     "category": "os_skill",
-    "triggers": ["can you calculate distance", "distance help", "can you measure distance", "how far between cities", "calculate miles", "can you tell me how far"],
+    "triggers": [
+      "can you calculate distance",
+      "distance help",
+      "can you measure distance",
+      "how far between cities",
+      "calculate miles",
+      "can you tell me how far"
+    ],
     "response": "Yes! Say 'how far is [city] from [city]' or 'distance from [place] to [place]'. For example: 'how far is Miami from Chicago' and I'll give you the distance in miles and kilometers.",
     "emoji": "📍"
   },
   {
     "id": "skill_spelling_help",
     "category": "os_skill",
-    "triggers": ["can you spell words", "spelling help", "help me spell", "can you help me spell", "do you know spelling"],
+    "triggers": [
+      "can you spell words",
+      "spelling help",
+      "help me spell",
+      "can you help me spell",
+      "do you know spelling"
+    ],
     "response": "Absolutely! Say 'spell [word]' or 'how do I spell [word]' and I'll spell it out letter by letter. Try 'how do I spell necessary' or 'spell Wednesday'.",
     "emoji": "🔤"
   },
   {
     "id": "skill_math_help",
     "category": "os_skill",
-    "triggers": ["can you do math", "can you calculate", "math help", "calculate for me", "do you know math", "can you solve math"],
+    "triggers": [
+      "can you do math",
+      "can you calculate",
+      "math help",
+      "calculate for me",
+      "do you know math",
+      "can you solve math"
+    ],
     "response": "Yes — say 'what is [number] [+/-/×/÷] [number]' and I'll calculate it. Try 'what is 47 times 13' or 'what is 500 divided by 4' or even '2 to the power of 10'.",
     "emoji": "🧮"
   },
   {
     "id": "skill_os_features",
     "category": "os_skill",
-    "triggers": ["what else can you do", "new features", "other skills", "os features", "outside the app", "outside app features", "beyond the app", "real world skills", "assistant skills", "smart assistant"],
+    "triggers": [
+      "what else can you do",
+      "new features",
+      "other skills",
+      "os features",
+      "outside the app",
+      "outside app features",
+      "beyond the app",
+      "real world skills",
+      "assistant skills",
+      "smart assistant"
+    ],
     "response": "Beyond guiding you through More AI, I can also act as your OS assistant: open any app ('open Spotify'), check the news ('what's in the news' or 'tech news'), get weather for a named place, use your saved location profile when you add one, look up distance ('how far is Dallas from Austin'), spell any word ('spell necessary'), and do quick math ('what is 144 divided by 12'). Just ask!",
     "emoji": "⚡"
   },
   {
     "id": "skill_news_help",
     "category": "os_skill",
-    "triggers": ["can you get news", "do you know the news", "news help", "can you show me news", "can you fetch news", "can you read news", "get headlines", "show headlines"],
+    "triggers": [
+      "can you get news",
+      "do you know the news",
+      "news help",
+      "can you show me news",
+      "can you fetch news",
+      "can you read news",
+      "get headlines",
+      "show headlines"
+    ],
     "response": "Yes! Say 'what's in the news' for top BBC headlines, or get specific: 'tech news', 'world news', 'US news', 'science news', or 'sports news'. I pull live headlines from BBC News — no API key needed.",
     "emoji": "📰"
   },
   {
     "id": "skill_location_help",
     "category": "os_skill",
-    "triggers": ["can you detect my location", "can you find my location", "location help", "do you know where i am", "can you tell where i am"],
+    "triggers": [
+      "can you detect my location",
+      "can you find my location",
+      "location help",
+      "do you know where i am",
+      "can you tell where i am"
+    ],
     "response": "I can use a saved location profile or ask for one-time device location permission when a live tool needs it. I will not guess your exact ZIP or address from IP data.",
     "emoji": "📍"
   }

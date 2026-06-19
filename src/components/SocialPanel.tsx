@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { confirm } from '@tauri-apps/plugin-dialog';
 import AddSocialAccountModal from './AddSocialAccountModal';
 import './SocialPanel.css';
 import { useTranslation } from '../i18n';
@@ -105,7 +104,7 @@ export default function SocialPanel() {
   };
 
   const handleRemoveAccount = async (id: string) => {
-    if (!await confirm('Remove this account and all its imported posts?')) return;
+    if (!window.confirm('Remove this account and all its imported posts?')) return;
     try {
       await invoke('remove_social_account', { id });
       setSelectedAccounts(prev => { const s = new Set(prev); s.delete(id); return s; });
@@ -180,7 +179,7 @@ ${allPosts.slice(0, 80).map((p, i) => `[${i + 1}] ${p}`).join('\n')}`;
   };
 
   const handleDeleteProfile = async (id: string) => {
-    if (!confirm('Delete this style profile?')) return;
+    if (!window.confirm('Delete this style profile?')) return;
     try {
       await invoke('delete_style_profile', { id });
       await load();

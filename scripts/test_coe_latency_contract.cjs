@@ -17,6 +17,7 @@ const moduleSources = new Map([
   [path.join(libRoot, 'coeSessionMemoryContract.ts'), fs.readFileSync(path.join(libRoot, 'coeSessionMemoryContract.ts'), 'utf8')],
   [path.join(libRoot, 'coeLocationContext.ts'), fs.readFileSync(path.join(libRoot, 'coeLocationContext.ts'), 'utf8')],
   [path.join(libRoot, 'coeVoiceDocumentContract.ts'), fs.readFileSync(path.join(libRoot, 'coeVoiceDocumentContract.ts'), 'utf8')],
+  [path.join(libRoot, 'talkToModelIdentity.ts'), fs.readFileSync(path.join(libRoot, 'talkToModelIdentity.ts'), 'utf8')],
 ]);
 const moduleCache = new Map();
 
@@ -97,6 +98,7 @@ assert.equal(firstCompleteSentence('Short answer'), 'Short answer');
 assert.equal(firstCompleteSentence(''), null);
 assert.equal(isLocalCoeBrain('bitnet'), true);
 assert.equal(isLocalCoeBrain('ollama_qwen2'), true);
+assert.equal(isLocalCoeBrain('ollama:my_model%3Alatest'), true);
 assert.equal(isLocalCoeBrain('openai_api'), false);
 
 const tracker = createCoeLatencyTracker('coe-test', 10);

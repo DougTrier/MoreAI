@@ -1119,7 +1119,10 @@ pub fn start_bitnet_watchdog(app: AppHandle) {
                 .unwrap_or(false);
 
             if !ok {
-                emit_log(&app, "[BitNet Watchdog] Engine unresponsive — auto-recovering…");
+                emit_log(
+                    &app,
+                    "[BitNet Watchdog] Engine unresponsive — auto-recovering…",
+                );
                 let _ = app.emit("bitnet:recovering", ());
                 ENGINE_PID.store(0, Ordering::SeqCst);
                 let model = model_lock()

@@ -198,7 +198,9 @@ pub async fn get_calibration_scores(
     model_id: String,
     _state: State<'_, AppState>,
 ) -> Result<Vec<CalibrationScoreRow>, String> {
-    let pool = score_store::get_score_pool();
+    let pool = score_store::try_get_score_pool().map_err(|e| {
+        format!("Calibration scores are unavailable because model_scores.db is degraded: {e}")
+    })?;
 
     #[derive(sqlx::FromRow)]
     struct Row {
@@ -239,7 +241,9 @@ pub async fn get_calibration_scores(
 
 #[tauri::command]
 pub async fn get_total_calibration_cost(_state: State<'_, AppState>) -> Result<f64, String> {
-    let pool = score_store::get_score_pool();
+    let pool = score_store::try_get_score_pool().map_err(|e| {
+        format!("Calibration costs are unavailable because model_scores.db is degraded: {e}")
+    })?;
 
     let cost: Option<f64> =
         sqlx::query_scalar("SELECT SUM(token_cost_usd) FROM calibration_results")
@@ -254,7 +258,9 @@ pub async fn get_total_calibration_cost(_state: State<'_, AppState>) -> Result<f
 pub async fn get_all_trust_labels(
     _state: State<'_, AppState>,
 ) -> Result<HashMap<String, String>, String> {
-    let pool = score_store::get_score_pool();
+    let pool = score_store::try_get_score_pool().map_err(|e| {
+        format!("Trust labels are unavailable because model_scores.db is degraded: {e}")
+    })?;
 
     #[derive(sqlx::FromRow)]
     struct Row {

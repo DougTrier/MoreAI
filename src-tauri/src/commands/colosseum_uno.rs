@@ -7,7 +7,7 @@ use rand::seq::SliceRandom;
 use rand::thread_rng;
 use serde::{Deserialize, Serialize};
 
-use crate::score_store::get_score_pool;
+use crate::score_store::try_get_score_pool;
 
 const INITIAL_HAND_SIZE: usize = 7;
 
@@ -571,7 +571,7 @@ pub fn legal_action_strings(state: &UnoState) -> Vec<String> {
 // ─── Persistence ──────────────────────────────────────────────────────────────
 
 pub async fn load_state(match_id: &str) -> Result<UnoState, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let row = sqlx::query("SELECT state_json FROM colosseum_match_states WHERE match_id = ?")
         .bind(match_id)
         .fetch_one(pool)
@@ -582,7 +582,7 @@ pub async fn load_state(match_id: &str) -> Result<UnoState, String> {
 }
 
 pub async fn save_state(match_id: &str, state: &UnoState) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool()?;
     let now = Utc::now().to_rfc3339();
     let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
     sqlx::query(

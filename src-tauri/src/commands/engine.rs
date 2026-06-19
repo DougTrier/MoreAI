@@ -1438,7 +1438,10 @@ pub async fn execute_prompt(
         let mid_stats = m_id_adapter.clone();
         let app_for_compression = app.clone();
         tokio::spawn(async move {
-            let score_pool = crate::score_store::get_score_pool();
+            let Ok(score_pool) = crate::score_store::try_get_score_pool() else {
+                eprintln!("[More AI] compression stats skipped: model_scores.db is unavailable");
+                return;
+            };
             let now = chrono::Utc::now().to_rfc3339();
             let id = uuid::Uuid::new_v4().to_string();
             let o_tokens = stats.original_tokens as i64;

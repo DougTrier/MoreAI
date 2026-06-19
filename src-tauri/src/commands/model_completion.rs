@@ -162,11 +162,7 @@ pub async fn complete(
     }
 
     // ── 3. Build base URL ───────────────────────────────────────────────────
-    let base = if !endpoint_url.is_empty() {
-        endpoint_url.trim_end_matches('/').to_string()
-    } else {
-        default_base_url(&provider_type)
-    };
+    let base = resolve_base_url(&provider_type, &endpoint_url)?;
 
     // ── 4. Dispatch ─────────────────────────────────────────────────────────
     let client = reqwest::Client::builder()
@@ -320,18 +316,69 @@ async fn dispatch_openai_compat(
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
-fn default_base_url(provider_type: &str) -> String {
+fn resolve_base_url(provider_type: &str, endpoint_url: &str) -> Result<String, String> {
+    let explicit = endpoint_url.trim();
+    if !explicit.is_empty() {
+        return Ok(explicit.trim_end_matches('/').to_string());
+    }
+
+    // Do not route unknown or endpoint-less local providers to Ollama. A blank
+    // LM Studio/vLLM row can use the product's well-known local defaults; generic
+    // llama.cpp/BitNet rows need the managed server endpoint recorded explicitly.
     match provider_type {
-        "anthropic" => "https://api.anthropic.com".to_string(),
-        "openai" => "https://api.openai.com".to_string(),
-        "openrouter" => "https://openrouter.ai/api".to_string(),
-        "groq" => "https://api.groq.com/openai".to_string(),
-        "deepseek" => "https://api.deepseek.com".to_string(),
-        "together" => "https://api.together.xyz".to_string(),
-        "mistral" => "https://api.mistral.ai".to_string(),
-        "xai" => "https://api.x.ai".to_string(),
-        "google" => "https://generativelanguage.googleapis.com".to_string(),
-        _ => "http://localhost:11434".to_string(), // local fallback
+        "anthropic" => Ok("https://api.anthropic.com".to_string()),
+        "openai" => Ok("https://api.openai.com".to_string()),
+        "openrouter" => Ok("https://openrouter.ai/api".to_string()),
+        "groq" => Ok("https://api.groq.com/openai".to_string()),
+        "deepseek" => Ok("https://api.deepseek.com".to_string()),
+        "together" => Ok("https://api.together.xyz".to_string()),
+        "mistral" => Ok("https://api.mistral.ai".to_string()),
+        "xai" => Ok("https://api.x.ai".to_string()),
+        "google" => Ok("https://generativelanguage.googleapis.com".to_string()),
+        "ollama" => Ok("http://127.0.0.1:11434".to_string()),
+        "lm_studio" => Ok("http://127.0.0.1:1234/v1".to_string()),
+        "vllm" => Ok("http://127.0.0.1:8000/v1".to_string()),
+        "llama_cpp" | "bitnet" => Err(format!(
+            "unavailable: provider '{provider_type}' needs an explicit managed endpoint before it can run."
+        )),
+        "custom_openai" | "azure_openai" => Err(format!(
+            "unavailable: provider '{provider_type}' needs an endpoint URL before it can run."
+        )),
+        other => Err(format!(
+            "unavailable: provider '{other}' has no safe default endpoint. Configure the model endpoint first."
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_base_url;
+
+    #[test]
+    fn local_provider_defaults_do_not_fall_back_to_ollama() {
+        assert_eq!(
+            resolve_base_url("ollama", "").unwrap(),
+            "http://127.0.0.1:11434"
+        );
+        assert_eq!(
+            resolve_base_url("lm_studio", "").unwrap(),
+            "http://127.0.0.1:1234/v1"
+        );
+        assert_eq!(
+            resolve_base_url("vllm", "").unwrap(),
+            "http://127.0.0.1:8000/v1"
+        );
+        assert!(resolve_base_url("llama_cpp", "").is_err());
+        assert!(resolve_base_url("bitnet", "").is_err());
+        assert!(resolve_base_url("unknown_local", "").is_err());
+    }
+
+    #[test]
+    fn explicit_endpoint_wins_for_any_provider() {
+        assert_eq!(
+            resolve_base_url("llama_cpp", "http://127.0.0.1:11435/").unwrap(),
+            "http://127.0.0.1:11435"
+        );
     }
 }
 

@@ -24,11 +24,9 @@
 //!   update_summary(catalog_id)             -> ()
 //!   get_summary_for_swarm(catalog_ids)     -> Vec<ScoreSummary>
 
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
-use std::str::FromStr;
 use std::sync::OnceLock;
-use tauri::Manager;
 use uuid::Uuid;
 
 pub const CALIBRATION_PACK_V1: &str = include_str!("../calibration/pack_v1.json");
@@ -47,6 +45,12 @@ pub fn get_score_pool() -> &'static SqlitePool {
     SCORE_POOL
         .get()
         .expect("[More AI] Score DB pool accessed before initialization completed")
+}
+
+pub fn try_get_score_pool() -> Result<&'static SqlitePool, String> {
+    SCORE_POOL
+        .get()
+        .ok_or_else(|| "[More AI] Score database is unavailable; model telemetry and Colosseum scoring are degraded.".to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -71,28 +75,20 @@ pub struct ScoreSummary {
 /// schema tables and indexes. Safe to call on every startup — all DDL uses
 /// `IF NOT EXISTS`.
 pub async fn init_score_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data directory: {e}"))?;
+    let app_data_dir = crate::db::resolve_database_app_data_dir(app)?;
 
     std::fs::create_dir_all(&app_data_dir)
         .map_err(|e| format!("Failed to create app data directory: {e}"))?;
 
-    let db_path = app_data_dir.join("model_scores.db");
-
-    let connect_options =
-        SqliteConnectOptions::from_str(&format!("sqlite://{}", db_path.display()))
-            .map_err(|e| format!("Invalid score DB path: {e}"))?
-            .create_if_missing(true)
-            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-            .foreign_keys(false);
-
-    let pool = SqlitePoolOptions::new()
-        .max_connections(3)
-        .connect_with(connect_options)
-        .await
-        .map_err(|e| format!("Failed to open score database: {e}"))?;
+    let pool = crate::db::open_recoverable_sqlite_pool(
+        &app_data_dir,
+        "model_scores.db",
+        "model_scores.live-recovery.db",
+        3,
+        false,
+        "score",
+    )
+    .await?;
 
     // --- Schema creation (raw SQL, no migrations system) ---
     // Each statement is executed separately; sqlx does not support multi-statement
@@ -538,7 +534,10 @@ pub async fn log_run(
     success: bool,
     cost_usd: Option<f64>,
 ) {
-    let pool = get_score_pool();
+    let Ok(pool) = try_get_score_pool() else {
+        eprintln!("[More AI] score_store: log_run skipped because model_scores.db is unavailable");
+        return;
+    };
     let id = Uuid::new_v4().to_string();
     let started_at = chrono::Utc::now().to_rfc3339();
     let success_int: i64 = if success { 1 } else { 0 };
@@ -584,7 +583,12 @@ pub async fn log_run(
 /// Recalculate and UPSERT the model_score_summary row for a given catalog_id,
 /// using only the rolling 90-day window of model_runs.
 pub async fn update_summary(catalog_id: &str) {
-    let pool = get_score_pool();
+    let Ok(pool) = try_get_score_pool() else {
+        eprintln!(
+            "[More AI] score_store: summary update skipped because model_scores.db is unavailable"
+        );
+        return;
+    };
 
     // --- Fetch all relevant runs (rolling 90 days) ---
     // Use the non-macro query_as so this compiles without the separate model_scores.db
@@ -753,7 +757,9 @@ pub async fn rate_agent_response(
     rating: i64, // 1 = thumbs up, -1 = thumbs down
     workspace_path: Option<String>,
 ) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool().map_err(|e| {
+        format!("rate_agent_response unavailable because model_scores.db is degraded: {e}")
+    })?;
     let id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -788,7 +794,13 @@ pub async fn get_summary_for_swarm(catalog_ids: &[String]) -> Vec<ScoreSummary> 
         return vec![];
     }
 
-    let pool = get_score_pool();
+    let pool = match try_get_score_pool() {
+        Ok(pool) => pool,
+        Err(e) => {
+            eprintln!("[More AI] score_store: swarm summaries unavailable: {e}");
+            return Vec::new();
+        }
+    };
     let mut results = Vec::with_capacity(catalog_ids.len());
 
     // Non-macro query_as — model_score_summary lives in model_scores.db, not the
@@ -841,7 +853,13 @@ pub async fn get_summary_for_swarm(catalog_ids: &[String]) -> Vec<ScoreSummary> 
 /// Return all catalog_id → ScoreSummary mappings from model_score_summary.
 /// Used by get_conductor_team_recommendation to overlay quality history.
 pub async fn get_all_active_summaries() -> Vec<(String, ScoreSummary)> {
-    let pool = get_score_pool();
+    let pool = match try_get_score_pool() {
+        Ok(pool) => pool,
+        Err(e) => {
+            eprintln!("[More AI] score_store: active summaries unavailable: {e}");
+            return Vec::new();
+        }
+    };
     let rows = sqlx::query(
         "SELECT catalog_id, runs_total, success_rate, mean_audit_score,
                 p50_latency_ms, cost_efficiency
@@ -878,7 +896,11 @@ pub struct CalibrationRecommendation {
 
 #[tauri::command]
 pub async fn get_calibration_recommendations() -> Result<Vec<CalibrationRecommendation>, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool().map_err(|e| {
+        format!(
+            "Calibration recommendations are unavailable because model_scores.db is degraded: {e}"
+        )
+    })?;
 
     #[derive(sqlx::FromRow)]
     struct RecRow {
@@ -921,7 +943,9 @@ pub async fn log_lane_unreliable_event(
     correction_attempts: i32,
     context_mode: &str,
 ) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool().map_err(|e| {
+        format!("lane reliability event unavailable because model_scores.db is degraded: {e}")
+    })?;
     let id = Uuid::new_v4().to_string();
     let recorded_at = chrono::Utc::now().to_rfc3339();
 
@@ -1103,7 +1127,11 @@ pub async fn get_value_ledger_summary(
         }
     } else {
         // Query aggregated historical data for "all time"
-        let pool = get_score_pool();
+        let pool = try_get_score_pool().map_err(|e| {
+            format!(
+                "Historical value ledger is unavailable because model_scores.db is degraded: {e}"
+            )
+        })?;
         let hist_rows = sqlx::query(
             "SELECT 
                 model_id,
@@ -1212,7 +1240,9 @@ pub async fn award_role_badge(
     score: f64,
     match_id: Option<&str>,
 ) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool().map_err(|e| {
+        format!("award_role_badge unavailable because model_scores.db is degraded: {e}")
+    })?;
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(
         "INSERT INTO model_role_badges (model_id, role, score, earned_at, match_id)
@@ -1235,7 +1265,9 @@ pub async fn award_role_badge(
 
 /// Permanently delete a badge row (hard revoke — use when model is known bad).
 pub async fn revoke_role_badge(model_id: &str, role: &str) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool().map_err(|e| {
+        format!("revoke_role_badge unavailable because model_scores.db is degraded: {e}")
+    })?;
     sqlx::query("DELETE FROM model_role_badges WHERE model_id = ? AND role = ?")
         .bind(model_id)
         .bind(role)
@@ -1247,7 +1279,13 @@ pub async fn revoke_role_badge(model_id: &str, role: &str) -> Result<(), String>
 
 /// Return all badges for one model, with `active` flag based on current threshold.
 pub async fn get_badges_for_model(model_id: &str) -> Vec<EarnedBadge> {
-    let pool = get_score_pool();
+    let pool = match try_get_score_pool() {
+        Ok(pool) => pool,
+        Err(e) => {
+            eprintln!("[More AI] score_store: badges unavailable for {model_id}: {e}");
+            return Vec::new();
+        }
+    };
     let rows = sqlx::query(
         "SELECT b.model_id, b.role, b.score, b.earned_at, b.match_id,
                 COALESCE(t.min_score, 0.75) AS threshold
@@ -1280,7 +1318,13 @@ pub async fn get_badges_for_model(model_id: &str) -> Vec<EarnedBadge> {
 /// Return a map of model_id → vec of active role names (score ≥ threshold).
 /// Used by list_models to attach badge info to every ModelRecord in one call.
 pub async fn get_all_active_badges() -> std::collections::HashMap<String, Vec<String>> {
-    let pool = get_score_pool();
+    let pool = match try_get_score_pool() {
+        Ok(pool) => pool,
+        Err(e) => {
+            eprintln!("[More AI] score_store: active badges unavailable: {e}");
+            return std::collections::HashMap::new();
+        }
+    };
     let rows = sqlx::query(
         "SELECT b.model_id, b.role
          FROM model_role_badges b
@@ -1303,7 +1347,13 @@ pub async fn get_all_active_badges() -> std::collections::HashMap<String, Vec<St
 
 /// Return all current thresholds. Missing roles default to 0.75.
 pub async fn get_role_thresholds() -> std::collections::HashMap<String, f64> {
-    let pool = get_score_pool();
+    let pool = match try_get_score_pool() {
+        Ok(pool) => pool,
+        Err(e) => {
+            eprintln!("[More AI] score_store: role thresholds unavailable: {e}");
+            return std::collections::HashMap::new();
+        }
+    };
     let rows = sqlx::query("SELECT role, min_score FROM role_thresholds")
         .fetch_all(pool)
         .await
@@ -1315,7 +1365,9 @@ pub async fn get_role_thresholds() -> std::collections::HashMap<String, f64> {
 
 /// Upsert the pass threshold for a role. Clamped to [0.50, 1.00].
 pub async fn set_role_threshold(role: &str, min_score: f64) -> Result<(), String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool().map_err(|e| {
+        format!("set_role_threshold unavailable because model_scores.db is degraded: {e}")
+    })?;
     let clamped = min_score.clamp(0.50, 1.00);
     sqlx::query(
         "INSERT INTO role_thresholds (role, min_score) VALUES (?, ?)
@@ -1346,7 +1398,12 @@ pub async fn log_agent_session(
     uncertainty_count: u32,
     sync_score: u32,
 ) {
-    let pool = get_score_pool();
+    let Ok(pool) = try_get_score_pool() else {
+        eprintln!(
+            "[More AI] score_store: log_agent_session skipped because model_scores.db is unavailable"
+        );
+        return;
+    };
     let id = Uuid::new_v4().to_string();
     let started_at = chrono::Utc::now().to_rfc3339();
     let success_int: i64 = if success { 1 } else { 0 };
@@ -1389,7 +1446,9 @@ pub async fn get_model_domain_profile(
     model_name: String,
     domain: String,
 ) -> Result<serde_json::Value, String> {
-    let pool = get_score_pool();
+    let pool = try_get_score_pool().map_err(|e| {
+        format!("Model domain profile is unavailable because model_scores.db is degraded: {e}")
+    })?;
 
     // Aggregate from model_runs (ide_agent task_type only)
     let row = sqlx::query(
@@ -1459,7 +1518,9 @@ pub async fn get_model_domain_profile(
 
 // CAT-10-003: Hash chain checkpoint — write every 100 model_runs
 async fn maybe_write_checkpoint() {
-    let pool = get_score_pool();
+    let Ok(pool) = try_get_score_pool() else {
+        return;
+    };
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM model_runs")
         .fetch_one(pool)
         .await

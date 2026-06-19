@@ -652,7 +652,7 @@ export default function CatalogWorkspace() {
   ).length;
 
   return (
-    <div className="catalog-ws">
+    <div className="catalog-ws" data-testid="catalog-workspace">
       {/* ── Top bar ─────────────────────────────────────────────────────────── */}
       <div className="catalog-topbar">
         <div className="catalog-source-tabs">

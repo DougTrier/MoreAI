@@ -55,6 +55,21 @@
   background: rgba(249,115,22,0.25);
   border-color: #fb923c;
 }
+.tts-btn--voice-ready {
+  border-color: #22c55e;
+  background: rgba(34,197,94,0.12);
+  color: #bbf7d0;
+  box-shadow: 0 0 0 1px rgba(34,197,94,0.18), 0 0 10px rgba(34,197,94,0.22);
+}
+.tts-btn--voice-ready:hover,
+.tts-btn--voice-ready.tts-btn--open {
+  background: rgba(34,197,94,0.20);
+  border-color: #4ade80;
+  box-shadow: 0 0 0 1px rgba(34,197,94,0.25), 0 0 12px rgba(34,197,94,0.34);
+}
+.tts-wrap--voice-ready .tts-label {
+  color: #bbf7d0;
+}
 .tts-icon    { font-size: 0.95rem; flex-shrink: 0; }
 .tts-name    { flex: 1; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .tts-chevron { font-size: 0.58rem; opacity: 0.8; flex-shrink: 0; }
@@ -328,6 +343,11 @@
   background: rgba(49,46,129,0.15);
 }
 
+.tts-coe-panel--voice-ready {
+  border-color: rgba(34,197,94,0.42);
+  background: rgba(20,83,45,0.13);
+}
+
 .tts-coe-state {
   display: flex;
   align-items: center;
@@ -337,6 +357,10 @@
   font-size: 0.61rem;
   font-weight: 700;
   min-width: 0;
+}
+
+.tts-wrap--voice-ready .tts-coe-state {
+  color: #bbf7d0;
 }
 
 .tts-coe-state span {

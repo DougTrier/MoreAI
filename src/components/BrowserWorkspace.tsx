@@ -22,13 +22,8 @@ import { useTranslation } from '../i18n';
 import './BrowserWorkspace.css';
 import BrowserProofPanel, { BrowserProofReport, BrowserActionLog } from './BrowserProofPanel';
 import BrowserApprovalModal from './BrowserApprovalModal';
-
-interface ModelInfo {
-  id: string;
-  display_name: string;
-  provider_type: string;
-  enabled: boolean;
-}
+import type { ModelRecord } from '../types/models';
+import { filterSelectableModels } from '../lib/modelUtils';
 
 const LOCAL_OLLAMA = ['ollama', 'lm_studio', 'vllm'];
 const LOCAL_BITNET = ['bitnet', 'llama_cpp', 'embedded'];
@@ -50,7 +45,7 @@ const TOOL_CAPABLE_PATTERNS = [
   'firefunction',
 ];
 
-function supportsToolCalling(m: ModelInfo): boolean {
+function supportsToolCalling(m: ModelRecord): boolean {
   if (API_PROVIDERS.some(p => m.provider_type.toLowerCase().includes(p))) return true;
   const name = (m.display_name || '').toLowerCase();
   return TOOL_CAPABLE_PATTERNS.some(p => name.includes(p));
@@ -62,7 +57,7 @@ function modelSortKey(provider_type: string): number {
   return 2;
 }
 
-function modelLabel(m: ModelInfo): string {
+function modelLabel(m: ModelRecord): string {
   if (LOCAL_OLLAMA.includes(m.provider_type)) return `[Ollama] ${m.display_name}`;
   if (LOCAL_BITNET.includes(m.provider_type)) return `[BitNet] ${m.display_name}`;
   return `[${m.provider_type.toUpperCase()}] ${m.display_name}`;
@@ -443,7 +438,7 @@ const BrowserWorkspace: React.FC = () => {
 
   const [taskPrompt, setTaskPrompt] = useState('');
   const [selectedTaskType, setSelectedTaskType] = useState('custom');
-  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [models, setModels] = useState<ModelRecord[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
   const [showInfo, setShowInfo] = useState(false);
   const [isScanningModels, setIsScanningModels] = useState(false);
@@ -471,11 +466,11 @@ const BrowserWorkspace: React.FC = () => {
 
   useEffect(() => {
     // Load enabled models — sorted: Ollama → BitNet → API
-    invoke<ModelInfo[]>('list_models')
-      .then((res: ModelInfo[]) => {
+    invoke<ModelRecord[]>('list_models')
+      .then((res: ModelRecord[]) => {
         const blocked = loadBlockedModels();
-        const toolCapable = res
-          .filter((m: ModelInfo) => m.enabled && supportsToolCalling(m) && !blocked.includes(m.id))
+        const toolCapable = filterSelectableModels(res, { purpose: 'chat' })
+          .filter((m: ModelRecord) => supportsToolCalling(m) && !blocked.includes(m.id))
           .sort((a, b) => modelSortKey(a.provider_type) - modelSortKey(b.provider_type) || a.display_name.localeCompare(b.display_name));
         setModels(toolCapable);
         if (toolCapable.length > 0) setSelectedModel(toolCapable[0].id);
@@ -829,7 +824,7 @@ const BrowserWorkspace: React.FC = () => {
             {models.length === 0 ? (
               <option value="">No tool-capable models found — add llama3.1, qwen2.5, or gemma2 in the AI tab</option>
             ) : (
-              models.map((m: ModelInfo) => (
+              models.map((m: ModelRecord) => (
                 <option key={m.id} value={m.id}>{modelLabel(m)}</option>
               ))
             )}

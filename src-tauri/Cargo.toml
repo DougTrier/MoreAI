@@ -4,7 +4,8 @@ version = "1.0.8"
 description = "More AI by Trier OS — Local-first multi-model AI orchestration IDE"
 authors = ["Doug Trier"]
 edition = "2021"
-default-run = "tauri-app"
+default-run = "MoreAI"
+autobins = false
 
 [lib]
 name = "tauri_app_lib"
@@ -99,6 +100,10 @@ smoke-tests = []
 # on some Windows toolchain versions. Run manually with: cargo test --features smoke-tests
 # AUDIT-LOW-003: copilot_test_harness.rs was auto-discovered by autobins but is simulation
 # code that contradicts the no-mock-data rule. Gated behind smoke-tests feature.
+[[bin]]
+name = "MoreAI"
+path = "src/main.rs"
+
 [[bin]]
 name = "more-ai"
 path = "src/bin/more_ai.rs"

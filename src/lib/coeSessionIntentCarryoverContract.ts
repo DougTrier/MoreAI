@@ -106,6 +106,7 @@ const LIVE_CONTEXT_TOOLS = new Set<CoeSessionIntentTool>([
   'weather.forecast',
   'weather.precipitation_risk',
   'weather.jacket_judgment',
+  'weather.alerts',
   'news.topics_today',
   'news.local_events',
   'news.location_search',

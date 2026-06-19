@@ -100,11 +100,7 @@ async fn terminate_agent_process_tree(pid: u32) {
     let mut taskkill_cmd = tokio::process::Command::new("taskkill");
     crate::commands::process_utils::hide_window_tokio(&mut taskkill_cmd);
     taskkill_cmd.args(["/PID", &pid, "/T", "/F"]);
-    let _ = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        taskkill_cmd.output(),
-    )
-    .await;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), taskkill_cmd.output()).await;
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -151,11 +147,70 @@ fn format_governed_command_output(stdout: BoundedPipeOutput, stderr: BoundedPipe
     result
 }
 
+#[derive(Clone)]
+struct GovernedCommandProgress {
+    app: AppHandle,
+    session_id: String,
+    command_preview: String,
+    timeout_secs: u64,
+}
+
+fn emit_governed_command_progress(progress: &GovernedCommandProgress, elapsed_secs: u64) {
+    let _ = progress.app.emit(
+        "agent:thinking",
+        json!({
+            "session_id": progress.session_id,
+            "message": format!(
+                "Running command for {elapsed_secs}s/{timeout}s: {command}",
+                timeout = progress.timeout_secs,
+                command = progress.command_preview
+            )
+        }),
+    );
+}
+
+fn start_governed_command_heartbeat(
+    progress: Option<GovernedCommandProgress>,
+) -> Option<(
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<()>,
+)> {
+    let progress = progress?;
+    let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(async move {
+        let mut elapsed_secs = 0u64;
+        emit_governed_command_progress(&progress, elapsed_secs);
+        loop {
+            tokio::select! {
+                _ = &mut stop_rx => break,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {
+                    elapsed_secs = elapsed_secs.saturating_add(5);
+                    emit_governed_command_progress(&progress, elapsed_secs);
+                }
+            }
+        }
+    });
+    Some((stop_tx, handle))
+}
+
+async fn stop_governed_command_heartbeat(
+    heartbeat: &mut Option<(
+        tokio::sync::oneshot::Sender<()>,
+        tokio::task::JoinHandle<()>,
+    )>,
+) {
+    if let Some((stop_tx, handle)) = heartbeat.take() {
+        let _ = stop_tx.send(());
+        let _ = handle.await;
+    }
+}
+
 async fn run_governed_command(
     command: &str,
     working_dir: &std::path::Path,
     max_duration: std::time::Duration,
     cancel_flag: Arc<AtomicBool>,
+    progress: Option<GovernedCommandProgress>,
 ) -> Result<String, String> {
     let mut process = if cfg!(target_os = "windows") {
         let mut command_process = tokio::process::Command::new("cmd");
@@ -185,6 +240,7 @@ async fn run_governed_command(
         .ok_or_else(|| "Governed command stderr pipe was unavailable".to_string())?;
     let stdout_reader = tokio::spawn(drain_pipe_bounded(stdout));
     let stderr_reader = tokio::spawn(drain_pipe_bounded(stderr));
+    let mut heartbeat = start_governed_command_heartbeat(progress);
 
     enum Completion {
         Exited(std::io::Result<std::process::ExitStatus>),
@@ -203,13 +259,25 @@ async fn run_governed_command(
     };
 
     match completion {
-        Completion::Exited(Ok(_)) => {
+        Completion::Exited(Ok(status)) => {
+            stop_governed_command_heartbeat(&mut heartbeat).await;
             let stdout = collect_pipe_output(stdout_reader, "stdout").await?;
             let stderr = collect_pipe_output(stderr_reader, "stderr").await?;
-            Ok(format_governed_command_output(stdout, stderr))
+            let output = format_governed_command_output(stdout, stderr);
+            if status.success() {
+                Ok(output)
+            } else {
+                Err(format!(
+                    "run_command exited with status {status}.\n{output}"
+                ))
+            }
         }
-        Completion::Exited(Err(error)) => Err(format!("run_command error: {error}")),
+        Completion::Exited(Err(error)) => {
+            stop_governed_command_heartbeat(&mut heartbeat).await;
+            Err(format!("run_command error: {error}"))
+        }
         Completion::TimedOut => {
+            stop_governed_command_heartbeat(&mut heartbeat).await;
             if let Some(pid) = pid {
                 terminate_agent_process_tree(pid).await;
             }
@@ -223,6 +291,7 @@ async fn run_governed_command(
             ))
         }
         Completion::Cancelled => {
+            stop_governed_command_heartbeat(&mut heartbeat).await;
             if let Some(pid) = pid {
                 terminate_agent_process_tree(pid).await;
             }
@@ -553,6 +622,51 @@ struct EvDone {
     total_output_tokens: u64,
 }
 
+#[derive(Serialize, Clone)]
+pub struct AgentLoopRunResult {
+    pub session_id: String,
+    pub status: String,
+    pub success: bool,
+    pub text: String,
+    pub error: Option<String>,
+    pub messages_json: String,
+    pub tool_calls_made: u32,
+    pub turns_made: u32,
+    pub total_input_tokens: u64,
+    pub total_output_tokens: u64,
+    pub files_modified: Vec<String>,
+    pub key_findings: Vec<String>,
+}
+
+fn build_agent_loop_result(
+    session_id: &str,
+    status: &str,
+    text: &str,
+    error: Option<String>,
+    messages: &[serde_json::Value],
+    tool_calls_made: u32,
+    turns_made: u32,
+    total_input_tokens: u64,
+    total_output_tokens: u64,
+    files_modified: &[String],
+    key_findings: &[String],
+) -> AgentLoopRunResult {
+    AgentLoopRunResult {
+        session_id: session_id.to_string(),
+        status: status.to_string(),
+        success: error.is_none() && status == "completed",
+        text: text.to_string(),
+        error,
+        messages_json: serde_json::to_string(messages).unwrap_or_default(),
+        tool_calls_made,
+        turns_made,
+        total_input_tokens,
+        total_output_tokens,
+        files_modified: files_modified.to_vec(),
+        key_findings: key_findings.to_vec(),
+    }
+}
+
 /// Emitted after each model API round-trip so the frontend can update a live token counter.
 #[derive(Serialize, Clone)]
 struct EvTurnStats {
@@ -588,9 +702,10 @@ struct EvMessagesSnapshot {
 }
 
 /// Emitted when a command matches a `require_approval` policy row.
-/// The frontend must emit back `agent:cmd_approved:<token>` or
-/// `agent:cmd_rejected:<token>` to resume the loop (future work).
-/// For now this fires and the command is blocked — approval gate is surfaced as UI feedback.
+/// The frontend answers through `respond_to_cmd_approval`, which releases the
+/// pending oneshot stored in `CmdApprovalState`. The agent loop also watches the
+/// session cancel flag while waiting so Stop never leaves a command approval
+/// gate looking hung.
 #[derive(Serialize, Clone)]
 struct EvCmdApprovalRequired {
     session_id: String,
@@ -760,6 +875,30 @@ pub struct AgentLoopInput {
     /// 2-D: When true, agent emits `agent:write_confirm` before each file write
     /// and blocks until the frontend responds with approve/reject.
     pub per_file_confirm: Option<bool>,
+    /// Orchestra recursion: current depth of this agent loop. Normal/manual runs
+    /// default to 0. Conductor workers start at depth 1.
+    pub delegation_depth: Option<u32>,
+    /// Orchestra recursion: maximum allowed delegation depth. The product
+    /// contract defaults to 5 when Conductor enables recursive workers.
+    pub max_depth: Option<u32>,
+    /// Orchestra recursion: worker model IDs this agent may delegate to. If
+    /// absent, delegation is disabled for normal Manual Agent sessions.
+    pub subagent_model_ids: Option<Vec<String>>,
+}
+
+#[derive(Clone)]
+struct SubagentRuntime<'a> {
+    app_state: State<'a, AppState>,
+    inject_state: State<'a, AgentInjectState>,
+    cancel_registry: State<'a, crate::agent_kernel::KernelCancelRegistry>,
+    ctx_store: State<'a, WorkspaceContextStore>,
+    tool_state: State<'a, SessionToolState>,
+    current_model_id: String,
+    delegation_depth: u32,
+    max_delegation_depth: u32,
+    subagent_model_ids: Vec<String>,
+    per_file_confirm: bool,
+    max_tool_calls: u32,
 }
 
 #[derive(Deserialize, Clone)]
@@ -1177,7 +1316,7 @@ pub async fn execute_agent_loop(
     ctx_store: State<'_, WorkspaceContextStore>,
     tool_state: State<'_, SessionToolState>,
     input: AgentLoopInput,
-) -> Result<(), String> {
+) -> Result<AgentLoopRunResult, String> {
     // AUDIT-MED-003: Governance posture check at every IDE agent execution boundary.
     // Queries the same governance_state table that verify_governance_internal writes to.
     // Fail-closed: if any file is tampered and not opted-out, block the entire agent loop.
@@ -1206,6 +1345,12 @@ pub async fn execute_agent_loop(
     let allow_write = input.allow_write.unwrap_or(false);
     let allow_terminal = input.allow_terminal.unwrap_or(false);
     let per_file_confirm = input.per_file_confirm.unwrap_or(false);
+    let delegation_depth = input.delegation_depth.unwrap_or(0);
+    let max_delegation_depth = input.max_depth.unwrap_or(0).min(5);
+    let subagent_model_ids = input.subagent_model_ids.clone().unwrap_or_default();
+    let allow_subagents = max_delegation_depth > 0
+        && delegation_depth < max_delegation_depth
+        && !subagent_model_ids.is_empty();
     let coe_active = input.coe_active.unwrap_or(false);
     // 0 means "unlimited" from the frontend — clamp to HARD_MAX_TURNS.
     let raw_budget = input.max_tool_calls.unwrap_or(DEFAULT_MAX_TURNS);
@@ -1213,6 +1358,23 @@ pub async fn execute_agent_loop(
         HARD_MAX_TURNS
     } else {
         raw_budget.min(HARD_MAX_TURNS)
+    };
+    let subagent_runtime = if allow_subagents {
+        Some(SubagentRuntime {
+            app_state: state.clone(),
+            inject_state: inject_state.clone(),
+            cancel_registry: cancel_registry.clone(),
+            ctx_store: ctx_store.clone(),
+            tool_state: tool_state.clone(),
+            current_model_id: input.model_id.clone(),
+            delegation_depth,
+            max_delegation_depth,
+            subagent_model_ids: subagent_model_ids.clone(),
+            per_file_confirm,
+            max_tool_calls: budget.min(120).max(10),
+        })
+    } else {
+        None
     };
 
     // ── Load model row ──────────────────────────────────────────────────────
@@ -1257,7 +1419,7 @@ pub async fn execute_agent_loop(
     let is_anthropic = provider_type == "anthropic";
 
     // Build base URL
-    let base_url = resolve_base_url(&provider_type, &endpoint_url);
+    let base_url = resolve_base_url(&provider_type, &endpoint_url)?;
 
     // ── Build HTTP client ───────────────────────────────────────────────────
     // Only a connect timeout — no total timeout.  Streaming responses keep bytes
@@ -1379,6 +1541,16 @@ pub async fn execute_agent_loop(
             When your confidence in a claim is below 70%, wrap it in `<uncertain reason='...'>...</uncertain>` tags.\n\
             Example: <uncertain reason='have not seen the full call chain'>This may be recursive</uncertain>\n\
             High-confidence claims backed by file evidence need no special markup.");
+        if allow_subagents {
+            let remaining_depth = max_delegation_depth.saturating_sub(delegation_depth);
+            prompt.push_str(&format!(
+                "\n\n## Orchestra Subagent Delegation\n\
+                 You may call `delegate_subagent` for focused subtasks that benefit from another governed agent. \
+                 Delegated subagents inherit your permissions only: write_files={allow_write}, run_commands={allow_terminal}. \
+                 Current delegation depth is {delegation_depth}; maximum depth is {max_delegation_depth}; remaining nested levels: {remaining_depth}. \
+                 Use delegation sparingly and give each subagent a concrete, verifiable task."
+            ));
+        }
         // B2-1: Plan-First mode — agent must plan before executing any tools
         if plan_first {
             prompt.push_str("\n\n## \u{1f5fa} Plan-First Mode (REQUIRED)\n\
@@ -1500,6 +1672,7 @@ pub async fn execute_agent_loop(
         std::collections::HashSet::new();
     // Session working memory — survives context pruning; injected into sys prompt each turn
     let mut agent_notes: Vec<String> = Vec::new();
+    let mut transcript_text = String::new();
     // G1-2 / C3-1: Track files modified during this session for the session summary
     let mut files_modified_this_session: Vec<String> = Vec::new();
 
@@ -1690,7 +1863,22 @@ pub async fn execute_agent_loop(
                 session_id: sid.clone(),
                 message: "Agent stopped by user. Click Send again to continue from where it left off.".to_string(),
             });
-            return Ok(());
+            return Ok(build_agent_loop_result(
+                &sid,
+                "stopped",
+                &transcript_text,
+                Some(
+                    "Agent stopped by user. Click Send again to continue from where it left off."
+                        .to_string(),
+                ),
+                &messages,
+                tool_calls_made,
+                turns_made,
+                total_input,
+                total_output,
+                &files_modified_this_session,
+                &agent_notes,
+            ));
         }
 
         if tool_calls_made >= budget {
@@ -1709,10 +1897,22 @@ pub async fn execute_agent_loop(
                 "agent:error",
                 EvError {
                     session_id: sid.clone(),
-                    message: msg,
+                    message: msg.clone(),
                 },
             );
-            return Ok(());
+            return Ok(build_agent_loop_result(
+                &sid,
+                "budget_exhausted",
+                &transcript_text,
+                Some(msg),
+                &messages,
+                tool_calls_made,
+                turns_made,
+                total_input,
+                total_output,
+                &files_modified_this_session,
+                &agent_notes,
+            ));
         }
 
         // ── Build effective system prompt (notes + COE ambient context each turn) ─
@@ -1870,9 +2070,9 @@ pub async fn execute_agent_loop(
         // J1: Rebuild tool list each turn to pick up session tools registered mid-session.
         let turn_tools = {
             let mut base = if is_anthropic {
-                build_tools_anthropic(allow_write, allow_terminal)
+                build_tools_anthropic(allow_write, allow_terminal, allow_subagents)
             } else {
-                build_tools_openai(allow_write, allow_terminal)
+                build_tools_openai(allow_write, allow_terminal, allow_subagents)
             };
             let st = tool_state.tools.lock().await;
             if let Some(session_tools) = st.get(&sid) {
@@ -2020,7 +2220,19 @@ pub async fn execute_agent_loop(
                         total_output_tokens: total_output,
                     },
                 );
-                return Ok(());
+                return Ok(build_agent_loop_result(
+                    &sid,
+                    "cancelled",
+                    &transcript_text,
+                    Some("Agent stream was cancelled.".to_string()),
+                    &messages,
+                    tool_calls_made,
+                    turns_made,
+                    total_input,
+                    total_output,
+                    &files_modified_this_session,
+                    &agent_notes,
+                ));
             }
             Err(e) => {
                 let snapshot = serde_json::to_string(&messages).unwrap_or_default();
@@ -2035,10 +2247,22 @@ pub async fn execute_agent_loop(
                     "agent:error",
                     EvError {
                         session_id: sid.clone(),
-                        message: e,
+                        message: e.clone(),
                     },
                 );
-                return Ok(());
+                return Ok(build_agent_loop_result(
+                    &sid,
+                    "model_error",
+                    &transcript_text,
+                    Some(e),
+                    &messages,
+                    tool_calls_made,
+                    turns_made,
+                    total_input,
+                    total_output,
+                    &files_modified_this_session,
+                    &agent_notes,
+                ));
             }
         };
 
@@ -2049,6 +2273,13 @@ pub async fn execute_agent_loop(
                 uncertainty_count += 1;
                 search = &search[pos + 10..]; // advance past "<uncertain"
             }
+        }
+
+        if !text_parts.is_empty() {
+            if !transcript_text.is_empty() {
+                transcript_text.push_str("\n\n");
+            }
+            transcript_text.push_str(&text_parts.join("\n\n"));
         }
 
         // ── Token accounting ─────────────────────────────────────────────
@@ -2191,7 +2422,19 @@ pub async fn execute_agent_loop(
                     total_output_tokens: total_output,
                 },
             );
-            return Ok(());
+            return Ok(build_agent_loop_result(
+                &sid,
+                "completed",
+                &transcript_text,
+                None,
+                &messages,
+                tool_calls_made,
+                turns_made,
+                total_input,
+                total_output,
+                &files_modified_this_session,
+                &agent_notes,
+            ));
         }
 
         // ── Execute tool calls ────────────────────────────────────────────
@@ -2269,6 +2512,7 @@ pub async fn execute_agent_loop(
                     let sid = sid.clone();
                     let tool_name = tool_name.clone();
                     let tool_input = tool_input.clone();
+                    let subagent_runtime = subagent_runtime.clone();
                     let par_tool_state = SessionToolState {
                         tools: tools_arc.clone(),
                         pending: pending_arc.clone(),
@@ -2286,6 +2530,7 @@ pub async fn execute_agent_loop(
                             &app,
                             &mut dummy_notes,
                             &par_tool_state,
+                            subagent_runtime,
                         )
                         .await
                     }
@@ -2448,6 +2693,7 @@ pub async fn execute_agent_loop(
                                 &app,
                                 &mut agent_notes,
                                 &tool_state,
+                                subagent_runtime.clone(),
                             )
                             .await;
                             if let Ok(ref content) = res {
@@ -2468,6 +2714,7 @@ pub async fn execute_agent_loop(
                             &app,
                             &mut agent_notes,
                             &tool_state,
+                            subagent_runtime.clone(),
                         )
                         .await
                     }
@@ -2494,11 +2741,18 @@ pub async fn execute_agent_loop(
                             "old_content": crate::text_utils::truncate_chars(&old_content, 4000),
                             "new_content": crate::text_utils::truncate_chars(&new_content, 4000),
                         }));
-                        let approved =
-                            tokio::time::timeout(std::time::Duration::from_secs(120), rx)
-                                .await
-                                .unwrap_or(Ok(false))
-                                .unwrap_or(false);
+                        let write_cancel = Arc::clone(&cancel_flag);
+                        let approved = tokio::select! {
+                            response = tokio::time::timeout(std::time::Duration::from_secs(120), rx) => {
+                                response.unwrap_or(Ok(false)).unwrap_or(false)
+                            }
+                            _ = wait_for_agent_cancel(write_cancel) => {
+                                let confirm_state = app.state::<WriteConfirmState>();
+                                let mut pending = confirm_state.pending.lock().await;
+                                pending.remove(&request_id);
+                                return Err("__CANCELLED__".to_string());
+                            }
+                        };
                         if !approved {
                             agent_notes
                                 .push(format!("⛔ User rejected write to '{path}' — skipped."));
@@ -2517,6 +2771,7 @@ pub async fn execute_agent_loop(
                                 &app,
                                 &mut agent_notes,
                                 &tool_state,
+                                subagent_runtime.clone(),
                             )
                             .await
                         }
@@ -2532,6 +2787,7 @@ pub async fn execute_agent_loop(
                             &app,
                             &mut agent_notes,
                             &tool_state,
+                            subagent_runtime.clone(),
                         )
                         .await
                     }
@@ -3295,6 +3551,7 @@ async fn execute_tool(
     app: &AppHandle,
     notes: &mut Vec<String>,
     tool_state: &SessionToolState,
+    subagent_runtime: Option<SubagentRuntime<'_>>,
 ) -> Result<String, String> {
     match tool_name {
         "read_file" => {
@@ -3626,12 +3883,39 @@ async fn execute_tool(
                             approval_token: token.clone(),
                         },
                     );
-                    // Wait up to 5 minutes for user response.
-                    let approved = tokio::time::timeout(std::time::Duration::from_secs(300), rx)
-                        .await
-                        .unwrap_or(Ok(false))
-                        .unwrap_or(false);
+                    let _ = app.emit(
+                        "agent:thinking",
+                        json!({
+                            "session_id": session_id,
+                            "message": "Waiting for command approval..."
+                        }),
+                    );
+                    // Wait up to 5 minutes for user response, but also honor Stop.
+                    // This keeps approval-gated commands from looking hung if the
+                    // user cancels while the modal is visible or auto-approval fails.
+                    let approval_cancel: Arc<std::sync::atomic::AtomicBool> = {
+                        let cancel_registry =
+                            app.state::<crate::agent_kernel::KernelCancelRegistry>();
+                        cancel_registry
+                            .get(session_id)
+                            .await
+                            .unwrap_or_else(|| Arc::new(std::sync::atomic::AtomicBool::new(false)))
+                    };
+                    let approved = tokio::select! {
+                        response = tokio::time::timeout(std::time::Duration::from_secs(300), rx) => {
+                            response.unwrap_or(Ok(false)).unwrap_or(false)
+                        }
+                        _ = wait_for_agent_cancel(approval_cancel) => {
+                            let approval_state = app.state::<CmdApprovalState>();
+                            let mut pending = approval_state.pending.lock().await;
+                            pending.remove(&token);
+                            return Err("__CANCELLED__".to_string());
+                        }
+                    };
                     if !approved {
+                        let approval_state = app.state::<CmdApprovalState>();
+                        let mut pending = approval_state.pending.lock().await;
+                        pending.remove(&token);
                         return Err(format!(
                             "run_command rejected by user (token={token}): {reason}"
                         ));
@@ -3719,11 +4003,203 @@ async fn execute_tool(
                 &full_wd,
                 std::time::Duration::from_secs(cmd_timeout),
                 cancel_clone,
+                Some(GovernedCommandProgress {
+                    app: app.clone(),
+                    session_id: session_id.to_string(),
+                    command_preview: crate::text_utils::truncate_chars(command, 120).to_string(),
+                    timeout_secs: cmd_timeout,
+                }),
             )
             .await
         }
 
         // ── outline_file — skeleton without bodies ────────────────────────
+        "delegate_subagent" => {
+            let runtime = subagent_runtime
+                .clone()
+                .ok_or_else(|| "delegate_subagent is not available in this session.".to_string())?;
+            if runtime.delegation_depth >= runtime.max_delegation_depth {
+                return Err(format!(
+                    "delegate_subagent blocked: depth {} reached the configured max depth {}.",
+                    runtime.delegation_depth, runtime.max_delegation_depth
+                ));
+            }
+
+            let task = tool_input["task"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "delegate_subagent: 'task' required".to_string())?
+                .to_string();
+            let requested_model = tool_input["model_id"].as_str().unwrap_or("").trim();
+            let model_id = if !requested_model.is_empty()
+                && runtime
+                    .subagent_model_ids
+                    .iter()
+                    .any(|id| id == requested_model)
+            {
+                requested_model.to_string()
+            } else {
+                runtime.current_model_id.clone()
+            };
+            if !runtime.subagent_model_ids.iter().any(|id| id == &model_id) {
+                return Err(format!(
+                    "delegate_subagent blocked: model '{model_id}' is not in this Orchestra worker pool."
+                ));
+            }
+
+            let requested_budget = tool_input["max_tool_calls"]
+                .as_u64()
+                .map(|n| n as u32)
+                .unwrap_or_else(|| runtime.max_tool_calls.min(60));
+            let sub_budget = requested_budget.min(runtime.max_tool_calls).max(5);
+            let next_depth = runtime.delegation_depth + 1;
+            let sub_session_id =
+                format!("{session_id}:subagent:{model_id}:{}", uuid::Uuid::new_v4());
+
+            let _ = app.emit(
+                "agent:subagent_started",
+                json!({
+                    "session_id": session_id,
+                    "subagent_session_id": sub_session_id,
+                    "model_id": model_id,
+                    "depth": next_depth,
+                    "max_depth": runtime.max_delegation_depth,
+                    "task": task,
+                }),
+            );
+
+            let gov_hash = crate::commands::audit_chain::resolve_governance_hash(pool).await;
+            if let Err(e) = append_internal(
+                pool,
+                AppendEntryInput {
+                    session_id: session_id.to_string(),
+                    entry_type: "agent_delegate_subagent".to_string(),
+                    payload: format!(
+                        "subagent_session={} model={} depth={}/{} task={}",
+                        sub_session_id, model_id, next_depth, runtime.max_delegation_depth, task
+                    ),
+                    payload_ref: sub_session_id.clone(),
+                    payload_preview: Some(
+                        crate::text_utils::truncate_chars(&task, 200).to_string(),
+                    ),
+                    actor: "ide-agent".to_string(),
+                    governance_hash: gov_hash,
+                },
+            )
+            .await
+            {
+                eprintln!("[agent_tools] delegate_subagent audit failed: {e}");
+            }
+
+            let sub_system = format!(
+                "You are a recursive Orchestra subagent delegated by a parent IDE worker.\n\
+                 Parent session: {session_id}\n\
+                 Workspace: {workspace_path}\n\
+                 Delegation depth: {next_depth} of {max_depth}\n\
+                 Inherited permissions: write_files={allow_write}, run_commands={allow_terminal}, per_file_confirm={per_file_confirm}.\n\n\
+                 Complete only this focused subtask:\n{task}\n\n\
+                 Use real tools to verify your claims. Do not invent results. End with a concise report listing files read, files changed, commands run, validation result, and blockers.",
+                max_depth = runtime.max_delegation_depth,
+                per_file_confirm = runtime.per_file_confirm
+            );
+
+            let input = AgentLoopInput {
+                workspace_path: workspace_path.to_string(),
+                prompt: task.clone(),
+                model_id: model_id.clone(),
+                session_id: sub_session_id.clone(),
+                system_prompt: Some(sub_system),
+                history: None,
+                allow_write: Some(allow_write),
+                allow_terminal: Some(allow_terminal),
+                max_tool_calls: Some(sub_budget),
+                continuation_messages: None,
+                coe_active: Some(false),
+                plan_first: Some(false),
+                user_context_hint: None,
+                domain_trust_hint: None,
+                per_file_confirm: Some(runtime.per_file_confirm),
+                delegation_depth: Some(next_depth),
+                max_depth: Some(runtime.max_delegation_depth),
+                subagent_model_ids: Some(runtime.subagent_model_ids.clone()),
+            };
+
+            let result = Box::pin(execute_agent_loop(
+                app.clone(),
+                runtime.app_state.clone(),
+                runtime.inject_state.clone(),
+                runtime.cancel_registry.clone(),
+                runtime.ctx_store.clone(),
+                runtime.tool_state.clone(),
+                input,
+            ))
+            .await;
+
+            match result {
+                Ok(r) => {
+                    let _ = app.emit(
+                        "agent:subagent_completed",
+                        json!({
+                            "session_id": session_id,
+                            "subagent_session_id": sub_session_id,
+                            "model_id": model_id,
+                            "depth": next_depth,
+                            "status": r.status,
+                            "success": r.success,
+                            "tool_calls_made": r.tool_calls_made,
+                            "turns_made": r.turns_made,
+                            "files_modified": r.files_modified,
+                        }),
+                    );
+                    let files = if r.files_modified.is_empty() {
+                        "none".to_string()
+                    } else {
+                        r.files_modified.join(", ")
+                    };
+                    let findings = if r.key_findings.is_empty() {
+                        "none".to_string()
+                    } else {
+                        crate::text_utils::truncate_chars(&r.key_findings.join(" | "), 800)
+                            .to_string()
+                    };
+                    notes.push(format!(
+                        "Subagent {sub_session_id} completed with status {} at depth {next_depth}/{}.",
+                        r.status, runtime.max_delegation_depth
+                    ));
+                    Ok(format!(
+                        "Subagent {sub_session_id} finished.\n\
+                         Status: {}\n\
+                         Success: {}\n\
+                         Tool calls: {}\n\
+                         Turns: {}\n\
+                         Files modified: {files}\n\
+                         Findings: {findings}\n\n{}",
+                        r.status,
+                        r.success,
+                        r.tool_calls_made,
+                        r.turns_made,
+                        crate::text_utils::truncate_chars(&r.text, 4000)
+                    ))
+                }
+                Err(e) => {
+                    let _ = app.emit(
+                        "agent:subagent_completed",
+                        json!({
+                            "session_id": session_id,
+                            "subagent_session_id": sub_session_id,
+                            "model_id": model_id,
+                            "depth": next_depth,
+                            "status": "failed",
+                            "success": false,
+                            "error": e,
+                        }),
+                    );
+                    Err(format!("delegate_subagent failed: {e}"))
+                }
+            }
+        }
+
         "outline_file" => {
             let rel = tool_input["path"]
                 .as_str()
@@ -4104,7 +4580,8 @@ async fn execute_tool(
 
             let id = uuid::Uuid::new_v4().to_string();
             let now = chrono::Utc::now().to_rfc3339();
-            let pool = agent_memory::get_memory_pool();
+            let pool = agent_memory::try_get_memory_pool()
+                .map_err(|e| format!("post_agent_note: agent memory unavailable: {e}"))?;
             let lesson_text = format!("[{safe_type}] {note}");
 
             sqlx::query(
@@ -4595,6 +5072,7 @@ async fn execute_tool(
                         app,
                         notes,
                         tool_state,
+                        None,
                     ))
                     .await
                     .map(|r| {
@@ -4664,6 +5142,7 @@ async fn execute_tool(
                         app,
                         notes,
                         tool_state,
+                        None,
                     ))
                     .await
                     .map(|r| {
@@ -4805,21 +5284,70 @@ fn resolve_path(workspace: &str, rel: &str) -> Result<std::path::PathBuf, String
 
 // ── Base URL resolution ───────────────────────────────────────────────────────
 
-fn resolve_base_url(provider_type: &str, endpoint_url: &str) -> String {
-    if !endpoint_url.is_empty() {
-        return endpoint_url.trim_end_matches('/').to_string();
+fn resolve_base_url(provider_type: &str, endpoint_url: &str) -> Result<String, String> {
+    let explicit = endpoint_url.trim();
+    if !explicit.is_empty() {
+        return Ok(explicit.trim_end_matches('/').to_string());
     }
+
+    // IDE agent execution must never guess by falling back to Ollama for an
+    // endpoint-less local provider. Wrong-port execution can look like a model
+    // hang, so fail before opening a network request unless the provider has a
+    // deliberate safe default.
     match provider_type {
-        "anthropic" => "https://api.anthropic.com".to_string(),
-        "openai" => "https://api.openai.com".to_string(),
-        "openrouter" => "https://openrouter.ai/api".to_string(),
-        "groq" => "https://api.groq.com/openai".to_string(),
-        "deepseek" => "https://api.deepseek.com".to_string(),
-        "together" => "https://api.together.xyz".to_string(),
-        "mistral" => "https://api.mistral.ai".to_string(),
-        "xai" => "https://api.x.ai".to_string(),
-        "ollama" | "llama_cpp" | "lm_studio" | "vllm" => "http://localhost:11434".to_string(),
-        _ => "https://api.openai.com".to_string(),
+        "anthropic" => Ok("https://api.anthropic.com".to_string()),
+        "openai" => Ok("https://api.openai.com".to_string()),
+        "openrouter" => Ok("https://openrouter.ai/api".to_string()),
+        "groq" => Ok("https://api.groq.com/openai".to_string()),
+        "deepseek" => Ok("https://api.deepseek.com".to_string()),
+        "together" => Ok("https://api.together.xyz".to_string()),
+        "mistral" => Ok("https://api.mistral.ai".to_string()),
+        "xai" => Ok("https://api.x.ai".to_string()),
+        "google" => Ok("https://generativelanguage.googleapis.com".to_string()),
+        "ollama" => Ok("http://127.0.0.1:11434".to_string()),
+        "lm_studio" => Ok("http://127.0.0.1:1234/v1".to_string()),
+        "vllm" => Ok("http://127.0.0.1:8000/v1".to_string()),
+        "llama_cpp" | "bitnet" => Err(format!(
+            "unavailable: provider '{provider_type}' needs an explicit managed endpoint before it can run."
+        )),
+        "custom_openai" | "azure_openai" => Err(format!(
+            "unavailable: provider '{provider_type}' needs an endpoint URL before it can run."
+        )),
+        other => Err(format!(
+            "unavailable: provider '{other}' has no safe default endpoint. Configure the model endpoint first."
+        )),
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::resolve_base_url;
+
+    #[test]
+    fn local_provider_defaults_do_not_fall_back_to_ollama() {
+        assert_eq!(
+            resolve_base_url("ollama", "").unwrap(),
+            "http://127.0.0.1:11434"
+        );
+        assert_eq!(
+            resolve_base_url("lm_studio", "").unwrap(),
+            "http://127.0.0.1:1234/v1"
+        );
+        assert_eq!(
+            resolve_base_url("vllm", "").unwrap(),
+            "http://127.0.0.1:8000/v1"
+        );
+        assert!(resolve_base_url("llama_cpp", "").is_err());
+        assert!(resolve_base_url("bitnet", "").is_err());
+        assert!(resolve_base_url("unknown_local", "").is_err());
+    }
+
+    #[test]
+    fn explicit_endpoint_wins_for_any_provider() {
+        assert_eq!(
+            resolve_base_url("llama_cpp", "http://127.0.0.1:11435/").unwrap(),
+            "http://127.0.0.1:11435"
+        );
     }
 }
 
@@ -4982,7 +5510,11 @@ fn extract_outline(content: &str, path: &str) -> String {
 
 // ── Tool definitions ──────────────────────────────────────────────────────────
 
-fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json::Value {
+fn build_tools_anthropic(
+    allow_write: bool,
+    allow_terminal: bool,
+    allow_subagents: bool,
+) -> serde_json::Value {
     let mut tools = vec![
         json!({
             "name": "read_file",
@@ -5338,6 +5870,33 @@ fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json:
         }));
     }
 
+    if allow_subagents {
+        tools.push(json!({
+            "name": "delegate_subagent",
+            "description": "Delegate a focused subtask to another governed IDE agent. \
+                The subagent inherits your current permissions and cannot gain extra write or terminal access. \
+                Use this for recursive Orchestra work when a narrow investigation, repair, or validation can run independently.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "task": {
+                        "type": "string",
+                        "description": "Specific, verifiable subtask for the subagent."
+                    },
+                    "model_id": {
+                        "type": "string",
+                        "description": "Optional worker model_id to use. If omitted or unavailable, the current model is used."
+                    },
+                    "max_tool_calls": {
+                        "type": "integer",
+                        "description": "Optional tool budget for this subagent. The runtime clamps it to a safe inherited limit."
+                    }
+                },
+                "required": ["task"]
+            }
+        }));
+    }
+
     // D2-3: Concept search — always available (no permission flags required)
     tools.push(json!({
         "name": "search_concepts",
@@ -5490,8 +6049,12 @@ fn build_tools_anthropic(allow_write: bool, allow_terminal: bool) -> serde_json:
     json!(tools)
 }
 
-fn build_tools_openai(allow_write: bool, allow_terminal: bool) -> serde_json::Value {
-    let anthropic = build_tools_anthropic(allow_write, allow_terminal);
+fn build_tools_openai(
+    allow_write: bool,
+    allow_terminal: bool,
+    allow_subagents: bool,
+) -> serde_json::Value {
+    let anthropic = build_tools_anthropic(allow_write, allow_terminal, allow_subagents);
     let arr = anthropic.as_array().cloned().unwrap_or_default();
     let openai: Vec<serde_json::Value> = arr
         .into_iter()
@@ -5953,6 +6516,14 @@ mod governed_command_tests {
         }
     }
 
+    fn failing_command() -> &'static str {
+        if cfg!(target_os = "windows") {
+            "exit /b 7"
+        } else {
+            "exit 7"
+        }
+    }
+
     #[tokio::test]
     async fn governed_command_drains_output_heavy_stdout_without_deadlock() {
         let output = run_governed_command(
@@ -5960,6 +6531,7 @@ mod governed_command_tests {
             std::path::Path::new("."),
             std::time::Duration::from_secs(15),
             active_cancel_flag(),
+            None,
         )
         .await
         .expect("stdout-heavy fixture");
@@ -5974,6 +6546,7 @@ mod governed_command_tests {
             std::path::Path::new("."),
             std::time::Duration::from_secs(15),
             active_cancel_flag(),
+            None,
         )
         .await
         .expect("stderr-heavy fixture");
@@ -5989,11 +6562,27 @@ mod governed_command_tests {
             std::path::Path::new("."),
             std::time::Duration::from_millis(250),
             active_cancel_flag(),
+            None,
         )
         .await
         .expect_err("sleeping fixture must time out");
 
         assert!(error.contains("timed out"));
+    }
+
+    #[tokio::test]
+    async fn governed_command_reports_nonzero_exit_as_error() {
+        let error = run_governed_command(
+            failing_command(),
+            std::path::Path::new("."),
+            std::time::Duration::from_secs(5),
+            active_cancel_flag(),
+            None,
+        )
+        .await
+        .expect_err("non-zero fixture must be reported as an error");
+
+        assert!(error.contains("run_command exited with status"));
     }
 
     #[tokio::test]
@@ -6010,6 +6599,7 @@ mod governed_command_tests {
             std::path::Path::new("."),
             std::time::Duration::from_secs(10),
             cancel,
+            None,
         )
         .await
         .expect_err("sleeping fixture must be cancelled");
@@ -6053,6 +6643,7 @@ mod governed_command_tests {
             std::path::Path::new("."),
             std::time::Duration::from_secs(3),
             active_cancel_flag(),
+            None,
         )
         .await
         .expect_err("descendant fixture must time out");

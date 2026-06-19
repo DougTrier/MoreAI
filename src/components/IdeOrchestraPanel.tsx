@@ -30,6 +30,8 @@ export interface IdeOrchestraPanelProps {
   models: AgentModel[];
   /** All IDE messages — each card filters its own slice. */
   ideMessages: IdeMessage[];
+  /** Live Conductor/Orchestra assignments emitted before worker text exists. */
+  liveAssignments?: OrchestraLiveAssignment[];
   /** Panel column width, controlled by the resize divider. */
   width: number;
   /** Fixed number of slots to show (empty ones are grey placeholders). */
@@ -38,11 +40,21 @@ export interface IdeOrchestraPanelProps {
   onSlotCountChange: (n: number) => void;
 }
 
+export interface OrchestraLiveAssignment {
+  sessionId: string;
+  modelId: string;
+  directive: string;
+  status: 'running' | 'repair' | 'done' | 'error';
+  lines: string[];
+  updatedAt: number;
+}
+
 // ── Orchestra Panel ───────────────────────────────────────────────────────────
 
 export default function IdeOrchestraPanel({
   models,
   ideMessages,
+  liveAssignments = [],
   width,
   slotCount,
   onSlotCountChange,
@@ -62,9 +74,11 @@ export default function IdeOrchestraPanel({
     setBreadcrumbs(prev => prev.slice(0, index + 1));
   };
 
-  // A model is "assigned" only once it has produced at least one message.
-  // Slots remain empty placeholders until the Conductor actually routes to that agent.
+  // A model is assigned as soon as Conductor emits a worker/repair event. Older
+  // paths only filled cards after assistant text arrived; that hid real workers
+  // while they were reading files or running tools.
   const assignedModels = models.filter(m =>
+    liveAssignments.some(a => a.modelId === m.id || a.modelId.startsWith(m.id + ':')) ||
     ideMessages.some(
       msg =>
         msg.role === 'assistant' &&
@@ -135,6 +149,7 @@ export default function IdeOrchestraPanel({
               <AgentCard
                 key={model.id}
                 model={model}
+                assignment={liveAssignments.find(a => a.modelId === model.id || a.modelId.startsWith(model.id + ':'))}
                 slotNumber={i + 1}
                 messages={ideMessages.filter(
                   m =>
@@ -189,17 +204,19 @@ function EmptySlot({ slotNumber }: { slotNumber: number }) {
 
 function AgentCard({
   model,
+  assignment,
   slotNumber: _slotNumber,
   messages,
   onDrillIn,
 }: {
   model: AgentModel;
+  assignment?: OrchestraLiveAssignment;
   slotNumber: number;
   messages: IdeMessage[];
   onDrillIn: () => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const isStreaming = messages.some(m => m.streaming);
+  const isStreaming = messages.some(m => m.streaming) || assignment?.status === 'running' || assignment?.status === 'repair';
   const lastContent = messages[messages.length - 1]?.content;
 
   // Auto-scroll to bottom while streaming
@@ -227,7 +244,19 @@ function AgentCard({
       <div className="ide-agent-card-body" ref={scrollRef}>
         {messages.length === 0 ? (
           <div className="ide-agent-card-waiting">
-            <span className="ide-typing-cursor">▌</span>
+            {assignment ? (
+              <>
+                <div className="ide-agent-card-msg-line">
+                  <strong>{assignment.status === 'repair' ? 'Repair' : 'Assigned'}:</strong> {assignment.directive}
+                </div>
+                {assignment.lines.slice(-8).map((line, i) => (
+                  <div key={i} className="ide-agent-card-msg-line">{line}</div>
+                ))}
+                {isStreaming && <span className="ide-typing-cursor">▌</span>}
+              </>
+            ) : (
+              <span className="ide-typing-cursor">▌</span>
+            )}
           </div>
         ) : (
           messages.map((msg, i) => (

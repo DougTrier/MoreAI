@@ -191,7 +191,9 @@ fn get_bundled_python_env_sync(
     if py_exe.exists() {
         Ok(py_exe)
     } else {
-        Err(format!("{zip_name} extracted but python.exe not found inside it."))
+        Err(format!(
+            "{zip_name} extracted but python.exe not found inside it."
+        ))
     }
 }
 
@@ -388,6 +390,7 @@ pub fn auth_client(timeout: Duration) -> Result<reqwest::Client, String> {
     let token = crate::server_auth::get_session_token();
     reqwest::Client::builder()
         .timeout(timeout)
+        .no_proxy()
         .default_headers({
             let mut h = reqwest::header::HeaderMap::new();
             h.insert(

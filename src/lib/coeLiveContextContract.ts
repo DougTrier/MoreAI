@@ -12,6 +12,7 @@ export type CoeLiveContextTool =
   | 'weather.forecast'
   | 'weather.precipitation_risk'
   | 'weather.jacket_judgment'
+  | 'weather.alerts'
   | 'news.topics_today'
   | 'news.local_events'
   | 'news.location_search'
@@ -24,6 +25,8 @@ export interface CoeRecentLiveIntent {
   resolvedAt: string;
   dayOffset?: number;
   forecastDays?: number;
+  weatherPhenomenon?: WeatherPhenomenon | null;
+  weatherAlertKind?: WeatherAlertKind | null;
   sportsLeague?: string | null;
   sportsTeam?: string | null;
 }
@@ -35,6 +38,8 @@ export interface CoeLiveContextIntent {
   dayOffset: number;
   forecastDays: number;
   needsLocation: boolean;
+  weatherPhenomenon?: WeatherPhenomenon | null;
+  weatherAlertKind?: WeatherAlertKind | null;
   sportsLeague?: string | null;
   sportsTeam?: string | null;
 }
@@ -156,12 +161,26 @@ export interface CoeLiveContextAnswer {
 }
 
 export type WeatherResponseMode = 'normal' | 'verbose' | 'debug';
+export type WeatherPhenomenon =
+  | 'rain'
+  | 'snow'
+  | 'hail'
+  | 'flood'
+  | 'wind'
+  | 'tornado'
+  | 'lightning'
+  | 'thunderstorm'
+  | 'severe_thunderstorm'
+  | 'winter_storm'
+  | 'precipitation';
+export type WeatherAlertKind = 'watch' | 'warning' | 'advisory' | 'outlook';
 
 export const COE_LIVE_CONTEXT_CACHE_POLICY_MS: Record<CoeLiveContextTool, number> = {
   'weather.current': 5 * 60 * 1000,
   'weather.forecast': 30 * 60 * 1000,
   'weather.precipitation_risk': 10 * 60 * 1000,
   'weather.jacket_judgment': 5 * 60 * 1000,
+  'weather.alerts': 5 * 60 * 1000,
   'news.topics_today': 5 * 60 * 1000,
   'news.local_events': 10 * 60 * 1000,
   'news.location_search': 5 * 60 * 1000,
@@ -198,6 +217,11 @@ const WEATHER_CONDITIONS: Record<number, string> = {
   96: 'thunderstorms with hail',
   99: 'severe thunderstorms with hail',
 };
+
+const RAIN_WEATHER_CODES = new Set([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82]);
+const SNOW_WEATHER_CODES = new Set([71, 73, 75, 77, 85, 86]);
+const HAIL_WEATHER_CODES = new Set([96, 99]);
+const THUNDERSTORM_WEATHER_CODES = new Set([95, 96, 99]);
 
 interface SportsTeamAlias {
   team: string;
@@ -275,6 +299,92 @@ function round(value: number | null | undefined): number | null {
 function condition(code: number | null | undefined): string {
   if (typeof code !== 'number') return 'unknown conditions';
   return WEATHER_CONDITIONS[code] ?? `weather code ${code}`;
+}
+
+function detectWeatherPhenomenon(normalized: string): WeatherPhenomenon | null {
+  if (/\b(severe thunderstorm|severe thunderstorms)\b/.test(normalized)) return 'severe_thunderstorm';
+  if (/\b(winter storm|winter storms|blizzard|blizzards|ice storm|ice storms)\b/.test(normalized)) return 'winter_storm';
+  if (/\b(flood|flooding|flash flood|river flood|coastal flood)\b/.test(normalized)) return 'flood';
+  if (/\b(tornado|tornados|tornadoes|funnel cloud|funnel clouds)\b/.test(normalized)) return 'tornado';
+  if (/\b(lightning)\b/.test(normalized)) return 'lightning';
+  if (/\b(thunder|thunderstorm|thunderstorms|severe storm|severe storms)\b/.test(normalized)) return 'thunderstorm';
+  if (/\b(hail|hailing)\b/.test(normalized)) return 'hail';
+  if (/\b(snow|snowing|sleet|flurries|blizzard|winter storm)\b/.test(normalized)) return 'snow';
+  if (/\b(rain|raining|drizzle|showers|umbrella)\b/.test(normalized)) return 'rain';
+  if (/\b(wind|windy|gust|gusts|breezy|high wind)\b/.test(normalized)) return 'wind';
+  if (/\b(precipitation|precip)\b/.test(normalized)) return 'precipitation';
+  return null;
+}
+
+function detectWeatherAlertKind(normalized: string): WeatherAlertKind | null {
+  if (/\b(warning|warnings)\b/.test(normalized)) return 'warning';
+  if (/\b(watch|watches)\b/.test(normalized)) return 'watch';
+  if (/\b(advisory|advisories)\b/.test(normalized)) return 'advisory';
+  if (/\b(outlook|outlooks)\b/.test(normalized)) return 'outlook';
+  return null;
+}
+
+function isWeatherAlertTaxonomyRequest(normalized: string, phenomenon: WeatherPhenomenon | null, alertKind: WeatherAlertKind | null): boolean {
+  if (alertKind === 'outlook') {
+    return /\b(severe weather outlook|convective outlook|storm outlook|weather alert|weather alerts|warnings?|watches?|advisories?)\b/.test(normalized);
+  }
+  if (alertKind && /\b(weather|storm|storms|severe|tornado|flood|winter|snow|ice|thunderstorm|hail|wind|alert|alerts|warning|warnings|watch|watches|advisory|advisories|outlook|outlooks)\b/.test(normalized)) {
+    return true;
+  }
+  if (phenomenon && ['tornado', 'flood', 'winter_storm', 'severe_thunderstorm'].includes(phenomenon)) {
+    return /\b(alert|alerts|warning|warnings|watch|watches|advisory|advisories|outlook|outlooks|nearby|active|current|local)\b/.test(normalized);
+  }
+  return /\b(severe weather outlook|convective outlook|storm outlook)\b/.test(normalized);
+}
+
+function weatherPhenomenonLabel(phenomenon: WeatherPhenomenon | null | undefined): string {
+  switch (phenomenon) {
+    case 'rain':
+      return 'rain';
+    case 'snow':
+      return 'snow';
+    case 'hail':
+      return 'hail';
+    case 'flood':
+      return 'flooding';
+    case 'wind':
+      return 'wind';
+    case 'tornado':
+      return 'tornado risk';
+    case 'lightning':
+      return 'lightning or thunderstorms';
+    case 'thunderstorm':
+      return 'thunderstorms';
+    case 'severe_thunderstorm':
+      return 'severe thunderstorms';
+    case 'winter_storm':
+      return 'winter storm conditions';
+    case 'precipitation':
+      return 'precipitation';
+    default:
+      return 'precipitation';
+  }
+}
+
+function weatherCodeMatchesPhenomenon(code: number | null | undefined, phenomenon: WeatherPhenomenon | null | undefined): boolean {
+  if (typeof code !== 'number') return false;
+  switch (phenomenon) {
+    case 'rain':
+      return RAIN_WEATHER_CODES.has(code);
+    case 'snow':
+    case 'winter_storm':
+      return SNOW_WEATHER_CODES.has(code);
+    case 'hail':
+      return HAIL_WEATHER_CODES.has(code);
+    case 'lightning':
+    case 'thunderstorm':
+    case 'severe_thunderstorm':
+      return THUNDERSTORM_WEATHER_CODES.has(code);
+    case 'precipitation':
+      return RAIN_WEATHER_CODES.has(code) || SNOW_WEATHER_CODES.has(code) || HAIL_WEATHER_CODES.has(code) || THUNDERSTORM_WEATHER_CODES.has(code);
+    default:
+      return false;
+  }
 }
 
 function formatTempShort(value: number | null | undefined): string {
@@ -379,7 +489,11 @@ export function classifyLiveContextRequest(
   const recentEventsIntent = latestRecentIntent(recentIntent, 'events');
   const recentSportsIntent = latestRecentIntent(recentIntent, 'sports');
   const sportsRef = extractSportsReference(normalized);
-  const hasWeatherWord = /\b(weather|temperature|forecast|outside|rain|raining|snow|snowing|umbrella|jacket|coat|hoodie|wind|humidity|degrees|outlook)\b/.test(normalized);
+  const weatherPhenomenon = detectWeatherPhenomenon(normalized);
+  const weatherAlertKind = detectWeatherAlertKind(normalized);
+  const hasWeatherWord = Boolean(weatherPhenomenon)
+    || Boolean(weatherAlertKind)
+    || /\b(weather|temperature|forecast|outside|jacket|coat|hoodie|humidity|degrees|outlook|storm|storms|warning|watch|alert|advisory|flood|winter)\b/.test(normalized);
   const hasSportsScoreWord = /\b(score|scores|scoring|game|match|playing|play|played|final|won|win|winning|lost|losing|schedule|kickoff|tipoff|inning|quarter|period)\b/.test(normalized);
   const genericSportsScoreQuestion = /\b(score|scores)\b.*\b(game|match)\b|\b(game|match)\b.*\b(score|scores)\b|\b(are|is|did|do)\b.*\b(playing|play|played|win|won|lose|lost)\b/.test(normalized);
   const isContinuationOnly = /\b(what else|anything else|more|continue|keep going|same place|there)\b/.test(normalized);
@@ -471,20 +585,50 @@ export function classifyLiveContextRequest(
       dayOffset: recentWeatherIntent.dayOffset ?? 0,
       forecastDays: recentWeatherIntent.forecastDays ?? 2,
       needsLocation: true,
+      weatherPhenomenon: recentWeatherIntent.weatherPhenomenon,
     };
   }
 
   if (/\b(jacket|coat|hoodie|sweater)\b/.test(normalized)) {
     return { topic: 'weather', tool: 'weather.jacket_judgment', query, dayOffset: 0, forecastDays: 2, needsLocation: true };
   }
-  if (/\b(rain|raining|umbrella|precipitation|snow|snowing)\b/.test(normalized)) {
-    return { topic: 'weather', tool: 'weather.precipitation_risk', query, dayOffset: /\btomorrow\b/.test(normalized) ? 1 : 0, forecastDays: 3, needsLocation: true };
+  if (isWeatherAlertTaxonomyRequest(normalized, weatherPhenomenon, weatherAlertKind)) {
+    return {
+      topic: 'weather',
+      tool: 'weather.alerts',
+      query,
+      dayOffset: 0,
+      forecastDays: 1,
+      needsLocation: true,
+      weatherPhenomenon,
+      weatherAlertKind,
+    };
+  }
+  if (weatherPhenomenon) {
+    return {
+      topic: 'weather',
+      tool: 'weather.precipitation_risk',
+      query,
+      dayOffset: continuationDayOffset(normalized, recentWeatherIntent),
+      forecastDays: 3,
+      needsLocation: true,
+      weatherPhenomenon,
+    };
   }
   if (/\b(10 day|ten day|10 days|ten days)\b/.test(normalized)) {
     return { topic: 'weather', tool: 'weather.forecast', query, dayOffset: 0, forecastDays: 10, needsLocation: true };
   }
   if (/\b(tomorrow|day after|after that|and then|what else|anything else|more)\b/.test(normalized)) {
-    return { topic: 'weather', tool: 'weather.forecast', query, dayOffset: continuationDayOffset(normalized, recentWeatherIntent), forecastDays: 3, needsLocation: true };
+    const carryoverPhenomenon = !hasWeatherWord ? recentWeatherIntent?.weatherPhenomenon ?? null : null;
+    return {
+      topic: 'weather',
+      tool: carryoverPhenomenon ? 'weather.precipitation_risk' : 'weather.forecast',
+      query,
+      dayOffset: continuationDayOffset(normalized, recentWeatherIntent),
+      forecastDays: 3,
+      needsLocation: true,
+      weatherPhenomenon: carryoverPhenomenon,
+    };
   }
   if (/\b(forecast|outlook|this week|next week)\b/.test(normalized)) {
     return { topic: 'weather', tool: 'weather.forecast', query, dayOffset: 0, forecastDays: 7, needsLocation: true };
@@ -525,7 +669,7 @@ export function buildLiveContextCacheKey(intent: CoeLiveContextIntent, context: 
     typeof context?.lat === 'number' ? context.lat.toFixed(2) : '',
     typeof context?.lon === 'number' ? context.lon.toFixed(2) : '',
   ].filter(Boolean).join('|');
-  return `${intent.tool}:${intent.dayOffset}:${intent.forecastDays}:${locationKey || 'no-location'}`;
+  return `${intent.tool}:${intent.weatherPhenomenon ?? 'any'}:${intent.weatherAlertKind ?? 'none'}:${intent.dayOffset}:${intent.forecastDays}:${locationKey || 'no-location'}`;
 }
 
 export function buildWeatherLookupInput(
@@ -582,6 +726,84 @@ function dailyForIntent(intent: CoeLiveContextIntent, result: CoeWeatherToolResu
   return result.daily[intent.dayOffset] ?? result.daily[0] ?? null;
 }
 
+function dailyWindowForPhenomenonIntent(intent: CoeLiveContextIntent, result: CoeWeatherToolResult): CoeWeatherDaily[] {
+  const normalized = normalizeText(intent.query);
+  const specificDay = /\b(today|tonight|tomorrow|day after|after that|and then|this afternoon|later)\b/.test(normalized);
+  const targetDay = dailyForIntent(intent, result);
+  if (specificDay) return targetDay ? [targetDay] : [];
+  const start = Math.max(0, intent.dayOffset || 0);
+  const count = Math.max(1, Math.min(intent.forecastDays || 3, 3));
+  const days = result.daily.slice(start, start + count);
+  return days.length ? days : targetDay ? [targetDay] : [];
+}
+
+function hourlyWindowForPhenomenonIntent(
+  intent: CoeLiveContextIntent,
+  result: CoeWeatherToolResult,
+  days: CoeWeatherDaily[],
+): CoeWeatherHourly[] {
+  const targetDates = new Set(days.map((day) => day.date).filter(Boolean));
+  if (targetDates.size > 0) {
+    const matchingHours = result.hourly.filter((hour) => {
+      const date = typeof hour.time === 'string' ? hour.time.slice(0, 10) : '';
+      return targetDates.has(date);
+    });
+    if (matchingHours.length) return matchingHours;
+  }
+  return result.hourly.slice(0, intent.dayOffset > 0 ? 48 : 24);
+}
+
+function highestPrecipitationRisk(days: CoeWeatherDaily[], hours: CoeWeatherHourly[]): number | null {
+  const values = [
+    ...days.map((day) => day.precipitationProbabilityMax),
+    ...hours.map((hour) => hour.precipitationProbability),
+  ].filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  return values.length ? Math.max(...values) : null;
+}
+
+function highestPrecipitationHour(hours: CoeWeatherHourly[]): CoeWeatherHourly | null {
+  return hours.reduce<CoeWeatherHourly | null>((best, hour) => {
+    const current = hour.precipitationProbability ?? -1;
+    const previous = best?.precipitationProbability ?? -1;
+    return current > previous ? hour : best;
+  }, null);
+}
+
+function mostRelevantPrecipitationInches(days: CoeWeatherDaily[]): number | null {
+  const values = days
+    .map((day) => day.precipitationInches)
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  return values.length ? Math.max(...values) : null;
+}
+
+function weatherConditionSummary(days: CoeWeatherDaily[]): string {
+  const labels = [...new Set(days.map((day) => condition(day.weatherCode)).filter((label) => label !== 'unknown conditions'))];
+  if (!labels.length) return 'unknown conditions';
+  return labels.slice(0, 3).join(', ');
+}
+
+function composeWindRisk(
+  result: CoeWeatherToolResult,
+  context: LocationContext | null | undefined,
+  mode: WeatherResponseMode,
+): string {
+  const wind = result.current?.windMph;
+  const place = weatherPlaceLabel(result, context);
+  const metadata = weatherMetadataLine(result, mode);
+  if (typeof wind !== 'number' || !Number.isFinite(wind)) {
+    return `I could reach ${result.provider}, but it did not return current wind speed for ${place}. ${sourceLine(result)}`;
+  }
+  const windLabel = formatMph(wind);
+  const verdict = wind >= 40
+    ? `Yes, wind is high right now in ${place} at ${windLabel}.`
+    : wind >= 25
+      ? `Yes, it is windy right now in ${place} at ${windLabel}.`
+      : wind >= 12
+        ? `It looks breezy in ${place}; current wind is ${windLabel}.`
+        : `Wind does not look high right now in ${place}; current wind is ${windLabel}.`;
+  return `${verdict} For future high-wind watches or warnings, I should use weather alerts instead of guessing from current wind alone.${metadata}`;
+}
+
 function composeCurrent(
   intent: CoeLiveContextIntent,
   result: CoeWeatherToolResult,
@@ -621,7 +843,7 @@ function composeForecast(
   const metadata = weatherMetadataLine(result, mode);
   if (intent.forecastDays >= 10) {
     const days = result.daily.slice(0, 10).map((day) =>
-      `${formatDateLabel(day.date)}: ${condition(day.weatherCode)}, high ${formatTempShort(day.highF)}, low ${formatTempShort(day.lowF)}, rain chance ${formatPercent(day.precipitationProbabilityMax)}.`
+      `${formatDateLabel(day.date)}: ${condition(day.weatherCode)}, high ${formatTempShort(day.highF)}, low ${formatTempShort(day.lowF)}, precipitation chance ${formatPercent(day.precipitationProbabilityMax)}.`
     );
     return `Here is the 10 day outlook for ${place}. ${days.join(' ')}${metadata}`;
   }
@@ -629,7 +851,7 @@ function composeForecast(
   const day = dailyForIntent(intent, result);
   if (!day) return `I could reach ${result.provider}, but it did not return a daily forecast. ${sourceLine(result)}`;
   const label = intent.dayOffset === 1 ? 'Tomorrow' : intent.dayOffset === 2 ? 'The day after tomorrow' : formatDateLabel(day.date);
-  return `${label} in ${place} looks ${condition(day.weatherCode)}, high ${formatTempShort(day.highF)}, low ${formatTempShort(day.lowF)}. Rain chance is ${formatPercent(day.precipitationProbabilityMax)}, with precipitation around ${formatInches(day.precipitationInches)}.${metadata}`;
+  return `${label} in ${place} looks ${condition(day.weatherCode)}, high ${formatTempShort(day.highF)}, low ${formatTempShort(day.lowF)}. Precipitation chance is ${formatPercent(day.precipitationProbabilityMax)}, with precipitation around ${formatInches(day.precipitationInches)}.${metadata}`;
 }
 
 function composePrecipitationRisk(
@@ -638,22 +860,60 @@ function composePrecipitationRisk(
   context: LocationContext | null | undefined,
   mode: WeatherResponseMode,
 ): string {
-  const day = dailyForIntent(intent, result);
-  const relevantHours = result.hourly.slice(0, intent.dayOffset > 0 ? 48 : 24);
-  const wettest = relevantHours.reduce<CoeWeatherHourly | null>((best, hour) => {
-    const current = hour.precipitationProbability ?? -1;
-    const previous = best?.precipitationProbability ?? -1;
-    return current > previous ? hour : best;
-  }, null);
-  const dailyRisk = day?.precipitationProbabilityMax ?? wettest?.precipitationProbability ?? null;
+  const phenomenon = intent.weatherPhenomenon ?? 'rain';
+  if (phenomenon === 'wind') return composeWindRisk(result, context, mode);
+  if (phenomenon === 'tornado') {
+    const place = weatherPlaceLabel(result, context);
+    const metadata = weatherMetadataLine(result, mode);
+    return `I should not answer yes or no to tornado risk from a normal forecast feed. Tornado risk for ${place} must be checked against National Weather Service watches and warnings. Ask me to check weather alerts or tornado warnings, and I will use the alert path instead of guessing.${metadata}`;
+  }
+
+  const days = dailyWindowForPhenomenonIntent(intent, result);
+  const relevantHours = hourlyWindowForPhenomenonIntent(intent, result, days);
+  const matchingDays = days.filter((day) => weatherCodeMatchesPhenomenon(day.weatherCode, phenomenon));
+  const matchingHours = relevantHours.filter((hour) => weatherCodeMatchesPhenomenon(hour.weatherCode, phenomenon));
+  const hasMatchingWeatherCode = matchingDays.length > 0 || matchingHours.length > 0;
+  const riskHours = matchingHours.length ? matchingHours : relevantHours;
+  const wettest = highestPrecipitationHour(riskHours);
+  const dailyRisk = highestPrecipitationRisk(days, riskHours);
   const timing = wettest?.time ? ` The highest hourly risk I see is around ${formatTimeLabel(wettest.time)}.` : '';
-  const verdict = typeof dailyRisk === 'number' && dailyRisk >= 60
-    ? 'Yes, rain is likely enough that I would plan for it.'
-    : typeof dailyRisk === 'number' && dailyRisk >= 35
-      ? 'There is a meaningful chance, so I would keep an umbrella or rain layer nearby.'
-      : 'Rain risk looks fairly low.';
+  const expectedPrecipitation = mostRelevantPrecipitationInches(days);
+  const place = weatherPlaceLabel(result, context);
+  const label = weatherPhenomenonLabel(phenomenon);
+  const conditionSummary = weatherConditionSummary(days);
   const metadata = weatherMetadataLine(result, mode);
-  return `${verdict} For ${weatherPlaceLabel(result, context)}, the peak chance is ${formatPercent(dailyRisk)} and expected precipitation is ${formatInches(day?.precipitationInches)}.${timing}${metadata}`;
+
+  if (phenomenon === 'rain') {
+    const verdict = hasMatchingWeatherCode
+      ? 'Yes, rain is likely enough that I would plan for it.'
+      : typeof dailyRisk === 'number' && dailyRisk >= 35
+        ? `I see precipitation risk, but the forecast conditions point to ${conditionSummary} rather than rain.`
+        : 'Rain risk looks fairly low.';
+    return `${verdict} For ${place}, the peak chance is ${formatPercent(dailyRisk)} and expected precipitation is ${formatInches(expectedPrecipitation)}.${timing}${metadata}`;
+  }
+
+  if (phenomenon === 'precipitation') {
+    const verdict = typeof dailyRisk === 'number' && dailyRisk >= 60
+      ? 'Yes, precipitation is likely enough that I would plan for it.'
+      : typeof dailyRisk === 'number' && dailyRisk >= 35
+        ? 'There is a meaningful precipitation chance.'
+        : 'Precipitation risk looks fairly low.';
+    return `${verdict} For ${place}, the peak chance is ${formatPercent(dailyRisk)} and expected precipitation is ${formatInches(expectedPrecipitation)}.${timing}${metadata}`;
+  }
+
+  if (hasMatchingWeatherCode) {
+    const verdict = phenomenon === 'snow'
+      ? 'Yes, snow shows up in the forecast.'
+      : phenomenon === 'hail'
+        ? 'Hail shows up in the forecast codes, so treat that as a severe-weather signal.'
+        : `${label} show up in the forecast codes.`;
+    return `${verdict} For ${place}, the peak chance is ${formatPercent(dailyRisk)} and expected precipitation is ${formatInches(expectedPrecipitation)}.${timing}${metadata}`;
+  }
+
+  const contrast = typeof dailyRisk === 'number' && dailyRisk >= 35
+    ? ` I do see precipitation risk, but the forecast conditions point to ${conditionSummary} rather than ${label}.`
+    : ` The forecast conditions I see are ${conditionSummary}.`;
+  return `I do not see ${label} in the forecast codes for ${place}.${contrast} Peak precipitation chance is ${formatPercent(dailyRisk)}.${metadata}`;
 }
 
 export function composeWeatherLiveContextAnswer(
@@ -800,6 +1060,8 @@ export function buildRecentLiveIntent(intent: CoeLiveContextIntent, context: Loc
     resolvedAt: nowIso(),
     dayOffset: intent.dayOffset,
     forecastDays: intent.forecastDays,
+    weatherPhenomenon: intent.weatherPhenomenon,
+    weatherAlertKind: intent.weatherAlertKind,
     sportsLeague: intent.sportsLeague,
     sportsTeam: intent.sportsTeam,
   };

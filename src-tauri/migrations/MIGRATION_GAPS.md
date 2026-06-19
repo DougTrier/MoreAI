@@ -4,9 +4,9 @@
 Git history confirms these were **never created** (no deletion evidence) — they represent
 version numbers reserved by cancelled features or skipped during branch merges.
 
-**Status as of 2026-06-10:** 285 migration files are present. The highest applied
-migration file is `0308_external_app_api_contract.sql`, so new migrations must
-start at `0309`.
+**Status as of 2026-06-18:** 288 migration files are present. The highest applied
+migration file is `0311_repair_model_selection_view_v2.sql`, so new migrations
+must start at `0312`.
 
 ## Gap Summary
 
@@ -19,7 +19,7 @@ start at `0309`.
 | **Total** | **23** | |
 
 No additional gaps were found from `0238_context_packets.sql` through
-`0308_external_app_api_contract.sql`.
+`0311_repair_model_selection_view_v2.sql`.
 
 ## Detail
 
@@ -55,4 +55,4 @@ number and checksum; any inserted migration with a lower version than already-ap
 ones would need manual DB intervention to apply in order. Instead, document gaps here
 and continue using the next available sequence number for new migrations.
 
-**Next available migration number: 0309**
+**Next available migration number: 0312**

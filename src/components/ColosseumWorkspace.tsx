@@ -7,6 +7,8 @@ import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
+import type { ModelRecord } from '../types/models';
+import { filterSelectableModels } from '../lib/modelUtils';
 import { registerCoeSurfaceAdapter } from '../lib/coeSurfaceContract';
 import type { CoeCapabilityDecisionSummary } from '../lib/coeCapabilityRegistry';
 import {
@@ -5410,12 +5412,18 @@ function GauntletSchedulerPanel() {
   const loadSchedules = async () => {
     const [s, m] = await Promise.allSettled([
       invoke<GauntletSchedule[]>('list_gauntlet_schedules'),
-      invoke<{ id: string; display_name: string }[]>('list_models'),
+      invoke<ModelRecord[]>('list_models'),
     ]);
     if (s.status === 'fulfilled') setSchedules(s.value);
     if (m.status === 'fulfilled') {
-      setModels(m.value);
-      if (!addModelId && m.value[0]) setAddModelId(m.value[0].id);
+      // Gauntlet schedules become future match launches. Use the same
+      // Colosseum chat-purpose selector as immediate match setup.
+      const selectable = filterSelectableModels(m.value, { purpose: 'chat' })
+        .map(model => ({ id: model.id, display_name: model.display_name }));
+      setModels(selectable);
+      if (!addModelId || !selectable.some(model => model.id === addModelId)) {
+        setAddModelId(selectable[0]?.id ?? '');
+      }
     }
   };
 
@@ -5932,22 +5940,24 @@ function NewMatchModal({
   }, [selectedGame, matchType]);
 
   useEffect(() => {
-    invoke<{ id: string; display_name: string; provider_type: string; enabled: boolean; role_badges: string[] }[]>('list_models')
+    invoke<ModelRecord[]>('list_models')
       .then(all => {
-        const enabled = all
-          .filter(m => m.enabled)
+        // Colosseum can launch real model work. Use the same chat-purpose
+        // selectability contract as Chat/Talk To so disabled, offline,
+        // deprecated, reserved, and wrong-purpose rows never become defaults.
+        const selectable = filterSelectableModels(all, { purpose: 'chat' })
           .map(m => ({ id: m.id, display_name: m.display_name, provider_type: m.provider_type, role_badges: m.role_badges ?? [] }));
-        setModels(enabled);
-        // Pre-select the requested model if it's in the enabled list, else use the first one.
-        if (initialModelId && enabled.some(m => m.id === initialModelId)) {
-          setPlayerAId(initialModelId);
-        } else if (enabled.length > 0) {
-          setPlayerAId(enabled[0].id);
-        }
-        // Pre-select advisor model to first enabled model if none chosen yet.
-        if (!agentRoleModelId && enabled.length > 0) {
-          setAgentRoleModelId(enabled[0].id);
-        }
+        setModels(selectable);
+        setPlayerAId(current => {
+          if (initialModelId && selectable.some(m => m.id === initialModelId)) return initialModelId;
+          if (current && selectable.some(m => m.id === current)) return current;
+          return selectable[0]?.id ?? '';
+        });
+        setAgentRoleModelId(current => (
+          current && selectable.some(m => m.id === current)
+            ? current
+            : (selectable[0]?.id ?? '')
+        ));
       })
       .catch(() => {});
   }, [initialModelId]);
@@ -6125,6 +6135,7 @@ function NewMatchModal({
               </label>
               <select
                 className="col-modal__select"
+                data-testid="colosseum-agent-model-select"
                 value={playerAId}
                 onChange={e => setPlayerAId(e.target.value)}
               >
@@ -6209,6 +6220,7 @@ function NewMatchModal({
                 <label className="col-modal__label">Advisor Model</label>
                 <select
                   className="col-modal__select"
+                  data-testid="colosseum-advisor-model-select"
                   value={agentRoleModelId}
                   onChange={e => setAgentRoleModelId(e.target.value)}
                 >
@@ -6299,6 +6311,7 @@ function NewMatchModal({
               <button className="col-btn-secondary" onClick={onClose} disabled={starting}>Cancel</button>
               <button
                 className="col-btn-primary"
+                data-testid="colosseum-start-match-button"
                 onClick={handleStart}
                 disabled={!canStart() || starting}
               >

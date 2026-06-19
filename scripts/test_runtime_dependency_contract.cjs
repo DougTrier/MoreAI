@@ -36,12 +36,22 @@ for (const id of requiredIds) {
   assert.ok(dep.label, `${id} needs a label`);
   assert.ok(dep.kind, `${id} needs a kind`);
   assert.ok(dep.category, `${id} needs a category`);
+  assert.ok(dep.ownership_mode, `${id} needs an ownership_mode`);
+  assert.ok(dep.ownership_label, `${id} needs an ownership_label`);
   assert.ok(Array.isArray(dep.required_for) && dep.required_for.length > 0, `${id} needs required_for`);
   assert.ok(dep.missing_user_message, `${id} needs a missing_user_message`);
 }
 
-assert.equal(byId.get('ollama_runtime').setup_action, 'download_and_install_ollama', 'Ollama must have a one-click setup action');
-assert.equal(byId.get('llama_cpp_bitnet_runtime').setup_action, 'ensure_bitnet_engine', 'BitNet must have a one-click setup action');
+const ollamaRuntime = byId.get('ollama_runtime');
+const bitnetRuntime = byId.get('llama_cpp_bitnet_runtime');
+assert.equal(ollamaRuntime.bundled, false, 'Ollama must not be marked as bundled in this release');
+assert.equal(ollamaRuntime.managed, true, 'Ollama must remain More AI-managed');
+assert.equal(ollamaRuntime.ownership_mode, 'managed_external', 'Ollama ownership must be managed_external');
+assert.match(ollamaRuntime.missing_user_message, /not bundled/i, 'Ollama missing copy must not imply a bundled engine');
+assert.equal(bitnetRuntime.bundled, true, 'BitNet/llama.cpp must be marked as bundled when present');
+assert.equal(bitnetRuntime.ownership_mode, 'bundled_more_ai', 'BitNet/llama.cpp ownership must be bundled_more_ai');
+assert.equal(ollamaRuntime.setup_action, 'download_and_install_ollama', 'Ollama must have a one-click setup action');
+assert.equal(bitnetRuntime.setup_action, 'ensure_bitnet_engine', 'BitNet must have a one-click setup action');
 assert.equal(byId.get('dugbee_voice_assets').setup_action, 'start_bee_tts_server', 'DugBee voice must have a repair/start action');
 assert.equal(byId.get('ace_step_music_runtime').setup_action, 'ensure_musicgen_server', 'ACE-Step music runtime must start through Music Studio');
 assert.equal(byId.get('comfyui_image_runner').setup_action, 'install_image_generation_runtime', 'image runner must have a setup action');
@@ -68,6 +78,12 @@ assert.match(mod, /pub mod process_utils;/, 'process_utils module must be declar
 assert.match(lib, /commands::runtime_dependencies::list_runtime_dependency_status/, 'runtime dependency command must be registered');
 assert.match(rust, /pub struct RuntimeDependencyStatus/, 'runtime status contract missing');
 assert.match(rust, /pub struct RuntimeDependencyReport/, 'runtime report contract missing');
+assert.match(rust, /ownership_mode/, 'runtime status must expose ownership_mode');
+assert.match(rust, /ownership_label/, 'runtime status must expose ownership_label');
+assert.match(rust, /derive_ownership_mode/, 'runtime status must derive ownership for older manifests');
+assert.match(rust, /Managed external Ollama is running/, 'Ollama runtime status must identify managed external ownership');
+assert.match(rust, /not bundled in this installer/, 'Ollama runtime status must not imply bundled ownership');
+assert.match(rust, /Bundled More AI llama\.cpp \/ BitNet engine/, 'BitNet runtime status must identify bundled More AI ownership');
 assert.match(rust, /find_ollama_installer/, 'Ollama installer path must be tracked');
 assert.match(rust, /get_bitnet_engine_status/, 'BitNet runtime status must be tracked');
 assert.match(rust, /python_env\.zip/, 'Embedded Python runtime must be tracked');
@@ -93,12 +109,25 @@ assert.match(recording, /hide_window/, 'FFmpeg checks and renders must hide chil
 
 const settings = read('src/components/SettingsWorkspace.tsx');
 assert.match(settings, /interface RuntimeDependencyStatus/, 'Settings UI must type runtime dependency rows');
+assert.match(settings, /ownership_mode: string/, 'Settings runtime dependency type must include ownership_mode');
+assert.match(settings, /ownership_label: string/, 'Settings runtime dependency type must include ownership_label');
 assert.match(settings, /list_runtime_dependency_status/, 'Settings UI must call the runtime dependency command');
 assert.match(settings, /data-testid="runtime-dependency-contract-card"/, 'Settings UI must expose runtime dependency card');
 assert.match(settings, /data-testid="runtime-dependency-refresh"/, 'Settings UI must expose refresh action');
 assert.match(settings, /data-testid="runtime-dependency-row"/, 'Settings UI must render dependency rows');
+assert.match(settings, /data-testid="runtime-dependency-ownership"/, 'Settings UI must render dependency ownership chips');
+assert.match(settings, /managed as an external install/, 'Settings UI must explain managed external runtime ownership');
 assert.match(settings, /data-testid="runtime-dependency-action"/, 'Settings UI must expose setup or repair actions');
 assert.match(settings, /runtimeSetupCommand/, 'Settings UI must whitelist dependency setup commands');
+
+const engineeringSpec = read('docs/ENGINEERING_SPEC.md');
+const buildMetrics = read('docs/BUILD_METRICS.md');
+const releaseProcess = read('docs/RELEASE_BUILD_PROCESS.md');
+assert.match(engineeringSpec, /Ollama is a More AI-managed external runtime, not a fully bundled More AI engine/, 'engineering spec must document Ollama ownership');
+assert.match(engineeringSpec, /Bundling Ollama in a later release requires a separate legal\/license/, 'engineering spec must block accidental bundled-Ollama claims');
+assert.match(buildMetrics, /Ollama is a managed external runtime for this release/, 'build metrics must document Ollama ownership');
+assert.match(releaseProcess, /Ollama is packaged as a managed external runtime, not as a bundled More AI engine/, 'release process must document Ollama ownership');
+assert.match(releaseProcess, /llama\.cpp \/ BitNet when `src-tauri\\resources\\bitnet_engine\\llama-server\.exe` is available/, 'release process must document the bundled BitNet runtime path');
 
 const pkg = JSON.parse(read('package.json'));
 assert.equal(
