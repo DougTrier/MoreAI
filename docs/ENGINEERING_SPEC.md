@@ -52,7 +52,7 @@ Core invariants:
 | Backend | Rust, Tokio, SQLx, Reqwest 0.12, rustls |
 | Data | SQLite databases in OS app data directories |
 | Crypto/keying | aes-gcm, argon2, sha2, keyring, zeroize, p256 |
-| UI/visualization | Recharts, Three.js, React Three Fiber, Mermaid |
+| UI/visualization | Recharts, Mermaid |
 | Documents | `docx` |
 | Testing | Playwright 1.59.1, TypeScript, ESLint, Rust tests |
 | Python sidecars | FastAPI/Uvicorn style local services |
@@ -91,7 +91,6 @@ Data layer
 
 Local services
   -> 13 active token-authenticated Python sidecars
-  -> retained legacy/non-primary sidecars for 3D/game/avatar paths
 ```
 
 Current repository counts:
@@ -575,9 +574,6 @@ Current root Python sidecar/agent files: 18 files, 9,375 lines.
 | `dmarc_server.py` | 7873 | Email Reputation | Yes | Active |
 | `embedding_server.py` | 7877 | IDE semantic search | Yes | Active |
 | `bee_server.py` | dynamic | DugBee / Voice / COE | Yes | Active |
-| `avatar_server.py` | dynamic | Retained sidecar | Yes | Retained; not a primary UI launcher |
-| `threed_server.py` | 7867 | 3D generation legacy path | No | Retained; removed from primary UI |
-| `game_asset_server.py` | 7869 | Game asset legacy path | No | Retained; removed from primary UI |
 
 Sidecar invariant: active sidecars must bind locally by default and authenticate calls with the per-session `x-more-ai-token` header when launched through the app.
 

@@ -47,6 +47,14 @@ No additional gaps were found from `0238_context_packets.sql` through
 - Evidence: No deleted files in git history. Numbers were reserved and never used.
 - Impact: None.
 
+## Removed Feature Table Drops
+
+No new `0312_drop_removed_feature_tables.sql` migration was created for the
+2026-06-19 remediation pass because `0283_drop_threed_avatar_game_tables.sql`
+already drops `game_assets` and `avatar_jobs` along with the other permanently
+removed 3D, game, and avatar tables. Creating a second drop migration would be
+redundant and would not improve upgraded-profile safety.
+
 ## Invariant
 
 Per CLAUDE.md: **SQLx migrations are immutable.** The applied `_sqlx_migrations` table

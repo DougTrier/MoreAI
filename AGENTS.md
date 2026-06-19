@@ -15,6 +15,7 @@ Before any PowerShell or shell command:
 - Confirm quoting and paths are valid for PowerShell on Windows.
 - Do not use encoded PowerShell commands.
 - Do not run malformed commands, encoded PowerShell, `.ps1` scripts, broad npm/test launchers, Playwright/browser automation, dev servers, release/build scripts, process scans/stops, or other process-launching commands unless Doug explicitly approves that exact command.
+- Exception: `npm run tauri -- dev` is allowed when Doug asks to DEV test the local application, after the command has been preflighted for syntax, path, and scope.
 - If a command fails because it was malformed, do not immediately retry variants. Stop, record the malformed command, correct the reasoning, and only then run a preflighted replacement.
 - Prefer `apply_patch` for surgical edits.
 - Do not use subagents unless they are explicitly given this antivirus/command-safety context.
@@ -34,6 +35,7 @@ This means every release build must bundle:
 **What is allowed to download at runtime (after install):**
 - AI model weights only (ACE Step, XTTSv2, etc.) — these are hardware-specific and too large to bundle
 - PyTorch CUDA upgrade (CPU torch is bundled; CUDA variant is swapped in during onboarding if NVIDIA GPU detected)
+- P2P Collaborate peer discovery — requires outbound WebSocket connections to Nostr relay servers (`wss://relay.damus.io`, `wss://nos.lol`, `wss://relay.nostr.band`) for SDP signaling. P2P is non-functional without internet unless a private/configured relay path is provided.
 
 **Why:** The current dev flow pip-installs packages at runtime. That is only acceptable in dev. Production users must get a working app from the installer — no Python, no pip, no network required to use any feature.
 
@@ -145,6 +147,7 @@ The app uses four SQLite files. Each has its own connection pool managed by the 
 ## SECURITY ARCHITECTURE NOTES
 
 - **`unsafe-eval` in CSP is required** — Monaco Editor (the code editor in IDE tab) requires `unsafe-eval` to function. Do NOT remove it without first replacing Monaco with an eval-free alternative. This is a known, accepted tradeoff documented here so future audits don't flag it as ignorance.
+- **`connect-src http://127.0.0.1:*` in CSP is intentional** — allows the WebView to reach active sidecars plus managed local runtimes such as Ollama and BitNet without enumerating every port. Known tradeoff: script injection, if it occurred, could probe other local services.
 - **Tauri filesystem scope is `$HOME/**`** — intentional to support user-selected workspace folders anywhere in the home directory. Do not expand back to `C:/**`. If a user reports they cannot open a workspace folder outside their home directory, the solution is to add a runtime scope grant via the dialog plugin, not to re-add root drive globs.
 - **devtools gated to debug builds** — `tauri.conf.json` has `devtools: false`. Debug builds re-enable via `#[cfg(debug_assertions)]` in `lib.rs::setup()`. Do NOT change `tauri.conf.json` to `devtools: true` in a release build.
 

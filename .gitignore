@@ -36,6 +36,7 @@ bridge_config.json
 release/
 *.sha256
 src-tauri/target/
+src-tauri/target-antigravity/
 more-ai-bridge/target/
 playwright-report/
 test-results/
@@ -83,3 +84,13 @@ src-tauri/_*.glb
 src-tauri/*.txt
 C\:Temp*
 src-tauri/resources/playwright_browsers.zip
+
+# Known root scratch artifacts
+/299
+/801
+/tmp_p2p.txt
+
+# Generated local MoreAI workspace index
+.more_ai/workspace_index.json
+.more_ai/checkpoint.json
+.more_ai/project_personality.json

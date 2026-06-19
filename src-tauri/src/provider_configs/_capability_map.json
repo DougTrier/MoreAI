@@ -25,10 +25,7 @@
       "sprite-gen",
       "texture-gen",
       "face-gen",
-      "face-swap",
-      "text-to-3d",
-      "image-to-3d",
-      "photo-to-3d"
+      "face-swap"
     ],
     "audio": [
       "music-gen",
@@ -38,9 +35,7 @@
       "sfx"
     ],
     "video": [
-      "video-gen",
-      "talking-head",
-      "motion-gen"
+      "video-gen"
     ]
   }
 }

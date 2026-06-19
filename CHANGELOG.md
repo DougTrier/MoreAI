@@ -225,9 +225,10 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 - **Music Studio** — Local music generation via ACE-Step (3.5B model). Reference audio upload for style conditioning. LoRA style management. AI chat sidebar for lyrics and style collaboration. Download generated tracks
 - **Voice Studio** — Vocal extraction via Mel-Band RoFormer and MDX-Net (MDX-Net architecture). Named voice profile library with reference audio. HuBERT + FAISS voice model training for real-time voice conversion
-- **3D Studio** — Text-to-3D and image-to-3D generation via TRELLIS, Hunyuan3D, and SPAR3D. GLB / OBJ / STL export. Three.js inline preview
-- **Game Studio** — Sprite sheets, textures, UI elements, and audio assets via local Stable Diffusion. Demo mode works without model installation
-- **Avatar Studio** — Lip-synced video from photo + audio (SadTalker / MuseTalk). Motion capture extraction from video to BVH or JSON. Idle animation generation
+> **Legacy - removed on 2026-06-19:** The following launch-era workspace bullets are historical only and are not current application surfaces.
+> - **3D Studio** — Text-to-3D and image-to-3D generation via TRELLIS, Hunyuan3D, and SPAR3D. GLB / OBJ / STL export. Three.js inline preview
+> - **Game Studio** — Sprite sheets, textures, UI elements, and audio assets via local Stable Diffusion. Demo mode works without model installation
+> - **Avatar Studio** — Lip-synced video from photo + audio (SadTalker / MuseTalk). Motion capture extraction from video to BVH or JSON. Idle animation generation
 - **Writing Studio** — Screenplay, presentation, blog post, long-form document, and book generation. Export as DOCX, PDF, or Markdown
 
 ### Grow Workspaces

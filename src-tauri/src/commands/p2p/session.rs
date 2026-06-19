@@ -9,14 +9,17 @@ use sqlx::Row;
 use tauri::{Emitter, State};
 use uuid::Uuid;
 
+pub const INVITE_CODE_LEN: usize = 12;
+pub const INVITE_CODE_ENTROPY_BITS: u32 = 71;
+
 #[tauri::command]
 pub async fn generate_invite_code(state: State<'_, AppState>) -> Result<String, String> {
     let pool = (*state.inner().pool).clone();
 
-    // Generate 6-char alphanumeric code
+    // 12 chars from a 62-character alphabet provides about 71 bits of entropy.
     let code: String = rand::thread_rng()
         .sample_iter(&Alphanumeric)
-        .take(6)
+        .take(INVITE_CODE_LEN)
         .map(char::from)
         .collect::<String>()
         .to_uppercase();

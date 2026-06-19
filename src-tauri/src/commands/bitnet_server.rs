@@ -693,7 +693,13 @@ async fn do_download_engine(app: &AppHandle, backup_first: bool) -> Result<Strin
 /// GitHub release and install it to `~/.more_ai/bitnet_engine/`.
 /// Emits `bitnet:install_progress { stage, pct }` events throughout.
 #[tauri::command]
-pub async fn download_bitnet_engine(app: AppHandle) -> Result<(), String> {
+pub async fn download_bitnet_engine(
+    app: AppHandle,
+    confirmed_external_download: Option<bool>,
+) -> Result<(), String> {
+    if confirmed_external_download != Some(true) {
+        return Err("Downloading the BitNet engine contacts the latest llama.cpp GitHub release. Confirm the external download before continuing.".to_string());
+    }
     do_download_engine(&app, false).await.map(|_| ())
 }
 
@@ -701,7 +707,13 @@ pub async fn download_bitnet_engine(app: AppHandle) -> Result<(), String> {
 /// Backs up the current engine before downloading so rollback is available.
 /// Emits `bitnet:install_progress { stage, pct }` events throughout.
 #[tauri::command]
-pub async fn update_bitnet_engine(app: AppHandle) -> Result<(), String> {
+pub async fn update_bitnet_engine(
+    app: AppHandle,
+    confirmed_external_download: Option<bool>,
+) -> Result<(), String> {
+    if confirmed_external_download != Some(true) {
+        return Err("Updating the BitNet engine contacts the latest llama.cpp GitHub release. Confirm the external download before continuing.".to_string());
+    }
     do_download_engine(&app, true).await.map(|_| ())
 }
 

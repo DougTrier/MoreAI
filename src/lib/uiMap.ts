@@ -765,7 +765,7 @@ const GLOBAL_APP_CHROME_CONTROLS: UIControl[] = [
   { element: 'Home Screen button', action: 'return to the launch role screen and workspace picker' },
   { element: 'Brain button', action: 'open the Central Brain panel when the current surface supports model-aware orchestration' },
   { element: 'Local Server button', action: 'start or stop the local Ollama server when the current surface uses local models', tauriCommands: ['start_ollama_server', 'stop_ollama_server', 'check_ollama_status'] },
-  { element: 'Local Server restart button', action: 'kill and restart Ollama to clear stale local model state', tauriCommands: ['restart_ollama_service'] },
+  { element: 'Local Server restart button', action: 'restart the More AI-owned Ollama server to clear stale local model state', tauriCommands: ['restart_ollama_service'] },
   { element: 'About button', action: 'open app identity, version, and creator information' },
   { element: 'Language button', action: 'cycle the app language' },
   { element: 'Manual button', action: 'open the in-app manual' },

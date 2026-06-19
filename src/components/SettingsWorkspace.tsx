@@ -34,6 +34,13 @@ import {
 } from '../lib/coeStartupWelcomeContract';
 import type { ModelRecord } from '../types/models';
 
+const OLLAMA_EXTERNAL_DOWNLOAD_CONFIRM =
+  'More AI will download the Ollama Windows installer from https://ollama.com/download before installing the managed external runtime. Continue?';
+
+function confirmOllamaExternalDownload(): boolean {
+  return typeof window !== 'undefined' && window.confirm(OLLAMA_EXTERNAL_DOWNLOAD_CONFIRM);
+}
+
 // ── Types ────────────────────────────────────────────────────────────────────
 
 
@@ -796,7 +803,15 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     setRuntimeDependencyActionBusy(dep.id);
     setRuntimeDependencyStatus(`Working on ${dep.label}...`);
     try {
-      await invoke(command);
+      if (command === 'download_and_install_ollama') {
+        if (!confirmOllamaExternalDownload()) {
+          setRuntimeDependencyStatus('Ollama install canceled before external download.');
+          return;
+        }
+        await invoke(command, { confirmedExternalDownload: true });
+      } else {
+        await invoke(command);
+      }
       await loadRuntimeDependencyStatus();
     } catch (e) {
       setRuntimeDependencyStatus(`${dep.label} setup needs attention: ${String(e)}`);
@@ -838,8 +853,11 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
         let status = await invoke<string>('check_ollama_status').catch(() => 'not_installed');
         if (status === 'not_installed') {
           setStarterPackStatus('Installing managed external Ollama runtime...');
+          if (!confirmOllamaExternalDownload()) {
+            throw new Error('Ollama install canceled before external download.');
+          }
           setOllamaInstalling(true);
-          await invoke('download_and_install_ollama');
+          await invoke('download_and_install_ollama', { confirmedExternalDownload: true });
           status = await invoke<string>('check_ollama_status').catch(() => 'installed_not_running');
         }
         if (status === 'installed_not_running') {
@@ -1419,8 +1437,11 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
         let status = await invoke<string>('check_ollama_status').catch(() => 'not_installed');
         if (status === 'not_installed') {
           setSetupCenterStatus('Installing the managed external Ollama runtime, then More AI will pull the selected model.');
+          if (!confirmOllamaExternalDownload()) {
+            throw new Error('Ollama install canceled before external download.');
+          }
           setOllamaInstalling(true);
-          await invoke('download_and_install_ollama');
+          await invoke('download_and_install_ollama', { confirmedExternalDownload: true });
           status = await invoke<string>('check_ollama_status').catch(() => 'installed_not_running');
         }
         if (status === 'installed_not_running') {
@@ -2765,11 +2786,15 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                 style={{ padding: '9px 20px', fontSize: 13, background: 'var(--color-accent)', color: '#fff', border: 'none', opacity: ollamaInstalling ? 0.6 : 1 }}
                 disabled={ollamaInstalling}
                 onClick={async () => {
+                  if (!confirmOllamaExternalDownload()) {
+                    setOllamaInstallStage('Ollama install canceled before external download.');
+                    return;
+                  }
                   setOllamaInstalling(true);
                   setOllamaInstallStage('Starting download…');
                   setOllamaInstallPct(0);
                   try {
-                    await invoke('download_and_install_ollama');
+                    await invoke('download_and_install_ollama', { confirmedExternalDownload: true });
                   } catch (e) {
                     setOllamaInstalling(false);
                     setOllamaInstallStage(`Error: ${String(e)}`);
@@ -4144,6 +4169,7 @@ function TerminalPanel() {
   ]);
   const [ollamaRunning, setOllamaRunning] = useState(false);
   const [toggling, setToggling] = useState(false);
+  const [forceStopping, setForceStopping] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -4180,6 +4206,20 @@ function TerminalPanel() {
     }
   };
 
+  const handleForceStopAll = async () => {
+    const confirmed = window.confirm('This will stop ALL running Ollama processes on this machine, including any running outside More AI. Continue?');
+    if (!confirmed) return;
+    setForceStopping(true);
+    try {
+      await invoke('force_stop_all_ollama');
+      setOllamaRunning(false);
+    } catch (e) {
+      setLogs(prev => [...prev, `[Error] ${String(e)}`]);
+    } finally {
+      setForceStopping(false);
+    }
+  };
+
   return (
     <div className="terminal-root">
       <div className="terminal-header-bar">
@@ -4194,14 +4234,23 @@ function TerminalPanel() {
           <button
             className={`terminal-toggle-btn ${ollamaRunning ? 'terminal-toggle-btn--stop' : 'terminal-toggle-btn--start'}`}
             onClick={handleToggle}
-            disabled={toggling}
+            disabled={toggling || forceStopping}
             title={ollamaRunning ? t('settings.terminal.stopTitle', 'Stop Ollama Server') : t('settings.terminal.startTitle', 'Start Ollama Server')}
           >
             {toggling ? '…' : ollamaRunning ? t('settings.terminal.stopServer', '⏹ Stop Server') : t('settings.terminal.startServer', '▶ Start Server')}
           </button>
           <button
             className="terminal-clear-btn"
+            onClick={handleForceStopAll}
+            disabled={toggling || forceStopping}
+            title="Force stop all Ollama processes on this machine"
+          >
+            {forceStopping ? '...' : 'Force Stop All'}
+          </button>
+          <button
+            className="terminal-clear-btn"
             onClick={() => setLogs([])}
+            disabled={forceStopping}
             title={t('settings.terminal.clearTitle', 'Clear terminal output')}
           >
             {t('common.clear', 'Clear')}

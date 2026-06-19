@@ -21,6 +21,7 @@ use bollard::Docker;
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::path::{Component, Path, PathBuf};
 use tauri::{AppHandle, Emitter, State};
 
 const WORKSPACE_IMAGE: &str = "trieros/workspace:latest";
@@ -90,6 +91,87 @@ fn hash_bytes(data: &[u8]) -> String {
     hex::encode(h.finalize())
 }
 
+fn canonical_scope(path: Option<PathBuf>) -> Option<PathBuf> {
+    path.and_then(|p| std::fs::canonicalize(p).ok())
+}
+
+fn path_is_within(candidate: &Path, base: &Path) -> bool {
+    candidate == base || candidate.starts_with(base)
+}
+
+fn is_bare_filesystem_root(path: &Path) -> bool {
+    path.parent().is_none()
+}
+
+fn docker_mount_path(path: &Path) -> String {
+    let raw = path.to_string_lossy().to_string();
+    #[cfg(windows)]
+    {
+        raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+    }
+    #[cfg(not(windows))]
+    {
+        raw
+    }
+}
+
+async fn validate_sandbox_project_root(
+    pool: &sqlx::SqlitePool,
+    raw: &str,
+) -> Result<PathBuf, String> {
+    let raw_path = Path::new(raw);
+    if raw_path.as_os_str().is_empty() {
+        return Err("Sandbox project root cannot be empty".to_string());
+    }
+    if raw_path
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err("Sandbox project root must not contain '..' path components".to_string());
+    }
+
+    let canonical = std::fs::canonicalize(raw_path)
+        .map_err(|e| format!("Sandbox project root is not accessible: {e}"))?;
+    if !canonical.is_dir() {
+        return Err("Sandbox project root must be an existing directory".to_string());
+    }
+    if is_bare_filesystem_root(&canonical) {
+        return Err("Sandbox project root cannot be a bare filesystem root".to_string());
+    }
+
+    let selected_root: Option<String> =
+        sqlx::query_scalar("SELECT value FROM app_config WHERE key = ?")
+            .bind("swarm_project_root")
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("DB error reading sandbox project scope: {e}"))?;
+    let selected_root = selected_root.and_then(|p| std::fs::canonicalize(p).ok());
+    if selected_root
+        .as_deref()
+        .is_some_and(|root| path_is_within(&canonical, root))
+    {
+        return Ok(canonical);
+    }
+
+    let home = canonical_scope(dirs::home_dir());
+    if home
+        .as_deref()
+        .is_some_and(|root| path_is_within(&canonical, root))
+    {
+        return Ok(canonical);
+    }
+
+    let app_data = canonical_scope(dirs::data_dir());
+    if app_data
+        .as_deref()
+        .is_some_and(|root| path_is_within(&canonical, root))
+    {
+        return Ok(canonical);
+    }
+
+    Err("Sandbox project root must be inside the user's home directory, app data directory, or the selected swarm project root".to_string())
+}
+
 /// Task 7A.2: Execute a command in a governed local Docker container.
 /// Mounts `project_root` read-only and uses a tmpfs overlay for writes.
 /// All output is hashed and stored. Returns run ID for async status polling.
@@ -108,6 +190,8 @@ pub async fn run_sandbox_command(
         .image
         .clone()
         .unwrap_or_else(|| WORKSPACE_IMAGE.to_string());
+    let project_root = validate_sandbox_project_root(pool, &request.project_root).await?;
+    let project_root_for_mount = docker_mount_path(&project_root);
 
     // Task 7A.3: Governance pre-flight check before any container launch.
     let (gov_status, gov_detail) = match governance_check(&request.command) {
@@ -120,7 +204,7 @@ pub async fn run_sandbox_command(
             id: run_id.clone(),
             container_id: None,
             image,
-            project_root: request.project_root,
+            project_root: project_root_for_mount.clone(),
             command: request.command,
             intent_nonce: request.intent_nonce,
             stdout_hash: None,
@@ -141,7 +225,7 @@ pub async fn run_sandbox_command(
         id: run_id.clone(),
         container_id: None,
         image: image.clone(),
-        project_root: request.project_root.clone(),
+        project_root: project_root_for_mount.clone(),
         command: request.command.clone(),
         intent_nonce: request.intent_nonce.clone(),
         stdout_hash: None,
@@ -169,19 +253,18 @@ pub async fn run_sandbox_command(
 
     // Build container config with tmpfs overlay.
     let host_config = HostConfig {
-        binds: Some(vec![format!("{}:/workspace:ro", request.project_root)]),
+        binds: Some(vec![format!("{}:/workspace:ro", project_root_for_mount)]),
         tmpfs: Some({
             let mut m = std::collections::HashMap::new();
-            m.insert(
-                "/workspace/output".to_string(),
-                "size=128m,exec".to_string(),
-            );
+            m.insert("/workspace/output".to_string(), "size=128m".to_string());
             m
         }),
         memory: Some(512 * 1024 * 1024), // 512 MB
         cpu_period: Some(100_000),
         cpu_quota: Some(50_000),                // 50% CPU
         network_mode: Some("none".to_string()), // No network by default
+        cap_drop: Some(vec!["ALL".to_string()]),
+        security_opt: Some(vec!["no-new-privileges:true".to_string()]),
         ..Default::default()
     };
 
@@ -191,6 +274,7 @@ pub async fn run_sandbox_command(
         image: Some(image.clone()),
         cmd: Some(shell_cmd),
         working_dir: Some("/workspace".to_string()),
+        user: Some("1000:1000".to_string()),
         host_config: Some(host_config),
         ..Default::default()
     };
@@ -326,7 +410,7 @@ pub async fn run_sandbox_command(
         id: run_id,
         container_id: Some(container_id),
         image,
-        project_root: request.project_root,
+        project_root: project_root_for_mount,
         command: request.command,
         intent_nonce: request.intent_nonce,
         stdout_hash: Some(stdout_hash),

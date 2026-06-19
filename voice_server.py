@@ -134,8 +134,8 @@ try:
                 return _SR("Unauthorized", status_code=401)
             return await call_next(request)
     app.add_middleware(_TokenAuth)
-except Exception:
-    pass  # If starlette not available, skip auth
+except Exception as exc:
+    raise RuntimeError("Sidecar auth middleware is required") from exc
 
 @app.get("/")
 def health():

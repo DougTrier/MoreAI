@@ -144,7 +144,6 @@ pub async fn get_snapshots_with_peer(
 mod tests {
     use super::*;
     use std::fs;
-    use std::io::Write;
 
     #[test]
     fn test_zip_dir_success() {

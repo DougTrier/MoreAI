@@ -3,14 +3,15 @@
 //! lockfile.rs — Phase 5B: Workflow Version Pinning
 //! ==================================================
 //! Pins the exact Python dependency versions that produced a known-good
-//! generation run for each local server (music, video, voice, 3D, etc.).
+//! generation run for each local server (music, video, voice, etc.).
 //!
 //! Lockfiles live at:  ~/.more_ai/locks/{server_name}.lock.json
 //!
 //! On "Lock Now":  capture current pip versions + SHA-256 of requirements
 //! On app startup: compare running versions against the lockfile
 //!   → DRIFT detected: surface banner with Restore / Update / Ignore options
-//! On "Restore":   pip install the exact pinned versions
+//! On "Restore":   dev builds can pip install the exact pinned versions.
+//!                 Release builds must use bundled runtime zips instead.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -57,7 +58,6 @@ pub struct PackageDrift {
 
 fn packages_for_server(server: &str) -> Vec<&'static str> {
     match server {
-        "threed_server" => vec!["fastapi", "uvicorn", "pydantic"],
         "musicgen_server" => vec!["fastapi", "uvicorn", "pydantic", "torch", "torchaudio"],
         "voice_server" => vec!["fastapi", "uvicorn", "pydantic", "torch"],
         "video_server" => vec!["fastapi", "uvicorn", "pydantic", "torch"],
@@ -67,7 +67,6 @@ fn packages_for_server(server: &str) -> Vec<&'static str> {
 }
 
 const KNOWN_SERVERS: &[&str] = &[
-    "threed_server",
     "musicgen_server",
     "voice_server",
     "video_server",
@@ -277,41 +276,50 @@ pub async fn check_all_server_drift() -> Vec<DriftReport> {
 /// Restore locked dependency versions via pip install.
 #[tauri::command]
 pub async fn restore_locked_deps(server: String) -> Result<(), String> {
-    let path = lock_path(&server);
-    let content = std::fs::read_to_string(&path)
-        .map_err(|_| format!("No lockfile found for '{}'. Lock first.", server))?;
-
-    let lock: ServerLockfile =
-        serde_json::from_str(&content).map_err(|e| format!("Lockfile parse error: {e}"))?;
-
-    let pinned: Vec<String> = lock
-        .packages
-        .iter()
-        .filter(|p| p.version != "unknown")
-        .map(|p| format!("{}=={}", p.name, p.version))
-        .collect();
-
-    if pinned.is_empty() {
-        return Err("No pinned versions to restore.".into());
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = server;
+        return Err("Dependency restore through pip is disabled in production builds. Rebuild the bundled Python runtime zips with scripts/build-release.ps1 instead.".to_string());
     }
 
-    let py = python_cmd();
-    let mut args = vec!["-m", "pip", "install", "--quiet"];
-    let pinned_refs: Vec<&str> = pinned.iter().map(|s| s.as_str()).collect();
-    args.extend_from_slice(&pinned_refs);
+    #[cfg(debug_assertions)]
+    {
+        let path = lock_path(&server);
+        let content = std::fs::read_to_string(&path)
+            .map_err(|_| format!("No lockfile found for '{}'. Lock first.", server))?;
 
-    let status = std::process::Command::new(py)
-        .args(&args)
-        .env("PYTHONUTF8", "1")
-        .status()
-        .map_err(|e| format!("pip error: {e}"))?;
+        let lock: ServerLockfile =
+            serde_json::from_str(&content).map_err(|e| format!("Lockfile parse error: {e}"))?;
 
-    if !status.success() {
-        return Err(format!(
-            "pip install failed for '{}' locked versions.",
-            server
-        ));
+        let pinned: Vec<String> = lock
+            .packages
+            .iter()
+            .filter(|p| p.version != "unknown")
+            .map(|p| format!("{}=={}", p.name, p.version))
+            .collect();
+
+        if pinned.is_empty() {
+            return Err("No pinned versions to restore.".into());
+        }
+
+        let py = python_cmd();
+        let mut args = vec!["-m", "pip", "install", "--quiet"];
+        let pinned_refs: Vec<&str> = pinned.iter().map(|s| s.as_str()).collect();
+        args.extend_from_slice(&pinned_refs);
+
+        let status = std::process::Command::new(py)
+            .args(&args)
+            .env("PYTHONUTF8", "1")
+            .status()
+            .map_err(|e| format!("pip error: {e}"))?;
+
+        if !status.success() {
+            return Err(format!(
+                "pip install failed for '{}' locked versions.",
+                server
+            ));
+        }
+
+        Ok(())
     }
-
-    Ok(())
 }

@@ -21,7 +21,7 @@ pub struct EntityRecord {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct LinkedAsset {
     pub id: String,
-    pub asset_type: String, // 'game_asset', 'saved_agent', 'avatar_job', etc.
+    pub asset_type: String,
     pub name: String,
     pub created_at: String,
 }
@@ -103,7 +103,7 @@ pub async fn link_asset_to_entity(
     let pool = state.pool.clone();
 
     // Prevent SQL injection by validating table name
-    let valid_tables = ["game_assets", "saved_agents", "avatar_jobs"];
+    let valid_tables = ["saved_agents"];
     if !valid_tables.contains(&asset_table.as_str()) {
         return Err("Invalid asset table".to_string());
     }
@@ -128,21 +128,6 @@ pub async fn get_entity_assets(
     let pool = state.pool.clone();
     let mut assets = Vec::new();
 
-    // Game Assets
-    let ga_rows = sqlx::query("SELECT id, name, created_at FROM game_assets WHERE entity_id = ?1")
-        .bind(&entity_id)
-        .fetch_all(&pool)
-        .await
-        .map_err(|e| e.to_string())?;
-    for row in ga_rows {
-        assets.push(LinkedAsset {
-            id: row.get("id"),
-            asset_type: "game_asset".to_string(),
-            name: row.get("name"),
-            created_at: row.get("created_at"),
-        });
-    }
-
     // Saved Agents
     let sa_rows = sqlx::query("SELECT id, name, created_at FROM saved_agents WHERE entity_id = ?1")
         .bind(&entity_id)
@@ -153,23 +138,6 @@ pub async fn get_entity_assets(
         assets.push(LinkedAsset {
             id: row.get("id"),
             asset_type: "saved_agent".to_string(),
-            name: row.get("name"),
-            created_at: row.get("created_at"),
-        });
-    }
-
-    // Avatar Jobs
-    let aj_rows = sqlx::query(
-        "SELECT id, file_name as name, created_at FROM avatar_jobs WHERE entity_id = ?1",
-    )
-    .bind(&entity_id)
-    .fetch_all(&pool)
-    .await
-    .map_err(|e| e.to_string())?;
-    for row in aj_rows {
-        assets.push(LinkedAsset {
-            id: row.get("id"),
-            asset_type: "avatar_job".to_string(),
             name: row.get("name"),
             created_at: row.get("created_at"),
         });

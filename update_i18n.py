@@ -1,3 +1,4 @@
+# After running this script, validate all i18n JSON files using the validation command in AGENTS.md before committing.
 import os
 
 def main():

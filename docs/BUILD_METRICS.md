@@ -135,7 +135,7 @@ The old `unsafe-eval` and `worker-src data:` assumptions are no longer current.
 
 | Group | Count |
 |---|---:|
-| Production dependencies | 23 |
+| Production dependencies | 19 |
 | Dev dependencies | 12 |
 
 ### Installed package snapshot
@@ -154,9 +154,6 @@ The old `unsafe-eval` and `worker-src data:` assumptions are no longer current.
 | `@tauri-apps/plugin-opener` | 2.5.3 |
 | `monaco-editor` | 0.53.0 |
 | `@monaco-editor/react` | 4.7.0 |
-| `@react-three/fiber` | 9.6.1 |
-| `@react-three/drei` | 10.7.7 |
-| `three` | 0.184.0 |
 | `recharts` | 3.8.1 |
 | `lucide-react` | 1.14.0 |
 | `react-markdown` | 10.1.0 |
@@ -231,9 +228,6 @@ frame-ancestors 'none'
 | `dmarc_server.py` | 7873 | Email Reputation | Yes | Active |
 | `embedding_server.py` | 7877 | IDE semantic search | Yes | Active |
 | `bee_server.py` | dynamic | DugBee / Voice / COE | Yes | Active |
-| `avatar_server.py` | dynamic | Retained sidecar | Yes | Retained; not a primary UI launcher |
-| `threed_server.py` | 7867 | 3D generation legacy path | No | Retained; removed from primary UI |
-| `game_asset_server.py` | 7869 | Game asset legacy path | No | Retained; removed from primary UI |
 
 Root Python sidecar/agent files total 18 files and 9,375 lines.
 

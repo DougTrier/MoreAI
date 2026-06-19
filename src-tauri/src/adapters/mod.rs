@@ -6,24 +6,16 @@
 //! Ensures every provider (OpenAI, Anthropic, Bridge, Test)
 //! can be driven by the identical execution engine.
 
-pub mod akool;
-pub mod d_id;
 pub mod elevenlabs;
-pub mod heygen;
 pub mod ideogram;
 pub mod leonardo;
-pub mod meshy;
 pub mod openai_adapter;
 pub mod openai_tts;
 pub mod playht;
 pub mod recraft;
-pub mod replicate;
 pub mod scenario;
-pub mod stability;
 pub mod stability_audio;
-pub mod synthesia;
 pub mod test_adapter;
-pub mod tripo;
 pub mod windows_copilot_adapter;
 
 use async_trait::async_trait;

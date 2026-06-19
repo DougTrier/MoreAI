@@ -226,8 +226,6 @@ pub async fn rollback_pipeline(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[tokio::test]
     async fn test_living_pipeline_dormant() {
         // Just verify that run_diff_and_suggest_optimizations won't fail

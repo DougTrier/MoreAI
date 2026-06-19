@@ -8,6 +8,7 @@
 //! routes and closes every connection after one request.
 
 use std::collections::HashMap;
+use std::net::{IpAddr, UdpSocket};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::State;
@@ -15,10 +16,14 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, Semaphore};
 
+use crate::commands::p2p::session::{INVITE_CODE_ENTROPY_BITS, INVITE_CODE_LEN};
+
 const LAN_SDP_MAX_CONNECTIONS: usize = 16;
 const LAN_SDP_MAX_HEADER_BYTES: usize = 8 * 1024;
 const LAN_SDP_MAX_BODY_BYTES: usize = 128 * 1024;
 const LAN_SDP_ACCEPTED_METHODS: [&str; 2] = ["GET", "POST"];
+const LAN_SDP_AUTH_TOKEN_HEX_LEN: usize = 32; // 128-bit truncated HMAC-SHA256
+const LAN_SDP_INTERFACE_PROBE: &str = "224.0.0.251:5353";
 
 fn lan_sdp_io_timeout() -> Duration {
     #[cfg(test)]
@@ -47,12 +52,30 @@ impl LanSdpState {
     }
 }
 
+fn choose_lan_sdp_bind_addr() -> String {
+    // LAN direct exchange is an intended feature. Bind to one discovered local
+    // interface instead of every interface; fall back to loopback if no LAN route
+    // can be identified rather than exposing an all-interface listener.
+    UdpSocket::bind("0.0.0.0:0")
+        .and_then(|socket| {
+            socket.connect(LAN_SDP_INTERFACE_PROBE)?;
+            socket.local_addr()
+        })
+        .ok()
+        .and_then(|addr| match addr.ip() {
+            IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(format!("{ip}:0")),
+            _ => None,
+        })
+        .unwrap_or_else(|| "127.0.0.1:0".to_string())
+}
+
 /// Start the LAN SDP HTTP server on a random port.
 /// Stores the bound port in state. Called once at app startup from lib.rs.
 pub async fn start_lan_sdp_server(state: Arc<Mutex<LanSdpState>>) -> Result<u16, String> {
-    let listener = TcpListener::bind("0.0.0.0:0")
+    let bind_addr = choose_lan_sdp_bind_addr();
+    let listener = TcpListener::bind(&bind_addr)
         .await
-        .map_err(|e| format!("Cannot start LAN SDP server: {}", e))?;
+        .map_err(|e| format!("Cannot start LAN SDP server on {bind_addr}: {e}"))?;
 
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     state.lock().await.port = port;
@@ -520,13 +543,112 @@ fn find_header_end(buf: &[u8]) -> Option<usize> {
 
 fn normalize_invite_code(code: &str) -> Result<String, String> {
     let trimmed = code.trim();
-    if trimmed.len() != 6 || !trimmed.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        return Err("Invite code must be exactly 6 ASCII alphanumeric characters".to_string());
+    debug_assert!(INVITE_CODE_ENTROPY_BITS >= 64);
+    // Invite codes are 12 alphanumeric characters: ~71 bits of entropy.
+    // LAN SDP paths also require a purpose-bound 128-bit truncated HMAC-SHA256
+    // token derived from the code, so learning the random port alone is not
+    // enough to fetch offers or post answers.
+    if trimmed.len() != INVITE_CODE_LEN || !trimmed.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(format!(
+            "Invite code must be exactly {INVITE_CODE_LEN} ASCII alphanumeric characters"
+        ));
     }
     Ok(trimmed.to_ascii_uppercase())
 }
 
+fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+
+    let mut key_block = [0u8; 64];
+    if key.len() > key_block.len() {
+        let digest = Sha256::digest(key);
+        key_block[..digest.len()].copy_from_slice(&digest);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+
+    let mut inner_key = [0x36u8; 64];
+    let mut outer_key = [0x5cu8; 64];
+    for idx in 0..key_block.len() {
+        inner_key[idx] ^= key_block[idx];
+        outer_key[idx] ^= key_block[idx];
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(inner_key);
+    inner.update(data);
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(outer_key);
+    outer.update(inner_digest);
+    hex::encode(outer.finalize())
+}
+
+fn lan_auth_token(invite_code: &str, purpose: &str) -> String {
+    let data = format!("more-ai-lan-sdp:{purpose}:v1");
+    let full = hmac_sha256_hex(invite_code.as_bytes(), data.as_bytes());
+    full[..LAN_SDP_AUTH_TOKEN_HEX_LEN].to_string()
+}
+
+fn extract_lan_auth_token<'a>(path: &'a str) -> Result<(&'a str, &'a str), LanHttpError> {
+    if path.contains('#') {
+        return Err(LanHttpError::new(
+            400,
+            "Bad Request",
+            "LAN SDP path must not contain fragments",
+        ));
+    }
+    let Some((base_path, query)) = path.split_once('?') else {
+        return Err(LanHttpError::new(
+            401,
+            "Unauthorized",
+            "LAN SDP auth token is required",
+        ));
+    };
+    if query.contains('&') {
+        return Err(LanHttpError::new(
+            400,
+            "Bad Request",
+            "LAN SDP auth query is malformed",
+        ));
+    }
+    let Some(token) = query.strip_prefix("t=") else {
+        return Err(LanHttpError::new(
+            401,
+            "Unauthorized",
+            "LAN SDP auth token is required",
+        ));
+    };
+    if token.len() != LAN_SDP_AUTH_TOKEN_HEX_LEN || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(LanHttpError::new(
+            401,
+            "Unauthorized",
+            "LAN SDP auth token is malformed",
+        ));
+    }
+    Ok((base_path, token))
+}
+
+fn validate_lan_auth_token(
+    invite_code: &str,
+    purpose: &str,
+    token: &str,
+) -> Result<(), LanHttpError> {
+    let expected = lan_auth_token(invite_code, purpose);
+    if expected.eq_ignore_ascii_case(token) {
+        Ok(())
+    } else {
+        Err(LanHttpError::new(
+            401,
+            "Unauthorized",
+            "LAN SDP auth token is invalid",
+        ))
+    }
+}
+
 fn invite_code_from_offer_path(path: &str) -> Result<String, LanHttpError> {
+    let (path, token) = extract_lan_auth_token(path)?;
     let Some(code) = path.strip_prefix("/invite/") else {
         return Err(LanHttpError::new(404, "Not Found", "Unknown LAN SDP path"));
     };
@@ -537,10 +659,13 @@ fn invite_code_from_offer_path(path: &str) -> Result<String, LanHttpError> {
             "Malformed invite path",
         ));
     }
-    normalize_invite_code(code).map_err(|e| LanHttpError::new(400, "Bad Request", e))
+    let code = normalize_invite_code(code).map_err(|e| LanHttpError::new(400, "Bad Request", e))?;
+    validate_lan_auth_token(&code, "offer", token)?;
+    Ok(code)
 }
 
 fn invite_code_from_answer_path(path: &str) -> Result<String, LanHttpError> {
+    let (path, token) = extract_lan_auth_token(path)?;
     let Some(rest) = path.strip_prefix("/invite/") else {
         return Err(LanHttpError::new(404, "Not Found", "Unknown LAN SDP path"));
     };
@@ -554,7 +679,9 @@ fn invite_code_from_answer_path(path: &str) -> Result<String, LanHttpError> {
             "Malformed invite path",
         ));
     }
-    normalize_invite_code(code).map_err(|e| LanHttpError::new(400, "Bad Request", e))
+    let code = normalize_invite_code(code).map_err(|e| LanHttpError::new(400, "Bad Request", e))?;
+    validate_lan_auth_token(&code, "answer", token)?;
+    Ok(code)
 }
 
 fn validate_sdp_payload(sdp: &str, label: &str) -> Result<(), String> {
@@ -654,9 +781,10 @@ pub async fn fetch_lan_sdp_offer(
             _ => return Ok(None),
         };
 
+    let token = lan_auth_token(&invite_code, "offer");
     let req = format!(
-        "GET /invite/{} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
-        invite_code, host
+        "GET /invite/{}?t={} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+        invite_code, token, host
     );
     if stream.write_all(req.as_bytes()).await.is_err() {
         return Ok(None);
@@ -709,9 +837,11 @@ pub async fn post_lan_sdp_answer(
             .map_err(|e| format!("Cannot connect to LAN peer: {}", e))?;
 
     let body = sdp_answer.as_bytes();
+    let token = lan_auth_token(&invite_code, "answer");
     let req = format!(
-        "POST /invite/{}/answer HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST /invite/{}/answer?t={} HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         invite_code,
+        token,
         host,
         body.len()
     );
@@ -752,9 +882,17 @@ mod tests {
     use tokio::net::{TcpListener, TcpStream};
     use tokio::time::{sleep, timeout, Duration};
 
-    const CODE: &str = "ABC123";
+    const CODE: &str = "ABC123DEF456";
     const VALID_OFFER: &str = "v=0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\n";
     const VALID_ANSWER: &str = "v=0\r\ns=-\r\nt=0 0\r\na=setup:active\r\n";
+
+    fn offer_path() -> String {
+        format!("/invite/{CODE}?t={}", lan_auth_token(CODE, "offer"))
+    }
+
+    fn answer_path() -> String {
+        format!("/invite/{CODE}/answer?t={}", lan_auth_token(CODE, "answer"))
+    }
 
     async fn server_with_offer() -> (Arc<Mutex<LanSdpState>>, u16) {
         let state = Arc::new(Mutex::new(LanSdpState::new()));
@@ -801,13 +939,18 @@ mod tests {
         let mut get_stream = TcpStream::connect(("127.0.0.1", port))
             .await
             .expect("connect get");
+        let get_request = format!(
+            "GET {} HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n",
+            offer_path()
+        );
+        let get_bytes = get_request.as_bytes();
         get_stream
-            .write_all(b"GET /invite/ABC")
+            .write_all(&get_bytes[..24])
             .await
             .expect("write get chunk");
         sleep(Duration::from_millis(20)).await;
         get_stream
-            .write_all(b"123 HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n")
+            .write_all(&get_bytes[24..])
             .await
             .expect("write get rest");
         let get_response = read_raw_response(&mut get_stream).await;
@@ -816,7 +959,8 @@ mod tests {
 
         let body = VALID_ANSWER.as_bytes();
         let header = format!(
-            "POST /invite/{CODE}/answer HTTP/1.1\r\nHost: local\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "POST {} HTTP/1.1\r\nHost: local\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            answer_path(),
             body.len()
         );
         let mut post_stream = TcpStream::connect(("127.0.0.1", port))
@@ -856,7 +1000,8 @@ mod tests {
             .await
             .expect("connect");
         let request = format!(
-            "POST /invite/{CODE}/answer HTTP/1.1\r\nHost: local\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "POST {} HTTP/1.1\r\nHost: local\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            answer_path(),
             LAN_SDP_MAX_BODY_BYTES + 1
         );
         stream.write_all(request.as_bytes()).await.expect("write");
@@ -873,7 +1018,7 @@ mod tests {
             .await
             .expect("connect method");
         bad_method
-            .write_all(b"PUT /invite/ABC123 HTTP/1.1\r\nHost: local\r\n\r\n")
+            .write_all(b"PUT /invite/ABC123DEF456 HTTP/1.1\r\nHost: local\r\n\r\n")
             .await
             .expect("write method");
         let method_response = read_raw_response(&mut bad_method).await;
@@ -883,7 +1028,7 @@ mod tests {
             .await
             .expect("connect code");
         bad_code
-            .write_all(b"GET /invite/../../x HTTP/1.1\r\nHost: local\r\n\r\n")
+            .write_all(b"GET /invite/../../x?t=00000000000000000000000000000000 HTTP/1.1\r\nHost: local\r\n\r\n")
             .await
             .expect("write code");
         let code_response = read_raw_response(&mut bad_code).await;
@@ -895,7 +1040,8 @@ mod tests {
         let (state, port) = server_with_offer().await;
         let body = b"not an sdp";
         let request = format!(
-            "POST /invite/{CODE}/answer HTTP/1.1\r\nHost: local\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "POST {} HTTP/1.1\r\nHost: local\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            answer_path(),
             body.len()
         );
         let mut stream = TcpStream::connect(("127.0.0.1", port))
@@ -927,7 +1073,11 @@ mod tests {
             .expect("connect");
         stream
             .write_all(
-                b"POST /invite/ABC123/answer HTTP/1.1\r\nHost: local\r\nContent-Length: 20\r\n\r\nv=0",
+                format!(
+                    "POST {} HTTP/1.1\r\nHost: local\r\nContent-Length: 20\r\n\r\nv=0",
+                    answer_path()
+                )
+                .as_bytes(),
             )
             .await
             .expect("write partial");

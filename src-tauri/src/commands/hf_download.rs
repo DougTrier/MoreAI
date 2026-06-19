@@ -26,8 +26,9 @@
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::path::Path;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 lazy_static::lazy_static! {
     static ref BITNET_GGUF_CANCEL_REQUESTS: tokio::sync::Mutex<HashSet<String>> =
@@ -60,6 +61,48 @@ struct HfModelInfo {
 struct HfFileMeta {
     rfilename: String,
     size: Option<u64>,
+    #[serde(default)]
+    lfs: Option<HfLfsInfo>,
+}
+
+#[derive(Deserialize)]
+struct HfLfsInfo {
+    sha256: String,
+}
+
+async fn sha256_file_hex(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+
+    let mut file = tokio::fs::File::open(path)
+        .await
+        .map_err(|e| format!("Cannot open file for SHA256 verification: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let read = file
+            .read(&mut buf)
+            .await
+            .map_err(|e| format!("Cannot read file for SHA256 verification: {e}"))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+async fn verify_hf_lfs_hash(path: &Path, expected_sha256: &str) -> Result<(), String> {
+    let actual = sha256_file_hex(path).await?;
+    if actual.eq_ignore_ascii_case(expected_sha256) {
+        Ok(())
+    } else {
+        Err(format!(
+            "SHA256 mismatch for '{}': expected {}, got {}",
+            path.display(),
+            expected_sha256,
+            actual
+        ))
+    }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -260,6 +303,19 @@ pub async fn download_bitnet_gguf(
         }
     }
     out.flush().await.ok();
+    drop(out);
+
+    if let Some(lfs) = &target.lfs {
+        if let Err(err) = verify_hf_lfs_hash(&gguf_path, &lfs.sha256).await {
+            let _ = tokio::fs::remove_file(&gguf_path).await;
+            let msg = format!(
+                "Downloaded GGUF '{}' failed SHA256 verification and was removed: {}",
+                target.rfilename, err
+            );
+            emit(&msg, 0.0, false, Some(msg.clone()));
+            return Err(msg);
+        }
+    }
 
     // 3. Register in More AI models DB with the BitNet engine endpoint so
     //     chat routes to llama-server (port 11435) instead of Ollama.
@@ -450,21 +506,29 @@ pub async fn download_hf_model(
         // Skip if already complete
         if let (Ok(meta), Some(expected)) = (std::fs::metadata(&dest), file.size) {
             if meta.len() == expected {
-                let _ = app.emit(
-                    "hf:download_progress",
-                    HfDownloadProgress {
-                        model_id: model_id.clone(),
-                        filename: file.rfilename.clone(),
-                        file_index: idx + 1,
-                        file_count,
-                        bytes_downloaded: expected,
-                        total_bytes: expected,
-                        percent: 100.0,
-                        done: false,
-                        error: None,
-                    },
-                );
-                continue;
+                let hash_matches = if let Some(lfs) = &file.lfs {
+                    verify_hf_lfs_hash(&dest, &lfs.sha256).await.is_ok()
+                } else {
+                    true
+                };
+                if hash_matches {
+                    let _ = app.emit(
+                        "hf:download_progress",
+                        HfDownloadProgress {
+                            model_id: model_id.clone(),
+                            filename: file.rfilename.clone(),
+                            file_index: idx + 1,
+                            file_count,
+                            bytes_downloaded: expected,
+                            total_bytes: expected,
+                            percent: 100.0,
+                            done: false,
+                            error: None,
+                        },
+                    );
+                    continue;
+                }
+                let _ = std::fs::remove_file(&dest);
             }
         }
 
@@ -540,6 +604,19 @@ pub async fn download_hf_model(
         }
 
         out.flush().await.ok();
+        drop(out);
+
+        if let Some(lfs) = &file.lfs {
+            if let Err(err) = verify_hf_lfs_hash(&dest, &lfs.sha256).await {
+                let _ = tokio::fs::remove_file(&dest).await;
+                let msg = format!(
+                    "Downloaded file '{}' failed SHA256 verification and was removed: {}",
+                    file.rfilename, err
+                );
+                emit_error(&app, &model_id, msg.clone());
+                return Err(msg);
+            }
+        }
     }
 
     // ── 4. Done ───────────────────────────────────────────────────────────────

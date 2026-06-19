@@ -16,6 +16,7 @@ This means every release build must bundle:
 **What is allowed to download at runtime (after install):**
 - AI model weights only (ACE Step, XTTSv2, etc.) — these are hardware-specific and too large to bundle
 - PyTorch CUDA upgrade (CPU torch is bundled; CUDA variant is swapped in during onboarding if NVIDIA GPU detected)
+- P2P Collaborate peer discovery — requires outbound WebSocket connections to Nostr relay servers (`wss://relay.damus.io`, `wss://nos.lol`, `wss://relay.nostr.band`) for SDP signaling. P2P is non-functional without internet unless a private/configured relay path is provided.
 
 **Why:** The current dev flow pip-installs packages at runtime. That is only acceptable in dev. Production users must get a working app from the installer — no Python, no pip, no network required to use any feature.
 

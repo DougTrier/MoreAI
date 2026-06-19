@@ -23,7 +23,7 @@
 use crate::commands::app_bridge;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{OnceLock, RwLock};
+use std::sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 use tauri::command;
 
@@ -268,6 +268,20 @@ fn brain_inventory() -> &'static RwLock<Vec<BrainAvailability>> {
     BRAIN_INVENTORY.get_or_init(|| RwLock::new(Vec::new()))
 }
 
+fn read_brain_inventory() -> RwLockReadGuard<'static, Vec<BrainAvailability>> {
+    brain_inventory().read().unwrap_or_else(|e| {
+        eprintln!("[DugBeeBrain] brain inventory lock poisoned; recovering");
+        e.into_inner()
+    })
+}
+
+fn write_brain_inventory() -> RwLockWriteGuard<'static, Vec<BrainAvailability>> {
+    brain_inventory().write().unwrap_or_else(|e| {
+        eprintln!("[DugBeeBrain] brain inventory lock poisoned; recovering");
+        e.into_inner()
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Handoff types — maintenance-man escalation model
 // ---------------------------------------------------------------------------
@@ -392,6 +406,20 @@ fn brain_state() -> &'static RwLock<BrainInner> {
     })
 }
 
+fn read_brain_state() -> RwLockReadGuard<'static, BrainInner> {
+    brain_state().read().unwrap_or_else(|e| {
+        eprintln!("[DugBeeBrain] brain state lock poisoned; recovering");
+        e.into_inner()
+    })
+}
+
+fn write_brain_state() -> RwLockWriteGuard<'static, BrainInner> {
+    brain_state().write().unwrap_or_else(|e| {
+        eprintln!("[DugBeeBrain] brain state lock poisoned; recovering");
+        e.into_inner()
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Handoff helpers — cost estimates per model
 // ---------------------------------------------------------------------------
@@ -468,7 +496,7 @@ pub fn check_handoff_triggers(
         _ => return None, // premium already active, no handoff needed
     }
 
-    let mut state = brain_state().write().unwrap();
+    let mut state = write_brain_state();
     if state.handoff_state != HandoffSessionState::LocalActive {
         return None; // already in handoff flow
     }
@@ -501,7 +529,7 @@ pub fn check_handoff_triggers(
     // Choose suggested premium brain from discovered inventory (best available escalation),
     // fallback to config specializations, fallback to Anthropic API
     let suggested_to = {
-        let inventory = brain_inventory().read().unwrap();
+        let inventory = read_brain_inventory();
         inventory
             .iter()
             .filter(|b| b.available && b.escalation_class != "local" && b.requires_approval)
@@ -565,7 +593,7 @@ pub fn check_handoff_triggers(
 
 /// Record a turn in session history for handoff context
 pub fn record_turn(question: &str, answer: &str, brain_label: &str) {
-    let mut state = brain_state().write().unwrap();
+    let mut state = write_brain_state();
     state.turn_history.push(TurnSummary {
         question: question.to_string(),
         answer: answer.to_string(),
@@ -579,7 +607,7 @@ pub fn record_turn(question: &str, answer: &str, brain_label: &str) {
 
 /// Signal that the user corrected DugBee (session correction counter)
 pub fn record_correction() {
-    let mut state = brain_state().write().unwrap();
+    let mut state = write_brain_state();
     state.correction_count += 1;
 }
 
@@ -747,7 +775,7 @@ const ESCALATION_KEYWORDS: &[&str] = &[
 /// Determine if this input should be escalated to the brain.
 /// Called after template matching; confidence is 0.0–1.0.
 pub fn should_escalate(input: &str, confidence: f32, source: &str) -> bool {
-    let state = brain_state().read().unwrap();
+    let state = read_brain_state();
     let config = &state.config;
 
     // If brain is disabled, never escalate
@@ -797,7 +825,7 @@ pub fn should_escalate(input: &str, confidence: f32, source: &str) -> bool {
 /// Select the best brain for this input.
 /// Checks specializations first, then falls back to default_brain.
 pub fn select_brain_for_input(input: &str) -> BrainType {
-    let state = brain_state().read().unwrap();
+    let state = read_brain_state();
     let config = &state.config;
 
     // If there's an active session, use the session brain
@@ -1373,7 +1401,7 @@ pub async fn query_brain(input: &str, brain: &BrainType) -> Result<String, Strin
 /// Advance the session turn count, or start a new session.
 /// Returns true if session is active after this call.
 pub fn advance_or_start_session(brain: &BrainType, input: &str, hard: bool) -> bool {
-    let mut state = brain_state().write().unwrap();
+    let mut state = write_brain_state();
     let config = state.config.clone();
 
     let now = Instant::now();
@@ -1440,13 +1468,13 @@ pub fn detect_topic_shift(prev: &str, next: &str) -> bool {
 
 /// Release the current brain session (user said "back to DugBee" etc.)
 pub fn release_session() {
-    let mut state = brain_state().write().unwrap();
+    let mut state = write_brain_state();
     state.session = None;
 }
 
 /// Check if a session is currently active and not expired
 pub fn session_is_active() -> bool {
-    let state = brain_state().read().unwrap();
+    let state = read_brain_state();
     if let Some((ref session, started)) = state.session {
         if session.hard {
             return true;
@@ -1734,7 +1762,7 @@ pub fn dugbee_brain_get_state() -> BrainState {
 /// Update brain configuration
 #[command]
 pub fn dugbee_brain_set_config(config: BrainConfig) {
-    let mut state = brain_state().write().unwrap();
+    let mut state = write_brain_state();
     state.config = config;
 }
 
@@ -1748,7 +1776,7 @@ pub fn dugbee_brain_set_config(config: BrainConfig) {
 #[command]
 pub fn dugbee_brain_set_default(brain: BrainType) {
     {
-        let mut state = brain_state().write().unwrap();
+        let mut state = write_brain_state();
         // Only clear the session when the brain is actually changing.
         // Switching from None→None (DugBee re-selected) doesn't need a reset.
         let brain_changed = state.config.default_brain != brain;
@@ -1889,7 +1917,7 @@ pub async fn restore_default_brain_on_startup(pool: &sqlx::SqlitePool) {
         if pref_json != "None" {
             // Restore the saved choice without re-persisting (nothing changed)
             let brain = brain_from_pref_json(pref_json);
-            brain_state().write().unwrap().config.default_brain = brain;
+            write_brain_state().config.default_brain = brain;
             println!("[DugBee Brain] Restored default brain: {pref_json}");
             return;
         }
@@ -1903,7 +1931,7 @@ pub async fn restore_default_brain_on_startup(pool: &sqlx::SqlitePool) {
     if !brain.is_none() {
         let label = brain_to_pref_json(&brain);
         println!("[DugBee Brain] Auto-selected default brain: {label}");
-        brain_state().write().unwrap().config.default_brain = brain.clone();
+        write_brain_state().config.default_brain = brain.clone();
         // Persist so next launch uses the same choice without re-detecting
         persist_default_brain(&brain).await;
     }
@@ -1923,7 +1951,7 @@ async fn auto_detect_best_brain() -> BrainType {
 /// Toggle auto-escalate
 #[command]
 pub fn dugbee_brain_set_auto_escalate(enabled: bool, threshold: Option<f32>) {
-    let mut state = brain_state().write().unwrap();
+    let mut state = write_brain_state();
     state.config.auto_escalate = enabled;
     if let Some(t) = threshold {
         state.config.confidence_threshold = t.clamp(0.0, 1.0);
@@ -1939,7 +1967,7 @@ pub fn dugbee_brain_release_session() {
 /// Manually start a hard brain session (user explicitly chose a brain)
 #[command]
 pub fn dugbee_brain_start_session(brain: BrainType) {
-    let mut state = brain_state().write().unwrap();
+    let mut state = write_brain_state();
     let label = brain.display_name().to_string();
     state.session = Some((
         BrainSession {
@@ -2010,7 +2038,7 @@ pub fn dugbee_brain_get_available() -> Vec<HashMap<String, String>> {
 
 /// Internal version of get_full_state — no Tauri serialization needed
 pub fn dugbee_brain_get_full_state_internal() -> BrainState {
-    let state = brain_state().read().unwrap();
+    let state = read_brain_state();
     let session = state.session.as_ref().map(|(s, _)| s.clone());
     let session_expires_in_secs = state.session.as_ref().and_then(|(s, started)| {
         if s.hard {
@@ -2044,7 +2072,7 @@ pub fn dugbee_brain_get_full_state_internal() -> BrainState {
 /// Query the active premium brain — internal version (no Tauri wrapping)
 pub async fn query_premium_internal(input: &str) -> Result<String, String> {
     let brain = {
-        let state = brain_state().read().unwrap();
+        let state = read_brain_state();
         state
             .premium_session
             .as_ref()
@@ -2055,7 +2083,7 @@ pub async fn query_premium_internal(input: &str) -> Result<String, String> {
     let answer = query_brain(input, &brain).await?;
 
     {
-        let mut state = brain_state().write().unwrap();
+        let mut state = write_brain_state();
         if let Some(ref mut ps) = state.premium_session {
             ps.turns += 1;
             ps.total_input_tokens += (input.len() / 4) as u32;
@@ -2079,7 +2107,7 @@ pub async fn query_premium_internal(input: &str) -> Result<String, String> {
 /// Get the current handoff proposal (if one is pending)
 #[command]
 pub fn dugbee_brain_get_handoff_proposal() -> Option<HandoffProposal> {
-    let state = brain_state().read().unwrap();
+    let state = read_brain_state();
     state.handoff_proposal.as_ref().map(|(p, _)| p.clone())
 }
 
@@ -2087,7 +2115,7 @@ pub fn dugbee_brain_get_handoff_proposal() -> Option<HandoffProposal> {
 #[command]
 pub async fn dugbee_brain_approve_handoff(to_brain: Option<BrainType>) -> Result<String, String> {
     let (proposal, brain_to_use) = {
-        let state = brain_state().read().unwrap();
+        let state = read_brain_state();
         let proposal = state
             .handoff_proposal
             .as_ref()
@@ -2098,7 +2126,7 @@ pub async fn dugbee_brain_approve_handoff(to_brain: Option<BrainType>) -> Result
     };
 
     {
-        let mut state = brain_state().write().unwrap();
+        let mut state = write_brain_state();
         state.handoff_state = HandoffSessionState::PremiumActive;
         state.handoff_proposal = None;
         state.premium_session = Some(PremiumSession {
@@ -2126,7 +2154,7 @@ pub async fn dugbee_brain_approve_handoff(to_brain: Option<BrainType>) -> Result
 
     // Record the premium turn
     {
-        let mut state = brain_state().write().unwrap();
+        let mut state = write_brain_state();
         if let Some(ref mut ps) = state.premium_session {
             ps.turns += 1;
         }
@@ -2144,7 +2172,7 @@ pub async fn dugbee_brain_approve_handoff(to_brain: Option<BrainType>) -> Result
 /// Decline the pending handoff — stays on local brain
 #[command]
 pub fn dugbee_brain_decline_handoff() -> String {
-    let mut state = brain_state().write().unwrap();
+    let mut state = write_brain_state();
     state.handoff_state = HandoffSessionState::LocalActive;
     state.handoff_proposal = None;
     "Got it — staying on local BitNet. Ask me anything else.".to_string()
@@ -2155,7 +2183,7 @@ pub fn dugbee_brain_decline_handoff() -> String {
 #[command]
 pub async fn dugbee_brain_end_premium_session() -> String {
     let (premium_label, handoff_id, turns, cost) = {
-        let state = brain_state().read().unwrap();
+        let state = read_brain_state();
         match &state.premium_session {
             Some(ps) => (
                 ps.brain.display_name().to_string(),
@@ -2169,7 +2197,7 @@ pub async fn dugbee_brain_end_premium_session() -> String {
 
     // Generate a premium summary from recent turns and store as handoff return context
     let summary = {
-        let state = brain_state().read().unwrap();
+        let state = read_brain_state();
         let premium_turns: Vec<String> = state
             .turn_history
             .iter()
@@ -2187,7 +2215,7 @@ pub async fn dugbee_brain_end_premium_session() -> String {
     };
 
     {
-        let mut state = brain_state().write().unwrap();
+        let mut state = write_brain_state();
         state.handoff_state = HandoffSessionState::ReturningToLocal;
         state.premium_session = None;
         // Store the return summary as a special turn so local brain has context
@@ -2225,7 +2253,7 @@ pub async fn dugbee_brain_end_premium_session() -> String {
 #[command]
 pub async fn dugbee_brain_query_premium(input: String) -> Result<String, String> {
     let brain = {
-        let state = brain_state().read().unwrap();
+        let state = read_brain_state();
         if state.handoff_state != HandoffSessionState::PremiumActive {
             return Err("No premium session active".to_string());
         }
@@ -2239,7 +2267,7 @@ pub async fn dugbee_brain_query_premium(input: String) -> Result<String, String>
     let answer = query_brain(&input, &brain).await?;
 
     {
-        let mut state = brain_state().write().unwrap();
+        let mut state = write_brain_state();
         if let Some(ref mut ps) = state.premium_session {
             ps.turns += 1;
             // Rough token estimate: 4 chars ≈ 1 token
@@ -2310,7 +2338,7 @@ pub async fn dugbee_brain_synthesize(
 /// Get current premium session cost estimate (USD)
 #[command]
 pub fn dugbee_brain_get_session_cost() -> f64 {
-    let state = brain_state().read().unwrap();
+    let state = read_brain_state();
     state
         .premium_session
         .as_ref()
@@ -2321,7 +2349,7 @@ pub fn dugbee_brain_get_session_cost() -> f64 {
 /// Get the full handoff-aware brain state
 #[command]
 pub fn dugbee_brain_get_full_state() -> BrainState {
-    let state = brain_state().read().unwrap();
+    let state = read_brain_state();
 
     let session = state.session.as_ref().map(|(s, _)| s.clone());
     let session_expires_in_secs = state.session.as_ref().and_then(|(s, started)| {
@@ -2876,7 +2904,7 @@ pub async fn scan_available_brains() -> Vec<BrainAvailability> {
 pub async fn dugbee_discover_brains() -> Vec<BrainAvailability> {
     let brains = scan_available_brains().await;
     // Update cache
-    let mut inv = brain_inventory().write().unwrap();
+    let mut inv = write_brain_inventory();
     *inv = brains.clone();
     brains
 }
@@ -2884,7 +2912,7 @@ pub async fn dugbee_discover_brains() -> Vec<BrainAvailability> {
 /// Get the current inventory from cache (no re-scan)
 #[command]
 pub fn dugbee_get_brain_inventory() -> Vec<BrainAvailability> {
-    brain_inventory().read().unwrap().clone()
+    read_brain_inventory().clone()
 }
 
 /// Fresh scan → returns the "Talk TO:" dropdown list in 3 groups:
@@ -2896,7 +2924,7 @@ pub async fn dugbee_get_talk_to_list() -> Vec<TalkToEntry> {
     let brains = scan_available_brains().await;
     // Update inventory cache while we're here
     {
-        let mut inv = brain_inventory().write().unwrap();
+        let mut inv = write_brain_inventory();
         *inv = brains.clone();
     }
 
@@ -2906,7 +2934,7 @@ pub async fn dugbee_get_talk_to_list() -> Vec<TalkToEntry> {
     let dugbee_only = TalkToEntry {
         id: "dugbee_local".to_string(),
         label: "DugBee Local TTS".to_string(),
-        icon: "🐝".to_string(),
+        icon: "DB".to_string(),
         group: "dugbee".to_string(),
         available: true,
         recommended: false,

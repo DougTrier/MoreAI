@@ -115,30 +115,6 @@ pub fn get_pipeline_presets() -> Vec<Pipeline> {
             ],
         },
         Pipeline {
-            id: "game_asset_pack_pipeline".to_string(),
-            name: "Game Asset Pack".to_string(),
-            steps: vec![
-                PipelineStep {
-                    id: "step1".to_string(),
-                    worker_id: "generate_image".to_string(),
-                    input_data: "Asset prompt".to_string(),
-                    dependencies: vec![],
-                },
-                PipelineStep {
-                    id: "step2".to_string(),
-                    worker_id: "upscale".to_string(),
-                    input_data: "4x upscale".to_string(),
-                    dependencies: vec!["step1".to_string()],
-                },
-                PipelineStep {
-                    id: "step3".to_string(),
-                    worker_id: "generate_3d".to_string(),
-                    input_data: "Image to 3D".to_string(),
-                    dependencies: vec!["step2".to_string()],
-                },
-            ],
-        },
-        Pipeline {
             id: "voiceover_reel_pipeline".to_string(),
             name: "Voiceover Reel".to_string(),
             steps: vec![
