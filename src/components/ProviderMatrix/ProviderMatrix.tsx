@@ -78,7 +78,7 @@ const BUCKET_CAPS: Record<string, string[]> = {
   pictures: ['image-gen', 'image-edit', 'vision', 'sprite-gen', 'texture-gen',
              'face-gen', 'face-swap'],
   audio: ['music-gen', 'tts', 'stt', 'voice-clone', 'sfx'],
-  video: ['video-gen', 'talking-head', 'motion-gen'],
+  video: ['video-gen'],
 };
 
 export default function ProviderMatrix({
@@ -293,9 +293,7 @@ function prettyCapability(cap: string): string {
     'sprite-gen':   'Sprite Generation',
     'texture-gen':  'Texture Generation',
     'face-gen':     'Face Generation',
-    'talking-head': 'Talking Head',
     'face-swap':    'Face Swap',
-    'motion-gen':   'Motion Generation',
     'music-gen':    'Music Generation',
     'tts':          'Text-to-Speech',
     'voice-clone':  'Voice Cloning',

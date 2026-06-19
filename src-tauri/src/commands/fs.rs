@@ -311,15 +311,15 @@ pub async fn read_workspace_image_data_url(
 /// This command intentionally bypasses the workspace boundary check.
 #[tauri::command]
 pub async fn read_conductor_file(target_path: String) -> Result<String, String> {
-    let path = std::path::Path::new(&target_path);
-    let metadata = fs::metadata(path).map_err(|e| format!("Cannot read conductor file: {}", e))?;
+    let path = resolve_allowed_user_file_path(std::path::Path::new(&target_path), "read", true)?;
+    let metadata = fs::metadata(&path).map_err(|e| format!("Cannot read conductor file: {}", e))?;
     if metadata.len() > MAX_FILE_SIZE {
         return Err(format!(
             "Conductor file too large ({} bytes). Maximum 5MB.",
             metadata.len()
         ));
     }
-    let bytes = fs::read(path).map_err(|e| format!("Failed to read conductor file: {}", e))?;
+    let bytes = fs::read(&path).map_err(|e| format!("Failed to read conductor file: {}", e))?;
     let content =
         String::from_utf8(bytes).map_err(|_| "Binary file or unsupported encoding.".to_string())?;
     Ok(content)
@@ -328,17 +328,21 @@ pub async fn read_conductor_file(target_path: String) -> Result<String, String> 
 /// Write a conductor file to any path (outside workspace is allowed — conductor files are private).
 #[tauri::command]
 pub async fn write_conductor_file(target_path: String, content: String) -> Result<(), String> {
-    let path = std::path::Path::new(&target_path);
+    let path = resolve_allowed_user_file_path(std::path::Path::new(&target_path), "write", false)?;
+    check_save_denylist(&path)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Cannot create conductor file dir: {}", e))?;
     }
-    fs::write(path, content).map_err(|e| format!("Cannot write conductor file: {}", e))?;
+    fs::write(&path, content).map_err(|e| format!("Cannot write conductor file: {}", e))?;
     Ok(())
 }
 
 fn allowed_conductor_delete_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        roots.push(home);
+    }
     if let Some(data_dir) = dirs::data_dir() {
         roots.push(data_dir.join("com.trieross.more-ai"));
         roots.push(data_dir.join("more-ai-by-trier-os"));
@@ -363,6 +367,54 @@ fn allowed_conductor_delete_roots() -> Vec<PathBuf> {
         .into_iter()
         .filter_map(|root| std::fs::canonicalize(root).ok())
         .collect()
+}
+
+fn contains_parent_component(path: &Path) -> bool {
+    path.components()
+        .any(|component| matches!(component, std::path::Component::ParentDir))
+}
+
+fn resolve_allowed_user_file_path(
+    path: &Path,
+    operation: &str,
+    must_exist: bool,
+) -> Result<PathBuf, String> {
+    if contains_parent_component(path) {
+        return Err(format!(
+            "Security violation: conductor file {operation} path contains traversal."
+        ));
+    }
+    if !path.is_absolute() {
+        return Err(format!(
+            "Security violation: conductor file {operation} path must be absolute."
+        ));
+    }
+
+    let safe = if must_exist {
+        fs::canonicalize(path).map_err(|e| format!("Cannot locate conductor file: {}", e))?
+    } else {
+        let parent = path
+            .parent()
+            .ok_or_else(|| "Conductor file path must include a parent directory.".to_string())?;
+        let filename = path
+            .file_name()
+            .ok_or_else(|| "Conductor file path must include a file name.".to_string())?;
+        fs::canonicalize(parent)
+            .map_err(|e| format!("Cannot locate conductor file parent: {}", e))?
+            .join(filename)
+    };
+
+    if allowed_conductor_delete_roots()
+        .iter()
+        .any(|root| safe.starts_with(root))
+    {
+        Ok(safe)
+    } else {
+        Err(
+            "This Conductor file path is outside More AI's allowed user and app storage locations."
+                .to_string(),
+        )
+    }
 }
 
 /// Delete a saved Conductor file after an explicit UI confirmation.

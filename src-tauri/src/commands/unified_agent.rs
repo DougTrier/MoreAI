@@ -91,7 +91,7 @@ const WORKER_DEFS: &[WorkerDef] = &[
             "video", "film", "animate", "footage", "reel", "clip", "movie",
         ],
         "Video Studio",
-        "threed",
+        "editor",
         "🎬",
         "Generate or animate video content",
         true,
@@ -120,16 +120,6 @@ const WORKER_DEFS: &[WorkerDef] = &[
         "voice",
         "🎙️",
         "Generate speech or narration using a cloned voice",
-        true,
-    ),
-    (
-        &[
-            "3d", "model", "mesh", "render", "object", "asset", "glb", "print",
-        ],
-        "3D Studio",
-        "threed",
-        "🧊",
-        "Generate a 3D model or asset",
         true,
     ),
     (

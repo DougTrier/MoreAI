@@ -439,7 +439,7 @@ export const P2PCollaborateWorkspace: React.FC = () => {
   const generateInvite = async () => {
     try {
       setConnecting(false);
-      // 1. Get 6-char invite code (stored in DB with 10-min TTL)
+      // 1. Get high-entropy invite code (stored in DB with 10-min TTL)
       const code = await invoke<string>('generate_invite_code');
       activeInviteCodeRef.current = code;
 
@@ -862,6 +862,9 @@ export const P2PCollaborateWorkspace: React.FC = () => {
           <div className="p2p-panel">
             <h3>Signaling</h3>
             <p className="muted" style={{ marginTop: 0 }}>
+              P2P Collaborate requires outbound WebSocket access to public or configured Nostr relays for invite signaling.
+            </p>
+            <p className="muted" style={{ marginTop: 0 }}>
               {signalingStatus?.relay_ready
                 ? signalingStatus.degraded
                   ? `Relay signaling degraded: ${signalingStatus.relays_added}/${signalingStatus.relays_configured} relays available.`
@@ -937,14 +940,14 @@ export const P2PCollaborateWorkspace: React.FC = () => {
               value={joinCode}
               onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
               onKeyDown={(e) => e.key === 'Enter' && joinSession()}
-              maxLength={6}
+              maxLength={12}
               disabled={connected || connecting}
             />
             <button
               className="p2p-join-btn"
               onClick={joinSession}
               disabled={connected || connecting || !joinCode.trim()}
-              title="Join Session — enter a 6-character code to connect to a collaborator's session"
+              title="Join Session - enter the invite code to connect to a collaborator's session"
             >
               {connecting ? t('p2p.connecting', 'Connecting…') : t('p2p.joinBtn')}
             </button>

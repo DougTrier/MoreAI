@@ -7,7 +7,7 @@
 //! Status changes emit "ollama:status": { running: bool }
 //!
 //! Self-healing:
-//!   restart_ollama_service  — kills all ollama procs, starts fresh, polls until healthy
+//!   restart_ollama_service  — restarts the MoreAI-owned Ollama process, polls until healthy
 //!   start_ollama_watchdog   — background loop: every 30s checks /api/tags; auto-restarts
 //!                             if unresponsive so crashed Ollama is invisible to the user
 
@@ -198,11 +198,34 @@ pub fn stop_ollama_server(app: tauri::AppHandle) -> Result<(), String> {
             eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
             e.into_inner()
         }) = None;
+    } else {
+        emit_log(
+            &app,
+            "[More AI] No More AI-owned Ollama process is running; external Ollama processes were left alone.",
+        );
     }
-    // Always sweep for any remaining ollama process (tray app or externally-started server).
-    kill_by_name();
 
     emit_log(&app, "[More AI] Ollama server stopped.");
+    emit_status(&app, false);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn force_stop_all_ollama(app: tauri::AppHandle) -> Result<(), String> {
+    USER_STOPPED.store(true, Ordering::Relaxed);
+    emit_log(
+        &app,
+        "[More AI] Force stopping all Ollama processes on this machine...",
+    );
+    kill_by_name_force_sweep();
+    *SERVER_PID.lock().unwrap_or_else(|e| {
+        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        e.into_inner()
+    }) = None;
+    emit_log(
+        &app,
+        "[More AI] Force stop requested for all Ollama processes.",
+    );
     emit_status(&app, false);
     Ok(())
 }
@@ -367,7 +390,7 @@ fn kill_pid(pid: u32) {
     }
 }
 
-fn kill_by_name() {
+fn kill_by_name_force_sweep() {
     #[cfg(target_os = "windows")]
     {
         let mut command = std::process::Command::new("taskkill");
@@ -382,7 +405,7 @@ fn kill_by_name() {
 
 // ── restart_ollama_service ────────────────────────────────────────────────────
 // Called by the frontend when it detects a stuck generation (60s timeout).
-// Kills all ollama processes, starts a fresh server, and polls until healthy.
+// Stops only the MoreAI-owned Ollama process, starts a fresh server, and polls until healthy.
 // Emits ollama:recovering / ollama:recovered so the UI can show brief status.
 #[tauri::command]
 pub async fn restart_ollama_service(app: tauri::AppHandle) -> Result<(), String> {
@@ -390,14 +413,30 @@ pub async fn restart_ollama_service(app: tauri::AppHandle) -> Result<(), String>
     emit_log(&app, "[More AI] Auto-recovering Ollama…");
     let _ = app.emit("ollama:recovering", ());
 
-    kill_by_name();
-    *SERVER_PID.lock().unwrap_or_else(|e| {
+    let pid = *SERVER_PID.lock().unwrap_or_else(|e| {
         eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
         e.into_inner()
-    }) = None;
-    emit_status(&app, false);
+    });
 
-    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    if let Some(pid) = pid {
+        kill_pid(pid);
+        *SERVER_PID.lock().unwrap_or_else(|e| {
+            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            e.into_inner()
+        }) = None;
+        emit_log(
+            &app,
+            "[More AI] Restart stopped the More AI-owned Ollama process.",
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    } else {
+        emit_log(
+            &app,
+            "[More AI] Restart found no More AI-owned Ollama process; external Ollama processes were left alone.",
+        );
+    }
+
+    emit_status(&app, false);
 
     let parallel = NUM_PARALLEL.load(Ordering::Relaxed);
     let mut command = TokioCmd::new("ollama");
@@ -571,7 +610,14 @@ pub fn start_ollama_watchdog(app: tauri::AppHandle) {
 /// Emits `ollama:status` when the install is confirmed running.
 /// Does nothing on non-Windows targets.
 #[tauri::command]
-pub async fn download_and_install_ollama(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn download_and_install_ollama(
+    app: tauri::AppHandle,
+    confirmed_external_download: Option<bool>,
+) -> Result<(), String> {
+    if confirmed_external_download != Some(true) {
+        return Err("Installing Ollama downloads OllamaSetup.exe from https://ollama.com/download. Confirm the external download before continuing.".to_string());
+    }
+
     #[cfg(not(target_os = "windows"))]
     return Err("Auto-install is only supported on Windows. Please install Ollama manually from https://ollama.com/download".into());
 

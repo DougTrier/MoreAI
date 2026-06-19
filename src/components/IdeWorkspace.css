@@ -1412,11 +1412,10 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 0.5rem;
-  position: sticky;
-  bottom: 0;
-  z-index: 3;
+  position: relative;
+  z-index: 1;
   padding-top: 0.6rem;
-  margin-bottom: -0.25rem;
+  margin-bottom: 0;
   background: linear-gradient(180deg, rgba(0,0,0,0.05), rgba(0,0,0,0.82) 32%);
   border-top: 1px solid rgba(255,255,255,0.08);
 }

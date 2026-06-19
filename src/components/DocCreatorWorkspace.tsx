@@ -2263,7 +2263,8 @@ const MermaidBlock: React.FC<{ code: string; title?: string; blockProps: Record<
     if (!code.trim()) return;
     let cancelled = false;
     import('mermaid').then(m => {
-      m.default.initialize({ startOnLoad: false, theme: 'default' });
+      // securityLevel: strict required - mermaid_code is AI model output
+      m.default.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'strict' });
       m.default.render(`mmd_${Date.now()}`, code)
         .then(({ svg: s }) => { if (!cancelled) setSvg(s); setErr(''); })
         .catch(e => { if (!cancelled) setErr(String(e)); });
@@ -2276,6 +2277,7 @@ const MermaidBlock: React.FC<{ code: string; title?: string; blockProps: Record<
       {title && <div style={{ fontSize:12, fontWeight:600, color:'#444', marginBottom:6, textAlign:'center' }}>{title}</div>}
       {error
         ? <div style={{ padding:8, background:'#fff3cd', border:'1px solid #ffc107', borderRadius:3, fontSize:11, color:'#856404' }}>Diagram error: {error}<br/><code style={{ fontSize:10 }}>{code}</code></div>
+        // Input source: SVG output from Mermaid.js rendering AI-sourced diagram code. securityLevel: strict is set above. SVG is Mermaid-sanitized.
         : svg ? <div dangerouslySetInnerHTML={{ __html: svg }} style={{ textAlign:'center' }} />
               : <div style={{ padding:16, textAlign:'center', color:'#aaa', fontSize:11 }}>Rendering diagram…</div>
       }

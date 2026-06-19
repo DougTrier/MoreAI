@@ -7,7 +7,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[cfg(windows)]
 use windows::{
@@ -368,7 +368,9 @@ fn run_recorder(_save_path: String, _stop_flag: Arc<AtomicBool>, _fps: u32) {
 /// Begin screen recording. `save_path` is chosen by the frontend save-dialog before calling this.
 #[tauri::command]
 pub async fn start_recording(app: AppHandle, save_path: String) -> Result<(), String> {
-    let mut st = RECORD_STATE.lock().unwrap();
+    let mut st = RECORD_STATE
+        .lock()
+        .map_err(|_| "recording state mutex poisoned".to_string())?;
     if st.active {
         return Err("Recording already active".to_string());
     }
@@ -398,7 +400,9 @@ pub async fn start_recording(app: AppHandle, save_path: String) -> Result<(), St
 pub async fn stop_recording(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let (file_path, duration_s, stop_flag, recorder_thread);
     {
-        let mut st = RECORD_STATE.lock().unwrap();
+        let mut st = RECORD_STATE
+            .lock()
+            .map_err(|_| "recording state mutex poisoned".to_string())?;
         if !st.active {
             return Ok(());
         }
@@ -458,7 +462,9 @@ pub async fn stop_recording(app: AppHandle, state: State<'_, AppState>) -> Resul
 
 #[tauri::command]
 pub async fn get_recording_status() -> Result<serde_json::Value, String> {
-    let st = RECORD_STATE.lock().unwrap();
+    let st = RECORD_STATE
+        .lock()
+        .map_err(|_| "recording state mutex poisoned".to_string())?;
     Ok(serde_json::json!({
         "active": st.active,
         "duration_s": st.start_time.map(|t| t.elapsed().as_secs()).unwrap_or(0),
@@ -622,6 +628,21 @@ fn managed_ffmpeg_exe() -> Option<std::path::PathBuf> {
     managed_ffmpeg_dir().map(|d| d.join("ffmpeg.exe"))
 }
 
+fn bundled_ffmpeg_exe(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let res = app.path().resource_dir().ok()?;
+    let exe_name = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
+    let candidates = [
+        res.join(exe_name),
+        res.join("ffmpeg").join(exe_name),
+        res.join("bin").join(exe_name),
+    ];
+    candidates.into_iter().find(|p| p.exists())
+}
+
 fn find_ffmpeg() -> Option<std::path::PathBuf> {
     // 1. Managed download location (installed by ensure_ffmpeg_ready)
     if let Some(p) = managed_ffmpeg_exe() {
@@ -656,14 +677,18 @@ fn find_ffmpeg() -> Option<std::path::PathBuf> {
 
 // ── FFmpeg auto-download (BtbN release discovery with Gyan fallback) ──────────
 
+#[allow(dead_code)]
 const FFMPEG_ZIP_URL: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+#[allow(dead_code)]
 const FFMPEG_RELEASE_API: &str = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest";
 
+#[allow(dead_code)]
 #[derive(Deserialize)]
 struct GithubRelease {
     assets: Vec<GithubReleaseAsset>,
 }
 
+#[allow(dead_code)]
 #[derive(Deserialize)]
 struct GithubReleaseAsset {
     name: String,
@@ -677,6 +702,7 @@ fn emit_ffmpeg(app: &AppHandle, msg: impl Into<String>) {
     );
 }
 
+#[allow(dead_code)]
 async fn download_ffmpeg(app: &AppHandle) -> Result<(), String> {
     let dir = managed_ffmpeg_dir().ok_or("Cannot resolve home directory")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create ffmpeg dir: {e}"))?;
@@ -785,6 +811,7 @@ async fn download_ffmpeg(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(dead_code)]
 async fn resolve_ffmpeg_download_url(client: &reqwest::Client) -> String {
     let response = match client
         .get(FFMPEG_RELEASE_API)
@@ -805,6 +832,7 @@ async fn resolve_ffmpeg_download_url(client: &reqwest::Client) -> String {
         .unwrap_or_else(|| FFMPEG_ZIP_URL.to_string())
 }
 
+#[allow(dead_code)]
 fn choose_ffmpeg_asset(assets: &[GithubReleaseAsset]) -> Option<&GithubReleaseAsset> {
     assets
         .iter()
@@ -837,17 +865,21 @@ fn choose_ffmpeg_asset(assets: &[GithubReleaseAsset]) -> Option<&GithubReleaseAs
         })
 }
 
-/// Ensure FFmpeg is available, downloading it if needed.
+/// Ensure FFmpeg is available from the app bundle, managed path, PATH, or a known local install.
 /// Returns the path to the ffmpeg executable.
 #[tauri::command]
 pub async fn ensure_ffmpeg_available(app: AppHandle) -> Result<String, String> {
     if let Some(p) = find_ffmpeg() {
         return Ok(p.to_string_lossy().to_string());
     }
-    download_ffmpeg(&app).await?;
-    find_ffmpeg()
-        .map(|p| p.to_string_lossy().to_string())
-        .ok_or_else(|| "FFmpeg download succeeded but executable not found".to_string())
+    if let Some(p) = bundled_ffmpeg_exe(&app) {
+        return Ok(p.to_string_lossy().to_string());
+    }
+    emit_ffmpeg(
+        &app,
+        "FFmpeg is missing. Release builds must bundle src-tauri/resources/ffmpeg.exe; dev builds can run scripts/build-release.ps1 or install FFmpeg on PATH.",
+    );
+    Err("FFmpeg is missing from bundled resources, managed install path, PATH, and known local install locations. Bundle src-tauri/resources/ffmpeg.exe before release.".to_string())
 }
 
 fn preset_params(preset: &str, edits: &serde_json::Value) -> (i64, i64, i64) {
@@ -896,7 +928,10 @@ async fn run_ffmpeg_with_progress(
         .spawn()
         .map_err(|e| format!("Failed to launch FFmpeg: {e}"))?;
 
-    let stderr = child.stderr.take().expect("piped stderr");
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "FFmpeg stderr pipe was unavailable".to_string())?;
     let mut lines = tokio::io::BufReader::new(stderr).lines();
     let app_c = app.clone();
     let total_f = total_s as f64;

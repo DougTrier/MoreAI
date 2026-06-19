@@ -168,18 +168,32 @@ if ($UseExistingRuntimeZips -and $MusicOnly) {
     exit 1
 }
 
+function Assert-RequiredReleaseFile {
+    param(
+        [string]$Path,
+        [string]$Message
+    )
+    if (-not (Test-Path $Path)) {
+        throw "$Message Missing: $Path"
+    }
+}
+
+$RequiredStaticReleaseFiles = @(
+    @{ Path = "$ResourceDir\model_registry.json"; Message = "Required release resource is absent." },
+    @{ Path = "$ResourceDir\model_manifest.fallback.json"; Message = "Required release resource is absent." },
+    @{ Path = "$ResourceDir\dependency_manifest.json"; Message = "Required release resource is absent." },
+    @{ Path = "$ResourceDir\bee_templates.json"; Message = "Required release resource is absent." },
+    @{ Path = "$ResourceDir\shell_skills.json"; Message = "Required release resource is absent." }
+)
+
+foreach ($item in $RequiredStaticReleaseFiles) {
+    Assert-RequiredReleaseFile -Path $item.Path -Message $item.Message
+}
+
 if ($UseExistingRuntimeZips) {
     Write-Host "[1/6] Reusing existing runtime zips from src-tauri/resources..." -ForegroundColor Cyan
-    if (-not (Test-Path $ZipOut)) {
-        Write-Host "Missing python_env.zip: $ZipOut" -ForegroundColor Red
-        Write-Host "Run without -UseExistingRuntimeZips after resolving the reviewed wheelhouse." -ForegroundColor Yellow
-        exit 1
-    }
-    if (-not (Test-Path $MusicZipOut)) {
-        Write-Host "Missing ACE-Step music runtime: $MusicZipOut" -ForegroundColor Red
-        Write-Host "Run scripts/python-release/resolve-wheelhouse.ps1 -Environment music, review the manifest, then run scripts/build-release.ps1." -ForegroundColor Yellow
-        exit 1
-    }
+    Assert-RequiredReleaseFile -Path $ZipOut -Message "Missing python_env.zip. Run without -UseExistingRuntimeZips after resolving the reviewed wheelhouse."
+    Assert-RequiredReleaseFile -Path $MusicZipOut -Message "Missing ACE-Step music runtime. Run scripts/python-release/resolve-wheelhouse.ps1 -Environment music, review the manifest, then run scripts/build-release.ps1."
     Write-Host "      python_env.zip present ($(Get-SizeMB $ZipOut) MB)." -ForegroundColor Green
     Write-Host "      python_music_env.zip present ($(Get-SizeMB $MusicZipOut) MB)." -ForegroundColor Green
     if (Test-Path $PlaywrightZipOut) {

@@ -226,7 +226,9 @@ fn launch_server(
             .spawn()
             .map_err(|e| format!("[BeeTTS] Cannot spawn bee_server.py: {e}"))?;
         let pid = child.id();
-        *SERVER_PID.lock().unwrap() = Some(pid);
+        *SERVER_PID
+            .lock()
+            .map_err(|_| "[BeeTTS] server PID mutex poisoned".to_string())? = Some(pid);
         crate::commands::port_manager::register_owned_process(port, pid, "Bee TTS");
         std::thread::spawn(move || {
             let mut c = child;
@@ -254,7 +256,9 @@ fn launch_server(
             .spawn()
             .map_err(|e| format!("[BeeTTS] Cannot spawn bee_server.py: {e}"))?;
         let pid = child.id();
-        *SERVER_PID.lock().unwrap() = Some(pid);
+        *SERVER_PID
+            .lock()
+            .map_err(|_| "[BeeTTS] server PID mutex poisoned".to_string())? = Some(pid);
         crate::commands::port_manager::register_owned_process(port, pid, "Bee TTS");
         std::thread::spawn(move || {
             let mut c = child;

@@ -4,6 +4,7 @@
 
 use crate::commands::p2p::identity::{get_p2p_peer_id, get_p2p_public_key};
 use crate::commands::p2p::lan_server::LanSdpState;
+use crate::commands::p2p::session::INVITE_CODE_LEN;
 use crate::AppState;
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use nostr_sdk::{Client, EventBuilder, Filter, Keys, Kind, RelayPoolNotification, Tag, Timestamp};
@@ -83,6 +84,8 @@ pub struct SignalPayload {
     pub invite_code: String,
 }
 
+// Default public relays for WebRTC SDP/ICE signaling. A future settings option
+// can override this list for private or enterprise relay deployments.
 const NOSTR_RELAYS: &[&str] = &[
     "wss://relay.damus.io",
     "wss://nos.lol",
@@ -133,8 +136,10 @@ impl Default for P2PSignalingStatus {
 
 fn normalize_invite_code(code: &str) -> Result<String, String> {
     let trimmed = code.trim();
-    if trimmed.len() != 6 || !trimmed.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        return Err("Invite code must be exactly 6 ASCII alphanumeric characters".to_string());
+    if trimmed.len() != INVITE_CODE_LEN || !trimmed.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(format!(
+            "Invite code must be exactly {INVITE_CODE_LEN} ASCII alphanumeric characters"
+        ));
     }
     Ok(trimmed.to_ascii_uppercase())
 }
@@ -775,10 +780,14 @@ mod tests {
 
     #[test]
     fn invite_codes_are_strict_public_relay_tags() {
-        assert_eq!(normalize_invite_code("ab12cd").unwrap(), "AB12CD");
-        assert!(normalize_invite_code("ABC12").is_err());
-        assert!(normalize_invite_code("ABC123/other").is_err());
-        assert!(normalize_invite_code("ABC 12").is_err());
+        assert!(crate::commands::p2p::session::INVITE_CODE_ENTROPY_BITS >= 64);
+        assert_eq!(
+            normalize_invite_code("ab12cd34ef56").unwrap(),
+            "AB12CD34EF56"
+        );
+        assert!(normalize_invite_code("ABC123").is_err());
+        assert!(normalize_invite_code("ABC123DEF456/other").is_err());
+        assert!(normalize_invite_code("ABC123 DEF45").is_err());
     }
 
     #[test]

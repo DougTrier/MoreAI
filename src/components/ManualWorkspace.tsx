@@ -240,6 +240,7 @@ export default function ManualWorkspace({ onNavigate, activeTabContext, isActive
                 <h2 className="manual-section-title">{c.title}</h2>
                 {c.nav && <button className="manual-go-btn" onClick={() => go(c.nav!.tab, c.nav!.section)}>→ {c.nav.label}</button>}
               </div>
+              {/* Input source: bundled static JSON files (`src/i18n/manual_body_*.json`). Not user/AI input. No sanitizer needed. */}
               <div className="manual-section-body" dangerouslySetInnerHTML={{ __html: manualBody[c.id] ?? manualEn[c.id as keyof typeof manualEn] ?? '' }} />
             </section>
           );

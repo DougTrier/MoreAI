@@ -32,7 +32,7 @@ pub struct PipelineStep {
     pub id: String,
     pub label: String,
     pub step_type: StepType,
-    /// For internal steps: worker name (video, music, voice, image, knowledge, writing, tts, threed)
+    /// For internal steps: worker name (video, music, voice, image, knowledge, writing, tts)
     pub worker: Option<String>,
     /// For external steps: app_id from external_apps table
     pub app_id: Option<String>,
@@ -143,7 +143,6 @@ fn internal_worker_label(worker: &str) -> &'static str {
         "voice" => "Voice Worker",
         "image" => "Image Worker",
         "tts" => "TTS Worker",
-        "threed" => "3D Worker",
         "knowledge" => "Knowledge Worker",
         "writing" => "Writing Worker",
         "state" => "State Store",
@@ -157,7 +156,6 @@ fn est_secs_for_step(step: &PipelineStep) -> i64 {
             "video" => 30,
             "music" => 120,
             "voice" => 20,
-            "threed" => 90,
             _ => 10,
         },
         StepType::External => 15,

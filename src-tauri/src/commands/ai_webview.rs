@@ -184,6 +184,7 @@ fn validate_url_policy(url: &Url) -> Result<(), String> {
 
 fn inject_coe_dock(window: &tauri::WebviewWindow) {
     let _dock_id = COE_DOCK_ELEMENT_ID;
+    // Injects COE_DOCK_SCRIPT, a static app-owned string; no user or AI input.
     let _ = window.eval(COE_DOCK_SCRIPT);
 }
 
@@ -328,6 +329,7 @@ pub async fn webview_go_back(
         .get_webview_window(WEBVIEW_LABEL)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
     browser
+        // Injects a static browser-history command; no user or AI input.
         .eval("history.back();")
         .map_err(|e| format!("Back navigation failed: {e}"))?;
     let mut guard = state.lock().await;
@@ -344,6 +346,7 @@ pub async fn webview_go_forward(
         .get_webview_window(WEBVIEW_LABEL)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
     browser
+        // Injects a static browser-history command; no user or AI input.
         .eval("history.forward();")
         .map_err(|e| format!("Forward navigation failed: {e}"))?;
     let mut guard = state.lock().await;
@@ -588,6 +591,8 @@ pub async fn eval_get_result(
         cid = cid
     );
 
+    // Injects a callback wrapper around js_expr. Callers pass static app-owned extraction scripts,
+    // JSON-escaped selector expressions, or developer-mode user script input gated below.
     if let Err(e) = browser.eval(&wrapped) {
         app.state::<EvalCallbackState>()
             .pending
@@ -952,6 +957,7 @@ pub async fn webview_execute_script(
     let browser = app
         .get_webview_window(WEBVIEW_LABEL)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+    // script is user/developer supplied and not sanitized; developer_mode=true is the explicit allowlist gate.
     eval_get_result(&app, &browser, &script).await
 }
 

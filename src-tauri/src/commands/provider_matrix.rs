@@ -27,43 +27,6 @@ fn registry() -> &'static AdapterMap {
     PROVIDERS.get_or_init(|| {
         let mut map: AdapterMap = HashMap::new();
         // OpenAIAdapter implements ModelAdapter (streaming), not ProviderAdapter (health probe).
-        // Lane A — 3D Studio
-        map.insert(
-            "replicate",
-            Box::new(crate::adapters::replicate::ReplicateAdapter),
-        );
-        map.insert(
-            "stability",
-            Box::new(crate::adapters::stability::StabilityAdapter),
-        );
-        map.insert("meshy", Box::new(crate::adapters::meshy::MeshyAdapter));
-        map.insert("tripo", Box::new(crate::adapters::tripo::TripoAdapter));
-        // Lane B — Game Studio
-        map.insert(
-            "leonardo",
-            Box::new(crate::adapters::leonardo::LeonardoAdapter),
-        );
-        map.insert(
-            "scenario",
-            Box::new(crate::adapters::scenario::ScenarioAdapter),
-        );
-        map.insert(
-            "recraft",
-            Box::new(crate::adapters::recraft::RecraftAdapter),
-        );
-        map.insert(
-            "ideogram",
-            Box::new(crate::adapters::ideogram::IdeogramAdapter),
-        );
-        // Lane C — Avatar Studio
-        map.insert("d_id", Box::new(crate::adapters::d_id::DIdAdapter));
-        map.insert("heygen", Box::new(crate::adapters::heygen::HeyGenAdapter));
-        map.insert(
-            "synthesia",
-            Box::new(crate::adapters::synthesia::SynthesiaAdapter),
-        );
-        map.insert("akool", Box::new(crate::adapters::akool::AkoolAdapter));
-        // Lane D — Music / Voice
         map.insert(
             "elevenlabs",
             Box::new(crate::adapters::elevenlabs::ElevenLabsAdapter),
@@ -410,22 +373,6 @@ pub async fn verify_provider_key(
 pub async fn get_setup_wizard(provider: String) -> Result<WizardConfig, String> {
     let json = match provider.as_str() {
         "openai" => include_str!("../provider_configs/openai.json"),
-        // Lane A — 3D Studio
-        "replicate" => include_str!("../provider_configs/replicate.json"),
-        "stability" => include_str!("../provider_configs/stability.json"),
-        "meshy" => include_str!("../provider_configs/meshy.json"),
-        "tripo" => include_str!("../provider_configs/tripo.json"),
-        // Lane B — Game Studio
-        "leonardo" => include_str!("../provider_configs/leonardo.json"),
-        "scenario" => include_str!("../provider_configs/scenario.json"),
-        "recraft" => include_str!("../provider_configs/recraft.json"),
-        "ideogram" => include_str!("../provider_configs/ideogram.json"),
-        // Lane C — Avatar Studio
-        "d_id" => include_str!("../provider_configs/d_id.json"),
-        "heygen" => include_str!("../provider_configs/heygen.json"),
-        "synthesia" => include_str!("../provider_configs/synthesia.json"),
-        "akool" => include_str!("../provider_configs/akool.json"),
-        // Lane D — Music / Voice
         "elevenlabs" => include_str!("../provider_configs/elevenlabs.json"),
         "playht" => include_str!("../provider_configs/playht.json"),
         "openai_tts" => include_str!("../provider_configs/openai_tts.json"),

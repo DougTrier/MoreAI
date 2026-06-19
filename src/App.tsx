@@ -1909,7 +1909,7 @@ function AppInner() {
                 className="btn-ollama-restart"
                 onClick={handleRestartOllama}
                 disabled={ollamaRestarting || ollamaToggling}
-                title={t('app.ollamaRestartTitle', 'Kill and restart Ollama (clears stale state)')}
+                title={t('app.ollamaRestartTitle', 'Restart the More AI-owned Ollama server')}
               >
                 {ollamaRestarting ? '↺…' : '↺'}
               </button>

@@ -9,15 +9,65 @@
 //! - Execution is capped at 30 s via a blocking-thread deadline.
 //!
 //! This is a user-facing terminal (user types every command). There is no
-//! AI-automated execution path to this command handler.
+//! AI-automated execution path to this command handler; AI and stored skill
+//! commands must route through shell_skill_registry, where tier approvals are
+//! enforced before execution.
 
+use serde::Serialize;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+use tauri::Manager;
 use tokio::task;
 
 const MAX_CMD_BYTES: usize = 4 * 1024;
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 
+#[derive(Serialize)]
+struct TerminalAuditEntry<'a> {
+    timestamp: String,
+    command: &'a str,
+    working_dir: &'a str,
+    user_approved: bool,
+    source: &'static str,
+}
+
+fn terminal_audit_log_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("terminal audit app data dir: {e}"))?
+        .join("audit");
+    fs::create_dir_all(&dir).map_err(|e| format!("terminal audit mkdir: {e}"))?;
+    Ok(dir.join("terminal_commands.jsonl"))
+}
+
+fn append_terminal_audit(
+    app: &tauri::AppHandle,
+    working_dir: &str,
+    command: &str,
+) -> Result<(), String> {
+    let entry = TerminalAuditEntry {
+        timestamp: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        command,
+        working_dir,
+        user_approved: true,
+        source: "ide_terminal",
+    };
+    let line =
+        serde_json::to_string(&entry).map_err(|e| format!("terminal audit serialize: {e}"))?;
+    let path = terminal_audit_log_path(app)?;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| format!("terminal audit open {}: {e}", path.display()))?;
+    writeln!(file, "{line}").map_err(|e| format!("terminal audit write: {e}"))
+}
+
 #[tauri::command]
 pub async fn execute_terminal_command(
+    app: tauri::AppHandle,
     working_dir: String,
     command: String,
 ) -> Result<String, String> {
@@ -38,6 +88,8 @@ pub async fn execute_terminal_command(
                 .unwrap_or_else(|_| ".".to_string())
         }
     };
+
+    append_terminal_audit(&app, &wd, &command)?;
 
     let cmd = command.clone();
 

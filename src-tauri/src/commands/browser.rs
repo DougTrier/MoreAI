@@ -227,7 +227,7 @@ async fn check_approval(
         &format!("browser:approval_required:{}", session_id),
         &event_payload,
     )
-    .unwrap();
+    .map_err(|e| format!("browser approval event emit failed: {e}"))?;
 
     let approved = wait_for_approval(app, &approval_id).await;
 
@@ -348,7 +348,7 @@ async fn execute_action(
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
-        .unwrap();
+        .map_err(|e| format!("browser action client build failed: {e}"))?;
     let start_time = std::time::Instant::now();
 
     let resp = client
@@ -369,7 +369,10 @@ async fn execute_action(
     // Save screenshot to disk if present
     let mut screenshot_path = None;
     if let Some(b64) = result["screenshot_b64"].as_str() {
-        let app_dir = app.path().app_data_dir().unwrap();
+        let app_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| format!("browser screenshot app data dir: {e}"))?;
         let ss_dir = app_dir.join("browser_screenshots").join(session_id);
         let _ = std::fs::create_dir_all(&ss_dir);
         let ts = chrono::Utc::now().timestamp_millis();
@@ -385,7 +388,10 @@ async fn execute_action(
     let step_record = sqlx::query!(
         "SELECT IFNULL(MAX(step_number), 0) + 1 as next_step FROM browser_action_log WHERE browser_session_id = ?",
         session_id
-    ).fetch_one(&*pool.pool).await.unwrap();
+    )
+    .fetch_one(&*pool.pool)
+    .await
+    .map_err(|e| format!("browser action step lookup: {e}"))?;
 
     let next_step = step_record.next_step;
     let id = uuid::Uuid::new_v4().to_string();
@@ -420,7 +426,7 @@ async fn execute_action(
     }
 
     app.emit(&format!("browser:step:{}", session_id), &result)
-        .unwrap();
+        .map_err(|e| format!("browser step event emit failed: {e}"))?;
 
     Ok(result)
 }
@@ -553,7 +559,7 @@ pub async fn browser_download_file(
     let app_data_dir = app
         .path()
         .app_data_dir()
-        .unwrap()
+        .map_err(|e| format!("browser download app data dir: {e}"))?
         .to_string_lossy()
         .to_string();
     let payload = serde_json::json!({ "session_id": session_id, "element_index": element_index, "app_data_dir": app_data_dir });
@@ -592,7 +598,7 @@ pub async fn browser_start_task(
         &format!("browser:started:{}", session_id),
         serde_json::json!({"browser_session_id": id}),
     )
-    .unwrap();
+    .map_err(|e| format!("browser started event emit failed: {e}"))?;
     Ok(id)
 }
 
@@ -726,7 +732,7 @@ pub async fn browser_save_session_profile(
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
-        .unwrap();
+        .map_err(|e| format!("browser profile save client build failed: {e}"))?;
     let resp = client
         .post(server_url("/save_session_profile"))
         .json(&payload)
@@ -779,7 +785,7 @@ pub async fn browser_load_session_profile(
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
-        .unwrap();
+        .map_err(|e| format!("browser profile load client build failed: {e}"))?;
     let resp = client
         .post(server_url("/load_session_profile"))
         .json(&payload)
@@ -834,7 +840,7 @@ pub async fn browser_export_trace(
     let app_data_dir = app
         .path()
         .app_data_dir()
-        .unwrap()
+        .map_err(|e| format!("browser export app data dir: {e}"))?
         .to_string_lossy()
         .to_string();
     let payload = serde_json::json!({ "session_id": session_id, "app_data_dir": app_data_dir });
@@ -842,7 +848,7 @@ pub async fn browser_export_trace(
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
-        .unwrap();
+        .map_err(|e| format!("browser trace export client build failed: {e}"))?;
     let resp = client
         .post(server_url("/export_trace"))
         .json(&payload)
@@ -1061,7 +1067,19 @@ async fn run_agent_loop(
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(120))
         .build()
-        .unwrap();
+        .map_err(|e| {
+            let msg = format!("browser agent client build failed: {e}");
+            emit_error(&app, &session_id, &msg);
+            msg
+        });
+    let client = match client {
+        Ok(client) => client,
+        Err(msg) => {
+            update_session_status(&pool, &session_id, "error").await;
+            eprintln!("[browser] {msg}");
+            return;
+        }
+    };
     let tools = browser_tool_definitions();
     let max_steps = 20usize;
 
@@ -1474,7 +1492,7 @@ pub async fn browser_scan_model(
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
-        .unwrap();
+        .map_err(|e| format!("browser support probe client build failed: {e}"))?;
     let mut req = client.post(&chat_url).json(&body);
     match provider_type.as_str() {
         "anthropic" => {
@@ -1512,7 +1530,10 @@ pub async fn browser_scan_model(
 // ── Python Process Helpers ────────────────────────────────────────────────────
 
 fn extract_server_script(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_data_dir().unwrap();
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("browser script app data dir: {e}"))?;
     let p = dir.join("browser_server.py");
     std::fs::write(&p, SERVER_SCRIPT).map_err(|e| e.to_string())?;
     Ok(p)
@@ -1537,7 +1558,9 @@ fn launch_server(
         .spawn()
         .map_err(|e| format!("Cannot start browser server: {e}"))?;
     let pid = child.id();
-    *SERVER_PID.lock().unwrap() = Some(pid);
+    *SERVER_PID
+        .lock()
+        .map_err(|_| "browser server pid mutex poisoned".to_string())? = Some(pid);
     crate::commands::port_manager::register_owned_process(SERVER_PORT, pid, "Browser Agent");
     // AUDIT-CRIT-012: Reap on exit — prevents zombie/orphan accumulation
     std::thread::spawn(move || {

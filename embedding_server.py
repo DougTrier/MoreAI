@@ -45,8 +45,8 @@ try:
                 return _SR("Unauthorized", status_code=401)
             return await call_next(request)
     app.add_middleware(_TokenAuth)
-except Exception:
-    pass  # If starlette not available, skip auth
+except Exception as exc:
+    raise RuntimeError("Sidecar auth middleware is required") from exc
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["tauri://localhost", "http://tauri.localhost", "http://localhost:1420", "http://127.0.0.1:1420"],

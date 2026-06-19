@@ -9,6 +9,7 @@
   border-top: 1px solid rgba(255,255,255,0.07);
   width: 100%;
   box-sizing: border-box;
+  container-type: inline-size;
 }
 
 .tts-main-row {
@@ -35,6 +36,7 @@
   align-items: center;
   gap: 5px;
   padding: 4px 8px;
+  min-height: 30px;
   border: 2px solid #f97316;
   border-radius: 6px;
   background: rgba(249,115,22,0.10);
@@ -71,7 +73,24 @@
   color: #bbf7d0;
 }
 .tts-icon    { font-size: 0.95rem; flex-shrink: 0; }
-.tts-name    { flex: 1; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tts-icon--dugbee,
+.tts-item-icon--dugbee {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 18px;
+  border: 1px solid rgba(34,197,94,0.46);
+  border-radius: 5px;
+  background: rgba(34,197,94,0.14);
+  color: #bbf7d0;
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-size: 0.58rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+.tts-name    { flex: 1; overflow: hidden; text-overflow: ellipsis; min-width: 0; text-align: center; }
 .tts-chevron { font-size: 0.58rem; opacity: 0.8; flex-shrink: 0; }
 
 /* Session active dot in button */
@@ -371,7 +390,8 @@
 }
 
 .tts-coe-controls {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(150px, 0.95fr) minmax(0, 1.05fr);
   align-items: center;
   gap: 4px;
   min-width: 0;
@@ -385,16 +405,24 @@
   border-radius: 5px;
   background: rgba(10,14,30,0.74);
   color: #dbeafe;
-  font-size: 0.66rem;
+  font-size: 0.64rem;
   font-weight: 700;
+  width: 100%;
+  padding: 0 6px;
 }
 
 .tts-coe-mode {
-  flex: 0 0 128px;
+  min-width: 0;
 }
 
 .tts-coe-brain {
-  flex: 1;
+  min-width: 0;
+}
+
+@container (max-width: 360px) {
+  .tts-coe-controls {
+    grid-template-columns: 1fr;
+  }
 }
 
 .tts-coe-notice {

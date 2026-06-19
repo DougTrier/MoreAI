@@ -8,6 +8,13 @@ import './BitNetModelBrowser.css';
 
 const openUrl = (url: string) => invoke('open_external_url', { url }).catch(console.error);
 
+const BITNET_ENGINE_DOWNLOAD_CONFIRM =
+  'More AI will download a BitNet/llama.cpp engine archive from the latest GitHub release before installing it. Continue?';
+
+function confirmBitNetEngineDownload(): boolean {
+  return typeof window !== 'undefined' && window.confirm(BITNET_ENGINE_DOWNLOAD_CONFIRM);
+}
+
 interface BitNetBrowserModel {
   id: string;
   tag: string;
@@ -275,10 +282,14 @@ export default function BitNetModelBrowser() {
   // ── Engine actions ────────────────────────────────────────────────────────
 
   const handleInstallEngine = () => {
+    if (!confirmBitNetEngineDownload()) {
+      setEngineError('BitNet engine install canceled before external download.');
+      return;
+    }
     setEngineInstalling(true);
     setEngineError(null);
     setInstallProgress({ stage: 'Starting…', pct: 0 });
-    invoke('download_bitnet_engine')
+    invoke('download_bitnet_engine', { confirmedExternalDownload: true })
       .catch(e => {
         setEngineError(String(e));
         setEngineInstalling(false);
@@ -310,11 +321,15 @@ export default function BitNetModelBrowser() {
   };
 
   const handleUpdate = () => {
+    if (!confirmBitNetEngineDownload()) {
+      setEngineError('BitNet engine update canceled before external download.');
+      return;
+    }
     setUpdateInProgress(true);
     setEngineInstalling(true);
     setEngineError(null);
     setInstallProgress({ stage: 'Starting update…', pct: 0 });
-    invoke('update_bitnet_engine')
+    invoke('update_bitnet_engine', { confirmedExternalDownload: true })
       .then(() => {
         setUpdateAvailable(null);
         return invoke<EngineStatus>('get_bitnet_engine_status').then(setEngine);

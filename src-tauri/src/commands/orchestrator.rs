@@ -161,17 +161,6 @@ fn get_registry() -> std::sync::MutexGuard<'static, Option<HashMap<String, Servi
                 required_vram_gb: 2.0,
             },
         );
-        m.insert(
-            "threed".to_string(),
-            ServiceInfo {
-                id: "threed".to_string(),
-                name: "3D Studio".to_string(),
-                port: 7867,
-                status: "stopped".to_string(),
-                vram_gb: 0.0,
-                required_vram_gb: 8.0,
-            },
-        );
         *reg = Some(m);
     }
     reg

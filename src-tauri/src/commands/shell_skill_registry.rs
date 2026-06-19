@@ -255,6 +255,19 @@ const HARD_BLOCKED_PATTERNS: &[&str] = &[
     "format-volume",
     "clear-disk",
     "initialize-disk",
+    // Encoded PowerShell and Invoke-Expression patterns.
+    "-enc",
+    "-encodedcommand",
+    "frombase64string",
+    "iex(",
+    "invoke-expression",
+    "powershell.exe -enc",
+    "powershell.exe -encodedcommand",
+    "pwsh.exe -enc",
+    "pwsh.exe -encodedcommand",
+    "pwsh.*-enc",
+    "pwsh.*-encodedcommand",
+    "pwsh.*frombase64string",
 ];
 
 fn is_hard_blocked(command: &str) -> bool {
@@ -1043,6 +1056,11 @@ mod tests {
     #[test]
     fn custom_skill_hard_block_patterns_remain_enforced() {
         assert!(is_hard_blocked("Remove-Item -Recurse C:\\fixture"));
+        assert!(is_hard_blocked("powershell.exe -EncodedCommand SQBFAFgA"));
+        assert!(is_hard_blocked("pwsh.exe -enc SQBFAFgA"));
+        assert!(is_hard_blocked("[Convert]::FromBase64String('SQBFAFgA')"));
+        assert!(is_hard_blocked("IEX($payload)"));
+        assert!(is_hard_blocked("Invoke-Expression $payload"));
     }
 
     #[tokio::test]

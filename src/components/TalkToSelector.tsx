@@ -113,6 +113,9 @@ const COE_BRAIN_NOTICE_KEY = 'coe_brain_notice';
 const COE_TALK_TO_LIST_KEY = 'coe_talk_to_entries';
 const COE_BRAIN_CONFIG_EVENT = 'coe:brain-config-changed';
 const DEFAULT_DUGBEE_TTS_ENGINE_LABEL = 'DugBee Local TTS';
+const DUGBEE_LOCAL_TALK_TO_ID = 'dugbee_local';
+const DEFAULT_TALK_TO_ICON = 'AI';
+const DUGBEE_TALK_TO_ICON = 'DB';
 const TALK_TO_MENU_MIN_WIDTH = 260;
 const TALK_TO_MENU_MAX_WIDTH = 420;
 const TALK_TO_MENU_MAX_HEIGHT = 400;
@@ -162,6 +165,21 @@ function readDugBeeTtsStatus(): { status: DugBeeTtsStatus; engineLabel: string }
     status: globalStatus?.status ?? 'warming',
     engineLabel: globalStatus?.engineLabel || DEFAULT_DUGBEE_TTS_ENGINE_LABEL,
   };
+}
+
+function isDugBeeLocalEntry(entry: Pick<TalkToEntry, 'id' | 'group'> | undefined): boolean {
+  return entry?.id === DUGBEE_LOCAL_TALK_TO_ID || entry?.group === 'dugbee';
+}
+
+function getTalkToDisplayIcon(entry: TalkToEntry | undefined): string {
+  if (isDugBeeLocalEntry(entry)) return DUGBEE_TALK_TO_ICON;
+  const icon = entry?.icon?.trim();
+  if (!icon || /[�Ââð]/.test(icon)) return DEFAULT_TALK_TO_ICON;
+  return icon;
+}
+
+function getTalkToIconClass(baseClass: string, entry: TalkToEntry | undefined): string {
+  return isDugBeeLocalEntry(entry) ? `${baseClass} ${baseClass}--dugbee` : baseClass;
 }
 
 function readStorage(key: string, fallback = ''): string {
@@ -715,7 +733,7 @@ export default function TalkToSelector() {
         aria-haspopup="listbox"
         aria-expanded={open}
       >
-        <span className="tts-icon">{activeEntry?.icon ?? '🤖'}</span>
+        <span className={getTalkToIconClass('tts-icon', activeEntry)}>{getTalkToDisplayIcon(activeEntry)}</span>
         <span className="tts-name">{activeEntry?.label ?? (loading ? 'Scanning…' : 'Choose…')}</span>
         {sessionActive && (
           <span className="tts-session-dot" title={`Session active with ${sessionLabel}`}>●</span>
@@ -746,8 +764,8 @@ export default function TalkToSelector() {
             data-testid="coe-brain-mode-select"
             title="Choose whether COE follows Talk To or uses a dedicated brain"
           >
-            <option value="inherit">Use current Talk To</option>
-            <option value="dedicated">Use dedicated COE Brain</option>
+            <option value="inherit">Current Talk To</option>
+            <option value="dedicated">Dedicated COE Brain</option>
           </select>
           {coeBrainMode === 'dedicated' && (
             <select
@@ -835,7 +853,7 @@ export default function TalkToSelector() {
               role="option"
               aria-selected={dugbeeEntry.id === active}
             >
-              <span className="tts-item-icon">{dugbeeEntry.icon}</span>
+              <span className={getTalkToIconClass('tts-item-icon', dugbeeEntry)}>{getTalkToDisplayIcon(dugbeeEntry)}</span>
               <span className="tts-item-label">{dugbeeEntry.label}</span>
               <span className="tts-item-badges">
                 <CostBadge costClass="free" inline />
@@ -866,7 +884,7 @@ export default function TalkToSelector() {
               role="option"
               aria-selected={e.id === active}
             >
-              <span className="tts-item-icon">{e.icon}</span>
+              <span className={getTalkToIconClass('tts-item-icon', e)}>{getTalkToDisplayIcon(e)}</span>
               <span className="tts-item-label">{e.label}</span>
               <span className="tts-item-badges">
                 <CostBadge costClass={e.cost_class} inline />
@@ -917,7 +935,7 @@ export default function TalkToSelector() {
                   role="option"
                   aria-selected={e.id === active}
                 >
-                  <span className="tts-item-icon">{e.icon}</span>
+                  <span className={getTalkToIconClass('tts-item-icon', e)}>{getTalkToDisplayIcon(e)}</span>
                   <span className="tts-item-label">{e.label}</span>
                   <span className="tts-item-badges">
                     <CostBadge costClass={e.cost_class} inline />
@@ -945,7 +963,7 @@ export default function TalkToSelector() {
               role="option"
               aria-selected={e.id === active}
             >
-              <span className="tts-item-icon">{e.icon}</span>
+              <span className={getTalkToIconClass('tts-item-icon', e)}>{getTalkToDisplayIcon(e)}</span>
               <span className="tts-item-label">{e.label}</span>
               <span className="tts-item-badges">
                 <CostBadge costClass={e.cost_class} inline />

@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: asset: http://asset.localhost https://asset.localhost; media-src 'self' blob: asset: http://asset.localhost https://asset.localhost; connect-src 'self' http://127.0.0.1:* asset: http://asset.localhost https://asset.localhost; frame-src 'self' blob: data: asset: http://asset.localhost https://asset.localhost; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: asset: http://asset.localhost https://asset.localhost; media-src 'self' blob: asset: http://asset.localhost https://asset.localhost; connect-src 'self' http://127.0.0.1:* asset: http://asset.localhost https://asset.localhost; frame-src 'self' blob: data: asset: http://asset.localhost https://asset.localhost; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
       "assetProtocol": {
         "enable": true,
         "scope": [
@@ -53,7 +53,7 @@
     "publisher": "Trier OS",
     "copyright": "Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.",
     "shortDescription": "The complete local AI creation platform",
-    "longDescription": "More AI by Trier OS is a private, local-first AI platform for creation, coding, voice, music, 3D, and more. Runs on your machine. Your data never leaves.",
+    "longDescription": "More AI by Trier OS is a private, local-first AI platform for creation, coding, voice, music, and more. Runs on your machine. Your data never leaves.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
