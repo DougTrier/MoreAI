@@ -5532,7 +5532,11 @@ export default function SettingsWorkspace({ initialSection, onNavigate, gpuVram 
 
       <div className="settings-content">
         {activeSection === 'governance'   && <GovernancePack />}
-        {activeSection === 'models'       && <ModelDownloaderPanel onNavigate={onNavigate} gpuVram={gpuVram} />}
+        {activeSection === 'models'       && (
+          <div className="settings-local-llm" data-testid="settings-local-llm">
+            <ModelDownloaderPanel onNavigate={onNavigate} gpuVram={gpuVram} />
+          </div>
+        )}
         {activeSection === 'diagnostics'  && <ModelHealthPanel />}
         {activeSection === 'performance'  && <GpuPanel />}
         {activeSection === 'services'     && <ServicesPanel />}

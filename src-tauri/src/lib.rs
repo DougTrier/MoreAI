@@ -878,6 +878,7 @@ pub fn run() {
             model_health::get_model_health_status,
             model_health::ping_all_models_health,
             commands::models::list_models,
+            commands::benchmark_metrics::refresh_benchmark_metrics,
             commands::models::create_model,
             commands::models::update_model,
             commands::models::delete_model,

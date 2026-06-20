@@ -25,6 +25,20 @@ import {
   type CoeSpeechMode,
 } from '../lib/coeVoiceDocumentContract';
 
+const closingAudioContexts = new WeakSet<AudioContext>();
+
+function closeAudioContextQuietly(ctx: AudioContext | null | undefined): void {
+  if (!ctx || ctx.state === 'closed' || closingAudioContexts.has(ctx)) return;
+  closingAudioContexts.add(ctx);
+  try {
+    void ctx.close()
+      .catch(() => {})
+      .finally(() => closingAudioContexts.delete(ctx));
+  } catch {
+    closingAudioContexts.delete(ctx);
+  }
+}
+
 // ── Types (mirror voice_conductor.rs) ─────────────────────────────────────────
 
 type VoiceMode =
@@ -359,7 +373,7 @@ export default function VoiceControlCenter({
     if (micTestTimeoutRef.current) { clearTimeout(micTestTimeoutRef.current); micTestTimeoutRef.current = null; }
     if (audioTestRafRef.current) { cancelAnimationFrame(audioTestRafRef.current); audioTestRafRef.current = null; }
     if (audioTestStreamRef.current) { audioTestStreamRef.current.getTracks().forEach(t => t.stop()); audioTestStreamRef.current = null; }
-    if (audioTestCtxRef.current) { try { audioTestCtxRef.current.close(); } catch { /* ignore */ } audioTestCtxRef.current = null; }
+    if (audioTestCtxRef.current) { closeAudioContextQuietly(audioTestCtxRef.current); audioTestCtxRef.current = null; }
     audioTestAnalyserRef.current = null;
     setAudioTestMicLevel(0);
     if (!keepResult) { setAudioTestMicStatus('idle'); setAudioTestPeakLevel(0); }
@@ -1040,7 +1054,7 @@ export default function VoiceControlCenter({
       }
       // Close AudioContext (stored separately so it's always reachable)
       if (audioTestCtxRef.current) {
-        try { audioTestCtxRef.current.close(); } catch { /* ignore */ }
+        closeAudioContextQuietly(audioTestCtxRef.current);
         audioTestCtxRef.current = null;
       }
       audioTestAnalyserRef.current = null;

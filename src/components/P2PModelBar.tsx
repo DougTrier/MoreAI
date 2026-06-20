@@ -17,6 +17,20 @@ import { parseQuant, quantClass, isBitNet } from '../utils/quantUtils';
 import { findLocalModelConflict, localConflictMessage } from '../lib/localModelConflict';
 import { filterSelectableModels } from '../lib/modelUtils';
 
+const closingAudioContexts = new WeakSet<AudioContext>();
+
+function closeAudioContextQuietly(ctx: AudioContext | null | undefined): void {
+  if (!ctx || ctx.state === 'closed' || closingAudioContexts.has(ctx)) return;
+  closingAudioContexts.add(ctx);
+  try {
+    void ctx.close()
+      .catch(() => {})
+      .finally(() => closingAudioContexts.delete(ctx));
+  } catch {
+    closingAudioContexts.delete(ctx);
+  }
+}
+
 interface SwarmPreset {
   id: string;
   name: string;
@@ -228,7 +242,7 @@ export default function P2PModelBar({ onModelsChange, statusLabel }: P2PModelBar
     return () => {
       try { beeSource.current?.stop(0); } catch (_) {}
       beeSource.current?.disconnect();
-      beeAudioCtx.current?.close();
+      closeAudioContextQuietly(beeAudioCtx.current);
     };
   }, []);
 

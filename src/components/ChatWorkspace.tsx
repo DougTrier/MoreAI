@@ -48,6 +48,20 @@ import { parseQuant, quantClass, isBitNet } from '../utils/quantUtils';
 import { listen } from '../lib/tauriEvents';
 import { save as dialogSave } from '@tauri-apps/plugin-dialog';
 import { useBrain } from '../lib/brainContext';
+
+const closingAudioContexts = new WeakSet<AudioContext>();
+
+function closeAudioContextQuietly(ctx: AudioContext | null | undefined): void {
+  if (!ctx || ctx.state === 'closed' || closingAudioContexts.has(ctx)) return;
+  closingAudioContexts.add(ctx);
+  try {
+    void ctx.close()
+      .catch(() => {})
+      .finally(() => closingAudioContexts.delete(ctx));
+  } catch {
+    closingAudioContexts.delete(ctx);
+  }
+}
 import { useTranslation } from '../i18n';
 import type { ModelRecord } from '../types/models';
 import { PROVIDER_LABELS } from '../types/models';
@@ -704,7 +718,7 @@ export default function ChatWorkspace({
     return () => {
       try { beeSource.current?.stop(0); } catch (_) {}
       beeSource.current?.disconnect();
-      beeAudioCtx.current?.close();
+      closeAudioContextQuietly(beeAudioCtx.current);
     };
   }, []);
   const onlinePopoverRef = useRef<HTMLDivElement>(null);
@@ -4220,9 +4234,7 @@ export default function ChatWorkspace({
                   ? t('chat.placeholderHistorical', "Viewing a past conversation — click 'Back to Chat' to continue.")
                   : activeModelIds.length === 0
                     ? t('chat.placeholderNoActive', 'Select a model from the bar above...')
-                    : activeModels.every(m => m.source_class === 'local_video')
-                      ? t('chat.placeholderVideo', 'Describe the video you want to generate…')
-                      : activeIntentPlaceholder
+                    : activeIntentPlaceholder
             }
             value={prompt}
             onChange={e => !isHistorical && setPrompt(e.target.value)}

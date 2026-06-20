@@ -517,12 +517,12 @@ body::before {
 /* Persistent COE command bar: lives in the unused header space beside nav */
 .coe-command-bar {
   position: relative;
-  flex: 1 1 360px;
-  max-width: 560px;
-  min-width: 300px;
-  align-self: stretch;
+  flex: 1 1 620px;
+  max-width: 700px;
+  min-width: 460px;
+  align-self: center;
   margin: 4px 8px 4px auto;
-  padding: 5px 8px;
+  padding: 4px 8px;
   border: 1px solid rgba(99, 102, 241, 0.22);
   border-radius: 8px;
   background: #070a14;
@@ -530,7 +530,7 @@ body::before {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
@@ -557,12 +557,24 @@ body::before {
 }
 
 .coe-command-bar__context {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 1 132px;
+  max-width: 150px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #a5b4fc;
   font-weight: 700;
+}
+
+.coe-command-bar__context-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .coe-command-bar__brain,
@@ -585,8 +597,8 @@ body::before {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex: 1 1 210px;
-  max-width: 270px;
+  flex: 0 1 225px;
+  max-width: 240px;
   padding: 1px 4px 1px 6px;
 }
 
@@ -597,7 +609,7 @@ body::before {
 
 .coe-command-bar__brain-select {
   min-width: 0;
-  height: 18px;
+  height: 21px;
   border: 1px solid rgba(99, 102, 241, 0.26);
   border-radius: 999px;
   background: rgba(10, 14, 30, 0.86);
@@ -652,8 +664,7 @@ body::before {
 
 @media (max-width: 1400px) {
   .coe-command-bar__context {
-    flex: 0 1 78px;
-    max-width: 78px;
+    display: none;
   }
 
   .coe-command-bar__voice,
@@ -700,6 +711,8 @@ body::before {
   color: #86efac;
   border-color: rgba(34, 197, 94, 0.18);
   background: rgba(34, 197, 94, 0.08);
+  flex: 0 0 auto;
+  max-width: 88px;
 }
 
 .coe-command-bar__mode-chip {
@@ -716,7 +729,6 @@ body::before {
 }
 
 .coe-command-bar__shortcut {
-  margin-left: auto;
   color: var(--color-text-dim);
   font-family: var(--font-mono);
   font-size: 9px;
@@ -731,7 +743,8 @@ body::before {
   border: 1px solid rgba(255,255,255,0.08);
   color: var(--color-text-secondary);
   border-radius: 5px;
-  padding: 1px 6px;
+  height: 25px;
+  padding: 0 6px;
   font-size: 10px;
   cursor: pointer;
   white-space: nowrap;
@@ -757,7 +770,9 @@ body::before {
 .coe-command-bar__input-row {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .coe-command-bar__mode,
@@ -773,8 +788,8 @@ body::before {
 }
 
 .coe-command-bar__mode {
-  width: 66px;
-  height: 27px;
+  width: 62px;
+  height: 25px;
   border-radius: 7px;
   border: 1px solid rgba(99, 102, 241, 0.34);
   color: #c4b5fd;
@@ -793,17 +808,17 @@ body::before {
 
 .coe-command-bar__input {
   flex: 1;
-  min-width: 0;
-  height: 27px;
+  min-width: 104px;
+  height: 25px;
   max-height: 58px;
   resize: none;
   border-radius: 999px;
   border: 1px solid rgba(255,255,255,0.10);
   background: rgba(255,255,255,0.045);
   color: var(--color-text-primary);
-  padding: 5px 11px;
-  font-size: 12px;
-  line-height: 16px;
+  padding: 4px 10px;
+  font-size: 11px;
+  line-height: 15px;
   outline: none;
   overflow-y: auto;
 }
@@ -823,9 +838,9 @@ body::before {
 .coe-command-bar__stop,
 .coe-command-bar__enable,
 .coe-command-bar__toggle {
-  height: 27px;
+  height: 25px;
   border-radius: 7px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: 1px solid rgba(99, 102, 241, 0.36);
   background: rgba(99, 102, 241, 0.20);
   color: #e0e7ff;
@@ -873,8 +888,8 @@ body::before {
 }
 
 .coe-command-bar__info {
-  width: 27px;
-  height: 27px;
+  width: 25px;
+  height: 25px;
   border-radius: 7px;
   border: 1px solid rgba(99, 102, 241, 0.28);
   background: rgba(99, 102, 241, 0.10);
@@ -891,6 +906,8 @@ body::before {
 }
 
 .coe-command-bar__notice {
+  flex: 1 1 auto;
+  min-width: 0;
   color: #fde68a;
   font-size: 10px;
   line-height: 1.2;
@@ -904,6 +921,8 @@ body::before {
 }
 
 .coe-command-bar__metrics {
+  flex: 0 1 auto;
+  min-width: 0;
   color: #9ddcff;
   font-family: var(--font-mono);
   font-size: 9px;
@@ -912,6 +931,13 @@ body::before {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.coe-command-bar__notice-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .coe-session-panel {

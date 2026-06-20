@@ -70,6 +70,23 @@ pub struct ModelRecord {
     pub last_verified_at: Option<String>,
     pub effective_context_tokens: Option<i64>,
     pub context_safety_margin_pct: Option<f64>,
+    pub can_orchestrate: bool,
+    pub benchmark_source: Option<String>,
+    pub benchmark_source_url: Option<String>,
+    pub benchmark_source_model_name: Option<String>,
+    pub benchmark_source_provider_name: Option<String>,
+    pub benchmark_mode: Option<String>,
+    pub benchmark_overall_score: Option<f64>,
+    pub benchmark_agentic_score: Option<f64>,
+    pub benchmark_coding_score: Option<f64>,
+    pub benchmark_reasoning_score: Option<f64>,
+    pub benchmark_instruction_score: Option<f64>,
+    pub benchmark_math_score: Option<f64>,
+    pub benchmark_knowledge_score: Option<f64>,
+    pub benchmark_multimodal_score: Option<f64>,
+    pub benchmark_confidence: Option<String>,
+    pub benchmark_source_last_updated: Option<String>,
+    pub benchmark_retrieved_at: Option<String>,
     /// Active role badges earned in the Colosseum (score ≥ current threshold).
     /// e.g. ["conductor", "planner"]. Empty until first Colosseum evaluation.
     pub role_badges: Vec<String>,
@@ -123,7 +140,7 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
                  pricing_source_kind, pricing_source_url, pricing_checked_at,
                  pricing_observed_at, pricing_confidence, pricing_note,
                  created_at, updated_at, selection_status, last_verified_at,
-                 effective_context_tokens, context_safety_margin_pct
+                 effective_context_tokens, context_safety_margin_pct, can_orchestrate
          FROM model_selection_view
          ORDER BY COALESCE(input_cost_per_mtok, 999) ASC, display_name ASC"
     )
@@ -151,6 +168,11 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
     })
     .collect();
 
+    let benchmark_map =
+        crate::commands::benchmark_metrics::load_benchmark_summaries_for_models(&*state.pool)
+            .await
+            .unwrap_or_default();
+
     let mut records = Vec::new();
     for row in rows {
         use sqlx::Row;
@@ -158,16 +180,38 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
         let hint = key_store::get_key_hint(&id).await;
         let role_badges = badges_map.get(&id).cloned().unwrap_or_default();
         let offering_id = offering_map.get(&id).cloned();
+        let benchmark = benchmark_map.get(&id);
+        let display_name: String = row.get("display_name");
+        let provider_type: String = row.get("provider_type");
+        let source_class: String = row.get("source_class");
+        let model_name: String = row.get("model_name");
+        let max_context_tokens: Option<i64> = row.get("max_context_tokens");
+        let effective_context_tokens: Option<i64> = row.get("effective_context_tokens");
+        let can_orchestrate_db = row.try_get::<i64, _>("can_orchestrate").unwrap_or_default() != 0;
+        let has_conductor_badge = role_badges.iter().any(|badge| badge == "conductor");
+        let inferred_can_orchestrate =
+            crate::commands::benchmark_metrics::inferred_conductor_capability(
+                &display_name,
+                &provider_type,
+                &source_class,
+                &model_name,
+                max_context_tokens,
+                effective_context_tokens,
+                benchmark,
+            );
+        let can_orchestrate = has_conductor_badge
+            || inferred_can_orchestrate
+            || (can_orchestrate_db && benchmark.is_none());
 
         records.push(ModelRecord {
             id,
-            display_name: row.get("display_name"),
-            provider_type: row.get("provider_type"),
+            display_name,
+            provider_type,
             endpoint_url: row.get("endpoint_url"),
-            source_class: row.get("source_class"),
+            source_class,
             api_key_ref: row.get("api_key_ref"),
             key_hint: hint,
-            model_name: row.get("model_name"),
+            model_name,
             enabled: row.get::<i64, _>("enabled") != 0,
             supports_streaming: row.get::<i64, _>("supports_streaming") != 0,
             cert_fingerprint: row.get("cert_fingerprint"),
@@ -181,7 +225,7 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
             deprecated_reason: row.try_get("deprecated_reason").ok().flatten(),
             cost_tier: row.get("cost_tier"),
             shareable: row.get::<i64, _>("shareable") != 0,
-            max_context_tokens: row.get("max_context_tokens"),
+            max_context_tokens,
             supports_vision: row.get::<i64, _>("supports_vision") != 0,
             pricing_url: row.get("pricing_url"),
             input_cost_per_mtok: row.get("input_cost_per_mtok"),
@@ -202,8 +246,25 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
                 .try_get("selection_status")
                 .unwrap_or_else(|_| "selectable".to_string()),
             last_verified_at: row.get("last_verified_at"),
-            effective_context_tokens: row.get("effective_context_tokens"),
+            effective_context_tokens,
             context_safety_margin_pct: row.get("context_safety_margin_pct"),
+            can_orchestrate,
+            benchmark_source: benchmark.map(|m| m.source.clone()),
+            benchmark_source_url: benchmark.and_then(|m| m.source_url.clone()),
+            benchmark_source_model_name: benchmark.map(|m| m.source_model_name.clone()),
+            benchmark_source_provider_name: benchmark.and_then(|m| m.source_provider_name.clone()),
+            benchmark_mode: benchmark.and_then(|m| m.benchmark_mode.clone()),
+            benchmark_overall_score: benchmark.and_then(|m| m.overall_score),
+            benchmark_agentic_score: benchmark.and_then(|m| m.agentic_score),
+            benchmark_coding_score: benchmark.and_then(|m| m.coding_score),
+            benchmark_reasoning_score: benchmark.and_then(|m| m.reasoning_score),
+            benchmark_instruction_score: benchmark.and_then(|m| m.instruction_following_score),
+            benchmark_math_score: benchmark.and_then(|m| m.math_score),
+            benchmark_knowledge_score: benchmark.and_then(|m| m.knowledge_score),
+            benchmark_multimodal_score: benchmark.and_then(|m| m.multimodal_score),
+            benchmark_confidence: benchmark.map(|m| m.confidence.clone()),
+            benchmark_source_last_updated: benchmark.and_then(|m| m.source_last_updated.clone()),
+            benchmark_retrieved_at: benchmark.and_then(|m| m.retrieved_at.clone()),
             role_badges,
             offering_id,
         });
@@ -306,6 +367,23 @@ pub async fn create_model(
                     last_verified_at: None,
                     effective_context_tokens: None,
                     context_safety_margin_pct: None,
+                    can_orchestrate: false,
+                    benchmark_source: None,
+                    benchmark_source_url: None,
+                    benchmark_source_model_name: None,
+                    benchmark_source_provider_name: None,
+                    benchmark_mode: None,
+                    benchmark_overall_score: None,
+                    benchmark_agentic_score: None,
+                    benchmark_coding_score: None,
+                    benchmark_reasoning_score: None,
+                    benchmark_instruction_score: None,
+                    benchmark_math_score: None,
+                    benchmark_knowledge_score: None,
+                    benchmark_multimodal_score: None,
+                    benchmark_confidence: None,
+                    benchmark_source_last_updated: None,
+                    benchmark_retrieved_at: None,
                     role_badges: vec![],
                     offering_id: None,
                 });
@@ -363,6 +441,23 @@ pub async fn create_model(
         last_verified_at: None,
         effective_context_tokens: None,
         context_safety_margin_pct: None,
+        can_orchestrate: false,
+        benchmark_source: None,
+        benchmark_source_url: None,
+        benchmark_source_model_name: None,
+        benchmark_source_provider_name: None,
+        benchmark_mode: None,
+        benchmark_overall_score: None,
+        benchmark_agentic_score: None,
+        benchmark_coding_score: None,
+        benchmark_reasoning_score: None,
+        benchmark_instruction_score: None,
+        benchmark_math_score: None,
+        benchmark_knowledge_score: None,
+        benchmark_multimodal_score: None,
+        benchmark_confidence: None,
+        benchmark_source_last_updated: None,
+        benchmark_retrieved_at: None,
         role_badges: vec![],
         offering_id: None,
     };
@@ -465,6 +560,23 @@ pub async fn update_model(
         last_verified_at: None,
         effective_context_tokens: None,
         context_safety_margin_pct: None,
+        can_orchestrate: false,
+        benchmark_source: None,
+        benchmark_source_url: None,
+        benchmark_source_model_name: None,
+        benchmark_source_provider_name: None,
+        benchmark_mode: None,
+        benchmark_overall_score: None,
+        benchmark_agentic_score: None,
+        benchmark_coding_score: None,
+        benchmark_reasoning_score: None,
+        benchmark_instruction_score: None,
+        benchmark_math_score: None,
+        benchmark_knowledge_score: None,
+        benchmark_multimodal_score: None,
+        benchmark_confidence: None,
+        benchmark_source_last_updated: None,
+        benchmark_retrieved_at: None,
         role_badges: vec![],
         offering_id: None,
     };

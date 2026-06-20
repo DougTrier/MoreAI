@@ -91,6 +91,43 @@
   font-size: 13px;
 }
 
+.settings-local-llm {
+  width: min(1180px, 100%);
+  max-width: 100%;
+}
+
+.settings-local-llm .settings-description {
+  max-width: min(980px, 100%);
+}
+
+.settings-local-llm > .gov-card,
+.settings-local-llm > .ollama-status-note {
+  max-width: min(1120px, 100%) !important;
+}
+
+.settings-local-llm [data-testid="model-setup-center"] {
+  max-width: min(1160px, 100%) !important;
+}
+
+.settings-local-llm [data-testid="model-setup-center-sources"] {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)) !important;
+}
+
+.settings-local-llm [data-testid="model-setup-recommendations"] {
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)) !important;
+}
+
+.settings-local-llm .model-downloader {
+  max-width: min(1120px, 100%) !important;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  align-items: start;
+}
+
+.settings-local-llm .model-category-card {
+  min-width: 0;
+}
+
 /* ── Glass Card ── */
 .gov-card {
   background: rgba(22, 25, 35, 0.6);
@@ -907,4 +944,3 @@
 }
 .btn-danger-sm:hover:not(:disabled) { background: #f87171; color: #fff; }
 .btn-danger-sm:disabled { opacity: 0.5; cursor: not-allowed; }
-

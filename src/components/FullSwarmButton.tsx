@@ -272,6 +272,37 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
     return healthyIds.slice(0, targetCount);
   };
 
+  const tierLabel = (tier: 'budget' | 'balanced' | 'performance') => {
+    if (tier === 'budget') return t('easyswarm.budget.budget', 'Cost Effective');
+    if (tier === 'performance') return t('easyswarm.budget.performance', 'Top End');
+    return t('easyswarm.budget.balanced', 'Middle Ground');
+  };
+
+  const stopActivationWithMessage = (message: string) => {
+    isMyActivation.current = false;
+    setIsActivating(false);
+    setIsActive(false);
+    setActiveConfig(null);
+    setActiveTier(null);
+    setPendingBetterModels([]);
+    setDownloadStatus(message);
+    capturePos();
+    setShowPopover(true);
+    alert(message);
+  };
+
+  const noApiCandidatesMessage = () =>
+    t(
+      'easyswarm.api.noCandidatesForTier',
+      'No {{tier}} API models are configured. Connect or sync online providers, or choose another budget tier.'
+    ).replace('{{tier}}', tierLabel(costPreference));
+
+  const noHealthyApiMessage = () =>
+    t(
+      'easyswarm.api.noneHealthy',
+      'No API models passed preflight. Check provider keys/credits/health, then try Full Swarm again.'
+    );
+
   const handleResume = async () => {
     setShowPopover(false);
     setIsActivating(true);
@@ -288,14 +319,27 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
         excludeModelIds: [],
       });
 
-      config.api_lane_model_ids = await fillApiLanes(
+      const initialApiCandidates = config.api_lane_model_ids ?? [];
+      if (apiAgentCount > 0 && initialApiCandidates.length === 0) {
+        stopActivationWithMessage(noApiCandidatesMessage());
+        return;
+      }
+
+      const healthyApiIds = await fillApiLanes(
         profile, resumeConfig?.intent ?? 'general', apiAgentCount,
-        config.api_lane_model_ids ?? []
+        initialApiCandidates
       );
+      if (apiAgentCount > 0 && healthyApiIds.length === 0) {
+        stopActivationWithMessage(noHealthyApiMessage());
+        return;
+      }
+
+      config.api_lane_model_ids = healthyApiIds;
 
       await invoke('activate_easy_swarm', { config, workspace: workspaceContext });
     } catch (e) {
       console.error('Failed to resume swarm:', e);
+      isMyActivation.current = false;
       setIsActivating(false);
     }
   };
@@ -337,16 +381,29 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
       });
 
       console.log('[FullSwarm] build_swarm_config returned api_lane_model_ids:', config.api_lane_model_ids?.length ?? 0, config.api_lane_model_ids);
-      config.api_lane_model_ids = await fillApiLanes(
+      const initialApiCandidates = config.api_lane_model_ids ?? [];
+      if (apiAgentCount > 0 && initialApiCandidates.length === 0) {
+        stopActivationWithMessage(noApiCandidatesMessage());
+        return;
+      }
+
+      const healthyApiIds = await fillApiLanes(
         profile, 'general', apiAgentCount,
-        config.api_lane_model_ids ?? []
+        initialApiCandidates
       );
+      if (apiAgentCount > 0 && healthyApiIds.length === 0) {
+        stopActivationWithMessage(noHealthyApiMessage());
+        return;
+      }
+
+      config.api_lane_model_ids = healthyApiIds;
       console.log('[FullSwarm] After health check, activating with api_lane_model_ids:', config.api_lane_model_ids);
 
       await invoke('activate_easy_swarm', { config, workspace: workspaceContext });
     } catch (e) {
       console.error('Failed to start full swarm:', e);
       alert(`Failed to start full swarm: ${e}`);
+      isMyActivation.current = false;
       setIsActivating(false);
     }
   };

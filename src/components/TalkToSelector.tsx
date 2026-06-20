@@ -729,12 +729,14 @@ export default function TalkToSelector() {
           }
           setOpen(v => !v);
         }}
-        title={activeEntry ? `TALK TO: ${activeEntry.label} — choose which AI brain DugBee uses for voice conversations` : 'TALK TO — choose which AI brain DugBee uses for voice conversations'}
+        title={activeEntry ? `TALK TO: ${activeEntry.label} - choose which AI brain DugBee uses for voice conversations` : 'TALK TO - choose which AI brain DugBee uses for voice conversations'}
         aria-haspopup="listbox"
         aria-expanded={open}
       >
         <span className={getTalkToIconClass('tts-icon', activeEntry)}>{getTalkToDisplayIcon(activeEntry)}</span>
-        <span className="tts-name">{activeEntry?.label ?? (loading ? 'Scanning…' : 'Choose…')}</span>
+        <span className="tts-name" title={activeEntry?.label ?? (loading ? 'Scanning...' : 'Choose...')}>
+          {activeEntry?.label ?? (loading ? 'Scanning…' : 'Choose…')}
+        </span>
         {sessionActive && (
           <span className="tts-session-dot" title={`Session active with ${sessionLabel}`}>●</span>
         )}
@@ -747,9 +749,13 @@ export default function TalkToSelector() {
         data-dugbee-tts-status={dugBeeTtsStatus}
         data-testid="coe-brain-settings"
       >
-        <div className="tts-coe-state" data-testid="coe-brain-status">
-          <span>COE Brain: {coeBrainLabel}</span>
-          <span>{`DugBee Voice: ${dugBeeTtsStatus}`}</span>
+        <div
+          className="tts-coe-state"
+          data-testid="coe-brain-status"
+          title={`COE Brain: ${coeBrainLabel}. DugBee Voice: ${dugBeeTtsStatus} (${dugBeeTtsEngineLabel}).`}
+        >
+          <span title={`COE Brain: ${coeBrainLabel}`}>COE Brain: {coeBrainLabel}</span>
+          <span title={`DugBee Voice: ${dugBeeTtsStatus} (${dugBeeTtsEngineLabel})`}>{`DugBee Voice: ${dugBeeTtsStatus}`}</span>
         </div>
         <div className="tts-coe-controls">
           <select
@@ -774,7 +780,7 @@ export default function TalkToSelector() {
               onChange={event => { setCoeBrainId(event.target.value); setCoeBrainNotice(''); }}
               aria-label="Dedicated COE Brain"
               data-testid="coe-brain-select"
-              title="Dedicated COE Brain uses the same source list as Talk To"
+              title={`Dedicated COE Brain: ${coeBrainLabel}. Uses the same source list as Talk To.`}
             >
               {dugbeeEntry && <option value={dugbeeEntry.id}>{dugbeeEntry.label}</option>}
               {localEntries.length > 0 && (

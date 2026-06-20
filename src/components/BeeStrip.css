@@ -92,8 +92,8 @@
   position: absolute;
   top: 0;
   left: 0;
-  width: 80px;
-  height: 80px;
+  width: var(--bee-size, 80px);
+  height: var(--bee-size, 80px);
   z-index: 10;
   pointer-events: none;
   will-change: transform;
@@ -116,16 +116,16 @@
 /* ── Avatar ──────────────────────────────────────────────────────────────────── */
 .bee-avatar-wrap {
   position: relative;
-  width: 80px;
-  height: 80px;
+  width: var(--bee-size, 80px);
+  height: var(--bee-size, 80px);
   flex-shrink: 0;
   user-select: none;
   isolation: isolate;
   transition: opacity 0.28s ease, transform 0.28s ease;
 }
 .bee-avatar-img {
-  width: 80px;
-  height: 80px;
+  width: var(--bee-size, 80px);
+  height: var(--bee-size, 80px);
   object-fit: contain;
   display: block;
   position: relative;
@@ -528,7 +528,7 @@
   flex-direction: column;
   justify-content: center;
   gap: 3px;
-  padding: 0 12px 0 96px;  /* 96 = BEE_SIZE(80)+gap(16) — clears bee home */
+  padding: 0 12px 0 calc(var(--bee-size, 80px) + 16px);
   position: relative;
   z-index: 1;
   overflow: hidden;

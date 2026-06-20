@@ -47,6 +47,8 @@ pub struct ChessState {
     pub white_player: String,
     pub black_player: String,
     pub move_history: Vec<String>,
+    #[serde(default)]
+    pub position_history: Vec<String>,
     pub turn_number: u32,
     pub event_log: Vec<String>,
 }
@@ -105,6 +107,52 @@ fn move_to_uci(m: &Move) -> String {
         _ => {}
     }
     s
+}
+
+fn position_piece_char(p: &Piece) -> char {
+    let ch = match p.k {
+        KING => 'K',
+        QUEEN => 'Q',
+        ROOK => 'R',
+        BISHOP => 'B',
+        KNIGHT => 'N',
+        _ => 'P',
+    };
+    if p.c == WHITE {
+        ch
+    } else {
+        ch.to_ascii_lowercase()
+    }
+}
+
+fn position_key(state: &ChessState) -> String {
+    let mut key = String::with_capacity(96);
+    for sq in 0..64usize {
+        key.push(
+            state.board[sq]
+                .as_ref()
+                .map(position_piece_char)
+                .unwrap_or('.'),
+        );
+    }
+    key.push('|');
+    key.push(if state.to_move == WHITE { 'w' } else { 'b' });
+    key.push('|');
+    for can_castle in state.castling {
+        key.push(if can_castle { '1' } else { '0' });
+    }
+    key.push('|');
+    if let Some(ep) = state.ep {
+        key.push_str(&sq_to_alg(ep));
+    } else {
+        key.push('-');
+    }
+    key
+}
+
+fn position_repetition_count(state: &ChessState) -> usize {
+    let key = position_key(state);
+    state.position_history.iter().filter(|p| *p == &key).count()
 }
 
 fn parse_uci(uci: &str) -> Option<Move> {
@@ -557,6 +605,11 @@ pub fn apply_action(state: &ChessState, uci: &str) -> (ChessState, f64, bool) {
         None => return (state.clone(), 0.0, false),
     };
 
+    let mut position_history = state.position_history.clone();
+    if position_history.is_empty() {
+        position_history.push(position_key(state));
+    }
+
     let (nb, nc, new_ep) = do_move(&state.board, &state.castling, state.ep, &m);
     let is_cap_or_pawn = state.board[m.to as usize].is_some()
         || state.board[m.from as usize]
@@ -580,6 +633,8 @@ pub fn apply_action(state: &ChessState, uci: &str) -> (ChessState, f64, bool) {
     new_state.full = new_full;
     new_state.to_move = next_color;
     new_state.move_history.push(cleaned.clone());
+    new_state.position_history = position_history;
+    new_state.position_history.push(position_key(&new_state));
     new_state.turn_number += 1;
 
     // Game-end detection
@@ -609,6 +664,14 @@ pub fn apply_action(state: &ChessState, uci: &str) -> (ChessState, f64, bool) {
         new_state.phase = "complete".to_string();
         new_state.outcome = "draw".to_string();
         new_state.event_log.push("50-move rule — draw.".to_string());
+    }
+
+    if new_state.phase != "complete" && position_repetition_count(&new_state) >= 3 {
+        new_state.phase = "complete".to_string();
+        new_state.outcome = "draw".to_string();
+        new_state
+            .event_log
+            .push("Threefold repetition - draw.".to_string());
     }
 
     // Trim event log to last 10 entries
@@ -717,6 +780,17 @@ fn alphabeta(
     best
 }
 
+fn is_same_side_backtrack(state: &ChessState, m: &Move) -> bool {
+    if state.move_history.len() < 2 {
+        return false;
+    }
+
+    let previous_same_side = &state.move_history[state.move_history.len() - 2];
+    parse_uci(previous_same_side)
+        .map(|prev| prev.from == m.to && prev.to == m.from)
+        .unwrap_or(false)
+}
+
 pub fn cpu_move(state: &ChessState) -> Option<String> {
     let legal = legal_move_structs(state);
     if legal.is_empty() {
@@ -726,10 +800,19 @@ pub fn cpu_move(state: &ChessState) -> Option<String> {
     const DEPTH: u8 = 3;
     let maximise = state.to_move == WHITE;
 
-    let mut best_m = &legal[0];
+    let candidate_moves: Vec<&Move> = if legal.iter().any(|m| !is_same_side_backtrack(state, m)) {
+        legal
+            .iter()
+            .filter(|m| !is_same_side_backtrack(state, m))
+            .collect()
+    } else {
+        legal.iter().collect()
+    };
+
+    let mut best_m = candidate_moves[0];
     let mut best_v = if maximise { i32::MIN } else { i32::MAX };
 
-    for m in &legal {
+    for m in candidate_moves {
         let (nb, nc, ne) = do_move(&state.board, &state.castling, state.ep, m);
         let v = alphabeta(
             &nb,
@@ -900,7 +983,7 @@ pub fn new_state(white_player: &str, black_player: &str) -> ChessState {
         board[make_sq(file, 1) as usize] = Some(Piece { c: WHITE, k: PAWN });
         board[make_sq(file, 6) as usize] = Some(Piece { c: BLACK, k: PAWN });
     }
-    ChessState {
+    let mut state = ChessState {
         board,
         to_move: WHITE,
         castling: [true; 4],
@@ -912,9 +995,12 @@ pub fn new_state(white_player: &str, black_player: &str) -> ChessState {
         white_player: white_player.to_string(),
         black_player: black_player.to_string(),
         move_history: Vec::new(),
+        position_history: Vec::new(),
         turn_number: 0,
         event_log: Vec::new(),
-    }
+    };
+    state.position_history.push(position_key(&state));
+    state
 }
 
 // ─── State persistence ────────────────────────────────────────────────────────

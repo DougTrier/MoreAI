@@ -673,16 +673,7 @@ async fn call_openai_compat(
         }
     };
 
-    // max_completion_tokens: replaces the deprecated max_tokens for GPT-5, o1, o3 and newer
-    // models that reject max_tokens.  Older models (GPT-4, GPT-3.5) and OpenAI-compat
-    // local endpoints accept max_completion_tokens as well.
-    let body = serde_json::json!({
-        "model": model_name,
-        "messages": [{ "role": "user", "content": prompt }],
-        "stream": false,
-        "temperature": 0.1,
-        "max_completion_tokens": 50
-    });
+    let body = openai_compat_body(model_name, prompt, Some(0.1));
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(90))
@@ -702,6 +693,30 @@ async fn call_openai_compat(
     if !resp.status().is_success() {
         let status = resp.status();
         let body_text = resp.text().await.unwrap_or_default();
+
+        if is_unsupported_temperature_error(status, &body_text) {
+            let fallback_body = openai_compat_body(model_name, prompt, None);
+            let mut retry_req = client.post(&url).json(&fallback_body);
+            if !api_key.is_empty() {
+                retry_req = retry_req.bearer_auth(api_key);
+            }
+
+            let retry_resp = retry_req
+                .send()
+                .await
+                .map_err(|e| format!("OpenAI-compat retry without temperature failed: {e}"))?;
+
+            if retry_resp.status().is_success() {
+                let json: serde_json::Value = retry_resp.json().await.map_err(|e| e.to_string())?;
+                return Ok(extract_openai_compat_content(json));
+            }
+
+            let retry_status = retry_resp.status();
+            let retry_body = retry_resp.text().await.unwrap_or_default();
+            let retry_detail = openai_compat_error_detail(retry_status, &retry_body);
+            return Err(format!("OpenAI-compat HTTP {retry_status}: {retry_detail}"));
+        }
+
         // If the body is HTML the endpoint URL is wrong — strip the HTML and give a clear hint.
         let detail = if body_text.trim_start().starts_with("<!")
             || body_text.trim_start().starts_with("<html")
@@ -724,12 +739,62 @@ async fn call_openai_compat(
     }
 
     let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    let content = json["choices"][0]["message"]["content"]
+    Ok(extract_openai_compat_content(json))
+}
+
+fn openai_compat_body(
+    model_name: &str,
+    prompt: &str,
+    temperature: Option<f64>,
+) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "model": model_name,
+        "messages": [{ "role": "user", "content": prompt }],
+        "stream": false,
+        "max_completion_tokens": 50
+    });
+
+    if let Some(value) = temperature {
+        body["temperature"] = serde_json::json!(value);
+    }
+
+    body
+}
+
+fn is_unsupported_temperature_error(status: reqwest::StatusCode, body_text: &str) -> bool {
+    if status.as_u16() != 400 {
+        return false;
+    }
+
+    let lower = body_text.to_ascii_lowercase();
+    lower.contains("temperature")
+        && (lower.contains("unsupported") || lower.contains("unsupported_value"))
+}
+
+fn openai_compat_error_detail(status: reqwest::StatusCode, body_text: &str) -> String {
+    let trimmed_start = body_text.trim_start();
+    if trimmed_start.starts_with("<!") || trimmed_start.starts_with("<html") {
+        return format!(
+            "The endpoint returned an HTML page instead of JSON - \
+             the URL is likely wrong or missing /v1. \
+             Fix the endpoint URL in Build -> Models. (HTTP {status})"
+        );
+    }
+
+    let trimmed = body_text.trim();
+    if trimmed.chars().count() > 300 {
+        format!("{}...", trimmed.chars().take(300).collect::<String>())
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn extract_openai_compat_content(json: serde_json::Value) -> String {
+    json["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or("")
         .trim()
-        .to_string();
-    Ok(content)
+        .to_string()
 }
 
 async fn call_anthropic(api_key: &str, model_name: &str, prompt: &str) -> Result<String, String> {
@@ -2470,10 +2535,17 @@ async fn run_non_blackjack_turn(
             let prompt = mastermind::format_prompt(&st);
             let prompt_chars = prompt.len() as i64;
             let (raw_resp, latency_ms) = call_model_once(main_pool, player_a_id, &prompt).await?;
-            let code = mastermind::parse_action(&raw_resp);
+            let parsed_code = mastermind::parse_action(&raw_resp);
+            let parsed_legal = mastermind::is_legal_guess_for_state(&st, &parsed_code)
+                && mastermind::is_consistent_with_history(&parsed_code, &st.guesses);
+            let code = mastermind::repair_or_generate_guess(&st, &parsed_code);
             let resp_chars = raw_resp.len() as i64;
             let action_str = code.join(" ");
-            let (new_st, score, legal) = mastermind::apply_action(st, &code);
+            let (new_st, mut score, applied_legal) = mastermind::apply_action(st, &code);
+            let legal = parsed_legal && applied_legal;
+            if !parsed_legal {
+                score *= 0.25;
+            }
             let turn_num = new_st.turn_number as i64;
             let outcome = new_st.outcome.clone();
             mastermind::save_state(match_id, &new_st).await?;

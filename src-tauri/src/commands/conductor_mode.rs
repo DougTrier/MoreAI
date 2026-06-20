@@ -1121,19 +1121,17 @@ async fn fetch_swarm_models(
         vec![]
     };
 
-    // Resolve model details. can_orchestrate added by migration 0244.
-    // performance_rank lives on api_catalog (not models) — joined below.
+    // Resolve model details. performance_rank lives on api_catalog (not models) — joined below.
     #[derive(sqlx::FromRow)]
     struct ModelRow {
         id: Option<String>, // TEXT PRIMARY KEY → Option<String>
         model_name: String,
         provider_type: String,
-        can_orchestrate: i64,
     }
 
     let all_models = sqlx::query_as!(
         ModelRow,
-        "SELECT id, model_name, provider_type, can_orchestrate
+        "SELECT id, model_name, provider_type
          FROM models
          WHERE source_class IN ('online_api', 'local_ollama', 'local_llamacpp')"
     )
@@ -1175,35 +1173,42 @@ async fn fetch_swarm_models(
 
     let tier_filter = cost_tier_filter.as_deref().unwrap_or("all");
 
-    let mut entries: Vec<SwarmModelEntry> = filtered
-        .into_iter()
-        .filter_map(|m| {
-            let key = (m.model_name.clone(), m.provider_type.clone());
-            let (cost_tier, performance_rank) = catalog_lookup
-                .get(&key)
-                .cloned()
-                .unwrap_or_else(|| ("mid".into(), 50));
+    let mut entries: Vec<SwarmModelEntry> = Vec::new();
+    for m in filtered {
+        let key = (m.model_name.clone(), m.provider_type.clone());
+        let (cost_tier, performance_rank) = catalog_lookup
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| ("mid".into(), 50));
 
-            let passes_filter = match tier_filter {
-                "cheap" => cost_tier == "cheap" || cost_tier == "free",
-                "mid" => matches!(cost_tier.as_str(), "cheap" | "free" | "mid"),
-                _ => true,
-            };
+        let passes_filter = match tier_filter {
+            "cheap" => cost_tier == "cheap" || cost_tier == "free",
+            "mid" => matches!(cost_tier.as_str(), "cheap" | "free" | "mid"),
+            _ => true,
+        };
 
-            if !passes_filter {
-                return None;
-            }
+        if !passes_filter {
+            continue;
+        }
 
-            Some(SwarmModelEntry {
-                model_id: m.id.clone().unwrap_or_default(),
-                model_name: m.model_name.clone(),
-                provider_type: m.provider_type.clone(),
-                cost_tier,
-                can_orchestrate: m.can_orchestrate != 0,
-                performance_rank,
-            })
-        })
-        .collect();
+        let model_id = m.id.clone().unwrap_or_default();
+        let can_orchestrate = if model_id.is_empty() {
+            false
+        } else {
+            crate::commands::benchmark_metrics::model_has_conductor_capability(pool, &model_id)
+                .await
+                .unwrap_or(false)
+        };
+
+        entries.push(SwarmModelEntry {
+            model_id,
+            model_name: m.model_name.clone(),
+            provider_type: m.provider_type.clone(),
+            cost_tier,
+            can_orchestrate,
+            performance_rank,
+        });
+    }
 
     entries.sort_by(|a, b| b.performance_rank.cmp(&a.performance_rank));
     Ok(entries)
@@ -1355,6 +1360,7 @@ pub async fn execute_conductor_session(
     max_depth: Option<u32>,
 ) -> Result<ConductorSessionResult, String> {
     let pool = &*state.pool;
+    ensure_execute_conductor_model_capable(pool, &conductor_model_id).await?;
     let ws = workspace_path.unwrap_or_default();
     let worker_allow_write = allow_write.unwrap_or(false);
     let worker_allow_terminal = allow_terminal.unwrap_or(false);
@@ -2063,6 +2069,36 @@ pub async fn execute_conductor_session(
 }
 
 // ── Helpers for execute_conductor_session ─────────────────────────────────────
+
+async fn ensure_execute_conductor_model_capable(
+    pool: &SqlitePool,
+    model_id: &str,
+) -> Result<(), String> {
+    let display_name: String =
+        sqlx::query_scalar("SELECT display_name FROM models WHERE id = ? LIMIT 1")
+            .bind(model_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("DB error reading conductor model: {e}"))?
+            .ok_or_else(|| format!("Conductor model not found: {model_id}"))?;
+
+    let badges = crate::score_store::get_all_active_badges().await;
+    if badges
+        .get(model_id)
+        .map(|items| items.iter().any(|badge| badge == "conductor"))
+        .unwrap_or(false)
+    {
+        return Ok(());
+    }
+
+    if crate::commands::benchmark_metrics::model_has_conductor_capability(pool, model_id).await? {
+        return Ok(());
+    }
+
+    Err(format!(
+        "Model '{display_name}' is not Conductor-qualified. Choose a model with a Colosseum conductor badge, backend can_orchestrate evidence, refreshed benchmark evidence, or a known conductor-grade family with enough context."
+    ))
+}
 
 async fn future_worker_names(pool: &SqlitePool, model_ids: &[String]) -> Vec<(String, String)> {
     let mut out = Vec::new();
