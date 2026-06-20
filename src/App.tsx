@@ -498,6 +498,7 @@ function AppInner() {
 
   const coeSurface = UI_MAP[activeTab] ?? UI_MAP.chat;
   const coeContextLabel = `${coeSurface.label}${coeSurface.subtitle ? ` / ${coeSurface.subtitle}` : ''}`;
+  const coeVoiceLabel = coeBrainState.voiceLabel || 'DugBee Voice: active';
   const coeModeDescription = COE_PERMISSION_MODE_SEMANTICS[coeMode].shortDescription;
   const coeContinuitySummary = useMemo(
     () => buildCoeSessionContinuitySummary(coeSessionTurns),
@@ -516,6 +517,13 @@ function AppInner() {
     ].filter((part): part is string => Boolean(part));
     return parts.join(' | ');
   }, [coeLatencyMetrics]);
+  const coeNoticeRowActive = Boolean(
+    coeCommandNotice ||
+    (!coeCommandNotice && coeFastPathNotice) ||
+    coeLocalModelStarting ||
+    coeLatencySummary ||
+    (!coeCommandNotice && lastCoeAuditEntry),
+  );
   const coeBrainOptions = useMemo(() => {
     const byId = new Map<string, CoeTalkToListEntry>();
     for (const entry of coeTalkToEntries) byId.set(entry.id, entry);
@@ -1529,14 +1537,18 @@ function AppInner() {
             if (target?.closest('button, textarea, select, input')) return;
           }}
         >
-          <div className="coe-command-bar__top">
-            <span className="coe-command-bar__context" data-testid="coe-context-chip">
-              Context: {coeContextLabel}
+          <div className="coe-command-bar__input-row">
+            <span
+              className="coe-command-bar__context"
+              data-testid="coe-context-chip"
+              title={`Context: ${coeContextLabel}`}
+            >
+              Context: <span className="coe-command-bar__context-value">{coeContextLabel}</span>
             </span>
             <div
               className={`coe-command-bar__brain${coeBrainState.unavailable ? ' coe-command-bar__brain--warn' : ''}`}
               data-testid="coe-brain-chip"
-              title={coeBrainState.mode === 'dedicated' ? 'Dedicated COE Brain' : 'COE follows the current Talk To model'}
+              title={`${coeBrainState.mode === 'dedicated' ? 'Dedicated COE Brain' : 'COE follows the current Talk To model'}: ${coeBrainState.brainLabel}`}
             >
               <span className="coe-command-bar__brain-label">COE Brain</span>
               <select
@@ -1556,16 +1568,22 @@ function AppInner() {
                 ))}
               </select>
             </div>
-            <span className="coe-command-bar__voice" data-testid="coe-voice-chip">
-              DugBee Voice: active
+            <span className="coe-command-bar__voice" data-testid="coe-voice-chip" title={coeVoiceLabel}>
+              Voice: active
             </span>
-            <span
-              className="coe-command-bar__mode-chip"
-              data-testid="coe-mode-chip"
-              title={coeModeDescription}
+            <select
+              className="coe-command-bar__mode"
+              value={coeMode}
+              onChange={event => setCoeMode(event.target.value as CoeMode)}
+              disabled={!coeActive}
+              aria-label="COE permission mode"
+              data-testid="coe-mode-selector"
+              title={`COE permission mode: ${COE_MODE_LABELS[coeMode]} - ${coeModeDescription}`}
             >
-              Mode: {COE_MODE_LABELS[coeMode]}
-            </span>
+              {Object.entries(COE_MODE_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
             <label
               className="coe-command-bar__speak"
               title="Speak typed COE replies through DugBee TTS. Turn off for silent typed mode."
@@ -1577,33 +1595,8 @@ function AppInner() {
                 disabled={!coeActive}
                 data-testid="coe-speak-replies-toggle"
               />
-              Speak replies
+              <span className="coe-command-bar__speak-label">Speak</span>
             </label>
-            <span className="coe-command-bar__shortcut">Ctrl+Alt+C</span>
-            <button
-              type="button"
-              className="coe-command-bar__history"
-              onClick={openCoeHistory}
-              title="Open full COE / DugBee conversation history"
-              aria-label="Open COE conversation history"
-            >
-              History
-            </button>
-          </div>
-          <div className="coe-command-bar__input-row">
-            <select
-              className="coe-command-bar__mode"
-              value={coeMode}
-              onChange={event => setCoeMode(event.target.value as CoeMode)}
-              disabled={!coeActive}
-              aria-label="COE permission mode"
-              data-testid="coe-mode-selector"
-              title="COE permission mode"
-            >
-              {Object.entries(COE_MODE_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>{label}</option>
-              ))}
-            </select>
             <textarea
               ref={coeCommandInputRef}
               className="coe-command-bar__input"
@@ -1677,30 +1670,43 @@ function AppInner() {
             >
               i
             </button>
+            <button
+              type="button"
+              className="coe-command-bar__history"
+              onClick={openCoeHistory}
+              title="Open full COE / DugBee conversation history"
+              aria-label="Open COE conversation history"
+            >
+              History
+            </button>
           </div>
-          {coeCommandNotice && (
-            <div className="coe-command-bar__notice" role="status" data-testid="coe-command-notice">
-              {coeCommandNotice}
-            </div>
-          )}
-          {!coeCommandNotice && coeFastPathNotice && (
-            <div className="coe-command-bar__notice" role="status" data-testid="coe-fast-path-notice">
-              Fast-path router: {coeFastPathNotice.route} - {coeFastPathNotice.reason}
-            </div>
-          )}
-          {coeLocalModelStarting && (
-            <div className="coe-command-bar__notice coe-command-bar__notice--warn" role="status" data-testid="coe-local-model-starting">
-              Starting local model: {coeLocalModelStarting.brainLabel}
-            </div>
-          )}
-          {coeLatencySummary && (
-            <div className="coe-command-bar__metrics" data-testid="coe-latency-metrics" title="COE latency metrics">
-              {coeLatencySummary}
-            </div>
-          )}
-          {!coeCommandNotice && lastCoeAuditEntry && (
-            <div className="coe-command-bar__notice" role="status" data-testid="coe-audit-notice">
-              Last Do audit: {lastCoeAuditEntry.actionLabel} - {lastCoeAuditEntry.status}
+          {coeNoticeRowActive && (
+            <div className="coe-command-bar__notice-row">
+              {coeCommandNotice && (
+                <div className="coe-command-bar__notice" role="status" data-testid="coe-command-notice">
+                  {coeCommandNotice}
+                </div>
+              )}
+              {!coeCommandNotice && coeFastPathNotice && (
+                <div className="coe-command-bar__notice" role="status" data-testid="coe-fast-path-notice">
+                  Fast-path router: {coeFastPathNotice.route} - {coeFastPathNotice.reason}
+                </div>
+              )}
+              {coeLocalModelStarting && (
+                <div className="coe-command-bar__notice coe-command-bar__notice--warn" role="status" data-testid="coe-local-model-starting">
+                  Starting local model: {coeLocalModelStarting.brainLabel}
+                </div>
+              )}
+              {coeLatencySummary && (
+                <div className="coe-command-bar__metrics" data-testid="coe-latency-metrics" title="COE latency metrics">
+                  {coeLatencySummary}
+                </div>
+              )}
+              {!coeCommandNotice && lastCoeAuditEntry && (
+                <div className="coe-command-bar__notice" role="status" data-testid="coe-audit-notice">
+                  Last Do audit: {lastCoeAuditEntry.actionLabel} - {lastCoeAuditEntry.status}
+                </div>
+              )}
             </div>
           )}
           {coeHistoryOpen && (

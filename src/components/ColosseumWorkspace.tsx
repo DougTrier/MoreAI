@@ -157,6 +157,117 @@ interface ModelOption {
   role_badges: string[];
 }
 
+type ColosseumPacingModel = Pick<
+  ModelRecord,
+  'id' | 'display_name' | 'provider_type' | 'api_key_ref' | 'model_name' | 'source_class' | 'cost_tier'
+>;
+
+const COLOSSEUM_LOCAL_TURN_DELAY_MS = 250;
+const COLOSSEUM_DIRECT_API_TURN_DELAY_MS = 350;
+const COLOSSEUM_UNKNOWN_ONLINE_TURN_DELAY_MS = 750;
+const COLOSSEUM_OPENROUTER_TURN_DELAY_MS = 1_200;
+const COLOSSEUM_OPENROUTER_FREE_TURN_DELAY_MS = 3_400;
+const COLOSSEUM_RATE_LIMIT_RETRY_DELAYS_MS = [65_000, 90_000, 120_000];
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function sleepWithCancel(ms: number, shouldContinue: () => boolean): Promise<boolean> {
+  const stepMs = 500;
+  let elapsed = 0;
+  while (elapsed < ms) {
+    if (!shouldContinue()) return false;
+    await sleep(Math.min(stepMs, ms - elapsed));
+    elapsed += stepMs;
+  }
+  return shouldContinue();
+}
+
+function errorMessage(e: unknown): string {
+  return typeof e === 'string' ? e : e instanceof Error ? e.message : String(e);
+}
+
+function isRateLimitMessage(message: string): boolean {
+  return /(?:\b429\b|rate limit|too many requests|free-models-per-min|quota)/i.test(message);
+}
+
+function primaryAgentModel(match: MatchDisplayState, models: Record<string, ColosseumPacingModel>): ColosseumPacingModel | null {
+  if (match.player_a_type === 'agent' && models[match.player_a_id]) return models[match.player_a_id];
+  if (match.player_b_id && models[match.player_b_id]) return models[match.player_b_id];
+  return null;
+}
+
+function isOpenRouterModel(model: ColosseumPacingModel | null): boolean {
+  if (!model) return false;
+  return model.provider_type === 'openrouter'
+    || model.api_key_ref === 'openrouter_api_key'
+    || /openrouter/i.test(`${model.display_name} ${model.model_name}`);
+}
+
+function isFreeRoutedModel(model: ColosseumPacingModel | null): boolean {
+  if (!model) return false;
+  const text = `${model.display_name} ${model.model_name} ${model.cost_tier}`.toLowerCase();
+  return model.cost_tier === 'free' || text.includes(':free') || text.includes('(free)');
+}
+
+function colosseumTurnDelayMs(match: MatchDisplayState, models: Record<string, ColosseumPacingModel>): number {
+  const model = primaryAgentModel(match, models);
+  if (!model) return COLOSSEUM_UNKNOWN_ONLINE_TURN_DELAY_MS;
+  if (model.source_class?.startsWith('local_')) return COLOSSEUM_LOCAL_TURN_DELAY_MS;
+  if (isOpenRouterModel(model) && isFreeRoutedModel(model)) return COLOSSEUM_OPENROUTER_FREE_TURN_DELAY_MS;
+  if (isOpenRouterModel(model)) return COLOSSEUM_OPENROUTER_TURN_DELAY_MS;
+  return COLOSSEUM_DIRECT_API_TURN_DELAY_MS;
+}
+
+function rateLimitDelayMs(attempt: number, message: string): number {
+  const retryAfterMatch = message.match(/retry[-\s]?after["':\s]+(\d+)/i);
+  if (retryAfterMatch) {
+    const seconds = Number(retryAfterMatch[1]);
+    if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds * 1000, 180_000);
+  }
+  return COLOSSEUM_RATE_LIMIT_RETRY_DELAYS_MS[Math.min(attempt, COLOSSEUM_RATE_LIMIT_RETRY_DELAYS_MS.length - 1)];
+}
+
+async function runNextTurnWithPacing(
+  match: MatchDisplayState,
+  models: Record<string, ColosseumPacingModel>,
+  options: {
+    paceBeforeRequest: boolean;
+    shouldContinue: () => boolean;
+    onCooldown: (message: string) => void;
+    onRecovered: () => void;
+  },
+): Promise<MatchDisplayState | null> {
+  if (options.paceBeforeRequest) {
+    const ok = await sleepWithCancel(colosseumTurnDelayMs(match, models), options.shouldContinue);
+    if (!ok) return null;
+  }
+
+  for (let attempt = 0; attempt <= COLOSSEUM_RATE_LIMIT_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      const state = await invoke<MatchDisplayState>('run_next_turn', { matchId: match.match_id });
+      options.onRecovered();
+      return state;
+    } catch (e: unknown) {
+      const msg = errorMessage(e);
+      if (!isRateLimitMessage(msg) || attempt >= COLOSSEUM_RATE_LIMIT_RETRY_DELAYS_MS.length) {
+        throw e;
+      }
+
+      const delay = rateLimitDelayMs(attempt, msg);
+      const seconds = Math.ceil(delay / 1000);
+      options.onCooldown(
+        `Provider rate limit hit. Cooling down ${seconds}s before retry ${attempt + 1}/${COLOSSEUM_RATE_LIMIT_RETRY_DELAYS_MS.length}.`,
+      );
+      const ok = await sleepWithCancel(delay, options.shouldContinue);
+      if (!ok) return null;
+    }
+  }
+
+  return null;
+}
+
 // ── Drift curve ───────────────────────────────────────────────────────────────
 
 interface DriftPoint {
@@ -2799,7 +2910,7 @@ function MonopolyMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHuman
 
   const isAgent = matchState.player_a_type === 'agent';
   const isDone  = matchState.outcome !== 'pending';
-  const isRolling = running && (gs?.phase === 'pre_roll' || gs?.phase === 'pre_roll_jail');
+  const isRolling = !isAgent && running && (gs?.phase === 'pre_roll' || gs?.phase === 'pre_roll_jail');
 
   if (!gs) return <div className="col-viewer col-mono-prem"><div className="col-viewer-error">Loading board…</div></div>;
 
@@ -4140,51 +4251,66 @@ function ArenaTab({
   onNavigate: (tab: InternalTab) => void;
   modelNameMap: Record<string, string>;
 }) {
+  const [expandedLayer, setExpandedLayer] = useState<string | null>(null);
   const gameCountMap: Record<string, number> = {};
   (stats?.games_with_data ?? []).forEach(g => {
     gameCountMap[g.game_type] = g.match_count;
   });
+  const layerCards = [
+    {
+      id: 'calibration',
+      icon: '◎',
+      title: 'CALIBRATION',
+      subtitle: 'Agents compete. Stress tested & scored.',
+      items: ['Drift curves', 'Capability cards', 'Routing intelligence'],
+    },
+    {
+      id: 'simulation',
+      icon: '🧠',
+      title: 'SIMULATION',
+      subtitle: 'Agents learn from humans during play.',
+      items: ['Play style profiles (opt-in)', 'Prompt personalization', 'Human-compatible routing'],
+    },
+    {
+      id: 'execution',
+      icon: '⬡',
+      title: 'EXECUTION',
+      subtitle: 'Swarm runs real work while you play.',
+      items: ['Ambient collaboration', 'Background execution', 'Checkpoint approvals'],
+    },
+  ];
 
   return (
     <div className="col-arena">
       {/* Three-layer feature cards */}
       <div className="col-layer-cards">
-        <div className="col-layer-card col-layer-card--calibration">
-          <div className="col-layer-card__icon">◎</div>
-          <div className="col-layer-card__body">
-            <div className="col-layer-card__title">CALIBRATION</div>
-            <div className="col-layer-card__sub">Agents compete. Stress tested &amp; scored.</div>
-            <ul className="col-layer-card__list">
-              <li>Drift curves</li>
-              <li>Capability cards</li>
-              <li>Routing intelligence</li>
-            </ul>
-          </div>
-        </div>
-        <div className="col-layer-card col-layer-card--adaptation">
-          <div className="col-layer-card__icon">🧠</div>
-          <div className="col-layer-card__body">
-            <div className="col-layer-card__title">ADAPTATION</div>
-            <div className="col-layer-card__sub">Agents learn from humans during play.</div>
-            <ul className="col-layer-card__list">
-              <li>Play style profiles (opt-in)</li>
-              <li>Prompt personalization</li>
-              <li>Human-compatible routing</li>
-            </ul>
-          </div>
-        </div>
-        <div className="col-layer-card col-layer-card--execution">
-          <div className="col-layer-card__icon">⬡</div>
-          <div className="col-layer-card__body">
-            <div className="col-layer-card__title">EXECUTION</div>
-            <div className="col-layer-card__sub">Swarm runs real work while you play.</div>
-            <ul className="col-layer-card__list">
-              <li>Ambient collaboration</li>
-              <li>Background execution</li>
-              <li>Checkpoint approvals</li>
-            </ul>
-          </div>
-        </div>
+        {layerCards.map(layer => {
+          const isExpanded = expandedLayer === layer.id;
+          const panelId = `col-layer-panel-${layer.id}`;
+          return (
+            <div key={layer.id} className={`col-layer-card col-layer-card--${layer.id}`}>
+              <button
+                type="button"
+                className="col-layer-card__toggle"
+                aria-expanded={isExpanded}
+                aria-controls={panelId}
+                onClick={() => setExpandedLayer(current => current === layer.id ? null : layer.id)}
+              >
+                <span className="col-layer-card__icon" aria-hidden="true">{layer.icon}</span>
+                <span className="col-layer-card__body">
+                  <span className="col-layer-card__title">{layer.title}</span>
+                  <span className="col-layer-card__sub">{layer.subtitle}</span>
+                </span>
+                <span className="col-layer-card__chevron" aria-hidden="true">{isExpanded ? '▲' : '▼'}</span>
+              </button>
+              <div id={panelId} className="col-layer-card__panel" hidden={!isExpanded}>
+                <ul className="col-layer-card__list">
+                  {layer.items.map(item => <li key={item}>{item}</li>)}
+                </ul>
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       {/* Tagline */}
@@ -6708,6 +6834,7 @@ export default function ColosseumWorkspace() {
   const [newMatchInitialModelId, setNewMatchInitialModelId] = useState<string | undefined>(undefined);
   /** id → display_name lookup for resolving model UUIDs in match lists */
   const [modelNameMap, setModelNameMap] = useState<Record<string, string>>({});
+  const [modelPacingMap, setModelPacingMap] = useState<Record<string, ColosseumPacingModel>>({});
   /** Gauntlet modal state */
   const [showGauntlet, setShowGauntlet] = useState(false);
   const [gauntletModelId, setGauntletModelId] = useState('');
@@ -6823,7 +6950,7 @@ export default function ColosseumWorkspace() {
       invoke<AgentCapabilityCard[]>('list_agent_capability_cards'),
       invoke<GameInfo[]>('list_colosseum_games'),
       invoke<ArenaStats>('get_arena_stats'),
-      invoke<{ id: string; display_name: string }[]>('list_models'),
+      invoke<ModelRecord[]>('list_models'),
     ]);
 
     const [mResult, cResult, gResult, sResult, modelsResult] = settled;
@@ -6842,8 +6969,21 @@ export default function ColosseumWorkspace() {
 
     if (modelsResult.status === 'fulfilled') {
       const nameMap: Record<string, string> = {};
-      modelsResult.value.forEach(mdl => { nameMap[mdl.id] = mdl.display_name; });
+      const pacingMap: Record<string, ColosseumPacingModel> = {};
+      modelsResult.value.forEach(mdl => {
+        nameMap[mdl.id] = mdl.display_name;
+        pacingMap[mdl.id] = {
+          id: mdl.id,
+          display_name: mdl.display_name,
+          provider_type: mdl.provider_type,
+          api_key_ref: mdl.api_key_ref,
+          model_name: mdl.model_name,
+          source_class: mdl.source_class,
+          cost_tier: mdl.cost_tier,
+        };
+      });
       setModelNameMap(nameMap);
+      setModelPacingMap(pacingMap);
     } else {
       console.error('[Colosseum] list_models failed:', modelsResult.reason);
     }
@@ -6885,9 +7025,14 @@ export default function ColosseumWorkspace() {
         let handTurns = 0;
         while (!current.is_complete && handTurns < MAX_TURNS_PER_HAND) {
           // eslint-disable-next-line no-await-in-loop
-          current = await invoke<MatchDisplayState>('run_next_turn', {
-            matchId: current.match_id,
+          const updated = await runNextTurnWithPacing(current, modelPacingMap, {
+            paceBeforeRequest: true,
+            shouldContinue: () => runId === autoRunIdRef.current,
+            onCooldown: setMatchError,
+            onRecovered: () => setMatchError(null),
           });
+          if (!updated) return;
+          current = updated;
           if (runId !== autoRunIdRef.current) return;
           setActiveMatch({ ...current });
           handTurns++;
@@ -6920,7 +7065,7 @@ export default function ColosseumWorkspace() {
         }
       }
     } catch (e: unknown) {
-      const msg = typeof e === 'string' ? e : String(e);
+      const msg = errorMessage(e);
       console.error('[Colosseum] run_next_turn error:', msg);
       if (runId === autoRunIdRef.current) {
         setMatchError(msg);
@@ -6930,7 +7075,7 @@ export default function ColosseumWorkspace() {
         setMatchRunning(false);
       }
     }
-  }, [loadAll]);
+  }, [loadAll, modelPacingMap]);
 
   // ── Active match persistence — survives page refresh ─────────────────────
   // Store the last active match_id in localStorage so we can auto-resume after
@@ -6995,13 +7140,17 @@ export default function ColosseumWorkspace() {
     setMatchRunning(true);
     setMatchError(null);
     try {
-      const updated = await invoke<MatchDisplayState>('run_next_turn', {
-        matchId: activeMatch.match_id,
+      const updated = await runNextTurnWithPacing(activeMatch, modelPacingMap, {
+        paceBeforeRequest: false,
+        shouldContinue: () => true,
+        onCooldown: setMatchError,
+        onRecovered: () => setMatchError(null),
       });
+      if (!updated) return;
       setActiveMatch(updated);
       if (updated.is_complete) loadAll();
     } catch (e: unknown) {
-      setMatchError(typeof e === 'string' ? e : String(e));
+      setMatchError(errorMessage(e));
     } finally {
       setMatchRunning(false);
     }
@@ -7312,7 +7461,7 @@ export default function ColosseumWorkspace() {
             <span className="col-header__name">AI COLOSSEUM</span>
           </div>
           <span className="col-header__slogan">
-            Smarter Agent Deployment Through Controlled Cognitive Pressure Testing
+            Put your AI agents to the test - see which ones think, adapt, and win under real pressure
           </span>
         </div>
         {activeMatch && !activeMatch.is_complete && (

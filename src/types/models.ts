@@ -113,6 +113,23 @@ export interface ModelRecord {
   last_verified_at: string | null;
   effective_context_tokens: number | null;
   context_safety_margin_pct: number | null;
+  can_orchestrate?: boolean;
+  benchmark_source?: string | null;
+  benchmark_source_url?: string | null;
+  benchmark_source_model_name?: string | null;
+  benchmark_source_provider_name?: string | null;
+  benchmark_mode?: string | null;
+  benchmark_overall_score?: number | null;
+  benchmark_agentic_score?: number | null;
+  benchmark_coding_score?: number | null;
+  benchmark_reasoning_score?: number | null;
+  benchmark_instruction_score?: number | null;
+  benchmark_math_score?: number | null;
+  benchmark_knowledge_score?: number | null;
+  benchmark_multimodal_score?: number | null;
+  benchmark_confidence?: string | null;
+  benchmark_source_last_updated?: string | null;
+  benchmark_retrieved_at?: string | null;
   /**
    * Active role badges earned via Colosseum evaluation (score ≥ current threshold).
    * e.g. ["conductor", "planner"]. Empty array until the model has been evaluated.

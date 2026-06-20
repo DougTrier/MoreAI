@@ -312,10 +312,10 @@ interface BeeSubmitOptions extends CoeSubmitDetail {
 // Constants
 // ---------------------------------------------------------------------------
 
-const BEE_SIZE = 80;   // px — bee image width/height (fixed)
+const BEE_SIZE_RATIO = 0.8;   // Bee renders at 80% of the current strip height
 const HOME_X   = 12;   // px — bee starting X
 
-const STRIP_H_MIN     = 88;
+const STRIP_H_MIN     = 50;
 const STRIP_H_MAX     = 220;
 const STRIP_H_DEFAULT = 100;
 
@@ -993,10 +993,18 @@ type TtsStartupStatus = 'warming' | 'ready' | 'fallback';
 type TtsWarmupOptions = { background?: boolean };
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const closingAudioContexts = new WeakSet<AudioContext>();
 
 function closeAudioContextQuietly(ctx: AudioContext | null | undefined): void {
-  if (!ctx || ctx.state === 'closed') return;
-  void ctx.close().catch(() => {});
+  if (!ctx || ctx.state === 'closed' || closingAudioContexts.has(ctx)) return;
+  closingAudioContexts.add(ctx);
+  try {
+    void ctx.close()
+      .catch(() => {})
+      .finally(() => closingAudioContexts.delete(ctx));
+  } catch {
+    closingAudioContexts.delete(ctx);
+  }
 }
 
 function isUsableTtsAudioResponse(response: Response, buffer: ArrayBuffer): boolean {
@@ -1900,7 +1908,8 @@ function readInt(key: string, fallback: number, min: number, max: number): numbe
   } catch { return fallback; }
 }
 
-const getHomeY = (h: number) => Math.max(4, (h - BEE_SIZE) / 2);
+const getBeeSize = (h: number) => Math.round(h * BEE_SIZE_RATIO);
+const getHomeY = (h: number) => Math.max(0, (h - getBeeSize(h)) / 2);
 
 function generateSessionId(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
@@ -2043,6 +2052,8 @@ export default function BeeStrip() {
   // ── Resize state ─────────────────────────────────────────────────────────
   const [stripHeight, setStripHeight] = useState(() =>
     readInt('bee_strip_height', STRIP_H_DEFAULT, STRIP_H_MIN, STRIP_H_MAX));
+  const beeSize = getBeeSize(stripHeight);
+  const beeSizePx = `${beeSize}px`;
   const [ctrlWidth, setCtrlWidth] = useState(() =>
     readInt('bee_ctrl_width', CTRL_W_DEFAULT, CTRL_W_MIN, CTRL_W_MAX));
 
@@ -2218,6 +2229,7 @@ export default function BeeStrip() {
   const lastGreetedAtRef  = useRef<number>(0);
 
   // Spring physics — in refs so RAF never triggers re-renders
+  const beeSizeRef    = useRef(beeSize);
   const homeYRef      = useRef(getHomeY(stripHeight));
   const stripHeightRef = useRef(stripHeight);            // for Y-bounds in RAF
   const posRef        = useRef({ x: HOME_X, y: homeYRef.current });
@@ -2271,8 +2283,14 @@ export default function BeeStrip() {
 
   // Keep homeY + stripHeight in sync with strip height changes
   useEffect(() => {
+    const nextBeeSize = getBeeSize(stripHeight);
+    beeSizeRef.current = nextBeeSize;
     homeYRef.current    = getHomeY(stripHeight);
     stripHeightRef.current = stripHeight;
+    if (!beeRoamingRef.current) {
+      const yMax = Math.max(0, stripHeight - nextBeeSize);
+      posRef.current.y = Math.max(0, Math.min(yMax, posRef.current.y));
+    }
   }, [stripHeight]);
 
   // ── Bee flight loop — slow horizontal drift + gentle sinusoidal vertical float ──
@@ -2284,10 +2302,11 @@ export default function BeeStrip() {
       const homeY  = homeYRef.current;
       const maxX   = maxXRef.current;
       const stripH = stripHeightRef.current;
+      const currentBeeSize = beeSizeRef.current;
 
       if (beeRoamingRef.current) {
-        const maxRoamX = Math.max(0, window.innerWidth - BEE_SIZE - 12);
-        const maxRoamY = Math.max(0, window.innerHeight - BEE_SIZE - 12);
+        const maxRoamX = Math.max(0, window.innerWidth - currentBeeSize - 12);
+        const maxRoamY = Math.max(0, window.innerHeight - currentBeeSize - 12);
         if (Date.now() >= roamManualHoldUntilRef.current) {
           const target = roamTargetRef.current;
           const dx = target.x - pos.x;
@@ -2324,7 +2343,7 @@ export default function BeeStrip() {
 
       const floatAmt = stripH * FLOAT_FRACTION; // ±5% of strip height
       const yMin = Math.max(0,               homeY - floatAmt);
-      const yMax = Math.min(stripH - BEE_SIZE, homeY + floatAmt);
+      const yMax = Math.min(stripH - currentBeeSize, homeY + floatAmt);
 
       if (isAttn) {
         // ── Attention: spring to a steady hover position + tiny buzz ─────────
@@ -2368,7 +2387,8 @@ export default function BeeStrip() {
       if (!stripRef.current || !controlsRef.current) return;
       const sr = stripRef.current.getBoundingClientRect();
       const cr = controlsRef.current.getBoundingClientRect();
-      maxXRef.current = Math.max(BEE_SIZE, cr.left - sr.left - BEE_SIZE - 16);
+      const currentBeeSize = beeSizeRef.current;
+      maxXRef.current = Math.max(currentBeeSize, cr.left - sr.left - currentBeeSize - 16);
     };
     updateMaxX();
     const ro = new ResizeObserver(updateMaxX);
@@ -2685,10 +2705,11 @@ export default function BeeStrip() {
       clearMotionTimer();
       stopDiscoSynth();
       const stripRect = stripRef.current?.getBoundingClientRect();
-      const startX = Math.max(8, Math.min(window.innerWidth - BEE_SIZE - 12, (stripRect?.left ?? 0) + posRef.current.x));
+      const currentBeeSize = beeSizeRef.current;
+      const startX = Math.max(8, Math.min(window.innerWidth - currentBeeSize - 12, (stripRect?.left ?? 0) + posRef.current.x));
       const currentY = (stripRect?.top ?? 0) + posRef.current.y;
       const launchY = Math.max(currentY, window.innerHeight * 0.26);
-      const startY = Math.max(8, Math.min(window.innerHeight - BEE_SIZE - 12, launchY));
+      const startY = Math.max(8, Math.min(window.innerHeight - currentBeeSize - 12, launchY));
       posRef.current = { x: startX, y: startY };
       velRef.current = { x: 0, y: 0 };
       roamVelRef.current = {
@@ -2696,8 +2717,8 @@ export default function BeeStrip() {
         y: 2.0,
       };
       roamTargetRef.current = {
-        x: 24 + Math.random() * Math.max(24, window.innerWidth - BEE_SIZE - 56),
-        y: Math.max(window.innerHeight * 0.34, 40 + Math.random() * Math.max(40, window.innerHeight - BEE_SIZE - 104)),
+        x: 24 + Math.random() * Math.max(24, window.innerWidth - currentBeeSize - 56),
+        y: Math.max(window.innerHeight * 0.34, 40 + Math.random() * Math.max(40, window.innerHeight - currentBeeSize - 104)),
       };
       attentionTargetXRef.current = null;
       beeRoamingRef.current = true;
@@ -2918,7 +2939,7 @@ export default function BeeStrip() {
       cancelled = true;
       if (frameTimer) clearTimeout(frameTimer);
       frameTimer = null;
-      try { audioCtx?.close(); } catch { /* ignore */ }
+      closeAudioContextQuietly(audioCtx);
       audioCtx = null;
       if (stream) {
         for (const track of stream.getTracks()) track.stop();
@@ -6135,8 +6156,9 @@ export default function BeeStrip() {
     const onMove = (ev: MouseEvent) => {
       if (!roamDragRef.current.active) return;
       roamDragRef.current.moved = true;
-      const maxRoamX = Math.max(0, window.innerWidth - BEE_SIZE - 12);
-      const maxRoamY = Math.max(0, window.innerHeight - BEE_SIZE - 12);
+      const currentBeeSize = beeSizeRef.current;
+      const maxRoamX = Math.max(0, window.innerWidth - currentBeeSize - 12);
+      const maxRoamY = Math.max(0, window.innerHeight - currentBeeSize - 12);
       const nextX = Math.max(8, Math.min(maxRoamX, ev.clientX - roamDragRef.current.offsetX));
       const nextY = Math.max(8, Math.min(maxRoamY, ev.clientY - roamDragRef.current.offsetY));
       posRef.current = { x: nextX, y: nextY };
@@ -6151,8 +6173,9 @@ export default function BeeStrip() {
       roamDragRef.current.active = false;
       document.body.style.cursor = '';
       roamManualHoldUntilRef.current = Date.now() + 1200;
-      const maxRoamX = Math.max(0, window.innerWidth - BEE_SIZE - 12);
-      const maxRoamY = Math.max(0, window.innerHeight - BEE_SIZE - 12);
+      const currentBeeSize = beeSizeRef.current;
+      const maxRoamX = Math.max(0, window.innerWidth - currentBeeSize - 12);
+      const maxRoamY = Math.max(0, window.innerHeight - currentBeeSize - 12);
       roamTargetRef.current = {
         x: 24 + Math.random() * Math.max(24, maxRoamX - 32),
         y: 40 + Math.random() * Math.max(40, maxRoamY - 64),
@@ -6261,16 +6284,20 @@ export default function BeeStrip() {
     ? weatherAlertLevel(weatherAlertNotice.alert)
     : 'minor';
   const beeFloaterTransform = `translate(${posRef.current.x}px, ${posRef.current.y}px)`;
+  const beeFloaterStyle = {
+    transform: beeFloaterTransform,
+    zIndex: beeRoaming ? BEE_TOP_LAYER_Z_INDEX : undefined,
+    width: beeSizePx,
+    height: beeSizePx,
+    '--bee-size': beeSizePx,
+  } as CSSProperties;
   const beeFloaterNode = (
     <div
       ref={floaterRef}
       className={floaterClass}
       data-testid="dugbee-floater"
       data-roaming={beeRoaming ? 'true' : 'false'}
-      style={{
-        transform: beeFloaterTransform,
-        zIndex: beeRoaming ? BEE_TOP_LAYER_Z_INDEX : undefined,
-      }}
+      style={beeFloaterStyle}
       aria-hidden="true"
     >
       <div
@@ -6301,7 +6328,7 @@ export default function BeeStrip() {
         className={stripClass}
         data-testid="dugbee-strip"
         ref={stripRef}
-        style={{ height: stripHeight }}
+        style={{ height: stripHeight, '--bee-size': beeSizePx } as CSSProperties}
         role="complementary"
         aria-label="Bee Bot assistant"
       >

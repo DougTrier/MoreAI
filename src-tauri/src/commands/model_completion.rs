@@ -141,13 +141,7 @@ pub async fn complete(
     let model_name: String = row.try_get("model_name").unwrap_or_default();
 
     // ── 2. Resolve API key ──────────────────────────────────────────────────
-    let api_key = if api_key_ref.is_empty() {
-        String::new()
-    } else {
-        crate::key_store::retrieve_key(&api_key_ref)
-            .await
-            .unwrap_or_default()
-    };
+    let api_key = resolve_api_key(&provider_type, &api_key_ref, &req.model_id).await;
 
     // Local models need no key; cloud models without a key fail closed.
     let is_local = matches!(
@@ -348,6 +342,43 @@ fn resolve_base_url(provider_type: &str, endpoint_url: &str) -> Result<String, S
             "unavailable: provider '{other}' has no safe default endpoint. Configure the model endpoint first."
         )),
     }
+}
+
+async fn resolve_api_key(provider_type: &str, api_key_ref: &str, model_id: &str) -> String {
+    let mut refs: Vec<String> = Vec::new();
+    if !api_key_ref.trim().is_empty() {
+        refs.push(api_key_ref.trim().to_string());
+    }
+
+    match provider_type {
+        "openai" | "azure_openai" => refs.push("direct_key_openai".to_string()),
+        "anthropic" => refs.push("direct_key_anthropic".to_string()),
+        "google" => refs.push("direct_key_google".to_string()),
+        "deepseek" => refs.push("direct_key_deepseek".to_string()),
+        "mistral" => refs.push("direct_key_mistral".to_string()),
+        "xai" => refs.push("direct_key_xai".to_string()),
+        "groq" => refs.push("direct_key_groq".to_string()),
+        "openrouter" | "custom_openai" => {
+            refs.push("openrouter_api_key".to_string());
+            refs.push("direct_key_openrouter".to_string());
+        }
+        other if !other.trim().is_empty() => refs.push(format!("direct_key_{other}")),
+        _ => {}
+    }
+    refs.push(model_id.to_string());
+
+    let mut seen = std::collections::HashSet::new();
+    for key_ref in refs {
+        if !seen.insert(key_ref.clone()) {
+            continue;
+        }
+        if let Ok(key) = crate::key_store::retrieve_key(&key_ref).await {
+            if !key.trim().is_empty() {
+                return key;
+            }
+        }
+    }
+    String::new()
 }
 
 #[cfg(test)]

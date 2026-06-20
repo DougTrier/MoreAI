@@ -6,11 +6,17 @@ import { listen } from '../lib/tauriEvents';
 import { type ModelRecord } from '../types/models';
 import {
   MODEL_USE_CASE_OPTIONS,
+  type BenchmarkScoreKey,
   compareDirectRoutePreference,
+  getBenchmarkScore,
+  getBenchmarkTrustLabel,
+  getConductorScore,
   getPreferDirectRoutes,
   getModelRouteInfo,
   getModelUseCaseSortValue,
   getPrimaryModelUseCaseLabel,
+  isConductorQualified,
+  isBenchmarkProvisional,
   isModelSelectable,
   modelMatchesUseCase,
   setPreferDirectRoutes,
@@ -63,6 +69,16 @@ interface ProviderSyncResult {
   models_added:  number;
 }
 
+interface BenchmarkRefreshResult {
+  source: string;
+  source_url: string;
+  source_last_updated: string | null;
+  retrieved_at: string;
+  models_seen: number;
+  rows_upserted: number;
+  models_marked_can_orchestrate: number;
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -93,6 +109,64 @@ function fmtCtx(val: number | null): string {
   if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(0)}M`;
   if (val >= 1_000) return `${Math.round(val / 1_000)}K`;
   return String(val);
+}
+
+function fmtScore(val: number | null | undefined): string {
+  if (val == null || !Number.isFinite(val)) return '-';
+  return Math.round(val).toString();
+}
+
+function benchmarkSourceTitle(model: ModelRecord): string {
+  const parts: string[] = [getBenchmarkTrustLabel(model)];
+  if (model.benchmark_source) parts.push(`Source: ${model.benchmark_source}`);
+  if (model.benchmark_source_model_name) parts.push(`Matched model: ${model.benchmark_source_model_name}`);
+  if (model.benchmark_source_url) parts.push(`URL: ${model.benchmark_source_url}`);
+  if (model.benchmark_confidence) parts.push(`Confidence: ${model.benchmark_confidence.replace(/_/g, ' ')}`);
+  return parts.join('. ');
+}
+
+function BenchmarkScoreCell({
+  model,
+  scoreKey,
+  label,
+}: {
+  model: ModelRecord;
+  scoreKey: BenchmarkScoreKey;
+  label: string;
+}) {
+  const value = getBenchmarkScore(model, scoreKey);
+  const provisional = value != null && isBenchmarkProvisional(model);
+  const title = value == null
+    ? `No ${label.toLowerCase()} benchmark row matched this model.`
+    : `${label}: ${value.toFixed(1)}. ${benchmarkSourceTitle(model)}.${provisional ? ' * = online source not verified by Colosseum.' : ''}`;
+
+  return (
+    <td className={`catalog-score${provisional ? ' catalog-score--provisional' : ''}`} title={title}>
+      {fmtScore(value)}
+      {provisional && <span className="catalog-score-marker" aria-label="not Colosseum verified">*</span>}
+    </td>
+  );
+}
+
+function ConductorScoreCell({ model }: { model: ModelRecord }) {
+  const qualified = isConductorQualified(model);
+  const value = qualified ? getConductorScore(model) : null;
+  const provisional = value != null && isBenchmarkProvisional(model);
+  const sourceTitle = (model.role_badges ?? []).includes('conductor')
+    ? 'Colosseum conductor badge.'
+    : model.can_orchestrate && !model.benchmark_source
+      ? 'Backend conductor capability.'
+      : benchmarkSourceTitle(model);
+  const title = value == null
+    ? 'No conductor-capable evidence matched this model.'
+    : `Conductor score: ${value.toFixed(1)}. ${sourceTitle}${provisional ? ' * = online source not verified by Colosseum.' : ''}`;
+
+  return (
+    <td className={`catalog-score${provisional ? ' catalog-score--provisional' : ''}`} title={title}>
+      {fmtScore(value)}
+      {provisional && <span className="catalog-score-marker" aria-label="not Colosseum verified">*</span>}
+    </td>
+  );
 }
 
 function fmtUsdPerMillion(value: number | null | undefined): string {
@@ -232,6 +306,10 @@ type MyModelSortCol =
   | 'output'
   | 'pricing'
   | 'context'
+  | 'conductor'
+  | 'agentic'
+  | 'coding'
+  | 'reasoning'
   | 'purpose'
   | 'caps';
 type OrModelSortCol =
@@ -404,6 +482,8 @@ export default function CatalogWorkspace() {
   // Catalog refresh + smoke test
   const [refreshing, setRefreshing]       = useState(false);
   const [refreshMsg, setRefreshMsg]       = useState<string | null>(null);
+  const [benchmarkRefreshing, setBenchmarkRefreshing] = useState(false);
+  const [benchmarkMsg, setBenchmarkMsg]   = useState<string | null>(null);
   const [smokeTesting, setSmokeTesting]   = useState(false);
   const [smokeMsg, setSmokeMsg]           = useState<string | null>(null);
 
@@ -545,6 +625,23 @@ export default function CatalogWorkspace() {
     }
   };
 
+  const handleRefreshBenchmarks = async () => {
+    setBenchmarkRefreshing(true);
+    setBenchmarkMsg(null);
+    try {
+      const result = await invoke<BenchmarkRefreshResult>('refresh_benchmark_metrics');
+      setBenchmarkMsg(
+        `${result.source} metrics refreshed: ${result.rows_upserted} score row${result.rows_upserted !== 1 ? 's' : ''}, ${result.models_marked_can_orchestrate} conductor-qualified model${result.models_marked_can_orchestrate !== 1 ? 's' : ''}.`,
+      );
+      loadMyModels();
+    } catch (e) {
+      setBenchmarkMsg(`Benchmark refresh failed: ${e}`);
+    } finally {
+      setBenchmarkRefreshing(false);
+      setTimeout(() => setBenchmarkMsg(null), 8000);
+    }
+  };
+
   const handleSmokeTestMyModels = async () => {
     setSmokeTesting(true);
     setSmokeMsg(null);
@@ -598,7 +695,7 @@ export default function CatalogWorkspace() {
       setMySortDir(dir => dir === 'asc' ? 'desc' : 'asc');
     } else {
       setMySortCol(column);
-      setMySortDir('asc');
+      setMySortDir(['conductor', 'agentic', 'coding', 'reasoning'].includes(column) ? 'desc' : 'asc');
     }
   };
 
@@ -639,10 +736,16 @@ export default function CatalogWorkspace() {
     if (mySortCol === 'output') cmp = compareNullableNumber(a.output_cost_per_mtok, b.output_cost_per_mtok, mySortDir);
     if (mySortCol === 'pricing') cmp = compareText(pricingSortValue(a), pricingSortValue(b));
     if (mySortCol === 'context') cmp = compareNullableNumber(a.effective_context_tokens ?? a.max_context_tokens, b.effective_context_tokens ?? b.max_context_tokens, mySortDir);
+    if (mySortCol === 'conductor') cmp = compareNullableNumber(getConductorScore(a), getConductorScore(b), mySortDir);
+    if (mySortCol === 'agentic') cmp = compareNullableNumber(getBenchmarkScore(a, 'agentic'), getBenchmarkScore(b, 'agentic'), mySortDir);
+    if (mySortCol === 'coding') cmp = compareNullableNumber(getBenchmarkScore(a, 'coding'), getBenchmarkScore(b, 'coding'), mySortDir);
+    if (mySortCol === 'reasoning') cmp = compareNullableNumber(getBenchmarkScore(a, 'reasoning'), getBenchmarkScore(b, 'reasoning'), mySortDir);
     if (mySortCol === 'purpose') cmp = compareText(getModelUseCaseSortValue(a), getModelUseCaseSortValue(b));
     if (mySortCol === 'caps') cmp = compareText(capabilitySortValue(a), capabilitySortValue(b));
     cmp ||= compareDirectRoutePreference(a, b, preferDirect);
-    if (mySortCol === 'input' || mySortCol === 'output' || mySortCol === 'context') return cmp;
+    if (mySortCol === 'input' || mySortCol === 'output' || mySortCol === 'context' ||
+        mySortCol === 'conductor' || mySortCol === 'agentic' || mySortCol === 'coding' ||
+        mySortCol === 'reasoning') return cmp;
     return mySortDir === 'asc' ? cmp : -cmp;
   });
   const configuredKeyHints = keyHints.filter(h => h.hint);
@@ -725,6 +828,14 @@ export default function CatalogWorkspace() {
               title="Re-seed catalog models from your current API keys"
             >
               {refreshing ? 'Refreshing…' : '↻ Refresh Catalog'}
+            </button>
+            <button
+              className="catalog-sync-btn"
+              onClick={handleRefreshBenchmarks}
+              disabled={benchmarkRefreshing}
+              title="Refresh sourced benchmark metrics used for Conductor sorting"
+            >
+              {benchmarkRefreshing ? 'Scoring...' : 'Benchmarks'}
             </button>
             <button
               className="catalog-verify-btn"
@@ -832,9 +943,9 @@ export default function CatalogWorkspace() {
       )}
 
       {/* ── My Models status messages ────────────────────────────────────────── */}
-      {sourceTab === 'my_models' && (refreshMsg || smokeMsg) && (
+      {sourceTab === 'my_models' && (refreshMsg || benchmarkMsg || smokeMsg) && (
         <div className="catalog-status-msg catalog-status-ok">
-          {refreshMsg ?? smokeMsg}
+          {refreshMsg ?? benchmarkMsg ?? smokeMsg}
         </div>
       )}
 
@@ -858,6 +969,10 @@ export default function CatalogWorkspace() {
                   <SortableTh column="output" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Output $/M</SortableTh>
                   <SortableTh column="pricing" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Price Source</SortableTh>
                   <SortableTh column="context" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Context</SortableTh>
+                  <SortableTh column="conductor" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Orch</SortableTh>
+                  <SortableTh column="agentic" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Agent</SortableTh>
+                  <SortableTh column="coding" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Code</SortableTh>
+                  <SortableTh column="reasoning" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Reason</SortableTh>
                   <SortableTh column="purpose" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Purpose</SortableTh>
                   <SortableTh column="caps" sortColumn={mySortCol} sortDir={mySortDir} onSort={handleMySort}>Caps</SortableTh>
                 </tr>
@@ -882,6 +997,10 @@ export default function CatalogWorkspace() {
                     <td className="catalog-cost"><CostValue value={m.output_cost_per_mtok} model={m} /></td>
                     <td><PriceSourceBadge model={m} /></td>
                     <td className="catalog-ctx">{fmtCtx(m.effective_context_tokens ?? m.max_context_tokens)}</td>
+                    <ConductorScoreCell model={m} />
+                    <BenchmarkScoreCell model={m} scoreKey="agentic" label="Agentic score" />
+                    <BenchmarkScoreCell model={m} scoreKey="coding" label="Coding score" />
+                    <BenchmarkScoreCell model={m} scoreKey="reasoning" label="Reasoning score" />
                     <td><span className="catalog-category-badge">{getPrimaryModelUseCaseLabel(m)}</span></td>
                     <td>
                       <div className="catalog-caps">
@@ -892,7 +1011,7 @@ export default function CatalogWorkspace() {
                   </tr>
                 ))}
                 {myVisibleModels.length === 0 && (
-                  <tr><td colSpan={12} className="catalog-empty">
+                  <tr><td colSpan={16} className="catalog-empty">
                     {myModels.length === 0
                       ? 'No models configured. Go to Agents LLM/API → Connect AI to add models.'
                       : 'No models match your filters.'}

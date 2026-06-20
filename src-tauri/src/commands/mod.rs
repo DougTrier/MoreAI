@@ -11,6 +11,7 @@ pub mod agent_layer;
 pub mod arce_engine;
 pub mod audit_chain;
 pub mod autonomy;
+pub mod benchmark_metrics;
 pub mod bootstrap;
 pub mod brand_memory;
 pub mod bridge_agent;

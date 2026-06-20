@@ -382,6 +382,26 @@
   white-space: nowrap;
 }
 
+.catalog-score {
+  min-width: 44px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.catalog-score--provisional {
+  color: var(--color-text);
+}
+
+.catalog-score-marker {
+  margin-left: 1px;
+  color: var(--color-warning, #f59e0b);
+  font-size: 10px;
+  vertical-align: super;
+}
+
 .catalog-caps {
   display: flex;
   gap: 4px;

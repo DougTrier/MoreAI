@@ -1263,6 +1263,11 @@ pub async fn execute_prompt(
             });
         }
     }
+    let expanded_run_total = expanded_runs.len();
+    for (idx, run) in expanded_runs.iter_mut().enumerate() {
+        run.instance_num = idx + 1;
+        run.instance_total = expanded_run_total;
+    }
     let all_instance_labels: Vec<String> = expanded_runs
         .iter()
         .map(|r| r.instance_label.clone())

@@ -234,7 +234,8 @@ pub struct SwarmConfiguration {
 
 /// Returns a stable provider family string for diversity bucketing.
 /// Checks provider_type first (direct API keys) then falls back to model_name slug prefix
-/// (OpenRouter models use provider_type='custom_openai' with slug like "anthropic/claude-opus-4").
+/// (OpenRouter models use provider_type='openrouter' or legacy 'custom_openai'
+/// with slug like "anthropic/claude-opus-4").
 fn provider_family(model_name: &str, provider_type: &str) -> &'static str {
     match provider_type {
         "anthropic" => return "anthropic",
@@ -308,24 +309,178 @@ fn ctx_size_for_ram(ram_total_mb: u32) -> u32 {
     raw.clamp(512, 65_536) // hard ceiling matches bitnet_server.rs
 }
 
-/// Returns true if this model is an image-generation-only model and must never
-/// be placed in a text-chat swarm lane.  These models accept different request
-/// formats (or respond with images, not text) and produce 503/422 errors when
-/// called via the standard chat completions path.
-fn is_image_gen_model(model_name: &str) -> bool {
+/// Returns true if this model is not safe for a text-chat swarm lane.  These
+/// models use image, video, audio, embedding, or rerank request shapes and will
+/// fail when called through the standard chat completions path.
+fn is_non_chat_swarm_model(model_name: &str) -> bool {
     let bare = model_name.trim_start_matches("models/").to_lowercase();
     // Google image models: imagen-*, imagegeneration@*, gemini-*-image-preview
     bare.starts_with("imagen")
         || bare.contains("imagegeneration")
         || bare.contains("image-preview")
+        || bare.ends_with("-image")
+        || bare.contains("-image-")
         || bare.contains("-image-generation")
         // OpenAI image models: dall-e-*, gpt-image-*
         || bare.starts_with("dall-e")
         || bare.starts_with("gpt-image")
-        // Stability AI / generic
+        // Stability AI / generic image, video, audio, embeddings, and rerank models
         || bare.starts_with("stable-diffusion")
         || bare.starts_with("sd-")
         || bare.contains("text-to-image")
+        || bare.contains("text-to-video")
+        || bare.starts_with("veo")
+        || bare.contains("/veo")
+        || bare.contains("lyria")
+        || bare.contains("tts")
+        || bare.contains("whisper")
+        || bare.contains("embedding")
+        || bare.contains("embed")
+        || bare.contains("rerank")
+}
+
+#[derive(Debug, Clone)]
+struct SwarmLaneCandidate {
+    id: String,
+    model_name: String,
+    provider_type: String,
+    api_key_ref: String,
+    endpoint_url: String,
+    cost_tier: String,
+    performance_rank: i64,
+    input_cost_per_mtok: Option<f64>,
+    output_cost_per_mtok: Option<f64>,
+    context_tokens: Option<i64>,
+}
+
+fn is_openrouter_route(provider_type: &str, api_key_ref: &str, endpoint_url: &str) -> bool {
+    provider_type == "openrouter"
+        || api_key_ref == "openrouter_api_key"
+        || endpoint_url.to_lowercase().contains("openrouter.ai")
+}
+
+fn provider_route_family(candidate: &SwarmLaneCandidate) -> String {
+    let route = if is_openrouter_route(
+        &candidate.provider_type,
+        &candidate.api_key_ref,
+        &candidate.endpoint_url,
+    ) {
+        "openrouter"
+    } else {
+        "direct"
+    };
+    format!(
+        "{route}:{}",
+        provider_family(&candidate.model_name, &candidate.provider_type)
+    )
+}
+
+fn inferred_performance_rank(model_name: &str, base_rank: i64) -> i64 {
+    let lower = model_name
+        .trim_start_matches("models/")
+        .to_lowercase()
+        .replace('_', "-");
+
+    if lower.contains("claude-opus-4")
+        || lower.contains("claude-opus-5")
+        || lower.contains("gpt-5")
+        || lower.contains("o5")
+    {
+        return 1;
+    }
+    if (lower.contains("claude-sonnet") && lower.contains("-4"))
+        || lower.contains("gemini-2.5-pro")
+        || lower.contains("gemini-3")
+        || lower == "o3"
+        || lower.ends_with("/o3")
+    {
+        return 2;
+    }
+    if lower.contains("deepseek")
+        && (lower.contains("r1") || lower.contains("v4-pro") || lower.contains("v3"))
+    {
+        return 3;
+    }
+    if lower.contains("mistral-large") || lower.contains("grok-3") {
+        return 4;
+    }
+
+    base_rank
+}
+
+fn tier_rank_for_preference(pref: &str, tier: &str) -> i32 {
+    match pref {
+        "budget" => match tier {
+            "cheap" | "free" => 0,
+            "mid" | "paid" => 2,
+            "premium" => 3,
+            _ => 4,
+        },
+        "performance" => match tier {
+            "premium" => 0,
+            "mid" | "paid" => 1,
+            "cheap" => 2,
+            "free" => 3,
+            _ => 4,
+        },
+        _ => match tier {
+            "mid" | "paid" => 0,
+            "cheap" => 1,
+            "premium" => 2,
+            "free" => 3,
+            _ => 4,
+        },
+    }
+}
+
+fn cmp_optional_f64_asc(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
+    let av = a.unwrap_or(f64::MAX);
+    let bv = b.unwrap_or(f64::MAX);
+    av.partial_cmp(&bv).unwrap_or(std::cmp::Ordering::Equal)
+}
+
+fn cmp_optional_f64_desc(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
+    let av = a.unwrap_or(f64::MIN);
+    let bv = b.unwrap_or(f64::MIN);
+    bv.partial_cmp(&av).unwrap_or(std::cmp::Ordering::Equal)
+}
+
+fn compare_swarm_candidates(
+    pref: &str,
+    a: &SwarmLaneCandidate,
+    b: &SwarmLaneCandidate,
+) -> std::cmp::Ordering {
+    let a_tier = a.cost_tier.to_lowercase();
+    let b_tier = b.cost_tier.to_lowercase();
+    let tier_cmp =
+        || tier_rank_for_preference(pref, &a_tier).cmp(&tier_rank_for_preference(pref, &b_tier));
+    let context_cmp = || {
+        b.context_tokens
+            .unwrap_or(0)
+            .cmp(&a.context_tokens.unwrap_or(0))
+    };
+
+    match pref {
+        "budget" => a
+            .performance_rank
+            .cmp(&b.performance_rank)
+            .then_with(context_cmp)
+            .then_with(|| cmp_optional_f64_asc(a.input_cost_per_mtok, b.input_cost_per_mtok))
+            .then_with(tier_cmp)
+            .then_with(|| a.model_name.cmp(&b.model_name)),
+        "performance" => a
+            .performance_rank
+            .cmp(&b.performance_rank)
+            .then_with(context_cmp)
+            .then_with(tier_cmp)
+            .then_with(|| cmp_optional_f64_desc(a.output_cost_per_mtok, b.output_cost_per_mtok))
+            .then_with(|| a.model_name.cmp(&b.model_name)),
+        _ => tier_cmp()
+            .then_with(|| a.performance_rank.cmp(&b.performance_rank))
+            .then_with(context_cmp)
+            .then_with(|| cmp_optional_f64_asc(a.input_cost_per_mtok, b.input_cost_per_mtok))
+            .then_with(|| a.model_name.cmp(&b.model_name)),
+    }
 }
 
 /// Match a registry candidate tag against locally installed Ollama models using
@@ -547,8 +702,20 @@ pub async fn build_swarm_config(
             .await;
         }
         let _ = sqlx::query(
+            "UPDATE models SET health_status = NULL
+             WHERE (provider_type IN ('custom_openai', 'openrouter')
+                    OR api_key_ref = 'openrouter_api_key'
+                    OR endpoint_url LIKE '%openrouter.ai%')
+               AND health_status IN ('offline', 'error', 'timeout')",
+        )
+        .execute(&*state.pool)
+        .await;
+        let _ = sqlx::query(
             "UPDATE models SET auth_status = 'unknown'
-             WHERE provider_type = 'custom_openai' AND auth_status = 'invalid'",
+             WHERE (provider_type IN ('custom_openai', 'openrouter')
+                    OR api_key_ref = 'openrouter_api_key'
+                    OR endpoint_url LIKE '%openrouter.ai%')
+               AND auth_status = 'invalid'",
         )
         .execute(&*state.pool)
         .await;
@@ -595,14 +762,21 @@ pub async fn build_swarm_config(
         let or_key = crate::key_store::retrieve_key("openrouter_api_key")
             .await
             .unwrap_or_default();
-        let or_key_set = !or_key.is_empty();
+        let or_key_alias = crate::key_store::retrieve_key("direct_key_openrouter")
+            .await
+            .unwrap_or_default();
+        let or_key_set = !or_key.is_empty() || !or_key_alias.is_empty();
         eprintln!("[SWARM DEBUG] or_key_set={or_key_set}");
 
         // When OR key IS set: any enabled custom_openai model may be used.
         // When OR key is NOT set: only include models with their own key refs (not OR-synced ones).
         let has_openrouter: bool = if or_key_set {
             sqlx::query_scalar::<_, i64>(
-                "SELECT COUNT(*) FROM models WHERE provider_type = 'custom_openai' AND enabled = 1",
+                "SELECT COUNT(*) FROM models
+                 WHERE enabled = 1
+                   AND (provider_type IN ('custom_openai', 'openrouter')
+                        OR api_key_ref = 'openrouter_api_key'
+                        OR endpoint_url LIKE '%openrouter.ai%')",
             )
             .fetch_one(&*state.pool)
             .await
@@ -612,7 +786,9 @@ pub async fn build_swarm_config(
             // Look for custom_openai models added directly (not via OR catalog sync)
             sqlx::query_scalar::<_, i64>(
                 "SELECT COUNT(*) FROM model_selection_view
-                 WHERE provider_type = 'custom_openai'
+                 WHERE (provider_type IN ('custom_openai', 'openrouter')
+                        OR api_key_ref = 'openrouter_api_key'
+                        OR endpoint_url LIKE '%openrouter.ai%')
                    AND selection_status = 'selectable'
                    AND api_key_ref NOT IN ('', 'openrouter_api_key')",
             )
@@ -622,41 +798,8 @@ pub async fn build_swarm_config(
                 > 0
         };
 
-        let mut openrouter_rows: Vec<(String, String, String)> = Vec::new();
+        let mut openrouter_rows: Vec<SwarmLaneCandidate> = Vec::new();
         if has_openrouter {
-            let cost_order: String = match pref {
-                "budget" => concat!(
-                    "CASE cost_tier WHEN 'free' THEN 0 WHEN 'cheap' THEN 1 WHEN 'mid' THEN 2 ",
-                    "WHEN 'paid' THEN 2 WHEN 'premium' THEN 3 ELSE 4 END ASC, ",
-                    "COALESCE(input_cost_per_mtok, 999999.0) ASC"
-                ).to_owned(),
-                "performance" => concat!(
-                    "CASE WHEN LOWER(model_name) LIKE 'anthropic/%' AND (",
-                    "  LOWER(model_name) LIKE '%opus%' OR LOWER(model_name) LIKE '%claude-3-5%' ",
-                    "  OR LOWER(model_name) LIKE '%claude-3-7%' OR LOWER(model_name) LIKE '%claude-4%') THEN 0 ",
-                    "WHEN LOWER(model_name) LIKE 'openai/%' ",
-                    "  AND LOWER(model_name) NOT LIKE '%-mini%' AND LOWER(model_name) NOT LIKE '%-nano%' THEN 1 ",
-                    "WHEN LOWER(model_name) LIKE 'google/%' AND LOWER(model_name) LIKE '%-pro%' THEN 1 ",
-                    "WHEN LOWER(model_name) LIKE 'deepseek/%' AND (",
-                    "  LOWER(model_name) LIKE '%-r1%' OR LOWER(model_name) LIKE '%-v3%') THEN 2 ",
-                    "WHEN LOWER(model_name) LIKE 'anthropic/%' THEN 3 ",
-                    "WHEN LOWER(model_name) LIKE 'openai/%' OR LOWER(model_name) LIKE 'google/%' THEN 4 ",
-                    "ELSE 5 END ASC, ",
-                    "CASE cost_tier WHEN 'premium' THEN 0 WHEN 'mid' THEN 1 WHEN 'paid' THEN 1 ",
-                    "WHEN 'cheap' THEN 2 WHEN 'free' THEN 3 ELSE 4 END ASC, ",
-                    "COALESCE(input_cost_per_mtok, 999.0) DESC"
-                ).to_owned(),
-                _ => concat!(
-                    "CASE cost_tier WHEN 'mid' THEN 0 WHEN 'paid' THEN 0 WHEN 'cheap' THEN 1 ",
-                    "WHEN 'premium' THEN 2 WHEN 'free' THEN 3 ELSE 4 END ASC, ",
-                    "COALESCE(input_cost_per_mtok, 0.0) ASC"
-                ).to_owned(),
-            };
-            // Never hard-exclude free models from the candidate pool — the performance
-            // cost_order already ranks them last (ELSE 5). A hard exclusion means that if
-            // all premium-tier OR models fail health check (e.g. no OR credits), the backfill
-            // has nothing to fall back to and Top End produces 0 API agents.
-            let free_exclusion = "";
             // When OR key is not set, restrict to models with their own key refs to avoid
             // including 400+ bulk-imported OR models that would all fail the health check.
             let key_filter = if !or_key_set {
@@ -664,73 +807,142 @@ pub async fn build_swarm_config(
             } else {
                 ""
             };
-            let fetch_limit = (agent_limit * 4).min(20);
+            let fetch_limit = 1000;
             let query = format!(
-                r#"SELECT id, model_name, provider_type FROM model_selection_view
-                   WHERE provider_type = 'custom_openai'
+                r#"SELECT id,
+                          model_name,
+                          provider_type,
+                          api_key_ref,
+                          endpoint_url,
+                          COALESCE(cost_tier, 'mid') AS cost_tier,
+                          input_cost_per_mtok,
+                          output_cost_per_mtok,
+                          COALESCE(effective_context_tokens, max_context_tokens, context_length) AS context_tokens
+                   FROM model_selection_view
+                   WHERE (provider_type IN ('custom_openai', 'openrouter')
+                          OR api_key_ref = 'openrouter_api_key'
+                          OR endpoint_url LIKE '%openrouter.ai%')
                      AND selection_status = 'selectable'
                      AND (health_status IS NULL OR health_status != 'offline')
-                     {free_exclusion}
                      {key_filter}
-                   ORDER BY {cost_order}
+                   ORDER BY model_name
                    LIMIT {fetch_limit}"#
             );
-            openrouter_rows = sqlx::query_as::<_, (String, String, String)>(&query)
-                .fetch_all(&*state.pool)
-                .await
-                .unwrap_or_default();
+            let rows = sqlx::query_as::<
+                _,
+                (
+                    String,
+                    String,
+                    String,
+                    String,
+                    String,
+                    String,
+                    Option<f64>,
+                    Option<f64>,
+                    Option<i64>,
+                ),
+            >(&query)
+            .fetch_all(&*state.pool)
+            .await
+            .unwrap_or_default();
+            openrouter_rows = rows
+                .into_iter()
+                .map(
+                    |(
+                        id,
+                        model_name,
+                        provider_type,
+                        api_key_ref,
+                        endpoint_url,
+                        cost_tier,
+                        input_cost_per_mtok,
+                        output_cost_per_mtok,
+                        context_tokens,
+                    )| SwarmLaneCandidate {
+                        performance_rank: inferred_performance_rank(&model_name, 99),
+                        id,
+                        model_name,
+                        provider_type,
+                        api_key_ref,
+                        endpoint_url,
+                        cost_tier,
+                        input_cost_per_mtok,
+                        output_cost_per_mtok,
+                        context_tokens,
+                    },
+                )
+                .collect();
         }
 
         // ── Merge: catalog candidates + OpenRouter rows ───────────────────────
         // Unified row type: (model_id, model_name, provider_type)
         // Catalog candidates are already sorted by cost_preference rank.
         // Interleave: catalog first (these are curated), then OpenRouter.
-        let mut all_rows: Vec<(String, String, String)> = catalog_candidates
+        let mut all_rows: Vec<SwarmLaneCandidate> = catalog_candidates
             .iter()
-            .map(|c| {
-                (
-                    c.model_id.clone(),
-                    c.model_name.clone(),
-                    c.provider_type.clone(),
-                )
+            .map(|c| SwarmLaneCandidate {
+                id: c.model_id.clone(),
+                model_name: c.model_name.clone(),
+                provider_type: c.provider_type.clone(),
+                api_key_ref: format!("direct_key_{}", c.provider_type),
+                endpoint_url: String::new(),
+                cost_tier: c.cost_tier.clone(),
+                performance_rank: inferred_performance_rank(&c.model_name, c.performance_rank),
+                input_cost_per_mtok: c.input_cost_per_mtok,
+                output_cost_per_mtok: c.output_cost_per_mtok,
+                context_tokens: c.max_context_tokens,
             })
             .collect();
-        for row in openrouter_rows {
-            all_rows.push(row);
-        }
+        all_rows.extend(openrouter_rows);
+        all_rows.sort_by(|a, b| compare_swarm_candidates(pref, a, b));
 
         // Apply exclusion list (backfill loop: skip IDs already health-checked) and
         // strip image-generation-only models — they don't support the chat completions
         // format and will 503/422 when called as chat lanes.
         let exclude_set: std::collections::HashSet<String> =
             exclude_model_ids.unwrap_or_default().into_iter().collect();
-        let rows: Vec<(String, String, String)> = all_rows
+        let rows: Vec<SwarmLaneCandidate> = all_rows
             .into_iter()
-            .filter(|(id, name, _)| !exclude_set.contains(id) && !is_image_gen_model(name))
+            .filter(|candidate| {
+                !exclude_set.contains(&candidate.id)
+                    && !is_non_chat_swarm_model(&candidate.model_name)
+                    && (pref != "budget"
+                        || matches!(
+                            candidate.cost_tier.to_lowercase().as_str(),
+                            "cheap" | "free"
+                        ))
+            })
             .collect();
         let target = agent_limit as usize;
         eprintln!("[SWARM DEBUG] merged rows={} target={target}", rows.len());
-        for (id, name, pt) in &rows {
-            eprintln!("[SWARM DEBUG]   row: {pt}/{name} id={id}");
+        for candidate in &rows {
+            eprintln!(
+                "[SWARM DEBUG]   row: {}/{} tier={} route={} id={}",
+                candidate.provider_type,
+                candidate.model_name,
+                candidate.cost_tier,
+                provider_route_family(candidate),
+                candidate.id
+            );
         }
         if rows.len() <= target {
             // Not enough candidates to apply diversity filtering — take all
-            for (id, _, _) in rows {
-                api_lane_model_ids.push(id);
+            for candidate in rows {
+                api_lane_model_ids.push(candidate.id);
             }
         } else {
             // Group by provider family in sort-priority order, then round-robin so no
             // single provider dominates. Uses both provider_type and model_name slug.
-            let mut family_order: Vec<&'static str> = Vec::new();
-            let mut by_family: std::collections::HashMap<&'static str, Vec<String>> =
+            let mut family_order: Vec<String> = Vec::new();
+            let mut by_family: std::collections::HashMap<String, Vec<String>> =
                 std::collections::HashMap::new();
-            for (id, model_name, ptype) in &rows {
-                let fam = provider_family(model_name, ptype);
-                let bucket = by_family.entry(fam).or_insert_with(Vec::new);
+            for candidate in &rows {
+                let fam = provider_route_family(candidate);
+                let bucket = by_family.entry(fam.clone()).or_insert_with(Vec::new);
                 if bucket.is_empty() {
                     family_order.push(fam);
                 }
-                bucket.push(id.clone());
+                bucket.push(candidate.id.clone());
             }
             // Diversity pass: for "performance" use 1 per provider family; for other
             // modes fill to target. Track selected IDs so the fill pass avoids dupes.
@@ -742,7 +954,7 @@ pub async fn build_swarm_config(
             let mut selected: std::collections::HashSet<String> = std::collections::HashSet::new();
             'outer: for round in 0..diversity_rounds {
                 let mut any = false;
-                for &fam in &family_order {
+                for fam in &family_order {
                     if let Some(bucket) = by_family.get(fam) {
                         if round < bucket.len() {
                             let id = bucket[round].clone();
@@ -763,12 +975,12 @@ pub async fn build_swarm_config(
             // Fill remaining slots from the best available models not yet selected.
             // Handles the case where fewer provider families exist than agent_count.
             if api_lane_model_ids.len() < target {
-                for (id, _, _) in &rows {
+                for candidate in &rows {
                     if api_lane_model_ids.len() >= target {
                         break;
                     }
-                    if selected.insert(id.clone()) {
-                        api_lane_model_ids.push(id.clone());
+                    if selected.insert(candidate.id.clone()) {
+                        api_lane_model_ids.push(candidate.id.clone());
                     }
                 }
             }

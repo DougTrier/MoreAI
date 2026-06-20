@@ -1225,7 +1225,20 @@ pub async fn refresh_openrouter_pricing_pool(pool: &SqlitePool) -> Result<usize,
         .map_err(|e| format!("Parse error: {e}"))?;
 
     let now = chrono::Utc::now().to_rfc3339();
+    let or_endpoint = "https://openrouter.ai/api/v1";
+    let or_key_ref = "openrouter_api_key";
+    let has_or_key = {
+        let canonical = crate::key_store::retrieve_key("openrouter_api_key")
+            .await
+            .unwrap_or_default();
+        let alias = crate::key_store::retrieve_key("direct_key_openrouter")
+            .await
+            .unwrap_or_default();
+        !canonical.is_empty() || !alias.is_empty()
+    };
+    let or_enabled: i64 = if has_or_key { 1 } else { 0 };
     let mut returned_ids: HashSet<String> = HashSet::new();
+    let mut imported = 0usize;
     for m in &resp.data {
         returned_ids.insert(m.id.clone());
         let modality = m
@@ -1264,6 +1277,79 @@ pub async fn refresh_openrouter_pricing_pool(pool: &SqlitePool) -> Result<usize,
         )
         .execute(pool)
         .await;
+
+        let exists: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM models
+             WHERE model_name = ? AND endpoint_url LIKE '%openrouter.ai%'
+               AND COALESCE(user_deleted, 0) = 0",
+        )
+        .bind(&m.id)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+
+        if exists == 0 {
+            let (cost_tier, input_cost, output_cost) =
+                or_pricing_tier(p_prompt.as_deref(), p_compl.as_deref());
+            let has_price = input_cost.is_some() || output_cost.is_some();
+            let pricing_source_kind = if has_price {
+                "marketplace_api"
+            } else {
+                "unknown"
+            };
+            let pricing_confidence = if has_price {
+                "provider_reported"
+            } else {
+                "unknown"
+            };
+            let pricing_source_url = "https://openrouter.ai/api/v1/models";
+            let pricing_observed_at = if has_price { Some(now.as_str()) } else { None };
+            let pricing_note = if has_price {
+                "Live OpenRouter catalog pricing; values converted from per-token to $/1M tokens."
+            } else {
+                "OpenRouter returned no normal fixed token price for this model."
+            };
+            let new_id = uuid::Uuid::new_v4().to_string();
+            let res = sqlx::query(
+                "INSERT OR IGNORE INTO models
+                   (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
+                    model_name, enabled, supports_streaming, cert_fingerprint,
+                    cost_tier, shareable, max_context_tokens, supports_vision,
+                    input_cost_per_mtok, output_cost_per_mtok,
+                    availability_status, last_seen_at,
+                    pricing_source_kind, pricing_source_url, pricing_checked_at,
+                    pricing_observed_at, pricing_confidence, pricing_note,
+                    created_at, updated_at)
+                 VALUES (?, ?, 'custom_openai', ?, 'online_api', ?, ?, ?, 1, '', ?, 0, ?, ?, ?, ?,
+                         'available', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&new_id)
+            .bind(&m.name)
+            .bind(or_endpoint)
+            .bind(or_key_ref)
+            .bind(&m.id)
+            .bind(or_enabled)
+            .bind(&cost_tier)
+            .bind(m.context_length)
+            .bind(has_vision)
+            .bind(input_cost)
+            .bind(output_cost)
+            .bind(&now)
+            .bind(pricing_source_kind)
+            .bind(pricing_source_url)
+            .bind(&now)
+            .bind(pricing_observed_at)
+            .bind(pricing_confidence)
+            .bind(pricing_note)
+            .bind(&now)
+            .bind(&now)
+            .execute(pool)
+            .await;
+
+            if res.map(|r| r.rows_affected()).unwrap_or(0) > 0 {
+                imported += 1;
+            }
+        }
     }
 
     let existing_openrouter_models: Vec<(String,)> = sqlx::query_as(
@@ -1374,7 +1460,7 @@ pub async fn refresh_openrouter_pricing_pool(pool: &SqlitePool) -> Result<usize,
             updated += 1;
         }
     }
-    Ok(updated)
+    Ok(updated + imported)
 }
 
 /// Test that a model's stored API key actually works by sending a minimal chat request.

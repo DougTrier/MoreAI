@@ -19,8 +19,29 @@ import { open, save as dialogSave } from '@tauri-apps/plugin-dialog';
 import type { ModelRecord } from '../types/models';
 import ModelRouteBadge from './ModelRouteBadge';
 import { Trash2, X as XIcon } from 'lucide-react';
-import { filterSelectableModels, getModelRouteInfo } from '../lib/modelUtils';
+import {
+  compareConductorModels,
+  filterSelectableModels,
+  getConductorScore,
+  getModelRouteInfo,
+  hasBenchmarkEvidence,
+  isConductorQualified,
+} from '../lib/modelUtils';
 import { useBrain } from '../lib/brainContext';
+
+const closingAudioContexts = new WeakSet<AudioContext>();
+
+function closeAudioContextQuietly(ctx: AudioContext | null | undefined): void {
+  if (!ctx || ctx.state === 'closed' || closingAudioContexts.has(ctx)) return;
+  closingAudioContexts.add(ctx);
+  try {
+    void ctx.close()
+      .catch(() => {})
+      .finally(() => closingAudioContexts.delete(ctx));
+  } catch {
+    closingAudioContexts.delete(ctx);
+  }
+}
 import ErrorBanner, { parseTrierError } from './ErrorBanner';
 import ProjectContextPanel from './ProjectContextPanel';
 import type { ProjectContextRecord } from './ProjectContextPanel';
@@ -914,7 +935,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     return () => {
       try { beeSource.current?.stop(0); } catch (_) {}
       beeSource.current?.disconnect();
-      beeAudioCtx.current?.close();
+      closeAudioContextQuietly(beeAudioCtx.current);
     };
   }, []);
   const ideOnlineBtnRef = useRef<HTMLButtonElement>(null);
@@ -5762,22 +5783,13 @@ Rules:
 
         {/* ── Conductor selector — only in Conductor mode ── */}
         {/*
-          Qualified models: (a) spec-qualified (API model OR local with ≥ 400K context),
-          OR (b) Colosseum-certified (earned the 'conductor' role badge).
-          🏆 = Colosseum-certified   ⭐ = spec-qualified only
+          Qualified models: Colosseum conductor badge, backend can_orchestrate,
+          benchmark evidence, or known conductor-grade family with enough context.
         */}
         {ideMode === 'conductor' && (() => {
-          const CONDUCTOR_MIN_CTX = 400_000;
-          const isConductorQualified = (m: ModelRecord): boolean => {
-            if (!m.enabled) return false;
-            // Always include if Colosseum-certified — badge trumps spec
-            if ((m.role_badges ?? []).includes('conductor')) return true;
-            // Spec path: API models (null context = catalog gap, include) or large local
-            const ctx = m.max_context_tokens;
-            if (m.source_class === 'local_llm') return ctx != null && ctx >= CONDUCTOR_MIN_CTX;
-            return ctx == null || ctx >= CONDUCTOR_MIN_CTX;
-          };
-          const conductorQualified = allModels.filter(isConductorQualified);
+          const conductorQualified = filterSelectableModels(allModels, { purpose: 'chat' })
+            .filter(isConductorQualified)
+            .sort(compareConductorModels);
           const apiConductors   = conductorQualified.filter(m => m.source_class !== 'local_llm');
           const localConductors = conductorQualified.filter(m => m.source_class === 'local_llm');
 
@@ -5799,10 +5811,13 @@ Rules:
           const optionLabel = (m: ModelRecord): string => {
             const roleBadges = m.role_badges ?? [];
             const certified = roleBadges.includes('conductor');
-            const prefix = certified ? '🏆' : '⭐';
+            const benchmarked = hasBenchmarkEvidence(m);
+            const prefix = certified ? '[C]' : benchmarked ? '[B]' : '[S]';
             const rolePfx = badgePrefix(roleBadges.filter(r => r !== 'conductor'));
             const costBadge = getCostBadge(m);
-            return `${prefix}${rolePfx}${costBadge ? ' ' + costBadge : ''} ${m.display_name}${ctxLabel(m)}`;
+            const score = getConductorScore(m);
+            const scoreLabel = score > 0 ? ` score ${Math.round(score)}` : '';
+            return `${prefix}${rolePfx}${costBadge ? ' ' + costBadge : ''} ${m.display_name}${ctxLabel(m)}${scoreLabel}`;
           };
           return (
             <div className="ide-conductor-selector">
@@ -5811,7 +5826,7 @@ Rules:
                 className="ide-conductor-selector-select"
                 value={conductorModelId ?? ''}
                 onChange={e => setSelectedConductorId(e.target.value || null)}
-                title="🏆 = Colosseum-certified  ⭐ = spec-qualified (≥ 400K context). Both can conduct; 🏆 is proven under real load."
+                title="Conductor models require a Colosseum badge, backend can_orchestrate flag, benchmark evidence, or a known conductor-grade family with enough context."
               >
                 <option value="">— Select a Conductor —</option>
                 {apiConductors.length > 0 && (

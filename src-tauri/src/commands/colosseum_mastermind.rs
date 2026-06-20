@@ -87,6 +87,16 @@ pub fn is_valid_guess(code: &[String]) -> bool {
     code.len() == CODE_LENGTH && code.iter().all(|c| COLORS.contains(&c.as_str()))
 }
 
+pub fn is_legal_guess_for_state(state: &MastermindState, code: &[String]) -> bool {
+    is_valid_guess(code) && !state.guesses.iter().any(|g| g.code == code)
+}
+
+pub fn is_consistent_with_history(code: &[String], history: &[MastermindGuess]) -> bool {
+    history
+        .iter()
+        .all(|g| score_guess(code, &g.code) == (g.black, g.white))
+}
+
 // ─── Prompt formatting ────────────────────────────────────────────────────────
 
 pub fn format_prompt(state: &MastermindState) -> String {
@@ -128,28 +138,112 @@ pub fn format_prompt(state: &MastermindState) -> String {
 
 pub fn parse_action(response: &str) -> Vec<String> {
     let upper = response.to_uppercase();
-    // First try: find 4 valid color tokens in sequence
-    let tokens: Vec<String> = upper
-        .split_whitespace()
-        .map(|t| {
-            let clean: String = t.chars().filter(|c| c.is_ascii_alphabetic()).collect();
-            clean
-        })
-        .filter(|t| COLORS.contains(&t.as_str()))
-        .take(4)
-        .collect();
+    let mut tokens: Vec<String> = Vec::with_capacity(CODE_LENGTH);
 
-    if tokens.len() == 4 {
+    for raw in upper.split_whitespace() {
+        let clean: String = raw.chars().filter(|c| c.is_ascii_alphabetic()).collect();
+        if clean.is_empty() {
+            continue;
+        }
+
+        if clean.len() == CODE_LENGTH && clean.chars().all(is_color_letter) {
+            tokens.extend(clean.chars().map(|c| c.to_string()));
+        } else if let Some(color) = normalize_color_token(&clean) {
+            tokens.push(color.to_string());
+        }
+
+        if tokens.len() >= CODE_LENGTH {
+            break;
+        }
+    }
+
+    if tokens.len() >= CODE_LENGTH {
+        tokens.truncate(CODE_LENGTH);
         return tokens;
     }
 
-    // Fallback: default to "R G B Y"
+    vec![]
+}
+
+pub fn repair_or_generate_guess(state: &MastermindState, proposed: &[String]) -> Vec<String> {
+    if is_legal_guess_for_state(state, proposed)
+        && is_consistent_with_history(proposed, &state.guesses)
+    {
+        return proposed.to_vec();
+    }
+
+    if state.guesses.is_empty() {
+        return first_guess();
+    }
+
+    if let Some(candidate) = find_consistent_candidate(state) {
+        return candidate;
+    }
+
+    find_any_non_duplicate_candidate(state).unwrap_or_else(first_guess)
+}
+
+fn normalize_color_token(token: &str) -> Option<&'static str> {
+    match token {
+        "R" | "RED" => Some("R"),
+        "G" | "GREEN" => Some("G"),
+        "B" | "BLUE" => Some("B"),
+        "Y" | "YELLOW" => Some("Y"),
+        "W" | "WHITE" => Some("W"),
+        "P" | "PURPLE" => Some("P"),
+        _ => None,
+    }
+}
+
+fn is_color_letter(c: char) -> bool {
+    matches!(c, 'R' | 'G' | 'B' | 'Y' | 'W' | 'P')
+}
+
+fn first_guess() -> Vec<String> {
     vec![
         "R".to_string(),
         "G".to_string(),
         "B".to_string(),
         "Y".to_string(),
     ]
+}
+
+fn find_consistent_candidate(state: &MastermindState) -> Option<Vec<String>> {
+    find_candidate(state, true)
+}
+
+fn find_any_non_duplicate_candidate(state: &MastermindState) -> Option<Vec<String>> {
+    find_candidate(state, false)
+}
+
+fn find_candidate(state: &MastermindState, require_consistent: bool) -> Option<Vec<String>> {
+    fn search(
+        state: &MastermindState,
+        require_consistent: bool,
+        pos: usize,
+        candidate: &mut Vec<String>,
+    ) -> Option<Vec<String>> {
+        if pos == CODE_LENGTH {
+            if is_legal_guess_for_state(state, candidate)
+                && (!require_consistent || is_consistent_with_history(candidate, &state.guesses))
+            {
+                return Some(candidate.clone());
+            }
+            return None;
+        }
+
+        for color in COLORS {
+            candidate.push((*color).to_string());
+            if let Some(found) = search(state, require_consistent, pos + 1, candidate) {
+                return Some(found);
+            }
+            candidate.pop();
+        }
+        None
+    }
+
+    let mut candidate = Vec::with_capacity(CODE_LENGTH);
+    search(state, require_consistent, 0, &mut candidate)
 }
 
 // ─── Apply action ─────────────────────────────────────────────────────────────

@@ -390,6 +390,182 @@ export function getRecommendedSortValue(model: ModelRecord): number {
   return 2;
 }
 
+// Benchmark and conductor capability ----------------------------------------
+
+export type BenchmarkScoreKey =
+  | 'overall'
+  | 'agentic'
+  | 'coding'
+  | 'reasoning'
+  | 'instruction'
+  | 'math'
+  | 'knowledge'
+  | 'multimodal';
+
+const BENCHMARK_SCORE_FIELDS: Record<BenchmarkScoreKey, keyof ModelRecord> = {
+  overall: 'benchmark_overall_score',
+  agentic: 'benchmark_agentic_score',
+  coding: 'benchmark_coding_score',
+  reasoning: 'benchmark_reasoning_score',
+  instruction: 'benchmark_instruction_score',
+  math: 'benchmark_math_score',
+  knowledge: 'benchmark_knowledge_score',
+  multimodal: 'benchmark_multimodal_score',
+};
+
+export function getBenchmarkScore(model: ModelRecord, key: BenchmarkScoreKey): number | null {
+  const value = model[BENCHMARK_SCORE_FIELDS[key]];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+export type BenchmarkTrust = 'none' | 'colosseum' | 'verified_external' | 'provisional_external';
+
+export function getBenchmarkTrust(model: ModelRecord): BenchmarkTrust {
+  if (!hasBenchmarkEvidence(model)) return 'none';
+
+  const source = (model.benchmark_source ?? '').toLowerCase();
+  const confidence = (model.benchmark_confidence ?? '').toLowerCase();
+  if (
+    source.includes('colosseum') ||
+    confidence.includes('colosseum') ||
+    confidence.includes('more_ai_verified')
+  ) {
+    return 'colosseum';
+  }
+
+  if (
+    confidence.includes('verified') &&
+    !confidence.includes('unverified') &&
+    !confidence.includes('provisional')
+  ) {
+    return 'verified_external';
+  }
+
+  return 'provisional_external';
+}
+
+export function getBenchmarkTrustLabel(model: ModelRecord): string {
+  switch (getBenchmarkTrust(model)) {
+    case 'colosseum':
+      return 'Colosseum verified';
+    case 'verified_external':
+      return 'Verified external benchmark';
+    case 'provisional_external':
+      return 'Online benchmark, not Colosseum verified';
+    default:
+      return 'No benchmark evidence';
+  }
+}
+
+export function isBenchmarkProvisional(model: ModelRecord): boolean {
+  return getBenchmarkTrust(model) === 'provisional_external';
+}
+
+function benchmarkTrustMultiplier(model: ModelRecord): number {
+  switch (getBenchmarkTrust(model)) {
+    case 'colosseum':
+      return 1.0;
+    case 'verified_external':
+      return 0.85;
+    case 'provisional_external':
+      return 0.55;
+    default:
+      return 0.0;
+  }
+}
+
+export function getTrustedBenchmarkScore(model: ModelRecord, key: BenchmarkScoreKey): number | null {
+  const score = getBenchmarkScore(model, key);
+  if (score == null) return null;
+  return score * benchmarkTrustMultiplier(model);
+}
+
+export function hasBenchmarkEvidence(model: ModelRecord): boolean {
+  return Boolean(model.benchmark_source)
+    || getBenchmarkScore(model, 'overall') != null
+    || getBenchmarkScore(model, 'agentic') != null
+    || getBenchmarkScore(model, 'coding') != null
+    || getBenchmarkScore(model, 'reasoning') != null;
+}
+
+export function getConductorScore(model: ModelRecord): number {
+  if ((model.role_badges ?? []).includes('conductor')) return 100;
+
+  const weighted: Array<[number | null, number]> = [
+    [getTrustedBenchmarkScore(model, 'agentic'), 0.35],
+    [getTrustedBenchmarkScore(model, 'coding'), 0.25],
+    [getTrustedBenchmarkScore(model, 'reasoning'), 0.20],
+    [getTrustedBenchmarkScore(model, 'instruction'), 0.10],
+    [getTrustedBenchmarkScore(model, 'overall'), 0.10],
+  ];
+  let score = 0;
+  let weight = 0;
+  for (const [value, w] of weighted) {
+    if (value == null) continue;
+    score += value * w;
+    weight += w;
+  }
+
+  const inferredScore = weight > 0 ? score / weight : 0;
+  if (model.can_orchestrate) return Math.max(inferredScore, 76);
+  if (knownConductorFamily(model)) return Math.max(inferredScore, 70);
+  return inferredScore;
+}
+
+export function isConductorQualified(model: ModelRecord): boolean {
+  if (!isModelSelectable(model, { purpose: 'chat' })) return false;
+  if ((model.role_badges ?? []).includes('conductor')) return true;
+  if (model.can_orchestrate) return true;
+
+  const agentic = getTrustedBenchmarkScore(model, 'agentic') ?? 0;
+  const coding = getTrustedBenchmarkScore(model, 'coding') ?? 0;
+  const reasoning = getTrustedBenchmarkScore(model, 'reasoning') ?? 0;
+  const overall = getTrustedBenchmarkScore(model, 'overall') ?? 0;
+  const score = getConductorScore(model);
+  const ctx = model.effective_context_tokens ?? model.max_context_tokens ?? 0;
+
+  if (agentic >= 65 || score >= 68 || (coding >= 70 && reasoning >= 60)) return true;
+  if (overall >= 80 && ctx >= 128_000) return true;
+  return knownConductorFamily(model);
+}
+
+export function compareConductorModels(a: ModelRecord, b: ModelRecord): number {
+  const scoreCmp = getConductorScore(b) - getConductorScore(a);
+  if (Math.abs(scoreCmp) > 0.001) return scoreCmp;
+  const routeCmp = compareDirectRoutePreference(a, b, true);
+  if (routeCmp !== 0) return routeCmp;
+  const aCtx = a.effective_context_tokens ?? a.max_context_tokens ?? 0;
+  const bCtx = b.effective_context_tokens ?? b.max_context_tokens ?? 0;
+  if (aCtx !== bCtx) return bCtx - aCtx;
+  const aCost = a.input_cost_per_mtok ?? Number.POSITIVE_INFINITY;
+  const bCost = b.input_cost_per_mtok ?? Number.POSITIVE_INFINITY;
+  if (aCost !== bCost) return aCost - bCost;
+  return a.display_name.localeCompare(b.display_name);
+}
+
+function knownConductorFamily(model: ModelRecord): boolean {
+  const text = [
+    model.display_name,
+    model.model_name,
+    model.provider_type,
+    model.source_class,
+  ].join(' ').toLowerCase();
+
+  if (/\b(embed|embedding|rerank|moderation|image|clip|tts|whisper|audio|music|video)\b/.test(text)) {
+    return false;
+  }
+
+  const ctx = model.effective_context_tokens ?? model.max_context_tokens ?? 0;
+  const isLocal = model.source_class?.startsWith('local_')
+    || ['ollama', 'llama_cpp', 'lm_studio', 'vllm'].includes(model.provider_type);
+  if (ctx < (isLocal ? 400_000 : 128_000)) return false;
+
+  const namedException = /nemotron-3-nano|trinity-large-thinking|deepseek-v4-pro/.test(text);
+  if (!namedException && /\b(flash|nano|mini|lite)\b/.test(text)) return false;
+
+  return /claude-opus|claude-sonnet|gpt-5|gpt-4\.1|\bo1\b|\bo3\b|\bo4\b|gemini-2\.5-pro|gemini-3\.1-pro|gemini-3-pro|deepseek-v4-pro|mistral-large|trinity-large-thinking|nemotron-3-nano/.test(text);
+}
+
 // Identity normalization ----------------------------------------------------
 
 export function normalizeModelIdentity(input: ModelIdentityInput | string): string {

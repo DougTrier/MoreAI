@@ -29,6 +29,8 @@ pub struct CatalogCandidate {
     pub performance_rank: i64,
     pub cost_tier: String,
     pub input_cost_per_mtok: Option<f64>,
+    pub output_cost_per_mtok: Option<f64>,
+    pub max_context_tokens: Option<i64>,
 }
 
 // ── Catalog entry definition (internal) ──────────────────────────────────────
@@ -920,7 +922,9 @@ pub async fn get_catalog_candidates(
                     COALESCE(ac.display_name, m.display_name) AS display_name,
                     COALESCE(ac.performance_rank, 99) AS performance_rank,
                     COALESCE(ac.cost_tier, m.cost_tier, 'mid') AS cost_tier,
-                    COALESCE(ac.input_cost_per_mtok, m.input_cost_per_mtok) AS input_cost_per_mtok
+                    COALESCE(ac.input_cost_per_mtok, m.input_cost_per_mtok) AS input_cost_per_mtok,
+                    COALESCE(ac.output_cost_per_mtok, m.output_cost_per_mtok) AS output_cost_per_mtok,
+                    COALESCE(ac.max_context_tokens, m.effective_context_tokens, m.max_context_tokens) AS max_context_tokens
              FROM models m
              LEFT JOIN api_catalog ac
                 ON ac.provider_type = m.provider_type
@@ -967,6 +971,8 @@ pub async fn get_catalog_candidates(
                 performance_rank: row.try_get("performance_rank").unwrap_or(99),
                 cost_tier,
                 input_cost_per_mtok: row.try_get("input_cost_per_mtok").ok().flatten(),
+                output_cost_per_mtok: row.try_get("output_cost_per_mtok").ok().flatten(),
+                max_context_tokens: row.try_get("max_context_tokens").ok().flatten(),
             });
         }
     }

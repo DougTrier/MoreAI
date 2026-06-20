@@ -861,6 +861,19 @@ export function mockTauriIPC() {
       case 'list_swarm_runs':
       case 'list_swarm_presets':
         return [];
+      case 'get_swarm_templates':
+        return [
+          {
+            id: 'mock-safe-review',
+            name: 'Safe Review',
+            description: 'Mock no-money template for release traversal.',
+            lanes_json: JSON.stringify([
+              { id: 'review', role: 'reviewer', task: 'Inspect the reachable surface.' },
+              { id: 'verify', role: 'verifier', task: 'Confirm the next action is visible.' },
+            ]),
+            created_at: now(),
+          },
+        ];
       case 'check_local_swarm_config':
         return { available: false, model: null };
 
@@ -1073,14 +1086,92 @@ export function mockTauriIPC() {
         return { file_count: 0, word_count: 0, last_indexed_at: null };
       case 'get_active_project_context':
         return null;
+      case 'get_location_profile':
+        return null;
+      case 'get_location_profile_storage_path':
+        return 'C:\\Users\\MockUser\\AppData\\Local\\More AI by Trier OS\\location_profile.json';
       case 'get_audit_stats':
-        return { total: 0, passed: 0, failed: 0 };
+        return {
+          total_entries: 0,
+          chain_head_position: 0,
+          chain_head_hash: 'mock000000',
+          last_updated: now(),
+          by_type: {},
+        };
+      case 'verify_audit_chain':
+        return {
+          total_entries: 0,
+          chain_valid: true,
+          first_broken_link: null,
+          tamper_evidence: [],
+        };
+      case 'get_db_maintenance_stats':
+        return {
+          more_ai_db_mb: 0,
+          score_db_mb: 0,
+          keys_db_mb: 0,
+          provenance_db_mb: 0,
+          memory_db_mb: 0,
+          last_maintenance_at: 'never',
+        };
+      case 'get_database_health_report':
+        return {
+          generatedAt: now(),
+          appDataDir: 'C:\\Users\\MockUser\\AppData\\Local\\More AI by Trier OS',
+          overallStatus: 'ok',
+          keyStoreProcessState: { available: true, status: 'ok', degradedReason: null },
+          databases: [
+            {
+              id: 'more_ai',
+              fileName: 'more_ai.db',
+              role: 'Main registry',
+              status: 'ok',
+              fatalToStartup: true,
+              primaryPath: 'C:\\Users\\MockUser\\AppData\\Local\\More AI by Trier OS\\more_ai.db',
+              activePath: 'C:\\Users\\MockUser\\AppData\\Local\\More AI by Trier OS\\more_ai.db',
+              activeRecovery: false,
+              expectedPrimaryJournal: 'C:\\Users\\MockUser\\AppData\\Local\\More AI by Trier OS\\more_ai.db-wal',
+              expectedRecoveryJournal: '',
+              primaryFile: { path: 'more_ai.db', exists: true, bytes: 0, modifiedAt: now(), readonly: false },
+              walFile: { path: 'more_ai.db-wal', exists: false, bytes: 0, modifiedAt: null, readonly: false },
+              shmFile: { path: 'more_ai.db-shm', exists: false, bytes: 0, modifiedAt: null, readonly: false },
+              recoveryFile: { path: 'more_ai.recovery.db', exists: false, bytes: 0, modifiedAt: null, readonly: false },
+              journalMode: 'wal',
+              quickCheck: { ok: true, skipped: false, detail: 'Mock quick check passed.' },
+              writeProbe: { ok: true, skipped: false, detail: 'Mock write probe passed.' },
+              likelyCause: null,
+            },
+          ],
+          recoveryFiles: [],
+          startupLogTail: [],
+          lastStartupDbSignal: null,
+          recommendations: [],
+        };
+      case 'get_value_ledger_summary':
+        return {
+          total_spend_usd: 0,
+          tasks_completed: 0,
+          tasks_abandoned: 0,
+          first_pass_rate: 0,
+          corrections: 0,
+          gate_passes: 0,
+          gate_failures: 0,
+          models: [],
+        };
+      case 'get_compression_summary':
+        return {
+          alltime_tokens_saved: 0,
+          avg_ratio: 0,
+          alltime_cost_saved: 0,
+        };
+      case 'get_configured_platforms':
+        return [];
       case 'get_quality_gate_config':
         return { enabled: false, min_score: 0.7 };
       case 'get_sharing_policy':
         return { mode: 'local' };
       case 'get_simulation_preference':
-        return { auto_simulate: false };
+        return { trigger_level: 'always', min_cost_threshold_usd: 0.1, updated_at: now() };
       case 'get_user_progression':
         return { level: 1, xp: 0 };
       case 'get_recommended_stack':
@@ -1144,6 +1235,57 @@ export function mockTauriIPC() {
       // ── Projects ───────────────────────────────────────────────────────────
       case 'list_projects':
         return [];
+
+      // Video Editor
+      case 'ensure_ffmpeg_available':
+        return null;
+      case 'list_recordings':
+      case 'list_video_plugins':
+        return [];
+
+      // Playbooks
+      case 'list_playbooks':
+        return [];
+      case 'compile_playbook_yaml':
+        return {
+          manifest: { name: 'Mock Playbook', version: '1.0', description: null, steps: [] },
+          plan: {
+            plan_id: 'mock-plan',
+            steps: [],
+            execution_waves: [],
+            parallelism_degree: 0,
+            estimated_critical_path_steps: 0,
+            fused_step_count: 0,
+          },
+          checksum: 'mock-checksum',
+          warnings: [],
+        };
+      case 'save_playbook':
+        return {
+          id: 'mock-playbook',
+          name: args?.name ?? 'Mock Playbook',
+          version: '1.0',
+          description: args?.description ?? null,
+          yaml_content: args?.yamlContent ?? '',
+          checksum: 'mock-checksum',
+          is_optimized: false,
+          original_id: null,
+          created_at: now(),
+          updated_at: now(),
+        };
+      case 'analyze_playbook_for_optimization':
+        return {
+          playbook_id: args?.playbookId ?? 'mock-playbook',
+          parallelizable_pairs: [],
+          proposal_id: null,
+          optimized_yaml: null,
+          run_count: 0,
+          message: 'No optimization opportunities found in the mock harness.',
+        };
+      case 'get_playbook_runs':
+        return [];
+      case 'delete_playbook':
+        return null;
 
       // ── Content Pipeline ───────────────────────────────────────────────────
       case 'get_content_pipelines':
