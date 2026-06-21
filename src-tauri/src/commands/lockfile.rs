@@ -148,6 +148,7 @@ fn pip_show_versions(packages: &[&str]) -> HashMap<String, String> {
     result
 }
 
+#[cfg(debug_assertions)]
 fn python_cmd() -> &'static str {
     if std::process::Command::new("python")
         .args(["--version"])
