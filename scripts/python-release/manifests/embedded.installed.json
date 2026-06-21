@@ -13,7 +13,7 @@
       "direct_url": null,
       "metadata_sha256": "31d880e2aa1eaffb50dfecb62bc81d53f0262ed19ff374e7ff7a76b41b87c6b8",
       "name": "accelerate",
-      "record_sha256": "02eb2e648ad0699e360a7b9fea850925a3b5415e851748c924754433a2264815",
+      "record_sha256": "94608320e1f8f2d37986a1dbbebadab65ae08ce2c35b5ec5bf945bbd99a1e1d5",
       "version": "1.12.0"
     },
     {
@@ -25,10 +25,10 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "891bea32adeac54ea89d5b1d35b21a34541c038a2b0cccafa9bc339fe2f3f4a9",
+      "metadata_sha256": "c91b3ebb31f7155d16dd3ef1628858fdf8201128a01e307061fe22e43d083fc0",
       "name": "aiohttp",
-      "record_sha256": "e5a5a8f6ee058f2f0c62534275ca83d34959c5d6c2c48fecce570ca39ad923fe",
-      "version": "3.14.0"
+      "record_sha256": "dc608c955248eba21e36a85f9fd60cbb7f15cd80942d1d33be800647a629e69b",
+      "version": "3.14.1"
     },
     {
       "direct_url": null,
@@ -60,16 +60,16 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "1741187e23e5993470989376264b4dc4983518d9e5d301e1cce5a6cfba45be33",
+      "metadata_sha256": "668cd5f2ef33ed86bbb66b24f547adc73efe4053691c7da75412f2d38d61eb1a",
       "name": "anyio",
-      "record_sha256": "910c6b85f3c6ac7604300161e32a23e9f0b457689b411eff5aeb8eed26740c44",
-      "version": "4.13.0"
+      "record_sha256": "d9e707ce1733e51aa21b2cd1f692b75e0e9edfb5b249dd48452d8743e01cb69f",
+      "version": "4.14.0"
     },
     {
       "direct_url": null,
       "metadata_sha256": "9a2f9785dd9d742709538faca21d583dd9918d67f6e761f50aa4a8184137b44a",
       "name": "argostranslate",
-      "record_sha256": "99fee1ed4321cc95b2a6b8acafdbed8aa8f1079713383ec3aa8009d7b8ed39fb",
+      "record_sha256": "4ed02eeca9b533cb1b2bf777450ccb4104fb44f2dd64455846d760bab66a5ea3",
       "version": "1.11.0"
     },
     {
@@ -83,7 +83,7 @@
       "direct_url": null,
       "metadata_sha256": "95def27915bc235b387f417215aea178dbe45e41685a00b491d915fa57e4e187",
       "name": "audio-separator",
-      "record_sha256": "5ff180a14ba0865f2cecf560cbc589301e8cc26540aa309872716d855be4df48",
+      "record_sha256": "cbf13a00343c31ad0124286cbf12a1ff4d70222f1a6a212d07afdd8d3fa4bedc",
       "version": "0.44.2"
     },
     {
@@ -123,10 +123,10 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "1c38826bc95f7744c69501689e00e3a1a2c93a158988937ce32ef4ed5c1df0f6",
+      "metadata_sha256": "ea15c09edd1ad9e97bc66d9ef71bcfb910a7b592e374a0a437cd5ee3b134c0df",
       "name": "certifi",
-      "record_sha256": "9b08473f117a8b101a81670a00f394644657a6bb809b41493c340c0d0d547ac7",
-      "version": "2026.5.20"
+      "record_sha256": "5e57982a56fcc728e8afeb5a37bf457109bd198ead3c4d8b71fd44fbeccdedef",
+      "version": "2026.6.17"
     },
     {
       "direct_url": null,
@@ -139,7 +139,7 @@
       "direct_url": null,
       "metadata_sha256": "d2596460949144948a802232d3d952c5ed2c24657548159f46f3528ca5f9fabb",
       "name": "charset-normalizer",
-      "record_sha256": "735f29506585708dfcbb2e5bdb5c59d2b479123b9ac67657fcda6fbcd42c03b1",
+      "record_sha256": "274d43c7614869bd7339d717bc26d0c07cb5bef11ac25d5eb1e0bb818ff4a457",
       "version": "3.4.7"
     },
     {
@@ -167,7 +167,7 @@
       "direct_url": null,
       "metadata_sha256": "279c07158e942a3d3a8099d4bec6c3f157ba42272c853de6f3c631a57ffa0a69",
       "name": "comtypes",
-      "record_sha256": "6c27e61db94ce8182ce4030cb2eda6024f3c0bbadc5b84cafd907da93fc1c43b",
+      "record_sha256": "fd8140f1e189ce97afe4fe328aec9b63516dfb253c56bb7614a39a732f3b9ea7",
       "version": "1.4.16"
     },
     {
@@ -179,10 +179,10 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "1b1ca726241ddf6e03bf15e15525f6ca03afb162f607582bdf497de07d10bab9",
+      "metadata_sha256": "74b5150f90a37e785a9de30674c54dad5d582f0b33b9fe077cebb5bed3e49179",
       "name": "ctranslate2",
-      "record_sha256": "4ede4cd9d5a352bb0e3d7caad9335e0790120b2143b3e3916adfe79e3798b01a",
-      "version": "4.7.2"
+      "record_sha256": "0274f598bd777bd39309930c166fea4faed4571c125806c7471cea49039e346a",
+      "version": "4.8.0"
     },
     {
       "direct_url": null,
@@ -195,7 +195,7 @@
       "direct_url": null,
       "metadata_sha256": "87af27eb51b6a7f4b5f66ee6034f809fad1c5ef55b97025f8858c43bde698f93",
       "name": "Cython",
-      "record_sha256": "56f3de1a44c9099aa988ab37db4cb643ba67f6d1c5873c3456889ee36004ac16",
+      "record_sha256": "b991bac97c1169f72af2574c504122ada88722ba2e60217d70ef717284ce7bef",
       "version": "3.2.5"
     },
     {
@@ -223,14 +223,14 @@
       "direct_url": null,
       "metadata_sha256": "40914752416695c832dafcb212201ba8bf59d3e65f7d3e93cd2ee44ff43151b4",
       "name": "diffusers",
-      "record_sha256": "6f6333bcd37542d8c605f9ae10001e407332e69779c096b22bb62ad3f81bb816",
+      "record_sha256": "4cce90397187c3cd21f4a6eba38a284d1d00b063dcb5f851dad5e1235fe8bfd6",
       "version": "0.38.0"
     },
     {
       "direct_url": null,
       "metadata_sha256": "31632ab2de5591131091b3397bdcdf797718579d85a75186f06839dd0c09e81d",
       "name": "distro",
-      "record_sha256": "3ee27208fcd33cddcd561093b0b9280ab4a9663030117faaf43c23de92f463d0",
+      "record_sha256": "f5ab3ab86f092c3859ed8dd44fbe14b0f7cc985c457a3240c426e66c792ee375",
       "version": "1.9.0"
     },
     {
@@ -251,14 +251,14 @@
       "direct_url": null,
       "metadata_sha256": "35c0857d0f40af076ae5aad8f9c31d0cc9494118a98e07693c040042132ced92",
       "name": "docutils",
-      "record_sha256": "a91091c4387bbe1d6216cd51157a5fb216a85031a3537ccbd18e52f4a1899d4a",
+      "record_sha256": "44d6bddf5f38b461be7f4ed86e985604b3cb969e5e3833843489c1ee21f1ff93",
       "version": "0.23"
     },
     {
       "direct_url": null,
       "metadata_sha256": "7fe1e4f04e2eb8727c004b5823c19ef633611a400dbd6c36dd28a5bbeef22669",
       "name": "edge-tts",
-      "record_sha256": "ab51ceae6abac5c90de814ed788b695541133449c91688db72c9516ed2b8cccc",
+      "record_sha256": "826695901ed6b4143365e67d234928aad260b4426b64c98dd9f0ac2893519345",
       "version": "7.2.8"
     },
     {
@@ -293,15 +293,15 @@
       "direct_url": null,
       "metadata_sha256": "e2e9a1d58f484d775a3b0333e65dfc593ca39b7e1e1fd9573d2d5b18ea07beac",
       "name": "fastapi",
-      "record_sha256": "507f475d6ad6a4dd6240aa635d80e6235772f3e0d5bf160064dd5a76d104dacc",
+      "record_sha256": "6e33407f2d090c02ceb8a7b9263c1ed6a5676c2957685d58b2cf46d6e00a3c25",
       "version": "0.136.1"
     },
     {
       "direct_url": null,
-      "metadata_sha256": "21335d1940ca00830e17594e81e9ed7b393211b1e03eda3c411a3507bf59f4b7",
+      "metadata_sha256": "a4a717e4eec75f68d34d6d63dc6896849718da2f022c3821ac8abc327889cca6",
       "name": "filelock",
-      "record_sha256": "a448fa6e17e81aa2e4b9254836518a70e25213f23965dc6b2204ba72c7291170",
-      "version": "3.29.0"
+      "record_sha256": "613ced11d8a5e6009b24c4cc29fd4b4151d1b14e94ec1905e914f77262ad39a4",
+      "version": "3.29.4"
     },
     {
       "direct_url": null,
@@ -319,24 +319,24 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "8f49c4404b507182ac953dfd4551641df0bf36ccf67e08ac8a68cce323bf1d4c",
+      "metadata_sha256": "20c85c024a69a059237c3a7985d381a3745017ae1d634c554b0c5901dde81095",
       "name": "fsspec",
-      "record_sha256": "8476cf8eca699fa9543afdee1721201cd48cb029b1cbfa9f640b229d96957137",
-      "version": "2026.4.0"
+      "record_sha256": "6a25563c7b5e3e0fc8d63d573e7773e88cf66472e620c16888421e6fa6df4160",
+      "version": "2026.6.0"
     },
     {
       "direct_url": null,
       "metadata_sha256": "83f67c6280377637c560b5e8802a00ba6ee512b0a1ea1dae5dff1e745b19d1df",
       "name": "ftfy",
-      "record_sha256": "ab1a7ca3b62ced03ea43c95e78fc00a7e8fed6b19ae9cd959ed4ed45618d977b",
+      "record_sha256": "72c8c6908ecb27d68c6d935b4d7ffa67a418ceb4ee94452126873b2e8ebab6e9",
       "version": "6.3.1"
     },
     {
       "direct_url": null,
-      "metadata_sha256": "a5d280a1b63a94a680b83e52d6754244fe76fa746529aa281dd3abb90dcd83b7",
+      "metadata_sha256": "ed89b8e957a961e9eee934f17286f057acbd14838a70b1a886cc131ccc910f4f",
       "name": "greenlet",
-      "record_sha256": "77f982d36913169a7334da80734ac0c2983dbf6d24764153bd9c12db7a23dca9",
-      "version": "3.5.1"
+      "record_sha256": "58cdd9ca177263e95713c5d7f2fc3f96718f6fd554f7b8fb515249711b806ed8",
+      "version": "3.5.2"
     },
     {
       "direct_url": null,
@@ -356,14 +356,14 @@
       "direct_url": null,
       "metadata_sha256": "febb9b0f8f3e80d57c8199c304f35c4336e8581d1d18d7983c92766b82793b25",
       "name": "httpx",
-      "record_sha256": "ed24595f9fe61c1c2aac5a7d76ed2100ed5e818ad697ced15d8614b146e682b3",
+      "record_sha256": "e6ff79240405fd4747c8b4e48eb40f1df56cb720a0e1dcaaf44971c0dd3aaf62",
       "version": "0.28.1"
     },
     {
       "direct_url": null,
       "metadata_sha256": "4dc2b0a3fb27bcba8b091f98bccff4b94369d269c9768aeaecd0b99d970665d9",
       "name": "huggingface_hub",
-      "record_sha256": "657d4826c429c5092956ffc71aea20944626c4f91304fccca6480a03cdf5c0c6",
+      "record_sha256": "7f0ecdb328d5ecfdee409dceb54de3adc71911c1339255d31b61c185f1ff02ee",
       "version": "0.36.2"
     },
     {
@@ -375,16 +375,16 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "765c20c73cbd88c30d1a79b4d23899f9a7fca52222f8b6c721f4dfd92f746af2",
+      "metadata_sha256": "46dfe6e5ac462d0f680ecd9abcf66e829b6a2334824b4d9e3979b31135caf281",
       "name": "idna",
-      "record_sha256": "005aea966f13381c39308d84a498a481459a3f612823acfc087957fa5a23a052",
-      "version": "3.17"
+      "record_sha256": "8cd29e5bcc40cefcc7f88aa13698499c3622cbd501d4805ac566deec9233aca5",
+      "version": "3.18"
     },
     {
       "direct_url": null,
       "metadata_sha256": "c2cf95dfd17c1439017f5b81c50c0b543318c01e462cc659def0b7cbc56e7216",
       "name": "ImageIO",
-      "record_sha256": "e1d1fa310bace70d50b1e6669f0651484f73a15479e58906fb7d00acba230fe6",
+      "record_sha256": "3a9a1cae2e37b6c6f47840940f5b97f17b67191fc85745286bc96d50918d3ddc",
       "version": "2.37.3"
     },
     {
@@ -398,7 +398,7 @@
       "direct_url": null,
       "metadata_sha256": "c934281f17e965bfb0b1f573574e6603f2858e60a13726f230d76bd2840466d9",
       "name": "ipwhois",
-      "record_sha256": "70a3f563c8e52773e92bf38fd74db2e06d4ff6df0aba4f73ee0da033d4d5d562",
+      "record_sha256": "d251593e8c6409c5daeb4ee0ba51b4751e683a404684fc813f7ab9800900012c",
       "version": "1.3.0"
     },
     {
@@ -447,7 +447,7 @@
       "direct_url": null,
       "metadata_sha256": "05b189866ca98a96da3934bf6b83687ced3ff85325273b77e16b705f6d8b26d2",
       "name": "jsonschema",
-      "record_sha256": "d33397f3fce6e53667a7b0ed20667f7b1cd6805588be54f7d684642d04549243",
+      "record_sha256": "9dbe70e3daf119490b00981aed7dd86153bdbced28a3da02bbab8d1a29c33dd8",
       "version": "4.26.0"
     },
     {
@@ -459,16 +459,16 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "69721a51a21083ce7e3c5ec6a75ea0bdd09ad995c52c97d93be965e593f077df",
+      "metadata_sha256": "3588a357640389582e3ffb146c25624a197fb94d2467916fda1721ec249497d0",
       "name": "julius",
-      "record_sha256": "e59047cacbf062887fa7790bcce45ae6407022e2d7dce72430d43cd4fb356df6",
-      "version": "0.2.7"
+      "record_sha256": "5182c97c27e6b347abe599ab6c795bdfee024bc1bece08ad1319bb310eabf56c",
+      "version": "0.2.8"
     },
     {
       "direct_url": null,
       "metadata_sha256": "bd54de98fede6dc3e1f3cd89b4e37c95d8842a523bdbb9e52ab40edff1837163",
       "name": "keyring",
-      "record_sha256": "4f79034ab9acf1cc94dd46986688e741e300a3ef675d1f582957167b36ef3f5f",
+      "record_sha256": "aad089742d5aac6b5bf223f69774cfdf1934f05616bbb63953dcfb9c262a4241",
       "version": "25.7.0"
     },
     {
@@ -517,7 +517,7 @@
       "direct_url": null,
       "metadata_sha256": "72c36ff516755443b1ecb61e17b2567a990230b49a504b0eb0c42d5f82448a9c",
       "name": "markdown-it-py",
-      "record_sha256": "55184288e1a791f31c5e0b9e6d50ed564ab9b57239d393e9e83f50fc00714ab8",
+      "record_sha256": "f16b800310d31956a4fee2ff4da143fde68849271632591aa54ebada72287fe5",
       "version": "4.2.0"
     },
     {
@@ -571,10 +571,10 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "033b0262cdc2b16fc8866adcd132921112a73340b86511e3d286ddea167b1164",
+      "metadata_sha256": "ac4d3343249d7c04a67b87f84c21f9ffb6b7d1e89cf569b762e2d964c4377169",
       "name": "msgpack",
-      "record_sha256": "e5d5afe8bc1d6ee88b07fcc7304ae09bdf01f75cc993ae93d6d53092be82f355",
-      "version": "1.1.2"
+      "record_sha256": "80c8a66a52a0ff89adcf57f2ff679370a72bab3fcbc070d92709c88ea890e923",
+      "version": "1.2.1"
     },
     {
       "direct_url": null,
@@ -589,6 +589,13 @@
       "name": "murmurhash",
       "record_sha256": "4283b9422027cbd60f99d78589b5a2d97bde7a5bb18c88f1badf0c23caaa9c59",
       "version": "1.0.15"
+    },
+    {
+      "direct_url": null,
+      "metadata_sha256": "9fd1ea680516563446572230e93ff162e3545d3ff00b32955b44e5b8085e13ec",
+      "name": "narwhals",
+      "record_sha256": "0cdf258ca9eda71b09c3d223a97b5bc734c4c2ff28332ba345fc46ba9e06719f",
+      "version": "2.22.1"
     },
     {
       "direct_url": null,
@@ -615,15 +622,15 @@
       "direct_url": null,
       "metadata_sha256": "b082c52ccbe3b880bae177c35171b52ed6c947f3ad71e3762f2723f60a411de0",
       "name": "numpy",
-      "record_sha256": "da5d3ea5160a9650527220451e8bf64a9458b8859cf2febca7ed63368ef3c5f3",
+      "record_sha256": "484627265ef207fe7369302863d86c1e69608d8b8f3e82fe8ba622f5b6043eaf",
       "version": "2.4.6"
     },
     {
       "direct_url": null,
-      "metadata_sha256": "c5d95b82d452332a6cb6f44bd7d3fa6129557214e489385ab8107d071ae6e18a",
+      "metadata_sha256": "2a1f9f18e2a1118d5277b9ceb597681f5633371d7c05c124ff7df6f5323926f1",
       "name": "onnx-weekly",
-      "record_sha256": "339bc4b399c02c2ef2ba7f0def7d620350cef5e834e8eb5f530a62749f48aa9b",
-      "version": "1.22.0.dev20260519"
+      "record_sha256": "f6bef6f2631250deffedaee919bf6a9d62638683cee685943fa08644225ccf90",
+      "version": "1.22.0.dev20260615"
     },
     {
       "direct_url": null,
@@ -636,7 +643,7 @@
       "direct_url": null,
       "metadata_sha256": "30a18233d7f67ceef10973a141c7325d0f32108f989111062c5b0c5bb622b411",
       "name": "onnxruntime",
-      "record_sha256": "db661b39a1f177d2739fee8bcc1fee83df344c192bb0dc4d75dbe272a5352354",
+      "record_sha256": "a2e6ab770901f71668e3c3ba7d95d2b82f97ff06fe38dd01202836371135fc3a",
       "version": "1.26.0"
     },
     {
@@ -678,7 +685,7 @@
       "direct_url": null,
       "metadata_sha256": "17832de47b5dc23e46253ba16462520036f28d9a27d5c30157784952ca4e69b2",
       "name": "pip",
-      "record_sha256": "ff86554f634d8f184665c4946a824050ef03608d0f8362e96b2ac9e8ccd6f835",
+      "record_sha256": "3f1fb794ad11d22be91506beba766f4ae93bc8b3a0a069df51f1e42499b92767",
       "version": "26.1.2"
     },
     {
@@ -692,7 +699,7 @@
       "direct_url": null,
       "metadata_sha256": "4b41ce16d7570b8fc087586fbc7b5686ee6150f7b7acd4e94b28d12c0c768b12",
       "name": "playwright",
-      "record_sha256": "017b8b9a411faec001045a15adcbc8801a9b467ab0a811e7cc818ad7ba593396",
+      "record_sha256": "e4aed6edfeb0c17206c0d95c0be11011ef4a7bb1269991adc752bc63ede4faeb",
       "version": "1.60.0"
     },
     {
@@ -732,10 +739,10 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "2953f6d4f80aa453359d9bb51987ae747c0ab0c20c9c24ea84d9a6cff82a0c32",
+      "metadata_sha256": "1c58cfd7acd805c087ceb1f14c27cdba3c52d074e1d7b05dacf31fdf413c0a8c",
       "name": "protobuf",
-      "record_sha256": "2ba99270a8ac46e905a5e8ea2dfd7780c9185cebedadfbc9ee57d8464331703d",
-      "version": "7.35.0"
+      "record_sha256": "193fa76fa43af3f1ca924997b42c5b4706543bed4259ca5dda7a2327e25ef40a",
+      "version": "7.35.1"
     },
     {
       "direct_url": null,
@@ -790,7 +797,7 @@
       "direct_url": null,
       "metadata_sha256": "e0528f51b30427fae94723662ba622f8d8db2a4d8d3f1365698d67a52450a845",
       "name": "Pygments",
-      "record_sha256": "cdd13687545edff21d325fd6221ecf088862e2773a92a0f8d18609128019d63f",
+      "record_sha256": "6ea89b5aeb89959525c2ab4e5407b46e1a10a748207dd1eae6cc4c98612b72bd",
       "version": "2.20.0"
     },
     {
@@ -811,7 +818,7 @@
       "direct_url": null,
       "metadata_sha256": "ad71f662e08dab1878ae0728af0702655af3c042c8bf0589c54f0056ee4c479b",
       "name": "PyMuPDF",
-      "record_sha256": "46b276c2d3dfd7f42e9a31d114bf3076eda2cb5aab74bc062807ba6646e5dc66",
+      "record_sha256": "2c875a7d00603fa732abb0c73a782351cf53560fc95e656c48490b4604f38d3b",
       "version": "1.26.6"
     },
     {
@@ -825,7 +832,7 @@
       "direct_url": null,
       "metadata_sha256": "50fd3f9954ebb0dcdbdd4f8caa1dbd3d9b0a240f346a1a24d01fcf8b17b95850",
       "name": "pytesseract",
-      "record_sha256": "dbb73f75dee5445651ae005b3a6581f14008c00ab54ad5d0e3bdddcb42ae35c8",
+      "record_sha256": "73be4b618c330d67fcd5a541245eba545b95c131cfee25eb247727cde3686edc",
       "version": "0.3.13"
     },
     {
@@ -851,10 +858,10 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "c2dd5b63b3925e6fd9169bd448da00fe45c47f9433e1b619a0abb5f823e10752",
+      "metadata_sha256": "77f53e90408dd3bdcf5f73a20d6548504313dee2ad34f8b3794b2202583a84b1",
       "name": "pywin32",
-      "record_sha256": "b8112799c65b727df36fe4b6ccf61509abbba820378396ba031b0c236e18033e",
-      "version": "311"
+      "record_sha256": "b596537bd317d75ec9a00041b7563aeeac8d8a9303adfc31091f906e177bfcf0",
+      "version": "312"
     },
     {
       "direct_url": null,
@@ -872,10 +879,10 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "f77eb35dc494f2ca3e6c4aaf3feac8c6d7f1faaebd056a04ff1256fedb5f0a93",
+      "metadata_sha256": "1651e530d30d6449cc54c8e14cc3747216f9ab4d927a327471f9f23b323fd9f2",
       "name": "readme_renderer",
-      "record_sha256": "78c7d52745b10f0aed1d26bd125090d530cee526de08791bfcccd09f3207f399",
-      "version": "44.0"
+      "record_sha256": "5c822ab5e098cd143d054698d918e228b116c1512aaf038d7ac0c704a6058c51",
+      "version": "45.0"
     },
     {
       "direct_url": null,
@@ -895,7 +902,7 @@
       "direct_url": null,
       "metadata_sha256": "0420f3fe108cfd93d5fe91d977c531a3a058957ebb790441dc4ce0cfc2e5acd2",
       "name": "rembg",
-      "record_sha256": "1b9744fc9658c047b6fe7572e772850cf0b244e9452782d98336ea086d6e99e8",
+      "record_sha256": "c9871904ac26a9c773a1b37010598a66088d146854d9cb2c1e578f6feaccaecf",
       "version": "2.0.75"
     },
     {
@@ -951,7 +958,7 @@
       "direct_url": null,
       "metadata_sha256": "249c7c18d37c85c7552cb8107a12eb17f3ac36b545b7c6eb7613c1dcf7563014",
       "name": "sacremoses",
-      "record_sha256": "796fb28631515e919cba2e1c18173935c299704757133b2a7db7ab2f7a6d3c32",
+      "record_sha256": "83d74269e79a2741b8336bebb94a235d24e5a18dd669d64853fa5fd76482a27b",
       "version": "0.1.1"
     },
     {
@@ -977,10 +984,10 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "95a8f42f4170fc940a71fedfed4fd9353723eb44126130a971a072fe5305d967",
+      "metadata_sha256": "ee61a579f42d3edabe3e483db483475e33fffec04d7f3e69c539527bd93eaca6",
       "name": "scikit-learn",
-      "record_sha256": "b8411dbd55b80c487a15943a36af3dc4ba61bee182105092eccd98ea5289c4a5",
-      "version": "1.8.0"
+      "record_sha256": "e684dcccfc74ebb73bedf267087f7846052389b55bff8d7957b295d994ddf9a0",
+      "version": "1.9.0"
     },
     {
       "direct_url": null,
@@ -1056,7 +1063,7 @@
       "direct_url": null,
       "metadata_sha256": "8f391b04f6eb98450497e30486211c9db9e1b98e6720dbef0105f21b411d7f79",
       "name": "spacy",
-      "record_sha256": "67da8d55857bb4f5b5c2268ec521a229eb3712597717c537fc71e245a7e44b79",
+      "record_sha256": "fc906b33abfd1c54c38fad983ba606c6cbc082207547db785c2f8b74be9137d1",
       "version": "3.8.14"
     },
     {
@@ -1089,30 +1096,30 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "795dfa4d6cbff9e21dd817da5757dd8a303d5883de8092512b72bcc723e3303e",
+      "metadata_sha256": "d83ccd9665eb05d1f9393c75e209cb353990731a6215a609a0f1c5c0a6286c9a",
       "name": "starlette",
-      "record_sha256": "4bc65be2a514051fee8da6b20a8b938a80d1939f6d1e78ce25a2057c70d411cf",
-      "version": "1.2.1"
+      "record_sha256": "9edbde5ce279e5f6a9e83945949e12f90240ea6f75db4d3b9a59b6edb8407035",
+      "version": "1.3.1"
     },
     {
       "direct_url": null,
       "metadata_sha256": "5bb0fcde3dbb2bf96f872fdb6737842df92567d65a21c46b3640f4a02809b1f8",
       "name": "static_ffmpeg",
-      "record_sha256": "1f8eeae9296a78577400f4cf3db7d35e0f439930c6e3587baa1f55371c13d8e8",
+      "record_sha256": "99b256d235ff2a24f4f1e1c0af3796cbac88988857597eaffe8c93a8dea8ca3a",
       "version": "3.0"
     },
     {
       "direct_url": null,
       "metadata_sha256": "b756c2fbfd5be05ac5bdb0ebca61f55618f30f633ed92d88a5687429313a7595",
       "name": "sympy",
-      "record_sha256": "0ab586e883d5e54a7c12412c544344a5f3154e2ac79dadce650a0f3d4c7375c0",
+      "record_sha256": "ff5238ea9d3e73d7df6d2c5ebb8d7b6da5e12247b53b56f7c6aee15f24a02b01",
       "version": "1.14.0"
     },
     {
       "direct_url": null,
       "metadata_sha256": "38dfc6db689745ff4c3890b3c30ef7e5d0b156fdbeeb765b9027fd917043d84b",
       "name": "tabulate",
-      "record_sha256": "7774d0234d59684c226de8818c6c2678639f1e374c5f2ec5dda47b3953c376a3",
+      "record_sha256": "358432ee3ad9ef4730e561c6409e2662cf9b8582dbe52ff25f25429f190bedd4",
       "version": "0.10.0"
     },
     {
@@ -1133,7 +1140,7 @@
       "direct_url": null,
       "metadata_sha256": "6a8d48f2205b7df5a83a5e60fb694b4f41c2f80548ed328d4b4eea9d040b875d",
       "name": "tifffile",
-      "record_sha256": "8fe46bbfdb374103f29bacf327dca5b419ae453ea495fdb6d0664a0db428b645",
+      "record_sha256": "426304e7fb49cfb8e97b1faef61b54bc9566dfabc23c343f40f3e970c207ca6f",
       "version": "2026.3.3"
     },
     {
@@ -1154,7 +1161,7 @@
       "direct_url": null,
       "metadata_sha256": "a77b077de61280929305c7cd45b1b12b48d13e890a8c162854de228e9738b58e",
       "name": "torch",
-      "record_sha256": "86a996860a1f28703a4aa1264a15f4ba8808de7662cdb187df67262c63cd981e",
+      "record_sha256": "893a619b619a84e1cf2f511d8b314f3847706b8d500e2faeb3f58b72a7857883",
       "version": "2.11.0+cpu"
     },
     {
@@ -1173,38 +1180,38 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "7c0e9a662c19095f339a4b761201eb06cff9c61fb9581535b2f96f44e718ed29",
+      "metadata_sha256": "98621356df8219c5972176d6f32f2328b7da04a9ec7261b350cb10172cc4b7d3",
       "name": "tqdm",
-      "record_sha256": "58178fc46bc2ee11806e7588243e35fea9e893be028e858f656c470968c3250d",
-      "version": "4.67.3"
+      "record_sha256": "106b410846594b6f5fce14741c2dd6c2ce35a7fee708c5c45369237e50fe96a1",
+      "version": "4.68.3"
     },
     {
       "direct_url": null,
       "metadata_sha256": "ab7bf54a8650a611b6e045af2b681993f261302f7ee4dca8857712de0737c577",
       "name": "transformers",
-      "record_sha256": "920879bb6987a7d35238293307b0d80b7da6289013f3423f9ff3ec3bdc67aade",
+      "record_sha256": "08c60517138679d2727a5547a32711af5286dc9a9036b44c944aef7c230a7960",
       "version": "4.57.3"
     },
     {
       "direct_url": null,
       "metadata_sha256": "eadd7ddab33533441f97546f69ddb37910de5d5f43068c0c274df8b631fd3be9",
       "name": "trimesh",
-      "record_sha256": "4663372afb5a1ffbe7deebabb96a3f96cc56bed9d74f81112edd2841678e624a",
+      "record_sha256": "7f0786278fedfd61e708385b175a15ac92954698338ddc1514eccc5b63cb2361",
       "version": "4.10.1"
     },
     {
       "direct_url": null,
       "metadata_sha256": "7ab7f6f5999b2cabd905660cff3ffdd79dbe320f71bc00604555ecc9df6f4a78",
       "name": "twine",
-      "record_sha256": "306576b75f74502e87cf37751b21cd8203f66eb9dd4c23ec6018c01561ce2862",
+      "record_sha256": "46ec5cb1893749d06e27e74e2f04b60bff3df094c18de7bfcbe109e870c7f0e8",
       "version": "6.2.0"
     },
     {
       "direct_url": null,
-      "metadata_sha256": "6340f04654cf59f1fe59b495e8c05c27e6e18700bebaadbb20bf141bc6671495",
+      "metadata_sha256": "b2f51c27676b7a0a37af89fe5b43737d3b77f9284f3c4d0cdf60111dc6abac8f",
       "name": "typer",
-      "record_sha256": "fbf718abfc592c0451554835c86d7088735395766b75ec2f2d761ac58bd2c1ff",
-      "version": "0.26.5"
+      "record_sha256": "c3263872e97a1660ff7e42c14481d64d6732b7c4524697b0f715e835ba1764d7",
+      "version": "0.26.7"
     },
     {
       "direct_url": null,
@@ -1231,7 +1238,7 @@
       "direct_url": null,
       "metadata_sha256": "fcb34026216a0feebfaef791adab4b8c1e78c9fc35bc42d8d3856e54565dc6c4",
       "name": "uvicorn",
-      "record_sha256": "0b9da4d2e626a9974257ef8facab98fd10e351d9e770d40fe9735068586d2390",
+      "record_sha256": "2fc3a509aae0ef4864b7e3748ad905c8f4ce352b30b2868ad0fad82a3b870128",
       "version": "0.46.0"
     },
     {
@@ -1243,31 +1250,31 @@
     },
     {
       "direct_url": null,
-      "metadata_sha256": "611878142d836a2111d580d4debbfa2507bb290952811b6226a9c5989a4453b2",
+      "metadata_sha256": "2eaba5e05d14aba178e989144819dc33534aacafa5271b2564a4dfa43e09deb6",
       "name": "wcwidth",
-      "record_sha256": "38f4c139867065b43613049ae9d6f7bc5dd2013b9a25857ed586eb462174a1d4",
-      "version": "0.7.0"
+      "record_sha256": "446e1f0cc2188d18281b3c91cb6c4040b62393e1f5d016b41ed5c929e639d2b6",
+      "version": "0.8.1"
     },
     {
       "direct_url": null,
       "metadata_sha256": "a16824512ee2fec38c83720e7c7f0fcbaabff69e047820953418088bf4adc6b0",
       "name": "weasel",
-      "record_sha256": "d8ee4f5363a888d9cf4fb40ace5055cd5630075cbcd0948037673bb0ffe3c2f3",
+      "record_sha256": "3f4f28259852b56cf244b238cb60cbb9ee02043cc24217b8343449282fa84758",
       "version": "1.0.0"
     },
     {
       "direct_url": null,
       "metadata_sha256": "d6e8cbbfa21513ed46be4027e61784b131b12c5cafacbde6913ce5ad01767643",
       "name": "wheel",
-      "record_sha256": "1f5e98441bbdb858b10dd709ed6da8dd066442dc4bb86193655329c7310ef644",
+      "record_sha256": "52b6bc5c0a947fd853c2aa308e7447c0a94188fd196e7032444fbdca5eda83ea",
       "version": "0.47.0"
     },
     {
       "direct_url": null,
-      "metadata_sha256": "db6a357104247a04005a7b079a92b64f104b01d43d4f76eafb59480d5f3a6553",
+      "metadata_sha256": "7c4678be47b290850f5ccb0ca7c263be162fb8c4e879e041ab9c287ef415c141",
       "name": "wrapt",
-      "record_sha256": "d6e0a15c7530def81f444c47de9bedb0a1e979aa30df62f2f10147b11be3dd73",
-      "version": "2.2.1"
+      "record_sha256": "bf7d07f75a75eaeeba44e49f27fec43b3a5477acf7cf4ecaed670c777bfd1511",
+      "version": "2.2.2"
     },
     {
       "direct_url": null,
@@ -1284,7 +1291,7 @@
       "version": "4.1.0"
     }
   ],
-  "packages_sha256": "c9b7d41f05a391f46c67dfab566cc0e52b712d4f2ec051f97e17adf64555f417",
+  "packages_sha256": "5c055046ae87778d77a1b1ada2b6f734f95c447ac1be311d11bf3db9743e278f",
   "python_version": "3.11.9",
   "schema_version": 1
 }
