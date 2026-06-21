@@ -125,6 +125,259 @@ pub struct ModelInput {
     pub max_context_tokens: Option<i64>,
 }
 
+fn stable_online_key_ref(
+    provider_type: &str,
+    endpoint_url: &str,
+    source_class: &str,
+) -> Option<&'static str> {
+    if source_class != "online_api" {
+        return None;
+    }
+
+    let provider = provider_type.to_ascii_lowercase();
+    let endpoint = endpoint_url.to_ascii_lowercase();
+    match provider.as_str() {
+        "openai" | "azure_openai" => Some("direct_key_openai"),
+        "anthropic" => Some("direct_key_anthropic"),
+        "google" => Some("direct_key_google"),
+        "deepseek" => Some("direct_key_deepseek"),
+        "mistral" | "mistralai" => Some("direct_key_mistral"),
+        "xai" => Some("direct_key_xai"),
+        "groq" => Some("direct_key_groq"),
+        "openrouter" => Some("openrouter_api_key"),
+        _ if endpoint.contains("openrouter.ai") => Some("openrouter_api_key"),
+        _ => None,
+    }
+}
+
+fn effective_api_key_ref_for_input(input: &ModelInput, model_id: &str) -> String {
+    stable_online_key_ref(
+        &input.provider_type,
+        &input.endpoint_url,
+        &input.source_class,
+    )
+    .map(str::to_string)
+    .unwrap_or_else(|| model_id.to_string())
+}
+
+fn push_unique_key_ref(refs: &mut Vec<String>, key_ref: impl Into<String>) {
+    let key_ref = key_ref.into();
+    let key_ref = key_ref.trim();
+    if key_ref.is_empty() || refs.iter().any(|existing| existing == key_ref) {
+        return;
+    }
+    refs.push(key_ref.to_string());
+}
+
+fn stable_provider_key_refs(provider_type: &str) -> Vec<String> {
+    let provider = provider_type.trim().to_ascii_lowercase();
+    let mut refs = Vec::new();
+    if provider == "openrouter" {
+        push_unique_key_ref(&mut refs, "openrouter_api_key");
+        push_unique_key_ref(&mut refs, "direct_key_openrouter");
+    } else if !provider.is_empty() {
+        push_unique_key_ref(&mut refs, format!("direct_key_{provider}"));
+    }
+    refs
+}
+
+fn is_stable_provider_key_ref(api_key_ref: &str) -> bool {
+    let clean = api_key_ref.trim();
+    clean == "openrouter_api_key" || clean.starts_with("direct_key_")
+}
+
+fn should_delete_single_model_key_ref(model_id: &str, api_key_ref: &str) -> bool {
+    let clean = api_key_ref.trim();
+    !clean.is_empty() && clean != model_id && !is_stable_provider_key_ref(clean)
+}
+
+fn collect_provider_key_refs_for_delete<I>(provider_type: &str, rows: I) -> Vec<String>
+where
+    I: IntoIterator<Item = (String, String)>,
+{
+    let mut key_refs_to_delete = Vec::new();
+    for (id, api_key_ref) in rows {
+        push_unique_key_ref(&mut key_refs_to_delete, id);
+        push_unique_key_ref(&mut key_refs_to_delete, api_key_ref);
+    }
+    for key_ref in stable_provider_key_refs(provider_type) {
+        push_unique_key_ref(&mut key_refs_to_delete, key_ref);
+    }
+    key_refs_to_delete
+}
+
+fn should_soft_delete_model(source_class: Option<&str>) -> bool {
+    matches!(source_class, Some("online_api"))
+}
+
+#[derive(Clone, Copy, Default)]
+struct ModelRuntimeHints {
+    context_tokens: Option<i64>,
+    latency_ms: Option<i64>,
+}
+
+fn is_local_llm_record(provider_type: &str, source_class: &str) -> bool {
+    source_class == "local_llm"
+        || matches!(
+            provider_type,
+            "ollama" | "llama_cpp" | "lm_studio" | "vllm" | "bitnet"
+        )
+}
+
+fn explicit_context_tokens_from_name(model_name: &str) -> Option<i64> {
+    let lower = model_name.to_ascii_lowercase();
+    if lower.contains("1m") || lower.contains("1000k") {
+        return Some(1_000_000);
+    }
+
+    let re = regex::Regex::new(r"(?i)(?:^|[^a-z0-9])(\d{1,4})\s*k(?:[^a-z0-9]|$)").ok()?;
+    for cap in re.captures_iter(model_name) {
+        let Some(k) = cap.get(1).and_then(|m| m.as_str().parse::<i64>().ok()) else {
+            continue;
+        };
+        // Avoid treating quantization names such as q4_K_M as a 4K context.
+        if (8..=2048).contains(&k) {
+            return Some(k * 1_000);
+        }
+    }
+    None
+}
+
+pub fn infer_local_context_tokens(
+    provider_type: &str,
+    source_class: &str,
+    model_name: &str,
+) -> Option<i64> {
+    if !is_local_llm_record(provider_type, source_class) {
+        return None;
+    }
+
+    if let Some(tokens) = explicit_context_tokens_from_name(model_name) {
+        return Some(tokens);
+    }
+
+    let name = model_name.to_ascii_lowercase();
+    if name.contains("llama3.1") || name.contains("llama3.2") || name.contains("llama3.3") {
+        return Some(128_000);
+    }
+    if name.contains("llama3") {
+        return Some(8_192);
+    }
+    if name.contains("llama2") || name.contains("llava") {
+        return Some(4_096);
+    }
+    if name.contains("gemma3") || name.contains("deepseek-coder-v2") || name.contains("gpt-oss") {
+        return Some(128_000);
+    }
+    if name.contains("gemma2") || name.contains("codellama") {
+        return Some(8_192);
+    }
+    if name.contains("qwen3")
+        || name.contains("qwen2.5")
+        || name.contains("qwen2")
+        || name.contains("mistral")
+        || name.contains("mixtral")
+        || name.contains("deepseek")
+    {
+        return Some(32_000);
+    }
+
+    Some(4_096)
+}
+
+fn positive_latency_ms(value: f64) -> Option<i64> {
+    if value.is_finite() && value > 0.0 {
+        Some(value.round() as i64)
+    } else {
+        None
+    }
+}
+
+async fn load_model_runtime_hints(
+    pool: &sqlx::SqlitePool,
+) -> std::collections::HashMap<String, ModelRuntimeHints> {
+    use sqlx::Row;
+
+    let mut hints = std::collections::HashMap::<String, ModelRuntimeHints>::new();
+
+    if let Ok(rows) = sqlx::query(
+        "SELECT model_id, context_k, latency_avg_ms
+         FROM model_performance_profiles",
+    )
+    .fetch_all(pool)
+    .await
+    {
+        for row in rows {
+            let Ok(model_id) = row.try_get::<String, _>("model_id") else {
+                continue;
+            };
+            let entry = hints.entry(model_id).or_default();
+            if entry.context_tokens.is_none() {
+                let context_k = row.try_get::<Option<i64>, _>("context_k").ok().flatten();
+                entry.context_tokens = context_k.filter(|k| *k > 0).map(|k| k * 1_000);
+            }
+            if entry.latency_ms.is_none() {
+                let latency = row
+                    .try_get::<Option<f64>, _>("latency_avg_ms")
+                    .ok()
+                    .flatten()
+                    .and_then(positive_latency_ms);
+                entry.latency_ms = latency;
+            }
+        }
+    }
+
+    if let Ok(rows) = sqlx::query(
+        "SELECT model_id, latency_ms
+         FROM execution_metrics
+         WHERE latency_ms IS NOT NULL AND latency_ms > 0
+         ORDER BY COALESCE(end_ts, start_ts) DESC
+         LIMIT 1000",
+    )
+    .fetch_all(pool)
+    .await
+    {
+        for row in rows {
+            let Ok(model_id) = row.try_get::<String, _>("model_id") else {
+                continue;
+            };
+            let entry = hints.entry(model_id).or_default();
+            if entry.latency_ms.is_none() {
+                entry.latency_ms = row.try_get::<Option<i64>, _>("latency_ms").ok().flatten();
+            }
+        }
+    }
+
+    hints
+}
+
+async fn store_model_input_key(
+    key_ref: &str,
+    model_id: &str,
+    input: &ModelInput,
+) -> Result<String, String> {
+    let Some(raw_key) = input.api_key.as_deref() else {
+        return Ok(key_store::get_key_hint(key_ref).await);
+    };
+    let raw_key = raw_key.trim();
+    if raw_key.is_empty() {
+        return Ok(key_store::get_key_hint(key_ref).await);
+    }
+
+    key_store::store_key(key_ref, raw_key).await?;
+
+    // Preserve legacy model-id lookup while all call sites migrate to stable
+    // provider references. This is a fallback only; the stable ref is canonical.
+    if key_ref != model_id {
+        let _ = key_store::store_key(model_id, raw_key).await;
+    }
+    if key_ref == "openrouter_api_key" {
+        key_store::store_key("direct_key_openrouter", raw_key).await?;
+    }
+
+    Ok(key_store::key_hint(raw_key))
+}
+
 // ── Commands ─────────────────────────────────────────────────────────────────
 
 /// List all models in the registry. Keys are never included.
@@ -172,6 +425,7 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
         crate::commands::benchmark_metrics::load_benchmark_summaries_for_models(&*state.pool)
             .await
             .unwrap_or_default();
+    let runtime_hints = load_model_runtime_hints(&*state.pool).await;
 
     let mut records = Vec::new();
     for row in rows {
@@ -185,8 +439,22 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
         let provider_type: String = row.get("provider_type");
         let source_class: String = row.get("source_class");
         let model_name: String = row.get("model_name");
-        let max_context_tokens: Option<i64> = row.get("max_context_tokens");
-        let effective_context_tokens: Option<i64> = row.get("effective_context_tokens");
+        let runtime_hint = runtime_hints.get(&id).copied().unwrap_or_default();
+        let max_context_tokens: Option<i64> = row
+            .get::<Option<i64>, _>("max_context_tokens")
+            .or(runtime_hint.context_tokens)
+            .or_else(|| infer_local_context_tokens(&provider_type, &source_class, &model_name));
+        let context_safety_margin_pct: Option<f64> = row.get("context_safety_margin_pct");
+        let effective_context_tokens: Option<i64> = row
+            .get::<Option<i64>, _>("effective_context_tokens")
+            .or_else(|| {
+                max_context_tokens.map(|tokens| {
+                    ((tokens as f64) * context_safety_margin_pct.unwrap_or(0.85)).round() as i64
+                })
+            });
+        let last_latency_ms: Option<i64> = row
+            .get::<Option<i64>, _>("last_latency_ms")
+            .or(runtime_hint.latency_ms);
         let can_orchestrate_db = row.try_get::<i64, _>("can_orchestrate").unwrap_or_default() != 0;
         let has_conductor_badge = role_badges.iter().any(|badge| badge == "conductor");
         let inferred_can_orchestrate =
@@ -217,7 +485,7 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
             cert_fingerprint: row.get("cert_fingerprint"),
             health_status: row.get("health_status"),
             last_seen_at: row.get("last_seen_at"),
-            last_latency_ms: row.get("last_latency_ms"),
+            last_latency_ms,
             availability_status: row
                 .try_get("availability_status")
                 .unwrap_or_else(|_| "unknown".to_string()),
@@ -247,7 +515,7 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelRecord>,
                 .unwrap_or_else(|_| "selectable".to_string()),
             last_verified_at: row.get("last_verified_at"),
             effective_context_tokens,
-            context_safety_margin_pct: row.get("context_safety_margin_pct"),
+            context_safety_margin_pct,
             can_orchestrate,
             benchmark_source: benchmark.map(|m| m.source.clone()),
             benchmark_source_url: benchmark.and_then(|m| m.source_url.clone()),
@@ -289,17 +557,20 @@ pub async fn create_model(
     let streaming_int = if input.supports_streaming { 1 } else { 0 };
 
     let shareable_int = if input.shareable { 1 } else { 0 };
+    let api_key_ref = effective_api_key_ref_for_input(&input, &id);
+    let api_key_ref_db = api_key_ref.clone();
 
     let insert_result = sqlx::query!(
         "INSERT INTO models
            (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
             model_name, enabled, supports_streaming, cert_fingerprint, cost_tier, shareable, max_context_tokens, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         id,
         input.display_name,
         input.provider_type,
         input.endpoint_url,
         input.source_class,
+        api_key_ref_db,
         input.model_name,
         enabled_int,
         streaming_int,
@@ -393,16 +664,10 @@ pub async fn create_model(
     insert_result.map_err(|e| format!("Failed to create model: {e}"))?;
     patch_model_pricing(&*state.pool, &id, &input.provider_type, &input.model_name).await;
 
-    let key_hint = if let Some(ref key) = input.api_key {
-        if !key.is_empty() {
-            key_store::store_key(&id, key).await?;
-            key_store::key_hint(key)
-        } else {
-            String::new()
-        }
-    } else {
-        String::new()
-    };
+    let key_hint = store_model_input_key(&api_key_ref, &id, &input).await?;
+    if input.source_class == "online_api" && !key_hint.is_empty() {
+        crate::api_catalog::clear_stale_offline_for_keyed_providers(&*state.pool).await;
+    }
 
     let record = ModelRecord {
         id: id.clone(),
@@ -410,7 +675,7 @@ pub async fn create_model(
         provider_type: input.provider_type,
         endpoint_url: input.endpoint_url,
         source_class: input.source_class,
-        api_key_ref: id.clone(),
+        api_key_ref: api_key_ref.clone(),
         key_hint,
         model_name: input.model_name,
         enabled: input.enabled,
@@ -482,10 +747,12 @@ pub async fn update_model(
     let streaming_int = if input.supports_streaming { 1 } else { 0 };
 
     let shareable_int = if input.shareable { 1 } else { 0 };
+    let api_key_ref = effective_api_key_ref_for_input(&input, &id);
+    let api_key_ref_db = api_key_ref.clone();
 
     let rows_affected = sqlx::query!(
         "UPDATE models SET
-           display_name = ?, provider_type = ?, endpoint_url = ?, source_class = ?,
+           display_name = ?, provider_type = ?, endpoint_url = ?, source_class = ?, api_key_ref = ?,
            model_name = ?, enabled = ?, supports_streaming = ?, cert_fingerprint = ?,
            cost_tier = ?, shareable = ?, max_context_tokens = ?, updated_at = ?
          WHERE id = ?",
@@ -493,6 +760,7 @@ pub async fn update_model(
         input.provider_type,
         input.endpoint_url,
         input.source_class,
+        api_key_ref_db,
         input.model_name,
         enabled_int,
         streaming_int,
@@ -512,16 +780,10 @@ pub async fn update_model(
         return Err(format!("Model not found: {id}"));
     }
 
-    let key_hint = if let Some(ref key) = input.api_key {
-        if !key.is_empty() {
-            key_store::store_key(&id, key).await?;
-            key_store::key_hint(key)
-        } else {
-            key_store::get_key_hint(&id).await
-        }
-    } else {
-        key_store::get_key_hint(&id).await
-    };
+    let key_hint = store_model_input_key(&api_key_ref, &id, &input).await?;
+    if input.source_class == "online_api" && !key_hint.is_empty() {
+        crate::api_catalog::clear_stale_offline_for_keyed_providers(&*state.pool).await;
+    }
 
     let record = ModelRecord {
         id: id.clone(),
@@ -529,7 +791,7 @@ pub async fn update_model(
         provider_type: input.provider_type,
         endpoint_url: input.endpoint_url,
         source_class: input.source_class,
-        api_key_ref: id,
+        api_key_ref: api_key_ref.clone(),
         key_hint,
         model_name: input.model_name,
         enabled: input.enabled,
@@ -628,23 +890,29 @@ pub async fn delete_provider_models(
 ) -> Result<u64, String> {
     let pool = &*state.pool;
 
-    // Collect all model IDs and their api_key_refs for this provider.
-    let rows = sqlx::query!(
-        "SELECT id, api_key_ref FROM models WHERE provider_type = ?",
-        provider_type
+    // Collect all model IDs and key refs for this provider. Provider disconnect
+    // intentionally removes both per-model refs and shared stable provider refs.
+    let rows = sqlx::query(
+        "SELECT id, COALESCE(api_key_ref, '') AS api_key_ref FROM models WHERE provider_type = ?",
     )
+    .bind(&provider_type)
     .fetch_all(pool)
     .await
     .map_err(|e| format!("DB error: {e}"))?;
 
-    // Delete each model's individual key record (covers manually-added models).
+    let mut provider_rows = Vec::new();
     for row in &rows {
-        let _ = crate::key_store::delete_key(&row.id).await;
+        use sqlx::Row;
+        let id: String = row.try_get("id").map_err(|e| format!("DB error: {e}"))?;
+        let api_key_ref: String = row
+            .try_get("api_key_ref")
+            .map_err(|e| format!("DB error: {e}"))?;
+        provider_rows.push((id, api_key_ref));
     }
-
-    // Also delete the shared catalog stable key (e.g. direct_key_anthropic) if present.
-    let stable_ref = format!("direct_key_{provider_type}");
-    let _ = crate::key_store::delete_key(&stable_ref).await;
+    let key_refs_to_delete = collect_provider_key_refs_for_delete(&provider_type, provider_rows);
+    for key_ref in key_refs_to_delete {
+        let _ = crate::key_store::delete_key(&key_ref).await;
+    }
 
     // Delete all model rows for this provider.
     let deleted = sqlx::query!("DELETE FROM models WHERE provider_type = ?", provider_type)
@@ -668,18 +936,35 @@ pub async fn delete_model(
     state: State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    let source_class: Option<String> =
-        sqlx::query_scalar("SELECT source_class FROM models WHERE id = ?")
-            .bind(&id)
-            .fetch_optional(&*state.pool)
-            .await
-            .map_err(|e| format!("DB error: {e}"))?;
+    let row = sqlx::query(
+        "SELECT source_class, COALESCE(api_key_ref, '') AS api_key_ref FROM models WHERE id = ?",
+    )
+    .bind(&id)
+    .fetch_optional(&*state.pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
+    let source_class = row.as_ref().and_then(|row| {
+        use sqlx::Row;
+        row.try_get::<String, _>("source_class").ok()
+    });
+    let api_key_ref = row
+        .as_ref()
+        .and_then(|row| {
+            use sqlx::Row;
+            row.try_get::<String, _>("api_key_ref").ok()
+        })
+        .unwrap_or_default();
 
-    // Delete key regardless of delete strategy
+    // Delete the per-model key ref regardless of delete strategy. Shared stable
+    // provider refs are retained for catalog/provider rows unless the provider
+    // disconnect or bulk-clear path explicitly removes them.
     let _ = key_store::delete_key(&id).await;
+    if should_delete_single_model_key_ref(&id, &api_key_ref) {
+        let _ = key_store::delete_key(&api_key_ref).await;
+    }
 
     let now = chrono::Utc::now().to_rfc3339();
-    let rows_affected = if matches!(source_class.as_deref(), Some("online_api")) {
+    let rows_affected = if should_soft_delete_model(source_class.as_deref()) {
         // Soft-delete: tombstone prevents catalog re-seeding this model
         sqlx::query("UPDATE models SET user_deleted = 1, enabled = 0, updated_at = ? WHERE id = ?")
             .bind(&now)
@@ -1079,6 +1364,22 @@ fn infer_capabilities(endpoint_url: &str, model_id: &str) -> ScannedModel {
 /// Query a provider's /v1/models endpoint and return available models with inferred capabilities.
 /// Used by the "Scan Available Models" button in the Add Model modal.
 /// The raw api_key is passed in from the form — it is never stored here.
+fn reqwest_error_with_sources(error: &reqwest::Error) -> String {
+    use std::error::Error;
+
+    let mut message = error.to_string();
+    let mut source = error.source();
+    while let Some(err) = source {
+        let text = err.to_string();
+        if !message.contains(&text) {
+            message.push_str(": ");
+            message.push_str(&text);
+        }
+        source = err.source();
+    }
+    message
+}
+
 #[tauri::command]
 pub async fn fetch_available_models(
     endpoint_url: String,
@@ -1108,10 +1409,12 @@ pub async fn fetch_available_models(
     } else {
         req = req.bearer_auth(&api_key);
     }
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| format!("Request failed: {e}"))?;
+    let resp = req.send().await.map_err(|e| {
+        format!(
+            "Request failed for {models_url}: {}",
+            reqwest_error_with_sources(&e)
+        )
+    })?;
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -1148,6 +1451,8 @@ pub async fn fetch_available_models(
         };
         rank(&a.kind).cmp(&rank(&b.kind)).then(a.id.cmp(&b.id))
     });
+    let mut seen_model_ids = std::collections::HashSet::new();
+    models.retain(|model| seen_model_ids.insert(model.id.clone()));
 
     Ok(models)
 }
@@ -1812,11 +2117,8 @@ pub struct ProviderInfo {
 pub async fn list_configured_providers(
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<Vec<ProviderInfo>, String> {
-    // Fetch one candidate row per provider_type so we can verify key existence.
-    // The engine resolves the key via api_key_ref when non-empty, otherwise falls back
-    // to the model's own UUID (same logic as engine.rs key_lookup). We replicate that
-    // here so direct-API models (anthropic, openai, google, deepseek) with api_key_ref=''
-    // are included when a key is stored by model_id in keys.db.
+    // Fetch candidates per provider_type so we can verify key existence through
+    // the same resolver used at runtime.
     let rows = sqlx::query!(
         "SELECT id, provider_type, api_key_ref FROM models
          WHERE provider_type NOT IN ('ollama', 'llama_cpp', 'local_diffusion', 'bridge', 'test_adapter')
@@ -1841,13 +2143,15 @@ pub async fn list_configured_providers(
             continue;
         }
         checked.insert(pt.clone());
-        let key_ref = if row.api_key_ref.is_empty() {
-            &row.id
-        } else {
-            &row.api_key_ref
-        };
-        if let Ok(k) = crate::key_store::retrieve_key(key_ref).await {
-            if !k.is_empty() {
+        if let Ok(credential) = crate::phase2_credential_resolver::resolve_model_credential(
+            &*state.pool,
+            pt,
+            &row.api_key_ref,
+            &row.id,
+        )
+        .await
+        {
+            if !credential.secret.is_empty() {
                 confirmed.insert(pt.clone());
             }
         }
@@ -2547,4 +2851,85 @@ async fn apply_known_pricing_inner(
     .rows_affected() as usize;
 
     Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_delete_includes_openrouter_canonical_and_direct_refs() {
+        assert_eq!(
+            stable_provider_key_refs("openrouter"),
+            vec![
+                "openrouter_api_key".to_string(),
+                "direct_key_openrouter".to_string()
+            ]
+        );
+        assert_eq!(
+            stable_provider_key_refs("anthropic"),
+            vec!["direct_key_anthropic".to_string()]
+        );
+    }
+
+    #[test]
+    fn single_model_delete_retains_shared_provider_refs() {
+        assert!(!should_delete_single_model_key_ref(
+            "model-1",
+            "direct_key_anthropic"
+        ));
+        assert!(!should_delete_single_model_key_ref(
+            "model-1",
+            "openrouter_api_key"
+        ));
+        assert!(!should_delete_single_model_key_ref("model-1", "model-1"));
+        assert!(should_delete_single_model_key_ref(
+            "model-1",
+            "legacy_custom_model_ref"
+        ));
+    }
+
+    #[test]
+    fn provider_disconnect_collects_row_custom_and_stable_refs() {
+        let refs = collect_provider_key_refs_for_delete(
+            "openrouter",
+            vec![
+                ("model-a".to_string(), "legacy-custom-a".to_string()),
+                ("model-b".to_string(), "direct_key_openrouter".to_string()),
+                ("model-a".to_string(), "legacy-custom-a".to_string()),
+            ],
+        );
+
+        assert_eq!(
+            refs,
+            vec![
+                "model-a".to_string(),
+                "legacy-custom-a".to_string(),
+                "model-b".to_string(),
+                "direct_key_openrouter".to_string(),
+                "openrouter_api_key".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn catalog_tombstone_policy_only_soft_deletes_online_api_rows() {
+        assert!(should_soft_delete_model(Some("online_api")));
+        assert!(!should_soft_delete_model(Some("local_llm")));
+        assert!(!should_soft_delete_model(Some("local_image")));
+        assert!(!should_soft_delete_model(None));
+    }
+
+    #[test]
+    fn push_unique_key_ref_ignores_empty_and_duplicates() {
+        let mut refs = Vec::new();
+        push_unique_key_ref(&mut refs, "");
+        push_unique_key_ref(&mut refs, "direct_key_openai");
+        push_unique_key_ref(&mut refs, "direct_key_openai");
+        push_unique_key_ref(&mut refs, " model-uuid ");
+        assert_eq!(
+            refs,
+            vec!["direct_key_openai".to_string(), "model-uuid".to_string()]
+        );
+    }
 }

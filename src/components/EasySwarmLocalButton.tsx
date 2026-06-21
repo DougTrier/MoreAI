@@ -27,6 +27,29 @@ interface ActiveConfig {
 
 type TauriEventPayload<T> = { payload: T };
 
+const LOCAL_SWARM_BUILD_TIMEOUT_MS = 20_000;
+const LOCAL_SWARM_ACTIVATE_TIMEOUT_MS = 45_000;
+
+function withTimeout<T>(operation: Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+    operation.then(
+      value => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      error => {
+        window.clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function canListenToTauriEvents(): boolean {
   const host = globalThis as typeof globalThis & {
     __TAURI_INTERNALS__?: { transformCallback?: unknown };
@@ -271,17 +294,33 @@ export default function EasySwarmLocalButton({ workspaceContext, onActivated }: 
     setDownloadStatus('');
     isMyActivation.current = true;
     try {
-      const profile = await invoke('scan_hardware');
-      const config = await invoke('build_swarm_config', {
+      setDownloadStatus(t('easyswarm.local.inspecting', 'Inspecting local hardware...'));
+      const profile = await withTimeout(
+        invoke('scan_hardware'),
+        LOCAL_SWARM_BUILD_TIMEOUT_MS,
+        'Local Swarm hardware scan timed out. Try again after Windows finishes hardware inventory.'
+      );
+      setDownloadStatus(t('easyswarm.local.selecting', 'Selecting local swarm candidates...'));
+      const config = await withTimeout(invoke('build_swarm_config', {
         profile,
         intent: selectedIntent,
         mode: 'local',
-      });
-      await invoke('activate_easy_swarm', { config, workspace: workspaceContext });
+        apiOnlyFallback: false,
+      }), LOCAL_SWARM_BUILD_TIMEOUT_MS, 'Local Swarm candidate selection timed out.');
+      setDownloadStatus(t('easyswarm.local.startingRuntimes', 'Starting local runtime(s)...'));
+      await withTimeout(
+        invoke('activate_easy_swarm', { config, workspace: workspaceContext }),
+        LOCAL_SWARM_ACTIVATE_TIMEOUT_MS,
+        'Local Swarm is still starting Ollama or llama.cpp. It may still finish; if models do not appear, retry.'
+      );
     } catch (e) {
       console.error('Failed to start swarm:', e);
-      alert(`Failed to start swarm: ${e}`);
+      const message = `Failed to start local swarm: ${errorText(e)}`;
+      setDownloadStatus(message);
+      alert(message);
       setIsActivating(false);
+      capturePos();
+      setShowPopover(true);
     }
   };
 

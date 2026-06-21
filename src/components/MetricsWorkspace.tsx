@@ -744,7 +744,7 @@ export default function MetricsWorkspace() {
               {intelData.map(intel => {
                 const scores = calibrationScores[intel.model_id] || [];
                 const hasScores = scores.length > 0;
-                const hasFull = hasScores && scores[0].run_count >= 25; // mock logic for "Measured"
+                const hasFull = hasScores && scores[0].run_count >= 25; // release threshold for "Measured"
                 const trustLabel = !hasScores ? "Catalog priors only" : (hasFull ? "Measured ●" : "Smoke calibrated ◑");
                 const trustColor = !hasScores ? '#94a3b8' : (hasFull ? '#4ade80' : '#fb923c');
 

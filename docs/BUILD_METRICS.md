@@ -1,7 +1,7 @@
 # Build Metrics - More AI by Trier OS
 
 **Version:** 1.0.8  
-**Updated:** 2026-06-18
+**Updated:** 2026-06-21
 **Project started:** 2026-05-12 (first commit: `c21a131`)  
 **Platform:** Tauri 2 (Rust + WebView2) + React 19 + TypeScript + SQLite  
 **Maintained by:** Doug Trier / Trier OS
@@ -245,6 +245,32 @@ Root Python sidecar/agent files total 18 files and 9,375 lines.
 | DugBee TTS warm-up | Bee TTS may report `null` during startup and briefly fall back to Web Speech while the polished voice loads. This can resolve after warm-up; the UI should continue to show readiness rather than treating the first warning as permanent failure. |
 | Bee TTS storage diagnostics | Bee `/health` and `/diagnostics` expose the TTS storage root, write probe, Piper voice directory, and voice preference files separately from SQLite DB Health so voice-cache failures do not masquerade as database failures. |
 | DugBee database health answers | DugBee answers database/startup-health questions locally from `get_database_health_report`, including key-store degradation, recovery files, startup DB signals, and recommended fixes without depending on a model route. |
+
+---
+
+## Swarm Transcript Claim-Grounding Audit
+
+Audit date: 2026-06-21.
+
+Input reviewed: exported Chat Swarm conversation from 2026-06-21, current `docs\ENGINEERING_SPEC.md`, this metrics file, `src\App.tsx`, `src\lib\uiMap.ts`, `src\i18n\manual_body_en.json`, and representative workspace implementations for Knowledge Base, Playbooks, Scheduler, Swarm, Catalog, Manual, Voice, and Work Ledger.
+
+Result: the transcript's broad product claims are mostly grounded in current app surfaces and Manual language. The app really exposes local-first model orchestration, multi-model Chat, Swarm Mode, Orchestra, COE/DugBee, Manual, Model Registry/Catalog, OpenRouter/API routes, Ollama/llama.cpp/BitNet local routes, Knowledge Base, Playbooks, Scheduler, Debug Context, Work Ledger/Savings, and creative/document workspaces.
+
+Qualification required before using model-generated descriptions in release copy:
+
+| Claim Category | Audit Result | Release Wording Rule |
+|---|---|---|
+| Current surfaces | Grounded when mounted in `App.tsx` and/or visible in the current Manual. | Say the surface exists; do not imply every runtime behind it is already installed or healthy. |
+| Runtime-dependent features | Grounded but conditional for local models, voice/TTS, music/video/image/doc sidecars, API routes, OpenRouter, and P2P. | Say "when configured," "when runtime is ready," or "with a configured provider key" as appropriate. |
+| Knowledge Base / Local RAG | Grounded as a local document index/search and RAG workspace. | Clarify that retrieval is local, while answer generation follows the selected model route and may use an API model if the user chooses one. |
+| YAML Smart Contracts / Playbooks | Grounded as Playbooks editor/compiler/analyzer/optimizer UI and backend commands. | Do not imply arbitrary workflow execution is guaranteed without compiled step support, approval, and runtime health. |
+| Scheduler circuit breaker | Grounded for Scheduler/model-update policy and suspension behavior. | Keep it scoped to Scheduler; do not frame it as a global hallucination or safety breaker for all model output. |
+| Savings / cost claims | Grounded as Work Ledger and pricing-provenance-backed estimates. | Use "estimate," "ledger," or "proof view"; do not claim guaranteed cash savings. |
+| Security/governance claims | Partly grounded by permission modes, audit/provenance DBs, policy defaults, and no-money harnesses. | Tie claims to the specific gate that passed; installed-build and enterprise claims still need clean-machine evidence. |
+| Removed surfaces | Not current for 3D Studio, Game Asset Studio, and Avatar Studio. | Do not mention these as available product surfaces, even though legacy files or vendor assets remain in the repo. |
+| Aspirational recommendations | Not current for items such as voice biometrics, human-in-the-loop escalation, or automatic cloud STT fallback unless separately implemented. | Present as possible future work only. |
+
+No build, Playwright, npm, cargo, release packaging, or clean-machine run was executed for this documentation-only audit. The latest automated verification evidence remains the dated entries below.
 
 ---
 

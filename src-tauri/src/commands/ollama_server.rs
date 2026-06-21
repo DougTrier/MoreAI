@@ -498,8 +498,15 @@ pub async fn restart_ollama_service(app: tauri::AppHandle) -> Result<(), String>
 /// Call this when the user selects a model in the UI so the model is loaded into
 /// VRAM/RAM while they type their message rather than after they hit Send.
 #[tauri::command]
-pub async fn prewarm_ollama_model(model_name: String) -> Result<(), String> {
+pub async fn prewarm_ollama_model(app: tauri::AppHandle, model_name: String) -> Result<(), String> {
     tokio::spawn(async move {
+        if let Err(e) = ensure_ollama_running(&app).await {
+            emit_log(
+                &app,
+                format!("[More AI] Ollama prewarm skipped for {model_name}: {e}"),
+            );
+            return;
+        }
         let Ok(client) = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(120))
             .build()

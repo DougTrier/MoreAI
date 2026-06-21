@@ -29,7 +29,60 @@ interface ModelHealthResult {
   error?: string;
 }
 
+interface HardwareProfile {
+  id: number | null;
+  vram_total_mb: number;
+  vram_available_mb: number;
+  ram_total_mb: number;
+  cpu_cores: number;
+  disk_free_gb: number;
+  has_gpu: boolean;
+  gpu_name: string | null;
+  scanned_at: string;
+}
+
 type TauriEventPayload<T> = { payload: T };
+
+const SWARM_HARDWARE_TIMEOUT_MS = 8_000;
+const SWARM_BUILD_TIMEOUT_MS = 20_000;
+const SWARM_HEALTH_TIMEOUT_MS = 30_000;
+const SWARM_ACTIVATE_TIMEOUT_MS = 35_000;
+const MAX_HEALTH_BATCH_SIZE = 8;
+const API_FIRST_FALLBACK_STATUS = 'Local hardware/runtime inventory is still starting; launching an API-first swarm with conservative local defaults.';
+
+function withTimeout<T>(operation: Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+    operation.then(
+      value => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      error => {
+        window.clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function conservativeHardwareProfile(): HardwareProfile {
+  return {
+    id: null,
+    vram_total_mb: 0,
+    vram_available_mb: 0,
+    ram_total_mb: 8192,
+    cpu_cores: Math.max(2, navigator.hardwareConcurrency || 4),
+    disk_free_gb: 64,
+    has_gpu: false,
+    gpu_name: null,
+    scanned_at: new Date().toISOString(),
+  };
+}
 
 function canListenToTauriEvents(): boolean {
   const host = globalThis as typeof globalThis & {
@@ -221,20 +274,25 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
     profile: any,
     intent: string,
     targetCount: number,
-    firstBatch: string[]
+    firstBatch: string[],
+    apiOnlyFallback: boolean
   ): Promise<string[]> => {
     const triedIds = new Set<string>();
     const healthyIds: string[] = [];
 
     const checkBatch = async (batch: string[]) => {
-      const fresh = batch.filter(id => !triedIds.has(id));
+      const fresh = batch.filter(id => !triedIds.has(id)).slice(0, MAX_HEALTH_BATCH_SIZE);
       if (fresh.length === 0) return;
       fresh.forEach(id => triedIds.add(id));
       setDownloadStatus(
         t('easyswarm.healthcheck', 'Verifying {{count}} API model(s)...')
           .replace('{{count}}', String(fresh.length))
       );
-      const results: ModelHealthResult[] = await invoke('health_check_models', { modelIds: fresh });
+      const results: ModelHealthResult[] = await withTimeout(
+        invoke<ModelHealthResult[]>('health_check_models', { modelIds: fresh }),
+        SWARM_HEALTH_TIMEOUT_MS,
+        'API model preflight timed out. Some provider routes may be blocked, slow, or waiting on security software.'
+      );
       console.log('[FullSwarm] health_check results:', results.map(r => `${r.model_id.slice(0,8)}… healthy=${r.healthy} err=${r.error ?? '—'}`));
       for (const r of results) {
         if (r.healthy && healthyIds.length < targetCount) healthyIds.push(r.model_id);
@@ -245,14 +303,15 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
 
     // Backfill rounds: re-query backend excluding already-tried IDs, up to 2 more rounds.
     for (let round = 0; round < 2 && healthyIds.length < targetCount; round++) {
-      const extra: any = await invoke('build_swarm_config', {
+      const extra: any = await withTimeout(invoke<any>('build_swarm_config', {
         profile,
         intent,
         mode: 'full',
         costPreference,
-        apiAgentCount: Math.min((targetCount - healthyIds.length) * 3, 15),
+        apiAgentCount: Math.min((targetCount - healthyIds.length) * 2, MAX_HEALTH_BATCH_SIZE),
         excludeModelIds: [...triedIds],
-      });
+        apiOnlyFallback,
+      }), SWARM_BUILD_TIMEOUT_MS, 'Full Swarm backfill selection timed out. Retry after provider sync finishes.');
       const newCandidates: string[] = (extra.api_lane_model_ids ?? []).filter(
         (id: string) => !triedIds.has(id)
       );
@@ -291,6 +350,26 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
     alert(message);
   };
 
+  const stopActivationWithError = (message: string) => {
+    isMyActivation.current = false;
+    setIsActivating(false);
+    setIsActive(false);
+    setActiveConfig(null);
+    setActiveTier(null);
+    setPendingBetterModels([]);
+    setDownloadStatus(message);
+    capturePos();
+    setShowPopover(true);
+    alert(message);
+  };
+
+  const reportActivationDelay = (message: string) => {
+    setIsActivating(false);
+    setDownloadStatus(message);
+    capturePos();
+    setShowPopover(true);
+  };
+
   const noApiCandidatesMessage = () =>
     t(
       'easyswarm.api.noCandidatesForTier',
@@ -303,21 +382,68 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
       'No API models passed preflight. Check provider keys/credits/health, then try Full Swarm again.'
     );
 
+  const scanHardwareForSwarm = async (): Promise<{ profile: HardwareProfile; apiOnlyFallback: boolean }> => {
+    try {
+      const profile = await withTimeout(
+        invoke<HardwareProfile>('scan_hardware'),
+        SWARM_HARDWARE_TIMEOUT_MS,
+        'Full Swarm hardware scan timed out.'
+      );
+      return { profile, apiOnlyFallback: false };
+    } catch (e) {
+      console.warn('[FullSwarm] Hardware scan unavailable; using API-first fallback:', e);
+      setDownloadStatus(API_FIRST_FALLBACK_STATUS);
+      return { profile: conservativeHardwareProfile(), apiOnlyFallback: true };
+    }
+  };
+
+  const buildFullSwarmConfig = async (
+    profile: HardwareProfile,
+    intent: string,
+    apiOnlyFallback: boolean
+  ): Promise<{ config: any; profile: HardwareProfile; apiOnlyFallback: boolean }> => {
+    const build = (nextProfile: HardwareProfile, nextApiOnlyFallback: boolean) => withTimeout(
+      invoke<any>('build_swarm_config', {
+        profile: nextProfile,
+        intent,
+        mode: 'full',
+        costPreference,
+        apiAgentCount: Math.min(apiAgentCount * 3, 15),
+        excludeModelIds: [],
+        apiOnlyFallback: nextApiOnlyFallback,
+      }),
+      SWARM_BUILD_TIMEOUT_MS,
+      'Full Swarm candidate selection timed out.'
+    );
+
+    try {
+      const config = await build(profile, apiOnlyFallback);
+      return { config, profile, apiOnlyFallback };
+    } catch (e) {
+      if (apiOnlyFallback) throw e;
+      console.warn('[FullSwarm] Local swarm selection unavailable; retrying API-first fallback:', e);
+      setDownloadStatus(API_FIRST_FALLBACK_STATUS);
+      const fallbackProfile = conservativeHardwareProfile();
+      const config = await build(fallbackProfile, true);
+      return { config, profile: fallbackProfile, apiOnlyFallback: true };
+    }
+  };
+
   const handleResume = async () => {
     setShowPopover(false);
     setIsActivating(true);
     setDownloadStatus('');
     isMyActivation.current = true;
     try {
-      const profile = await invoke('scan_hardware');
-      const config: any = await invoke('build_swarm_config', {
-        profile,
-        intent: resumeConfig?.intent ?? 'general',
-        mode: 'full',
-        costPreference,
-        apiAgentCount: Math.min(apiAgentCount * 3, 15),
-        excludeModelIds: [],
-      });
+      const intent = resumeConfig?.intent ?? 'general';
+      setDownloadStatus(t('easyswarm.full.inspecting', 'Inspecting hardware...'));
+      const scanned = await scanHardwareForSwarm();
+      setDownloadStatus(t('easyswarm.full.selecting', 'Selecting swarm candidates...'));
+      const { config, profile, apiOnlyFallback } = await buildFullSwarmConfig(
+        scanned.profile,
+        intent,
+        scanned.apiOnlyFallback
+      );
 
       const initialApiCandidates = config.api_lane_model_ids ?? [];
       if (apiAgentCount > 0 && initialApiCandidates.length === 0) {
@@ -326,8 +452,8 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
       }
 
       const healthyApiIds = await fillApiLanes(
-        profile, resumeConfig?.intent ?? 'general', apiAgentCount,
-        initialApiCandidates
+        profile, intent, apiAgentCount,
+        initialApiCandidates, apiOnlyFallback
       );
       if (apiAgentCount > 0 && healthyApiIds.length === 0) {
         stopActivationWithMessage(noHealthyApiMessage());
@@ -336,11 +462,23 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
 
       config.api_lane_model_ids = healthyApiIds;
 
-      await invoke('activate_easy_swarm', { config, workspace: workspaceContext });
+      try {
+        await withTimeout(
+        invoke('activate_easy_swarm', { config, workspace: workspaceContext }),
+          SWARM_ACTIVATE_TIMEOUT_MS,
+          'Full Swarm is still waiting for local runtimes to start. The start request may still finish; if models do not appear, retry.'
+        );
+      } catch (e) {
+        const message = errorText(e);
+        if (message.includes('still waiting for local runtimes')) {
+          reportActivationDelay(message);
+          return;
+        }
+        throw e;
+      }
     } catch (e) {
       console.error('Failed to resume swarm:', e);
-      isMyActivation.current = false;
-      setIsActivating(false);
+      stopActivationWithError(`Failed to resume full swarm: ${errorText(e)}`);
     }
   };
 
@@ -370,15 +508,14 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
     setDownloadStatus('');
     isMyActivation.current = true;
     try {
-      const profile = await invoke('scan_hardware');
-      const config: any = await invoke('build_swarm_config', {
-        profile,
-        intent: 'general',
-        mode: 'full',
-        costPreference,
-        apiAgentCount: Math.min(apiAgentCount * 3, 15),
-        excludeModelIds: [],
-      });
+      setDownloadStatus(t('easyswarm.full.inspecting', 'Inspecting hardware...'));
+      const scanned = await scanHardwareForSwarm();
+      setDownloadStatus(t('easyswarm.full.selecting', 'Selecting swarm candidates...'));
+      const { config, profile, apiOnlyFallback } = await buildFullSwarmConfig(
+        scanned.profile,
+        'general',
+        scanned.apiOnlyFallback
+      );
 
       console.log('[FullSwarm] build_swarm_config returned api_lane_model_ids:', config.api_lane_model_ids?.length ?? 0, config.api_lane_model_ids);
       const initialApiCandidates = config.api_lane_model_ids ?? [];
@@ -389,7 +526,7 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
 
       const healthyApiIds = await fillApiLanes(
         profile, 'general', apiAgentCount,
-        initialApiCandidates
+        initialApiCandidates, apiOnlyFallback
       );
       if (apiAgentCount > 0 && healthyApiIds.length === 0) {
         stopActivationWithMessage(noHealthyApiMessage());
@@ -399,12 +536,23 @@ export default function FullSwarmButton({ workspaceContext, onActivated }: FullS
       config.api_lane_model_ids = healthyApiIds;
       console.log('[FullSwarm] After health check, activating with api_lane_model_ids:', config.api_lane_model_ids);
 
-      await invoke('activate_easy_swarm', { config, workspace: workspaceContext });
+      try {
+        await withTimeout(
+        invoke('activate_easy_swarm', { config, workspace: workspaceContext }),
+          SWARM_ACTIVATE_TIMEOUT_MS,
+          'Full Swarm is still waiting for local runtimes to start. The start request may still finish; if models do not appear, retry.'
+        );
+      } catch (e) {
+        const message = errorText(e);
+        if (message.includes('still waiting for local runtimes')) {
+          reportActivationDelay(message);
+          return;
+        }
+        throw e;
+      }
     } catch (e) {
       console.error('Failed to start full swarm:', e);
-      alert(`Failed to start full swarm: ${e}`);
-      isMyActivation.current = false;
-      setIsActivating(false);
+      stopActivationWithError(`Failed to start full swarm: ${errorText(e)}`);
     }
   };
 

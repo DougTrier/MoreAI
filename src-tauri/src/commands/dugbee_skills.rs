@@ -4,13 +4,12 @@
 // ================================================
 // Provides runtime-computed answers for DugBee queries:
 //
-//   • Location — ip-api.com (free, no key) → city/region/country cached per session
-//   • Weather  — wttr.in (free, no API key) uses resolved city when no location given
+//   • Weather  — wttr.in (free, no API key) requires an explicit or saved location
 //   • Forecast — wttr.in format=j1, up to 3 days (13-A-1)
 //   • Yesterday— wttr.in historical via date param (13-A-2)
 //   • Alerts   — NOAA api.weather.gov/alerts (US only) (13-A-3)
 //   • News     — BBC RSS feeds (free, no API key) for top/tech/world/US/science/sports
-//   • Distance — Nominatim geocoding (OSM, free) + haversine; uses IP city as "from here"
+//   • Distance — Nominatim geocoding (OSM, free) + haversine
 //   • Spelling — letter-by-letter spell-out (local)
 //   • Math     — simple arithmetic expression evaluator (local)
 //   • Alarms   — in-process alarm store with natural time parsing (13-B)
@@ -21,13 +20,6 @@
 use serde::Deserialize;
 use std::sync::{Mutex, OnceLock};
 
-// ---------------------------------------------------------------------------
-// IP Geolocation — ip-api.com (free, no key, cached per session)
-// ---------------------------------------------------------------------------
-
-/// The user's detected location, resolved once per app session from their
-/// external IP address.  Cached in a global OnceLock so subsequent calls
-/// are instant (no network hit).
 #[derive(Clone, Debug)]
 pub struct UserLocation {
     pub city: String,
@@ -39,69 +31,9 @@ pub struct UserLocation {
     pub timezone: String,
 }
 
-#[derive(Deserialize)]
-struct IpApiResponse {
-    status: String,
-    city: Option<String>,
-    #[serde(rename = "regionName")]
-    region_name: Option<String>,
-    country: Option<String>,
-    zip: Option<String>,
-    lat: Option<f64>,
-    lon: Option<f64>,
-    timezone: Option<String>,
-}
-
-/// Session cache — populated on first call, reused forever.
-static USER_LOCATION: OnceLock<Mutex<Option<UserLocation>>> = OnceLock::new();
-
-/// Return the user's current city/region inferred from their external IP.
-/// First call hits the network; subsequent calls return the cached value instantly.
-/// Returns `None` if the lookup fails (no internet, VPN blocking, etc.).
+/// Legacy compatibility shim. DugBee no longer infers location from external IP.
 pub async fn get_user_location() -> Option<UserLocation> {
-    let cache = USER_LOCATION.get_or_init(|| Mutex::new(None));
-
-    // Fast path — already resolved
-    {
-        let g = cache.lock().unwrap();
-        if let Some(ref loc) = *g {
-            return Some(loc.clone());
-        }
-    }
-
-    // Slow path — hit ip-api.com (free tier, HTTP only)
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .user_agent("DugBee/1.0 (More AI by Trier OS)")
-        .build()
-        .ok()?;
-
-    let resp: IpApiResponse = client
-        .get("http://ip-api.com/json?fields=status,city,regionName,country,zip,lat,lon,timezone")
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-
-    if resp.status != "success" {
-        return None;
-    }
-
-    let loc = UserLocation {
-        city: resp.city.unwrap_or_default(),
-        region: resp.region_name.unwrap_or_default(),
-        country: resp.country.unwrap_or_default(),
-        zip: resp.zip.filter(|zip| !zip.trim().is_empty()),
-        lat: resp.lat.unwrap_or(0.0),
-        lon: resp.lon.unwrap_or(0.0),
-        timezone: resp.timezone.unwrap_or_default(),
-    };
-
-    // Store in cache
-    *cache.lock().unwrap() = Some(loc.clone());
-    Some(loc)
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -271,7 +203,8 @@ fn humanize_weather(raw: &str) -> String {
 }
 
 /// Fetch current weather for `location` from wttr.in.
-/// Pass an empty string to auto-detect the user's location from their IP.
+/// Pass an explicit city, ZIP, or place name. Empty locations are rejected so
+/// DugBee never falls back to IP-based geolocation.
 /// Returns a spoken one-liner DugBee can read aloud.
 pub async fn get_weather(location: &str) -> Result<String, String> {
     let client = reqwest::Client::builder()
@@ -280,18 +213,10 @@ pub async fn get_weather(location: &str) -> Result<String, String> {
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
 
-    // When no city is given, use the ip-api.com city (HTTP, cached per session)
-    // for a labelled result. Fall back to "?" for auto-detect if ip-api is unavailable.
-    let location_part = if location.is_empty() || location == "?" {
-        match get_user_location().await {
-            Some(ul) if !ul.city.is_empty() => {
-                urlencoding_simple(&format!("{}, {}", ul.city, ul.region))
-            }
-            _ => "?".to_string(),
-        }
-    } else {
-        urlencoding_simple(location)
-    };
+    if location.trim().is_empty() || location.trim() == "?" {
+        return Err("I need a city, state, or ZIP before I can check weather. Save your location in Settings > My Profile or ask with a place name.".to_string());
+    }
+    let location_part = urlencoding_simple(location);
 
     // %25l, %25c, etc. → server URL-decodes %25→% → wttr.in sees %l, %c, etc.
     let url = format!(
@@ -337,7 +262,10 @@ async fn geocode(client: &reqwest::Client, place: &str) -> Result<(f64, f64, Str
     );
     let results: Vec<NominatimResult> = client
         .get(&url)
-        .header("User-Agent", "DugBee/1.0 (More AI by Trier OS)")
+        .header(
+            "User-Agent",
+            "DugBee/1.0 (More AI by Trier OS; contact@trierdesign.com)",
+        )
         .send()
         .await
         .map_err(|e| format!("Geocoding request failed: {e}"))?
@@ -595,14 +523,10 @@ pub async fn get_weather_forecast(location: &str, days: u8) -> Result<String, St
         .build()
         .map_err(|e| e.to_string())?;
 
-    let loc = if location.is_empty() {
-        match get_user_location().await {
-            Some(ul) if !ul.city.is_empty() => format!("{}, {}", ul.city, ul.region),
-            _ => "?".to_string(),
-        }
-    } else {
-        location.to_string()
-    };
+    if location.trim().is_empty() {
+        return Err("I need a city, state, or ZIP before I can check the forecast. Save your location in Settings > My Profile or ask with a place name.".to_string());
+    }
+    let loc = location.to_string();
 
     let url = format!("https://wttr.in/{}?format=j1", urlencoding_simple(&loc));
     let json: serde_json::Value = client
@@ -650,14 +574,10 @@ pub async fn get_weather_yesterday(location: &str) -> Result<String, String> {
         .build()
         .map_err(|e| e.to_string())?;
 
-    let loc = if location.is_empty() {
-        match get_user_location().await {
-            Some(ul) if !ul.city.is_empty() => format!("{}, {}", ul.city, ul.region),
-            _ => "?".to_string(),
-        }
-    } else {
-        location.to_string()
-    };
+    if location.trim().is_empty() {
+        return Err("I need a city, state, or ZIP before I can check historical weather. Save your location in Settings > My Profile or ask with a place name.".to_string());
+    }
+    let loc = location.to_string();
 
     let yesterday = (chrono::Local::now() - chrono::Duration::days(1))
         .format("%Y-%m-%d")

@@ -644,7 +644,10 @@ pub async fn ensure_catalog_models_for_provider(provider_type: &str, pool: &sqlx
                     pricing_observed_at = ?,
                     pricing_confidence = ?,
                     pricing_note = ?,
-                    health_status = CASE WHEN health_status = 'offline' THEN NULL ELSE health_status END,
+                    health_status = CASE
+                        WHEN health_status IN ('offline', 'error', 'timeout', 'key_missing') THEN NULL
+                        ELSE health_status
+                    END,
                     updated_at = ?
                  WHERE provider_type = ? AND (model_name = ? OR model_name = ?)
                    AND COALESCE(user_deleted, 0) = 0",
@@ -783,31 +786,51 @@ pub async fn clear_stale_offline_for_keyed_providers(pool: &sqlx::SqlitePool) {
                 enabled = 1,
                 availability_status = 'available',
                 auth_status = 'unknown',
-                health_status = CASE WHEN health_status = 'offline' THEN NULL ELSE health_status END,
+                api_key_ref = CASE
+                    WHEN source_class = 'online_api' AND COALESCE(api_key_ref, '') = '' THEN ?
+                    ELSE api_key_ref
+                END,
+                health_status = CASE
+                    WHEN health_status IN ('offline', 'error', 'timeout', 'key_missing') THEN NULL
+                    ELSE health_status
+                END,
                 updated_at = ?
              WHERE provider_type = ?
-               AND api_key_ref = ?
+               AND source_class = 'online_api'
                AND COALESCE(user_deleted, 0) = 0",
         )
+        .bind(&key_ref)
         .bind(&now)
         .bind(provider)
-        .bind(&key_ref)
         .execute(pool)
         .await;
     }
     // Same for OpenRouter
-    let or_key = key_store::retrieve_key("openrouter_api_key")
+    let mut or_key = key_store::retrieve_key("openrouter_api_key")
         .await
         .unwrap_or_default();
+    if or_key.is_empty() {
+        or_key = key_store::retrieve_key("direct_key_openrouter")
+            .await
+            .unwrap_or_default();
+    }
     if !or_key.is_empty() {
         let _ = sqlx::query(
             "UPDATE models SET
                 enabled = 1,
                 availability_status = 'available',
                 auth_status = 'unknown',
-                health_status = CASE WHEN health_status = 'offline' THEN NULL ELSE health_status END,
+                api_key_ref = CASE
+                    WHEN source_class = 'online_api' AND COALESCE(api_key_ref, '') = '' THEN 'openrouter_api_key'
+                    ELSE api_key_ref
+                END,
+                health_status = CASE
+                    WHEN health_status IN ('offline', 'error', 'timeout', 'key_missing') THEN NULL
+                    ELSE health_status
+                END,
                 updated_at = ?
-             WHERE api_key_ref = 'openrouter_api_key'
+             WHERE (api_key_ref = 'openrouter_api_key' OR provider_type IN ('openrouter', 'custom_openai') OR endpoint_url LIKE '%openrouter.ai%')
+               AND source_class = 'online_api'
                AND COALESCE(user_deleted, 0) = 0",
         )
         .bind(&now)

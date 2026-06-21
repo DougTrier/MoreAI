@@ -27,7 +27,7 @@ export const ROLES: Role[] = [
     label: 'Marketing',
     sub: 'Content · Growth · Brand',
     tabs: ['chat', 'webview', 'colosseum', 'growth', 'voice', 'music', 'knowledge', 'translation', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
-    defaultTab: 'chat',
+    defaultTab: 'growth',
   },
   {
     id: 'engineering',
@@ -50,7 +50,7 @@ export const ROLES: Role[] = [
     icon: '🎨',
     label: 'Creator',
     sub: 'Music · Voice · Video',
-    tabs: ['chat', 'webview', 'colosseum', 'music', 'voice', 'knowledge', 'apps', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
+    tabs: ['chat', 'webview', 'colosseum', 'music', 'voice', 'editor', 'piceditor', 'growth', 'doccreator', 'docextractor', 'knowledge', 'apps', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
     defaultTab: 'music',
   },
   {
@@ -59,7 +59,7 @@ export const ROLES: Role[] = [
     label: 'Research',
     sub: 'RAG · Analysis · Translate',
     tabs: ['chat', 'webview', 'colosseum', 'knowledge', 'translation', 'bridge', 'mcp', 'emailrep', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
-    defaultTab: 'chat',
+    defaultTab: 'knowledge',
   },
   {
     id: 'business',
@@ -67,15 +67,15 @@ export const ROLES: Role[] = [
     label: 'Business',
     sub: 'Growth · Analytics · Strategy',
     tabs: ['chat', 'webview', 'colosseum', 'growth', 'knowledge', 'translation', 'emailrep', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
-    defaultTab: 'chat',
+    defaultTab: 'metrics',
   },
   {
     id: 'product',
     icon: '🗂️',
     label: 'Product',
     sub: 'Strategy · Roadmap · Write',
-    tabs: ['chat', 'webview', 'colosseum', 'knowledge', 'growth', 'translation', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
-    defaultTab: 'chat',
+    tabs: ['chat', 'webview', 'colosseum', 'doccreator', 'knowledge', 'growth', 'translation', 'metrics', 'ai', 'openrouter', 'settings', 'manual'],
+    defaultTab: 'doccreator',
   },
   {
     id: 'everything',
@@ -90,4 +90,3 @@ export const ROLES: Role[] = [
 export function getRoleById(id: RoleId | null): Role {
   return ROLES.find(r => r.id === id) ?? ROLES[ROLES.length - 1];
 }
-

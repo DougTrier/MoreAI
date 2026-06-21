@@ -453,15 +453,20 @@ fn deterministic_situation_summary(packet: &AmbientContextPacket) -> String {
     if parts.is_empty() {
         "Nothing active to report right now - no screen context, active meeting, recent diagnostic, or unread briefings.".to_string()
     } else {
-        format!(
-            "DugBee's brain is not available, so here is the local context summary: {}",
-            parts.join(" ")
-        )
+        format!("Here is the local context summary: {}", parts.join(" "))
     }
 }
 
-fn is_no_brain_configured_error(err: &str) -> bool {
-    err.to_ascii_lowercase().contains("no brain configured")
+fn should_use_local_situation_fallback(err: &str) -> bool {
+    let err = err.to_ascii_lowercase();
+    err.contains("no brain configured")
+        || err.contains("bitnet request failed")
+        || err.contains("ollama request failed")
+        || err.contains("error sending request")
+        || err.contains("connection refused")
+        || err.contains("timed out")
+        || err.contains("os error 10061")
+        || err.contains("not running")
 }
 
 async fn synthesize_situation_or_fallback(packet: &AmbientContextPacket, prompt: String) -> String {
@@ -470,7 +475,7 @@ async fn synthesize_situation_or_fallback(packet: &AmbientContextPacket, prompt:
     match crate::commands::dugbee_brain::query_brain(&prompt, &brain).await {
         Ok(summary) if !summary.trim().is_empty() => summary,
         Ok(_) => fallback,
-        Err(err) if is_no_brain_configured_error(&err) => fallback,
+        Err(err) if should_use_local_situation_fallback(&err) => fallback,
         Err(err) => format!("I could not reach the selected DugBee brain ({err}). {fallback}"),
     }
 }
@@ -608,11 +613,22 @@ mod tests {
     #[test]
     fn deterministic_fallback_does_not_surface_brain_error() {
         let summary = deterministic_situation_summary(&packet_with_context());
-        assert!(summary.contains("DugBee's brain is not available"));
+        assert!(summary.contains("local context summary"));
         assert!(summary.contains("Chat"));
         assert!(summary.contains("LAN SDP hardening finished"));
         assert!(!summary.contains("Could not synthesize situation"));
         assert!(!summary.contains("No brain configured"));
+        assert!(!summary.contains("127.0.0.1"));
+        assert!(!summary.contains("BitNet request failed"));
+    }
+
+    #[test]
+    fn ambient_uses_local_fallback_for_offline_local_brain_errors() {
+        assert!(should_use_local_situation_fallback(
+            "BitNet request failed: error sending request for url (http://127.0.0.1:11435/v1/chat/completions)"
+        ));
+        assert!(should_use_local_situation_fallback("connection refused"));
+        assert!(!should_use_local_situation_fallback("api key missing"));
     }
 
     #[test]

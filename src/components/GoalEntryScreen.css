@@ -6,7 +6,7 @@
   background: rgba(2, 6, 23, 0.85);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  z-index: 1000;
+  z-index: 2147483000;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -155,4 +155,3 @@
   padding: 0;
 }
 .goal-screen-dismiss:hover { color: var(--color-text-secondary); }
-

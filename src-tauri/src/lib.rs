@@ -490,9 +490,30 @@ pub fn run() {
                         key_store::set_keys_pool(keys_pool);
                         println!("[More AI] Keys database initialized successfully");
                         match key_store::migrate_legacy_keys_to_dpapi().await {
-                            Ok(0) => {}
-                            Ok(count) => println!("[More AI] Rewrapped {count} isolated key(s) with Windows DPAPI"),
-                            Err(e) => eprintln!("[More AI] WARNING: DPAPI key migration failed: {e}"),
+                            Ok(0) => {
+                                crate::startup::append_native_startup_log(
+                                    &app_handle,
+                                    "keys_dpapi_migration_ok",
+                                    "No isolated legacy keys needed DPAPI migration.",
+                                );
+                            }
+                            Ok(count) => {
+                                crate::startup::append_native_startup_log(
+                                    &app_handle,
+                                    "keys_dpapi_migration_ok",
+                                    &format!("Rewrapped {count} isolated key(s) with Windows DPAPI."),
+                                );
+                                println!("[More AI] Rewrapped {count} isolated key(s) with Windows DPAPI");
+                            }
+                            Err(e) => {
+                                key_store::record_health_warning(format!("DPAPI key migration failed: {e}"));
+                                crate::startup::append_native_startup_log(
+                                    &app_handle,
+                                    "keys_dpapi_migration_warning",
+                                    &format!("DPAPI key migration failed: {e}"),
+                                );
+                                eprintln!("[More AI] WARNING: DPAPI key migration failed: {e}");
+                            }
                         }
                     }
                     Err(e) => {
@@ -505,6 +526,7 @@ pub fn run() {
                         eprintln!("[More AI] WARNING: Keys database initialization failed: {e}");
                     }
                 }
+                let _ = app_handle.emit("more-ai:key-store-health", key_store::key_store_health());
 
                 match db::init_memory_db(&app_handle).await {
                     Ok(mem_pool) => {
@@ -596,10 +618,32 @@ pub fn run() {
                         // One-time migration: copy existing keys from main DB → keys.db
                         key_store::migrate_keys_from_main(&pool).await;
                         match key_store::migrate_legacy_keys_to_dpapi().await {
-                            Ok(0) => {}
-                            Ok(count) => println!("[More AI] Rewrapped {count} imported key(s) with Windows DPAPI"),
-                            Err(e) => eprintln!("[More AI] WARNING: imported-key DPAPI migration failed: {e}"),
+                            Ok(0) => {
+                                crate::startup::append_native_startup_log(
+                                    &app_handle,
+                                    "imported_keys_dpapi_migration_ok",
+                                    "No imported legacy keys needed DPAPI migration.",
+                                );
+                            }
+                            Ok(count) => {
+                                crate::startup::append_native_startup_log(
+                                    &app_handle,
+                                    "imported_keys_dpapi_migration_ok",
+                                    &format!("Rewrapped {count} imported key(s) with Windows DPAPI."),
+                                );
+                                println!("[More AI] Rewrapped {count} imported key(s) with Windows DPAPI");
+                            }
+                            Err(e) => {
+                                key_store::record_health_warning(format!("Imported-key DPAPI migration failed: {e}"));
+                                crate::startup::append_native_startup_log(
+                                    &app_handle,
+                                    "imported_keys_dpapi_migration_warning",
+                                    &format!("Imported-key DPAPI migration failed: {e}"),
+                                );
+                                eprintln!("[More AI] WARNING: imported-key DPAPI migration failed: {e}");
+                            }
                         }
+                        let _ = app_handle.emit("more-ai:key-store-health", key_store::key_store_health());
 
                         app_handle.state::<AppState>().pool.init(pool.clone());
                         crate::startup::append_native_startup_log(
@@ -785,13 +829,9 @@ pub fn run() {
                         crate::startup::spawn_seeding_tasks(pool.clone(), app_handle.clone());
 
                         // Browser server — 3-second delayed start (distinct from browser_cli mesh init).
-                        let app_for_browser = app_handle.clone();
-                        tauri::async_runtime::spawn(async move {
-                            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-                            if let Err(e) = commands::browser::start_browser_server(app_for_browser).await {
-                                eprintln!("[More AI] Browser server failed to start: {e}");
-                            }
-                        });
+                        // Browser server is intentionally lazy-started by the browser
+                        // feature. Starting a dropped Python helper at app launch
+                        // causes false positives in EDR/antivirus products.
 
                         // Bee TTS server: start immediately so DugBee's polished voice is ready
                         // before the first spoken startup response.
@@ -878,6 +918,7 @@ pub fn run() {
             model_health::get_model_health_status,
             model_health::ping_all_models_health,
             commands::models::list_models,
+            key_store::get_key_store_health,
             commands::benchmark_metrics::refresh_benchmark_metrics,
             commands::models::create_model,
             commands::models::update_model,
@@ -889,6 +930,7 @@ pub fn run() {
             commands::models::test_model_connection,
             commands::models::fetch_available_models,
             commands::models::probe_models,
+            commands::enterprise_diagnostics::export_enterprise_diagnostic_bundle,
             commands::models::store_hf_token,
             commands::models::get_hf_token_hint,
             commands::models::clear_hf_token,
@@ -1159,6 +1201,7 @@ pub fn run() {
             commands::location_profile::get_location_profile_storage_path,
             commands::live_context::lookup_weather_live_context,
             commands::live_context::lookup_weather_alerts_live_context,
+            commands::live_context::lookup_news_live_context,
             commands::live_context::lookup_sports_live_context,
             commands::voice::generate_voice_clone,
             commands::voice::stop_voice_server,
@@ -2753,6 +2796,8 @@ pub fn run() {
             // DugBee Brain — Handoff session commands
             commands::dugbee_brain::dugbee_brain_get_handoff_proposal,
             commands::dugbee_brain::dugbee_brain_approve_handoff,
+            commands::dugbee_brain::dugbee_brain_approve_handoff_provider,
+            commands::dugbee_brain::dugbee_brain_prepare_one_shot_handoff,
             commands::dugbee_brain::dugbee_brain_decline_handoff,
             commands::dugbee_brain::dugbee_brain_end_premium_session,
             commands::dugbee_brain::dugbee_brain_query_premium,

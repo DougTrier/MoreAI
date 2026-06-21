@@ -88,6 +88,7 @@ pub struct BeeResponse {
 #[derive(Debug, Serialize)]
 pub struct BeeConversationRow {
     pub id: i64,
+    pub request_id: Option<String>,
     pub session_id: String,
     pub turn: String,
     pub input_text: String,
@@ -102,6 +103,7 @@ pub struct BeeConversationRow {
 #[derive(Debug, Serialize)]
 pub struct BeeEventRow {
     pub id: i64,
+    pub request_id: Option<String>,
     pub event_type: String,
     pub event_source: String,
     pub content: Option<String>,
@@ -184,7 +186,7 @@ fn match_template(user_text: &str) -> BeeResponse {
 /// Route user input to a live skill (OS action, weather, time, distance,
 /// spelling, math) before falling through to the template library.
 /// Returns `Some(BeeResponse)` when a skill fires; `None` to fall through.
-async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
+async fn dispatch_skill(user_text: &str, app: Option<&tauri::AppHandle>) -> Option<BeeResponse> {
     let lower = user_text.to_lowercase();
 
     // ── D2: Shell skill approval gate — highest priority ─────────────────────
@@ -1526,40 +1528,10 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     // ── Location detection ────────────────────────────────────────────────────
     if is_location_or_postal_query(&lower) {
         let wants_postal_code = is_postal_code_query(&lower);
-        let msg = match dugbee_skills::get_user_location().await {
-            Some(loc) if wants_postal_code => match loc.zip.as_deref() {
-                Some(zip) => format!(
-                    "Based on your external IP address, your approximate ZIP or postal code appears \
-                     to be {zip}, near {}, {}, {}. IP-based ZIP detection can be wrong, so treat \
-                     that as approximate.",
-                    loc.city, loc.region, loc.country
-                ),
-                None => format!(
-                    "I can detect your approximate city from your external IP address as {}, {}, {}, \
-                     but this lookup did not return a ZIP or postal code. I do not have a saved home \
-                     ZIP code in More AI yet.",
-                    loc.city, loc.region, loc.country
-                ),
-            },
-            Some(loc) => {
-                let zip_detail = loc
-                    .zip
-                    .as_deref()
-                    .map(|zip| format!(" Approximate ZIP/postal code: {zip}."))
-                    .unwrap_or_default();
-                format!(
-                    "Based on your external IP address, you appear to be in {}, {}, {}. \
-                     Your timezone is {}.{}",
-                    loc.city, loc.region, loc.country, loc.timezone, zip_detail
-                )
-            }
-            None if wants_postal_code => "I do not have your ZIP code saved in More AI, and I was \
-                                          not able to detect an approximate ZIP from your external \
-                                          IP address."
-                .to_string(),
-            None => "I wasn't able to detect your location from the network. \
-                     Try asking about weather in a specific city instead."
-                .to_string(),
+        let msg = if wants_postal_code {
+            "I do not have your ZIP or postal code saved in More AI. Add it in Settings > My Profile, or ask with a place name like 'weather in 61614'.".to_string()
+        } else {
+            "I do not infer your location from the network. Add your city, state, and ZIP in Settings > My Profile, or ask with a specific place.".to_string()
         };
         return Some(skill_response(msg, "location", "📍"));
     }
@@ -1687,7 +1659,7 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     } else if matches_any(
         &lower,
         &[
-            // --- no location — use IP geolocation ---
+            // --- no location — use saved profile / explicit-location guidance ---
             // plain single words
             "weather",
             "forecast",
@@ -1768,19 +1740,43 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
             "is it nasty out",
         ],
     ) {
-        Some(String::new()) // no location — wttr.in will use IP geolocation
+        Some(String::new())
     } else {
         None
     };
 
     if let Some(loc) = weather_location {
-        // When no location was given, resolve user's city from their external IP.
-        // Fall back to "?" (wttr.in auto-detect) if geolocation fails.
-        let query = if loc.is_empty() {
-            match dugbee_skills::get_user_location().await {
-                Some(ul) if !ul.city.is_empty() => format!("{}, {}", ul.city, ul.region),
-                _ => "?".to_string(),
+        if loc.is_empty() {
+            if let Some(query) =
+                saved_location_profile(app).and_then(|profile| location_profile_query(&profile))
+            {
+                match dugbee_skills::get_weather(&query).await {
+                    Ok(msg) => {
+                        return Some(skill_response(
+                            format!("Fetching weather from wttr.in. {msg}"),
+                            "weather",
+                            "weather",
+                        ))
+                    }
+                    Err(err) => {
+                        return Some(skill_response(
+                            format!(
+                                "I couldn't get the weather right now - {}",
+                                weather_network_error("wttr.in", &err)
+                            ),
+                            "weather",
+                            "weather",
+                        ))
+                    }
+                }
             }
+        }
+        let query = if loc.is_empty() {
+            return Some(skill_response(
+                "I need a location before I can check weather. Add city, state, and ZIP in Settings > My Profile, or ask with a place name like 'weather in Peoria Illinois'.".to_string(),
+                "weather",
+                "🌤️",
+            ));
         } else {
             loc.clone()
         };
@@ -1844,11 +1840,37 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
             ],
         )
         .unwrap_or_default();
-        let query = if loc.is_empty() {
-            match dugbee_skills::get_user_location().await {
-                Some(ul) if !ul.city.is_empty() => format!("{}, {}", ul.city, ul.region),
-                _ => String::new(),
+        if loc.is_empty() {
+            if let Some(query) =
+                saved_location_profile(app).and_then(|profile| location_profile_query(&profile))
+            {
+                match dugbee_skills::get_weather_forecast(&query, days).await {
+                    Ok(msg) => {
+                        return Some(skill_response(
+                            format!("Fetching forecast from wttr.in. {msg}"),
+                            "forecast",
+                            "forecast",
+                        ))
+                    }
+                    Err(err) => {
+                        return Some(skill_response(
+                            format!(
+                                "Couldn't get forecast - {}",
+                                weather_network_error("wttr.in", &err)
+                            ),
+                            "forecast",
+                            "forecast",
+                        ))
+                    }
+                }
             }
+        }
+        let query = if loc.is_empty() {
+            return Some(skill_response(
+                "I need a location before I can check the forecast. Add city, state, and ZIP in Settings > My Profile, or ask with a place name like 'forecast for Chicago'.".to_string(),
+                "forecast",
+                "📅",
+            ));
         } else {
             loc.to_string()
         };
@@ -1880,11 +1902,37 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     ) {
         let loc = extract_after(&lower, &["weather in ", "weather for ", "weather near "])
             .unwrap_or_default();
-        let query = if loc.is_empty() {
-            match dugbee_skills::get_user_location().await {
-                Some(ul) if !ul.city.is_empty() => format!("{}, {}", ul.city, ul.region),
-                _ => String::new(),
+        if loc.is_empty() {
+            if let Some(query) =
+                saved_location_profile(app).and_then(|profile| location_profile_query(&profile))
+            {
+                match dugbee_skills::get_weather_yesterday(&query).await {
+                    Ok(msg) => {
+                        return Some(skill_response(
+                            format!("Fetching historical weather from wttr.in. {msg}"),
+                            "weather",
+                            "weather",
+                        ))
+                    }
+                    Err(err) => {
+                        return Some(skill_response(
+                            format!(
+                                "Couldn't get historical weather - {}",
+                                weather_network_error("wttr.in", &err)
+                            ),
+                            "weather",
+                            "weather",
+                        ))
+                    }
+                }
             }
+        }
+        let query = if loc.is_empty() {
+            return Some(skill_response(
+                "I need a location before I can check historical weather. Add city, state, and ZIP in Settings > My Profile, or ask with a place name.".to_string(),
+                "weather",
+                "🌤️",
+            ));
         } else {
             loc.to_string()
         };
@@ -1901,6 +1949,65 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
     }
 
     // ── 13-A-3: NOAA weather alerts ───────────────────────────────────────────
+    if contains_any(
+        &lower,
+        &[
+            "weather alert",
+            "weather alerts",
+            "weather warning",
+            "weather warnings",
+            "any weather alerts",
+            "any storm warnings",
+            "tornado warning",
+            "severe weather",
+            "emergency weather",
+            "is there a weather alert",
+            "storm warning",
+            "flood warning",
+            "hurricane warning",
+            "blizzard warning",
+        ],
+    ) {
+        let explicit_place = extract_after(
+            &lower,
+            &[
+                "weather alerts in ",
+                "weather alert in ",
+                "weather alerts for ",
+                "weather alert for ",
+                "weather warning in ",
+                "weather warning for ",
+                "storm warning in ",
+                "storm warning for ",
+            ],
+        );
+        if let Some(input) = explicit_place
+            .filter(|place| !place.trim().is_empty())
+            .map(|place| weather_alerts_from_place(&lower, place))
+            .or_else(|| {
+                saved_location_profile(app)
+                    .map(|profile| weather_alerts_from_profile(&lower, &profile))
+            })
+        {
+            match crate::commands::live_context::lookup_weather_alerts_live_context(input).await {
+                Ok(result) => {
+                    return Some(skill_response(
+                        weather_alerts_summary(result),
+                        "alerts",
+                        "alerts",
+                    ))
+                }
+                Err(err) => {
+                    return Some(skill_response(
+                        weather_network_error("National Weather Service", &err),
+                        "alerts",
+                        "alerts",
+                    ))
+                }
+            }
+        }
+    }
+
     // Route through live_context so manual/background DugBee alerts share one
     // provider, timeout, geocoder, and response shape.
     if contains_any(
@@ -1922,69 +2029,10 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
             "blizzard warning",
         ],
     ) {
-        let loc = dugbee_skills::get_user_location().await;
-        match loc {
-            Some(ul) if ul.lat != 0.0 || ul.lon != 0.0 => {
-                let input = crate::commands::live_context::WeatherAlertsLookupInput {
-                    tool: "weather.alerts".to_string(),
-                    query_text: lower.clone(),
-                    location_label: Some(format!("{}, {}", ul.city, ul.region)),
-                    location_confidence: Some("ip_approximate".to_string()),
-                    city: Some(ul.city),
-                    state: Some(ul.region),
-                    country: Some(ul.country),
-                    zip: ul.zip,
-                    timezone: Some(ul.timezone),
-                    lat: Some(ul.lat),
-                    lon: Some(ul.lon),
-                };
-                match crate::commands::live_context::lookup_weather_alerts_live_context(input).await
-                {
-                    Ok(result) if result.status == "ok" && !result.alerts.is_empty() => {
-                        let top = &result.alerts[0];
-                        return Some(skill_response(
-                            format!(
-                                "{} active weather alert for {}: {}. {}",
-                                result.alerts.len(),
-                                result.location_label,
-                                top.event,
-                                if top.headline.is_empty() { &top.severity } else { &top.headline }
-                            ),
-                            "alerts",
-                            "⚠️",
-                        ));
-                    }
-                    Ok(result) if result.status == "no_alerts" => {
-                        return Some(skill_response(
-                            format!("No active weather alerts for {}.", result.location_label),
-                            "alerts",
-                            "⚠️",
-                        ))
-                    }
-                    Ok(result) => {
-                        return Some(skill_response(
-                            result.error.unwrap_or_else(|| {
-                                "I need a usable location before I can check weather alerts."
-                                    .to_string()
-                            }),
-                            "alerts",
-                            "⚠️",
-                        ))
-                    }
-                    Err(err) => {
-                        return Some(skill_response(
-                            format!("Couldn't check weather alerts — {err}"),
-                            "alerts",
-                            "⚠️",
-                        ))
-                    }
-                }
-            }
-            _ => return Some(skill_response(
-                "I need your location to check weather alerts. Make sure location access is enabled.".into(),
-                "alerts", "⚠️"
-            )),
-        }
+        return Some(skill_response(
+            "I need a saved location before I can check local weather alerts. Add city, state, or ZIP in Settings > My Profile, or ask with a specific place.".into(),
+            "alerts", "⚠️"
+        ));
     }
 
     // ── 13-B-5/6: Alarm clock intents ────────────────────────────────────────
@@ -2046,6 +2094,33 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
 
     // ── Distance ─────────────────────────────────────────────────────────────
     // "how far is London from New York" / "distance from Austin to Dallas"
+    if let Some(place) = extract_after(&lower, &["how far is ", "distance to ", "how far to "]) {
+        if !place.contains(" from ") {
+            if let Some(origin) =
+                saved_location_profile(app).and_then(|profile| location_profile_query(&profile))
+            {
+                match dugbee_skills::get_distance(&origin, place).await {
+                    Ok(msg) => {
+                        return Some(skill_response(
+                            format!("Looking up distance with OpenStreetMap. {msg}"),
+                            "distance",
+                            "distance",
+                        ))
+                    }
+                    Err(err) => {
+                        return Some(skill_response(
+                            format!(
+                                "I couldn't calculate that distance - {}",
+                                weather_network_error("OpenStreetMap", &err)
+                            ),
+                            "distance",
+                            "distance",
+                        ))
+                    }
+                }
+            }
+        }
+    }
     let dist_pair = extract_distance_pair(&lower);
     if let Some((from, to)) = dist_pair {
         match dugbee_skills::get_distance(&from, &to).await {
@@ -2062,26 +2137,10 @@ async fn dispatch_skill(user_text: &str) -> Option<BeeResponse> {
 
     // Single-place distance ("how far is Florida") — resolve user's city as origin
     if let Some(place) = extract_after(&lower, &["how far is ", "distance to ", "how far to "]) {
-        let origin = match dugbee_skills::get_user_location().await {
-            Some(ul) if !ul.city.is_empty() => format!("{}, {}", ul.city, ul.region),
-            _ => {
-                return Some(skill_response(
-                    format!("I wasn't able to detect your location to measure the distance to {place}. \
-                             Try asking 'how far is {place} from [your city]' instead."),
-                    "distance", "📍"
-                ));
-            }
-        };
-        match dugbee_skills::get_distance(&origin, place).await {
-            Ok(msg) => return Some(skill_response(msg, "distance", "📍")),
-            Err(err) => {
-                return Some(skill_response(
-                    format!("I couldn't calculate that distance — {err}"),
-                    "distance",
-                    "📍",
-                ))
-            }
-        }
+        return Some(skill_response(
+            format!("I need an origin before I can measure the distance to {place}. Try asking 'how far is {place} from [your city]' instead."),
+            "distance", "📍"
+        ));
     }
 
     // ── Spelling ─────────────────────────────────────────────────────────────
@@ -2297,6 +2356,185 @@ fn skill_response(response: String, intent: &str, emoji: &str) -> BeeResponse {
     }
 }
 
+fn saved_location_profile(
+    app: Option<&tauri::AppHandle>,
+) -> Option<crate::commands::location_profile::LocationProfile> {
+    let app = app?;
+    crate::commands::location_profile::get_location_profile(app.clone())
+        .ok()
+        .flatten()
+        .filter(location_profile_has_place)
+}
+
+fn location_profile_has_place(
+    profile: &crate::commands::location_profile::LocationProfile,
+) -> bool {
+    !profile.home_zip.trim().is_empty()
+        || !profile.city.trim().is_empty()
+        || !profile.state.trim().is_empty()
+        || !profile.country.trim().is_empty()
+}
+
+fn join_location_parts(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .map(|part| part.trim())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn location_profile_query(
+    profile: &crate::commands::location_profile::LocationProfile,
+) -> Option<String> {
+    let zip_query = join_location_parts(&[
+        profile.home_zip.as_str(),
+        profile.city.as_str(),
+        profile.state.as_str(),
+        profile.country.as_str(),
+    ]);
+    if !zip_query.is_empty() {
+        return Some(zip_query);
+    }
+
+    let city_query = join_location_parts(&[
+        profile.city.as_str(),
+        profile.state.as_str(),
+        profile.country.as_str(),
+    ]);
+    (!city_query.is_empty()).then_some(city_query)
+}
+
+fn weather_network_error(provider: &str, err: &str) -> String {
+    let lower = err.to_lowercase();
+    let guidance = if lower.contains("os error 10013") || lower.contains("access permissions") {
+        "Windows, firewall, antivirus, or EDR blocked the request. Allow More AI for that provider and try again."
+    } else if lower.contains("timed out") || lower.contains("deadline") || lower.contains("elapsed")
+    {
+        "The provider did not reply before the timeout. Check network, VPN, proxy, or firewall rules."
+    } else if lower.contains("dns")
+        || lower.contains("resolve")
+        || lower.contains("name or service not known")
+    {
+        "DNS could not resolve the provider. Check DNS, VPN, proxy, or enterprise filtering."
+    } else if lower.contains("certificate") || lower.contains("tls") || lower.contains("ssl") {
+        "TLS or certificate validation failed. Check enterprise TLS inspection or certificate trust."
+    } else {
+        "Local DugBee skills still work while this network path is repaired."
+    };
+    format!("{provider} request failed: {err}. {guidance}")
+}
+
+fn weather_lookup_from_profile(
+    tool: &str,
+    query_text: &str,
+    forecast_days: u8,
+    profile: &crate::commands::location_profile::LocationProfile,
+) -> crate::commands::live_context::WeatherLookupInput {
+    let label = location_profile_query(profile);
+    let use_precise =
+        profile.allow_precise_storage && profile.latitude.is_some() && profile.longitude.is_some();
+    crate::commands::live_context::WeatherLookupInput {
+        tool: tool.to_string(),
+        query_text: query_text.to_string(),
+        day_offset: 0,
+        forecast_days,
+        location_label: label.clone(),
+        location_confidence: Some(
+            if use_precise {
+                "saved_precise"
+            } else {
+                "saved_profile"
+            }
+            .to_string(),
+        ),
+        city: Some(profile.city.clone()).filter(|value| !value.trim().is_empty()),
+        state: Some(profile.state.clone()).filter(|value| !value.trim().is_empty()),
+        country: Some(profile.country.clone()).filter(|value| !value.trim().is_empty()),
+        zip: Some(profile.home_zip.clone()).filter(|value| !value.trim().is_empty()),
+        timezone: Some(profile.timezone.clone()).filter(|value| !value.trim().is_empty()),
+        lat: use_precise.then_some(profile.latitude).flatten(),
+        lon: use_precise.then_some(profile.longitude).flatten(),
+    }
+}
+
+fn weather_alerts_from_profile(
+    query_text: &str,
+    profile: &crate::commands::location_profile::LocationProfile,
+) -> crate::commands::live_context::WeatherAlertsLookupInput {
+    let base = weather_lookup_from_profile("weather.alerts", query_text, 1, profile);
+    crate::commands::live_context::WeatherAlertsLookupInput {
+        tool: "weather.alerts".to_string(),
+        query_text: base.query_text,
+        location_label: base.location_label,
+        location_confidence: base.location_confidence,
+        city: base.city,
+        state: base.state,
+        country: base.country,
+        zip: base.zip,
+        timezone: base.timezone,
+        lat: base.lat,
+        lon: base.lon,
+    }
+}
+
+fn weather_alerts_from_place(
+    query_text: &str,
+    place: &str,
+) -> crate::commands::live_context::WeatherAlertsLookupInput {
+    crate::commands::live_context::WeatherAlertsLookupInput {
+        tool: "weather.alerts".to_string(),
+        query_text: query_text.to_string(),
+        location_label: Some(place.trim().to_string()).filter(|value| !value.is_empty()),
+        location_confidence: Some("prompt_location".to_string()),
+        city: Some(place.trim().to_string()).filter(|value| !value.is_empty()),
+        state: None,
+        country: None,
+        zip: None,
+        timezone: None,
+        lat: None,
+        lon: None,
+    }
+}
+
+fn weather_alerts_summary(
+    result: crate::commands::live_context::WeatherAlertsToolResult,
+) -> String {
+    let prefix = "Checking weather alerts with the National Weather Service.";
+    if let Some(error) = result.error {
+        return format!(
+            "{prefix} I couldn't check alerts for {} - {}",
+            result.location_label,
+            weather_network_error("National Weather Service", &error)
+        );
+    }
+    if result.alerts.is_empty() {
+        return format!(
+            "{prefix} No active weather alerts for {}.",
+            result.location_label
+        );
+    }
+    let count = result.alerts.len();
+    let headlines = result
+        .alerts
+        .iter()
+        .take(3)
+        .map(|alert| {
+            if alert.severity.trim().is_empty() {
+                alert.headline.clone()
+            } else {
+                format!("{} - {}", alert.severity, alert.headline)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" | ");
+    format!(
+        "{prefix} {count} active alert{} for {}: {headlines}",
+        if count == 1 { "" } else { "s" },
+        result.location_label
+    )
+}
+
 /// Build a BeeResponse that signals the frontend to invoke a shell skill.
 /// The template_id carries the skill_id so the frontend can call `shell_skill_invoke`.
 /// For tier-1 skills the response text is "SHELL_SKILL:id" which bee_get_response
@@ -2454,11 +2692,21 @@ fn has_ascii_token(input: &str, token: &str) -> bool {
 
 fn extract_app_launch_target(input: &str) -> Option<&str> {
     let trimmed = strip_assistant_address(input.trim());
-    let target = ["open ", "launch ", "start ", "run "]
+    let prefixed_target = ["open ", "launch ", "start ", "run "]
         .iter()
-        .find_map(|prefix| trimmed.strip_prefix(prefix))?
-        .trim();
-    let target = strip_spoken_app_article(target);
+        .find_map(|prefix| trimmed.strip_prefix(prefix))
+        .map(str::trim);
+    let target = match prefixed_target {
+        Some(target) => strip_spoken_app_article(target),
+        None => {
+            let bare_target = strip_spoken_app_article(trimmed);
+            if !is_unambiguous_bare_external_app_launch_target(bare_target) {
+                return None;
+            }
+            bare_target
+        }
+    };
+    let is_known_external_app = is_known_external_app_launch_target(target);
 
     if target.is_empty()
         || target.starts_with("on ")
@@ -2478,13 +2726,130 @@ fn extract_app_launch_target(input: &str) -> Option<&str> {
                 " my computer",
             ],
         )
-        || is_internal_workspace_launch_target(target)
+        || (!is_known_external_app && is_internal_workspace_launch_target(target))
         || is_known_web_launch_target(target)
     {
         return None;
     }
 
     Some(target)
+}
+
+fn is_unambiguous_bare_external_app_launch_target(input: &str) -> bool {
+    let normalized = input
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let compact = normalized.replace(' ', "");
+
+    let bare_targets = [
+        "regedit",
+        "registryeditor",
+        "resmon",
+        "resourcemonitor",
+        "calculator",
+        "clock",
+        "explorer",
+        "fileexplorer",
+        "gallery",
+        "microsoftphotos",
+        "microsoftstore",
+        "mypictures",
+        "notepad",
+        "paint",
+        "picturefolder",
+        "pictures",
+        "picturesfolder",
+        "photos",
+        "photogallery",
+        "store",
+        "taskmanager",
+        "taskmgr",
+        "taskscheduler",
+        "taskschedular",
+        "windowstaskmanager",
+        "windowstaskscheduler",
+        "windowstaskschedular",
+        "windowsgallery",
+        "windowsphotos",
+        "windowspictures",
+    ];
+
+    bare_targets
+        .iter()
+        .any(|target| normalized == *target || compact == *target)
+}
+
+fn is_known_external_app_launch_target(input: &str) -> bool {
+    let normalized = input
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let compact = normalized.replace(' ', "");
+
+    let external_targets = [
+        "calendar",
+        "clock",
+        "clipchamp",
+        "clickchamp",
+        "copilot",
+        "edge",
+        "excel",
+        "explorer",
+        "fileexplorer",
+        "gallery",
+        "microsoftcalendar",
+        "microsoftclipchamp",
+        "microsoftclickchamp",
+        "microsoftcopilot",
+        "microsoftedge",
+        "microsoftexcel",
+        "microsoftoutlook",
+        "microsoftphotos",
+        "microsoftpowerpoint",
+        "microsoftstore",
+        "microsoftword",
+        "moviesandtv",
+        "moviestv",
+        "mypictures",
+        "outlook",
+        "picturefolder",
+        "pictures",
+        "picturesfolder",
+        "photos",
+        "photogallery",
+        "powerpoint",
+        "store",
+        "regedit",
+        "registry",
+        "registryeditor",
+        "resmon",
+        "resourcemonitor",
+        "settings",
+        "systemsettings",
+        "taskmanager",
+        "taskmgr",
+        "taskscheduler",
+        "taskschedular",
+        "windowscalendar",
+        "windowsexplorer",
+        "windowsgallery",
+        "windowsphotos",
+        "windowspictures",
+        "windowssettings",
+        "windowstaskmanager",
+        "windowstaskscheduler",
+        "windowstaskschedular",
+        "word",
+    ];
+
+    external_targets
+        .iter()
+        .any(|target| normalized == *target || compact == *target)
 }
 
 fn is_known_web_launch_target(input: &str) -> bool {
@@ -2981,7 +3346,12 @@ fn extract_panel_agents(lower: &str) -> (String, String) {
 /// Match user text against the Phase B1 canned response library.
 /// Phase B3 replaces the internal matching logic with BitNet; command signature stable.
 #[tauri::command]
-pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> {
+pub async fn bee_get_response(
+    user_text: String,
+    request_id: Option<String>,
+    app: tauri::AppHandle,
+) -> Result<BeeResponse, String> {
+    let _request_id = request_id.filter(|id| !id.trim().is_empty());
     if user_text.trim().is_empty() {
         return Ok(BeeResponse {
             response: "I'm DugBee — ask me anything! I know every corner of this app.".to_string(),
@@ -2994,7 +3364,7 @@ pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> 
         });
     }
     // Phase D1: try live skills first, fall through to templates
-    if let Some(skill_resp) = dispatch_skill(&user_text).await {
+    if let Some(skill_resp) = dispatch_skill(&user_text, Some(&app)).await {
         // D2: Shell skill execution — sentinel or approval confirmation
         let is_shell = skill_resp.source == "shell_skill";
         let is_approved = skill_resp.source == "shell_skill:approved";
@@ -3078,6 +3448,21 @@ pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> 
 
     // Phase D-B: template matching + optional brain escalation
     let template_result = match_template(&user_text);
+
+    if let Some(handoff_reply) =
+        crate::commands::dugbee_brain::dugbee_brain_handle_handoff_reply(&user_text).await
+    {
+        let response = handoff_reply.unwrap_or_else(|e| e);
+        return Ok(BeeResponse {
+            response,
+            source: "brain:handoff_reply".to_string(),
+            intent: Some("handoff_reply".to_string()),
+            confidence: 1.0,
+            template_id: None,
+            emoji: Some("📡".to_string()),
+            navigate_to: None,
+        });
+    }
 
     // Check if brain escalation should take over.
     // Navigation and OS commands always bypass the brain (already returned above via dispatch_skill).
@@ -3262,6 +3647,7 @@ pub async fn bee_get_response(user_text: String) -> Result<BeeResponse, String> 
 pub async fn bee_log_turn(
     state: State<'_, AppState>,
     session_id: String,
+    request_id: Option<String>,
     turn: String,
     input_text: String,
     response_text: String,
@@ -3274,12 +3660,13 @@ pub async fn bee_log_turn(
     let id = sqlx::query(
         r#"
         INSERT INTO bee_conversations
-            (session_id, turn, input_text, response_text, response_source,
+            (session_id, request_id, turn, input_text, response_text, response_source,
              intent, intent_confidence, latency_ms)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(&session_id)
+    .bind(&request_id)
     .bind(&turn)
     .bind(&input_text)
     .bind(&response_text)
@@ -3304,7 +3691,7 @@ pub async fn bee_get_history(
     let pool: &SqlitePool = &state.pool;
     let rows = sqlx::query(
         r#"
-        SELECT id, session_id, turn, input_text, intent, intent_confidence,
+        SELECT id, request_id, session_id, turn, input_text, intent, intent_confidence,
                response_text, response_source, latency_ms, created_at
         FROM   bee_conversations
         WHERE  session_id = ?
@@ -3322,6 +3709,9 @@ pub async fn bee_get_history(
         .map(|r| {
             Ok(BeeConversationRow {
                 id: r.try_get::<i64, _>("id").map_err(|e| e.to_string())?,
+                request_id: r
+                    .try_get::<Option<String>, _>("request_id")
+                    .map_err(|e| e.to_string())?,
                 session_id: r
                     .try_get::<String, _>("session_id")
                     .map_err(|e| e.to_string())?,
@@ -3360,14 +3750,16 @@ pub async fn bee_log_event(
     event_type: String,
     event_source: String,
     content: Option<String>,
+    request_id: Option<String>,
 ) -> Result<i64, String> {
     let pool: &SqlitePool = &state.pool;
     let id = sqlx::query(
-        "INSERT INTO bee_event_log (event_type, event_source, content) VALUES (?, ?, ?)",
+        "INSERT INTO bee_event_log (event_type, event_source, content, request_id) VALUES (?, ?, ?, ?)",
     )
     .bind(&event_type)
     .bind(&event_source)
     .bind(&content)
+    .bind(&request_id)
     .execute(pool)
     .await
     .map_err(|e| format!("[Bee] bee_log_event failed: {e}"))?
@@ -3383,7 +3775,7 @@ pub async fn bee_get_pending_events(
     let pool: &SqlitePool = &state.pool;
     let rows = sqlx::query(
         r#"
-        SELECT id, event_type, event_source, content, acted_on, dismissed, created_at
+        SELECT id, request_id, event_type, event_source, content, acted_on, dismissed, created_at
         FROM   bee_event_log
         WHERE  dismissed = 0
           AND  event_source = 'proactive'
@@ -3399,6 +3791,9 @@ pub async fn bee_get_pending_events(
         .map(|r| {
             Ok(BeeEventRow {
                 id: r.try_get::<i64, _>("id").map_err(|e| e.to_string())?,
+                request_id: r
+                    .try_get::<Option<String>, _>("request_id")
+                    .map_err(|e| e.to_string())?,
                 event_type: r
                     .try_get::<String, _>("event_type")
                     .map_err(|e| e.to_string())?,
@@ -3487,6 +3882,73 @@ mod tests {
             Some("calculator")
         );
         assert_eq!(extract_app_launch_target("dugbee run paint"), Some("paint"));
+        assert_eq!(
+            extract_app_launch_target("open windows task manager"),
+            Some("windows task manager")
+        );
+        assert_eq!(
+            extract_app_launch_target("task scheduler"),
+            Some("task scheduler")
+        );
+        assert_eq!(
+            extract_app_launch_target("open windows task scheduler"),
+            Some("windows task scheduler")
+        );
+        assert_eq!(
+            extract_app_launch_target("open windows task schedular"),
+            Some("windows task schedular")
+        );
+        assert_eq!(
+            extract_app_launch_target("open resource monitor"),
+            Some("resource monitor")
+        );
+        assert_eq!(
+            extract_app_launch_target("open registry editor"),
+            Some("registry editor")
+        );
+        assert_eq!(extract_app_launch_target("open settings"), Some("settings"));
+        assert_eq!(
+            extract_app_launch_target("open windows calendar"),
+            Some("windows calendar")
+        );
+        assert_eq!(extract_app_launch_target("open calendar"), Some("calendar"));
+        assert_eq!(extract_app_launch_target("open photos"), Some("photos"));
+        assert_eq!(extract_app_launch_target("photos"), Some("photos"));
+        assert_eq!(extract_app_launch_target("open pictures"), Some("pictures"));
+        assert_eq!(extract_app_launch_target("pictures"), Some("pictures"));
+        assert_eq!(extract_app_launch_target("open gallery"), Some("gallery"));
+        assert_eq!(extract_app_launch_target("gallery"), Some("gallery"));
+        assert_eq!(
+            extract_app_launch_target("windows gallery"),
+            Some("windows gallery")
+        );
+        assert_eq!(extract_app_launch_target("open word"), Some("word"));
+        assert_eq!(
+            extract_app_launch_target("open microsoft word"),
+            Some("microsoft word")
+        );
+        assert_eq!(extract_app_launch_target("open excel"), Some("excel"));
+        assert_eq!(
+            extract_app_launch_target("open microsoft excel"),
+            Some("microsoft excel")
+        );
+        assert_eq!(extract_app_launch_target("open edge"), Some("edge"));
+        assert_eq!(
+            extract_app_launch_target("open microsoft edge"),
+            Some("microsoft edge")
+        );
+        assert_eq!(
+            extract_app_launch_target("open clipchamp"),
+            Some("clipchamp")
+        );
+        assert_eq!(
+            extract_app_launch_target("open microsoft clickchamp"),
+            Some("microsoft clickchamp")
+        );
+        assert_eq!(
+            extract_app_launch_target("open microsoft copilot"),
+            Some("microsoft copilot")
+        );
 
         assert_eq!(
             extract_app_launch_target("what is the best local model i can run on my system"),
@@ -3509,6 +3971,8 @@ mod tests {
         assert_eq!(extract_app_launch_target("open craigslist"), None);
         assert_eq!(extract_app_launch_target("open craigs list"), None);
         assert_eq!(extract_app_launch_target("open youtube"), None);
+        assert_eq!(extract_app_launch_target("go to settings"), None);
+        assert_eq!(extract_app_launch_target("scheduler"), None);
         assert_eq!(
             extract_app_launch_target("open github desktop"),
             Some("github desktop")

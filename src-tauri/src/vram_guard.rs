@@ -53,6 +53,7 @@ pub fn start_vram_guard(app: AppHandle, has_gpu: bool) -> Option<VramGuardHandle
 
     tokio::spawn(async move {
         let mut consecutive_recovered_polls = 0;
+        let mut had_pressure = false;
         let required_polls = RECOVERY_HOLD_SECS / POLL_INTERVAL_SECS;
 
         loop {
@@ -69,13 +70,14 @@ pub fn start_vram_guard(app: AppHandle, has_gpu: bool) -> Option<VramGuardHandle
 
                     if free_vram < PRESSURE_THRESHOLD_MB {
                         consecutive_recovered_polls = 0;
+                        had_pressure = true;
 
                         let payload = VramGuardPressureEvent {
                             free_mb: free_vram,
                             action: "demoting_lane".to_string(),
                         };
                         let _ = app.emit("vram_guard:pressure", payload);
-                    } else if free_vram > RECOVERY_THRESHOLD_MB {
+                    } else if had_pressure && free_vram > RECOVERY_THRESHOLD_MB {
                         consecutive_recovered_polls += 1;
                         if consecutive_recovered_polls >= required_polls {
                             let payload = VramGuardRecoveredEvent {
@@ -84,6 +86,7 @@ pub fn start_vram_guard(app: AppHandle, has_gpu: bool) -> Option<VramGuardHandle
                             let _ = app.emit("vram_guard:recovered", payload);
                             // Avoid firing it constantly, reset
                             consecutive_recovered_polls = 0;
+                            had_pressure = false;
                         }
                     } else {
                         consecutive_recovered_polls = 0;

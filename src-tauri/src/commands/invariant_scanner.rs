@@ -106,6 +106,13 @@ const RULES: &[Rule] = &[
         message: "Unresolved TODO/FIXME marker left in code.",
         applies_to: FileType::Any,
     },
+    Rule {
+        id: "INV-011",
+        severity: "error",
+        pattern: r#"http://[^\s'"<>)\]]+"#,
+        message: "Plain HTTP external URL detected. Use HTTPS, or keep HTTP limited to localhost/dev-only endpoints.",
+        applies_to: FileType::Any,
+    },
 ];
 
 fn detect_file_type(file_path: &str) -> FileType {
@@ -116,6 +123,22 @@ fn detect_file_type(file_path: &str) -> FileType {
     } else {
         FileType::Any
     }
+}
+
+fn is_allowed_plain_http_match(matched: &str) -> bool {
+    let lower = matched
+        .trim_matches(|c: char| {
+            c == '"' || c == '\'' || c == '`' || c == ',' || c == ';' || c == ')' || c == ']'
+        })
+        .to_ascii_lowercase();
+
+    lower.starts_with("http://127.0.0.1")
+        || lower.starts_with("http://localhost")
+        || lower.starts_with("http://[::1]")
+        || lower.starts_with("http://0.0.0.0")
+        || lower == "http://"
+        || lower.starts_with("http://{")
+        || lower.starts_with("http://www.w3.org/")
 }
 
 /// Walk `workspace_root`, scan every .ts/.tsx/.rs file with the invariant rules,
@@ -191,6 +214,9 @@ pub(crate) async fn scan_workspace_for_violations(
 
             for (line_idx, line) in content.lines().enumerate() {
                 if let Some(m) = re.find(line) {
+                    if rule.id == "INV-011" && is_allowed_plain_http_match(m.as_str()) {
+                        continue;
+                    }
                     let result_id = uuid::Uuid::new_v4().to_string();
                     let detail = format!(
                         "[{}:{}] {}: {:?}",
@@ -242,6 +268,9 @@ pub async fn scan_file_invariants(
 
         for (line_idx, line) in content.lines().enumerate() {
             if let Some(m) = re.find(line) {
+                if rule.id == "INV-011" && is_allowed_plain_http_match(m.as_str()) {
+                    continue;
+                }
                 violations.push(InvariantViolation {
                     rule_id: rule.id.to_string(),
                     severity: rule.severity.to_string(),

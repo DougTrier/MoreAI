@@ -45,12 +45,15 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 #[cfg(any(not(windows), test))]
 use rand::RngCore;
 use sqlx::SqlitePool;
-use std::sync::OnceLock;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
 pub const KEYRING_SERVICE: &str = "more-ai-by-trier-os";
 
 static KEYS_POOL: OnceLock<SqlitePool> = OnceLock::new();
 static KEYS_INIT_ERROR: OnceLock<String> = OnceLock::new();
+static KEY_STORE_WARNINGS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+static KEY_STORE_SENTINEL_PATH: OnceLock<PathBuf> = OnceLock::new();
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,30 +74,86 @@ pub fn record_init_error(error: impl Into<String>) {
     let _ = KEYS_INIT_ERROR.set(error.into());
 }
 
+pub fn record_health_warning(warning: impl Into<String>) {
+    let warnings = KEY_STORE_WARNINGS.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut guard) = warnings.lock() {
+        let warning = warning.into();
+        if !guard.iter().any(|existing| existing == &warning) {
+            guard.push(warning);
+        }
+    }
+}
+
+pub fn set_key_store_sentinel_path(path: PathBuf) {
+    let _ = KEY_STORE_SENTINEL_PATH.set(path);
+}
+
+pub fn key_store_has_contained_keys_marker() -> bool {
+    KEY_STORE_SENTINEL_PATH
+        .get()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|content| content.contains("ever_contained_keys=true"))
+        .unwrap_or(false)
+}
+
+pub fn mark_key_store_has_contained_keys() {
+    let Some(path) = KEY_STORE_SENTINEL_PATH.get() else {
+        return;
+    };
+
+    if let Some(parent) = path.parent() {
+        if let Err(error) = std::fs::create_dir_all(parent) {
+            record_health_warning(format!(
+                "Key-store sentinel directory could not be created: {error}"
+            ));
+            return;
+        }
+    }
+
+    let content = format!(
+        "version=1\never_contained_keys=true\nupdated_at={}\n",
+        chrono::Utc::now().to_rfc3339()
+    );
+    if let Err(error) = std::fs::write(path, content.as_bytes()) {
+        record_health_warning(format!("Key-store sentinel could not be written: {error}"));
+    }
+}
+
 pub fn key_store_available() -> bool {
     KEYS_POOL.get().is_some()
 }
 
 pub fn key_store_health() -> KeyStoreHealthStatus {
     let available = key_store_available();
+    let warning = KEY_STORE_WARNINGS
+        .get()
+        .and_then(|warnings| warnings.lock().ok())
+        .and_then(|guard| guard.first().cloned());
     KeyStoreHealthStatus {
         available,
-        status: if available {
-            "ok".to_string()
-        } else {
+        status: if !available {
             "degraded".to_string()
-        },
-        degraded_reason: if available {
-            None
+        } else if warning.is_some() {
+            "warning".to_string()
         } else {
+            "ok".to_string()
+        },
+        degraded_reason: if !available {
             Some(
                 KEYS_INIT_ERROR
                     .get()
                     .cloned()
                     .unwrap_or_else(|| "keys.db did not initialize during startup".to_string()),
             )
+        } else {
+            warning
         },
     }
+}
+
+#[tauri::command]
+pub fn get_key_store_health() -> KeyStoreHealthStatus {
+    key_store_health()
 }
 
 /// Returns the keys pool, or an Err if the DB failed to initialize at startup.
@@ -132,7 +191,8 @@ pub fn key_hint(key: &str) -> String {
 /// and retain the legacy encrypted SQLite fallback if their vault is unavailable.
 pub async fn store_key(model_id: &str, raw_key: &str) -> Result<(), String> {
     if try_store_in_vault(model_id, raw_key) {
-        store_vault_marker(model_id, raw_key).await
+        store_vault_marker(model_id, raw_key).await?;
+        verify_stored_key_roundtrip(model_id, raw_key).await
     } else {
         store_key_encrypted(model_id, raw_key).await
     }
@@ -316,6 +376,7 @@ pub async fn migrate_keys_from_main(main_pool: &SqlitePool) {
         "[More AI] Migrated {} API key(s) from main DB to keys.db",
         count
     );
+    mark_key_store_has_contained_keys();
 }
 
 /// Rewrap legacy hostname-derived AES records with Windows DPAPI.
@@ -411,6 +472,7 @@ async fn store_vault_marker(model_id: &str, raw_key: &str) -> Result<(), String>
     .await
     .map_err(|e| format!("Failed to store vault marker: {e}"))?;
 
+    mark_key_store_has_contained_keys();
     Ok(())
 }
 
@@ -439,7 +501,26 @@ async fn store_key_encrypted(model_id: &str, raw_key: &str) -> Result<(), String
     .await
     .map_err(|e| format!("Failed to store encrypted key: {e}"))?;
 
+    verify_stored_key_roundtrip(model_id, raw_key).await?;
+    mark_key_store_has_contained_keys();
     Ok(())
+}
+
+async fn verify_stored_key_roundtrip(model_id: &str, raw_key: &str) -> Result<(), String> {
+    let verified = retrieve_key(model_id).await.map_err(|e| {
+        format!(
+            "Key could not be verified after saving - security software may be blocking encrypted key storage. Detail: {e}"
+        )
+    })?;
+
+    if verified == raw_key {
+        Ok(())
+    } else {
+        Err(
+            "Key could not be verified after saving - decrypted value did not match the submitted key. Security software may be interfering with encrypted key storage."
+                .to_string(),
+        )
+    }
 }
 
 fn encrypt_key_for_storage(raw_key: &str) -> Result<String, String> {
@@ -559,6 +640,14 @@ mod tests {
 
     #[tokio::test]
     async fn windows_storage_boundary_uses_dpapi_and_rewraps_legacy_aes() {
+        let missing_pool_error = retrieve_key("missing-pool-before-init")
+            .await
+            .expect_err("missing pool should return a controlled error");
+        assert!(missing_pool_error.contains("Keys database is unavailable"));
+        let missing_health = key_store_health();
+        assert!(!missing_health.available);
+        assert_eq!(missing_health.status, "degraded");
+
         let pool = SqlitePool::connect("sqlite::memory:")
             .await
             .expect("in-memory keys database should open");
@@ -598,6 +687,19 @@ mod tests {
             crate::phase2_windows_dpapi::DPAPI_VERSION_BYTE
         );
         assert_eq!(retrieve_key(new_model_id).await.unwrap(), new_raw_key);
+        assert_eq!(get_key_hint(new_model_id).await, key_hint(new_raw_key));
+
+        let updated_raw_key = "sk-test-windows-dpapi-updated-key-999999";
+        store_key(new_model_id, updated_raw_key)
+            .await
+            .expect("existing Windows key should update");
+        assert_eq!(retrieve_key(new_model_id).await.unwrap(), updated_raw_key);
+        assert_eq!(get_key_hint(new_model_id).await, key_hint(updated_raw_key));
+
+        delete_key(new_model_id)
+            .await
+            .expect("delete should remove the key row");
+        assert_eq!(retrieve_key(new_model_id).await.unwrap(), "");
 
         let legacy_model_id = "test-windows-dpapi-legacy-key";
         let legacy_raw_key = "sk-test-windows-aes-legacy-key-654321";
@@ -635,5 +737,15 @@ mod tests {
             crate::phase2_windows_dpapi::DPAPI_VERSION_BYTE
         );
         assert_eq!(retrieve_key(legacy_model_id).await.unwrap(), legacy_raw_key);
+
+        store_key("test-windows-clear-one", "sk-test-windows-clear-one-111111")
+            .await
+            .expect("first clear fixture should store");
+        store_key("test-windows-clear-two", "sk-test-windows-clear-two-222222")
+            .await
+            .expect("second clear fixture should store");
+        let deleted = clear_all_keys().await.expect("clear all should succeed");
+        assert!(deleted >= 3);
+        assert_eq!(retrieve_key(legacy_model_id).await.unwrap(), "");
     }
 }

@@ -231,19 +231,16 @@ async fn dispatch_generate_text(
     .map_err(|e| format!("generate_text: DB error loading model: {e}"))?
     .ok_or_else(|| format!("generate_text: model '{}' not found", model_id))?;
 
-    let key_ref = if row.api_key_ref.is_empty() {
-        model_id.to_string()
-    } else {
-        row.api_key_ref.clone()
-    };
-    // Resolve through credential resolver (handles legacy aliases); direct fallback for uncatalogued models.
-    let api_key = {
-        let cred =
-            crate::phase2_credential_resolver::CredentialResolver::resolve(pool, &key_ref).await;
-        match cred {
-            Ok(c) if !c.secret.is_empty() => c.secret,
-            _ => retrieve_key(&key_ref).await.unwrap_or_default(),
-        }
+    let api_key = match crate::phase2_credential_resolver::resolve_model_credential(
+        pool,
+        &row.provider_type,
+        &row.api_key_ref,
+        &model_id,
+    )
+    .await
+    {
+        Ok(credential) => credential.secret,
+        Err(_) => retrieve_key(&model_id).await.unwrap_or_default(),
     };
     let endpoint = row.endpoint_url;
     let model_name = row.model_name;

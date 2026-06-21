@@ -1,7 +1,41 @@
 'use strict';
 // clear-dev-ports.cjs — kills stale processes on port 1420 before Vite starts.
 // Runs automatically via "npm run dev" so `tauri dev` never hits "port in use".
-const { execSync, spawn } = require('child_process');
+const path = require('path');
+const { execFileSync, execSync, spawn } = require('child_process');
+
+function psQuote(value) {
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+function clearStaleDebugApp() {
+  if (process.platform !== 'win32') return;
+
+  const debugExe = path.resolve(__dirname, '..', 'src-tauri', 'target', 'debug', 'MoreAI.exe');
+  const ps = [
+    '$ErrorActionPreference = "SilentlyContinue"',
+    `$target = ${psQuote(debugExe)}`,
+    '$targetLower = $target.ToLowerInvariant()',
+    'Get-CimInstance Win32_Process -Filter "Name = \'MoreAI.exe\'"',
+    '| Where-Object {',
+    '  $exe = ([string]$_.ExecutablePath).Replace("\\\\?\\", "").ToLowerInvariant();',
+    '  $cmd = ([string]$_.CommandLine).Replace("\\\\?\\", "").ToLowerInvariant();',
+    '  $exe -eq $targetLower -or $cmd.Contains($targetLower)',
+    '}',
+    '| ForEach-Object { Stop-Process -Id $_.ProcessId -Force; Write-Output $_.ProcessId }',
+  ].join(' ');
+
+  try {
+    const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], {
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true,
+    }).trim();
+    if (out) {
+      console.log(`[dev] Closed stale MoreAI debug app (PID ${out.split(/\s+/).join(', ')})`);
+    }
+  } catch (_) {}
+}
 
 function clearPort(port) {
   try {
@@ -26,7 +60,8 @@ function clearPort(port) {
   } catch (_) {}
 }
 
+clearStaleDebugApp();
 clearPort(1420);
 
-const proc = spawn('npx', ['vite'], { stdio: 'inherit', shell: true });
+const proc = spawn('npx', ['vite', '--host', '127.0.0.1', '--port', '1420', '--strictPort'], { stdio: 'inherit', shell: true });
 proc.on('exit', code => process.exit(code ?? 0));

@@ -15,7 +15,7 @@ use chrono::Utc;
 use rand::seq::SliceRandom;
 use rand::thread_rng;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::score_store::try_get_score_pool;
@@ -574,39 +574,184 @@ async fn ollama_installed_models(base: &str) -> Vec<String> {
         .collect()
 }
 
-async fn call_ollama(endpoint_url: &str, model_name: &str, prompt: &str) -> Result<String, String> {
-    let base = if endpoint_url.is_empty() {
-        "http://localhost:11434".to_string()
+fn normalize_ollama_base_url(endpoint_url: &str) -> String {
+    let mut base = if endpoint_url.trim().is_empty() {
+        "http://127.0.0.1:11434".to_string()
     } else {
-        endpoint_url.trim_end_matches('/').to_string()
+        endpoint_url.trim().trim_end_matches('/').to_string()
     };
 
-    // Validate the model is actually installed before sending a full prompt.
-    // This surfaces a clear error instead of an opaque 404 / "File Not Found".
-    let installed = ollama_installed_models(&base).await;
-    if !installed.is_empty() {
-        // Exact match OR tag-stripped match (e.g. "qwen2.5-coder:7b" vs "qwen2.5-coder:7b-instruct")
-        let found = installed.iter().any(|m| {
-            m == model_name
-                || m.split(':').next().unwrap_or("") == model_name.split(':').next().unwrap_or("")
-        });
-        if !found {
-            // Find closest name for the hint
-            let names = installed.join(", ");
-            return Err(format!(
-                "Ollama model '{model_name}' is not installed. \
-                 Run `ollama pull {model_name}` to install it. \
-                 Installed models: [{names}]"
-            ));
+    // Existing DB rows may contain OpenAI-compatible or direct Ollama API paths.
+    // Colosseum needs the daemon base because it calls /api/tags and /api/generate.
+    let suffixes = [
+        "/v1/chat/completions",
+        "/v1/completions",
+        "/api/generate",
+        "/api/chat",
+        "/api/tags",
+        "/v1",
+    ];
+
+    loop {
+        let before = base.len();
+        for suffix in suffixes {
+            if base.ends_with(suffix) {
+                base.truncate(base.len() - suffix.len());
+                base = base.trim_end_matches('/').to_string();
+                break;
+            }
+        }
+        if base.len() == before {
+            break;
         }
     }
+
+    if base.is_empty() {
+        "http://127.0.0.1:11434".to_string()
+    } else {
+        base
+    }
+}
+
+fn choose_installed_ollama_model(installed: &[String], requested: &str) -> Option<String> {
+    let requested = requested.trim();
+    if requested.is_empty() {
+        return None;
+    }
+
+    if let Some(exact) = installed.iter().find(|m| m.as_str() == requested) {
+        return Some(exact.clone());
+    }
+
+    let requested_lower = requested.to_ascii_lowercase();
+    if let Some(exact_case_insensitive) = installed
+        .iter()
+        .find(|m| m.to_ascii_lowercase() == requested_lower)
+    {
+        return Some(exact_case_insensitive.clone());
+    }
+
+    let requested_family = requested
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if requested_family.is_empty() {
+        return None;
+    }
+
+    let requested_prefix = format!("{requested_lower}-");
+    let mut candidates: Vec<String> = installed
+        .iter()
+        .filter(|m| {
+            let lower = m.to_ascii_lowercase();
+            lower.starts_with(&requested_prefix)
+                || lower.split(':').next().unwrap_or("") == requested_family
+        })
+        .cloned()
+        .collect();
+
+    if candidates.is_empty() {
+        return None;
+    }
+
+    candidates.sort_by(|a, b| {
+        let rank = |name: &str| {
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(":latest") {
+                0
+            } else if lower.contains("instruct") {
+                1
+            } else if lower.starts_with(&requested_lower) {
+                2
+            } else {
+                3
+            }
+        };
+        rank(a).cmp(&rank(b)).then_with(|| a.cmp(b))
+    });
+
+    candidates.into_iter().next()
+}
+
+fn normalize_openai_local_base(endpoint_url: &str) -> String {
+    let mut base = endpoint_url.trim().trim_end_matches('/').to_string();
+    for suffix in ["/v1/chat/completions", "/chat/completions", "/v1"] {
+        if base.ends_with(suffix) {
+            base.truncate(base.len() - suffix.len());
+            break;
+        }
+    }
+    base.trim_end_matches('/').to_string()
+}
+
+fn is_managed_bitnet_endpoint(endpoint_url: &str) -> bool {
+    let lower = endpoint_url.to_ascii_lowercase();
+    lower.contains("127.0.0.1:11435") || lower.contains("localhost:11435")
+}
+
+async fn ensure_bitnet_for_colosseum(
+    app: Option<&AppHandle>,
+    endpoint_url: &str,
+    model_name: &str,
+) -> Result<(), String> {
+    if !is_managed_bitnet_endpoint(endpoint_url) {
+        return Ok(());
+    }
+
+    let base = normalize_openai_local_base(endpoint_url);
+    let healthy = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+        .map_err(|e| e.to_string())?
+        .get(format!("{base}/health"))
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false);
+
+    if healthy {
+        return Ok(());
+    }
+
+    let Some(app) = app else {
+        return Ok(());
+    };
+
+    let local_name = model_name.trim().trim_end_matches(":latest").to_string();
+    let local_name = if local_name.is_empty() {
+        None
+    } else {
+        Some(local_name)
+    };
+
+    crate::commands::bitnet_server::start_bitnet_server(app.clone(), local_name, None).await
+}
+
+async fn call_ollama(endpoint_url: &str, model_name: &str, prompt: &str) -> Result<String, String> {
+    let base = normalize_ollama_base_url(endpoint_url);
+
+    let installed = ollama_installed_models(&base).await;
+    let resolved_model_name = if installed.is_empty() {
+        model_name.trim().to_string()
+    } else if let Some(name) = choose_installed_ollama_model(&installed, model_name) {
+        name
+    } else {
+        let names = installed.join(", ");
+        return Err(format!(
+            "Ollama model '{model_name}' is not installed. \
+             Run `ollama pull {model_name}` to install it. \
+             Installed models: [{names}]"
+        ));
+    };
 
     let url = format!("{base}/api/generate");
 
     let body = serde_json::json!({
-        "model": model_name,
+        "model": resolved_model_name,
         "prompt": prompt,
         "stream": false,
+        "keep_alive": "30m",
         "options": { "temperature": 0.1, "num_predict": 50 }
     });
 
@@ -742,6 +887,54 @@ async fn call_openai_compat(
     Ok(extract_openai_compat_content(json))
 }
 
+async fn call_local_openai_compat(
+    endpoint_url: &str,
+    model_name: &str,
+    prompt: &str,
+) -> Result<String, String> {
+    let base = if endpoint_url.trim().is_empty() {
+        "http://127.0.0.1:11435/v1".to_string()
+    } else {
+        endpoint_url.trim().trim_end_matches('/').to_string()
+    };
+    let url = if base.ends_with("/v1/chat/completions") || base.ends_with("/chat/completions") {
+        base
+    } else if base.ends_with("/v1") {
+        format!("{base}/chat/completions")
+    } else {
+        format!("{base}/v1/chat/completions")
+    };
+
+    let body = serde_json::json!({
+        "model": model_name,
+        "messages": [{ "role": "user", "content": prompt }],
+        "stream": false,
+        "max_tokens": 50
+    });
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(90))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let resp = client
+        .post(&url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Local OpenAI-compatible request failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body_text = resp.text().await.unwrap_or_default();
+        let detail = openai_compat_error_detail(status, &body_text);
+        return Err(format!("Local OpenAI-compatible HTTP {status}: {detail}"));
+    }
+
+    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(extract_openai_compat_content(json))
+}
+
 fn openai_compat_body(
     model_name: &str,
     prompt: &str,
@@ -848,9 +1041,8 @@ async fn call_anthropic(api_key: &str, model_name: &str, prompt: &str) -> Result
 /// Ensure Ollama is reachable before making a Colosseum inference call.
 /// Mirrors `ensure_ollama_running` in ollama_server.rs but requires no AppHandle
 /// (no UI events emitted — this is a silent background operation).
-async fn ensure_ollama_for_colosseum() {
-    const BASE: &str = "http://127.0.0.1:11434";
-
+async fn ensure_ollama_for_colosseum(base: &str) {
+    let base = normalize_ollama_base_url(base);
     let probe = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(2))
         .build()
@@ -861,7 +1053,7 @@ async fn ensure_ollama_for_colosseum() {
 
     // Already healthy — nothing to do.
     if probe
-        .get(format!("{BASE}/api/tags"))
+        .get(format!("{base}/api/tags"))
         .send()
         .await
         .map(|r| r.status().is_success())
@@ -893,7 +1085,7 @@ async fn ensure_ollama_for_colosseum() {
     for _ in 0..15 {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         if health
-            .get(format!("{BASE}/api/tags"))
+            .get(format!("{base}/api/tags"))
             .send()
             .await
             .map(|r| r.status().is_success())
@@ -907,6 +1099,7 @@ async fn ensure_ollama_for_colosseum() {
 /// Look up model metadata from `more_ai.db` and call it non-streaming.
 /// Returns the raw text response (already trimmed).
 async fn call_model_once(
+    app: Option<&AppHandle>,
     main_pool: &sqlx::SqlitePool,
     model_db_id: &str,
     prompt: &str,
@@ -921,21 +1114,26 @@ async fn call_model_once(
     .map_err(|e| format!("DB error: {e}"))?
     .ok_or_else(|| format!("Model not found: {model_db_id}"))?;
 
-    let key_ref = if row.api_key_ref.is_empty() {
-        model_db_id.to_string()
-    } else {
-        row.api_key_ref.clone()
-    };
-    let api_key = crate::key_store::retrieve_key(&key_ref)
-        .await
-        .unwrap_or_default();
+    let api_key = crate::phase2_credential_resolver::resolve_model_credential(
+        main_pool,
+        &row.provider_type,
+        &row.api_key_ref,
+        model_db_id,
+    )
+    .await
+    .map(|credential| credential.secret)
+    .unwrap_or_default();
 
     let t0 = std::time::Instant::now();
 
     let response = match row.provider_type.as_str() {
-        "ollama" | "llama_cpp" => {
-            ensure_ollama_for_colosseum().await;
+        "ollama" => {
+            ensure_ollama_for_colosseum(&row.endpoint_url).await;
             call_ollama(&row.endpoint_url, &row.model_name, prompt).await?
+        }
+        "llama_cpp" | "bitnet" | "lm_studio" | "vllm" => {
+            ensure_bitnet_for_colosseum(app, &row.endpoint_url, &row.model_name).await?;
+            call_local_openai_compat(&row.endpoint_url, &row.model_name, prompt).await?
         }
         "anthropic" => call_anthropic(&api_key, &row.model_name, prompt).await?,
         _ => call_openai_compat(&row.endpoint_url, &api_key, &row.model_name, prompt).await?,
@@ -1779,6 +1977,7 @@ pub async fn get_match_display_state(
 /// - Returns an error if the match is already complete or it is a human's turn.
 #[tauri::command]
 pub async fn run_next_turn(
+    app: AppHandle,
     state: State<'_, AppState>,
     match_id: String,
 ) -> Result<MatchDisplayState, String> {
@@ -1830,6 +2029,7 @@ pub async fn run_next_turn(
             meta.illegal_moves_a,
             &meta.played_at,
             &*state.pool,
+            Some(&app),
         )
         .await;
     }
@@ -1917,7 +2117,7 @@ pub async fn run_next_turn(
     let prompt_chars = prompt.len() as i64;
 
     let (raw_response, latency_ms) =
-        call_model_once(&*state.pool, &meta.player_a_id, &prompt).await?;
+        call_model_once(Some(&app), &*state.pool, &meta.player_a_id, &prompt).await?;
 
     let action = parse_action(&raw_response);
     let response_chars = raw_response.len() as i64;
@@ -2463,6 +2663,7 @@ async fn run_non_blackjack_turn(
     illegal_moves_a: i64,
     played_at: &str,
     main_pool: &sqlx::SqlitePool,
+    app: Option<&AppHandle>,
 ) -> Result<MatchDisplayState, String> {
     if player_a_type != "agent" {
         return Err("This is a human player's turn. Use submit_human_move instead.".to_string());
@@ -2479,6 +2680,7 @@ async fn run_non_blackjack_turn(
             illegal_moves_a,
             played_at,
             main_pool,
+            app,
         )
         .await;
     }
@@ -2494,6 +2696,7 @@ async fn run_non_blackjack_turn(
             illegal_moves_a,
             played_at,
             main_pool,
+            app,
         )
         .await;
     }
@@ -2506,7 +2709,8 @@ async fn run_non_blackjack_turn(
             }
             let prompt = wordle::format_prompt(&st);
             let prompt_chars = prompt.len() as i64;
-            let (raw_resp, latency_ms) = call_model_once(main_pool, player_a_id, &prompt).await?;
+            let (raw_resp, latency_ms) =
+                call_model_once(app, main_pool, player_a_id, &prompt).await?;
             let word = wordle::parse_action(&raw_resp, &st);
             let resp_chars = raw_resp.len() as i64;
             let (new_st, score, legal) = wordle::apply_action(st, &word);
@@ -2534,7 +2738,8 @@ async fn run_non_blackjack_turn(
             }
             let prompt = mastermind::format_prompt(&st);
             let prompt_chars = prompt.len() as i64;
-            let (raw_resp, latency_ms) = call_model_once(main_pool, player_a_id, &prompt).await?;
+            let (raw_resp, latency_ms) =
+                call_model_once(app, main_pool, player_a_id, &prompt).await?;
             let parsed_code = mastermind::parse_action(&raw_resp);
             let parsed_legal = mastermind::is_legal_guess_for_state(&st, &parsed_code)
                 && mastermind::is_consistent_with_history(&parsed_code, &st.guesses);
@@ -2570,7 +2775,8 @@ async fn run_non_blackjack_turn(
             }
             let prompt = battleship::format_prompt(&st);
             let prompt_chars = prompt.len() as i64;
-            let (raw_resp, latency_ms) = call_model_once(main_pool, player_a_id, &prompt).await?;
+            let (raw_resp, latency_ms) =
+                call_model_once(app, main_pool, player_a_id, &prompt).await?;
             let coord = battleship::parse_action(&raw_resp);
             let resp_chars = raw_resp.len() as i64;
             let (new_st, score, legal) = battleship::apply_player_shot(st, &coord);
@@ -2598,7 +2804,8 @@ async fn run_non_blackjack_turn(
             }
             let prompt = uno::format_prompt(&st);
             let prompt_chars = prompt.len() as i64;
-            let (raw_resp, latency_ms) = call_model_once(main_pool, player_a_id, &prompt).await?;
+            let (raw_resp, latency_ms) =
+                call_model_once(app, main_pool, player_a_id, &prompt).await?;
             let action = uno::parse_action(&raw_resp, &st);
             let action_str = raw_resp.trim().chars().take(80).collect::<String>();
             let resp_chars = raw_resp.len() as i64;
@@ -2826,6 +3033,7 @@ async fn run_monopoly_agent_turn(
     illegal_moves_a: i64,
     played_at: &str,
     main_pool: &sqlx::SqlitePool,
+    app: Option<&AppHandle>,
 ) -> Result<MatchDisplayState, String> {
     let mut st = monopoly::load_state(match_id).await?;
     if monopoly::is_complete(&st) {
@@ -2850,7 +3058,7 @@ async fn run_monopoly_agent_turn(
 
         let prompt = monopoly::format_prompt(&st);
         let prompt_chars = prompt.len() as i64;
-        let (raw_resp, latency_ms) = call_model_once(main_pool, player_a_id, &prompt).await?;
+        let (raw_resp, latency_ms) = call_model_once(app, main_pool, player_a_id, &prompt).await?;
         let action = monopoly::parse_action(&raw_resp, &st);
         let resp_chars = raw_resp.len() as i64;
 
@@ -2992,6 +3200,7 @@ async fn run_chess_agent_turn(
     illegal_moves_a: i64,
     played_at: &str,
     main_pool: &sqlx::SqlitePool,
+    app: Option<&AppHandle>,
 ) -> Result<MatchDisplayState, String> {
     let st = chess::load_state(match_id).await?;
     if chess::is_complete(&st) {
@@ -3003,7 +3212,7 @@ async fn run_chess_agent_turn(
     // Agent's move (player_a = white).
     let prompt = chess::format_prompt(&st);
     let prompt_chars = prompt.len() as i64;
-    let (raw_resp, latency_ms) = call_model_once(main_pool, player_a_id, &prompt).await?;
+    let (raw_resp, latency_ms) = call_model_once(app, main_pool, player_a_id, &prompt).await?;
     let uci = chess::parse_action(&raw_resp, &st);
     let resp_chars = raw_resp.len() as i64;
 
@@ -3135,6 +3344,7 @@ async fn apply_human_chess_turn(
 /// Works for any game type that can be rendered as a game-state prompt.
 #[tauri::command]
 pub async fn get_agent_suggestion(
+    app: AppHandle,
     state: State<'_, AppState>,
     match_id: String,
     // Which player is asking: "player_a" | "player_b"
@@ -3196,7 +3406,8 @@ pub async fn get_agent_suggestion(
 
     let full_prompt = format!("{}\n\n{}", system_prompt, game_state_summary);
 
-    let (response, _latency_ms) = call_model_once(&*state.pool, &model_id, &full_prompt).await?;
+    let (response, _latency_ms) =
+        call_model_once(Some(&app), &*state.pool, &model_id, &full_prompt).await?;
     Ok(response)
 }
 

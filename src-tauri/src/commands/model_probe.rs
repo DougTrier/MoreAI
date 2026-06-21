@@ -294,14 +294,14 @@ pub async fn probe_all_online_models(
         // Keys are stored under api_key_ref (e.g. "direct_key_anthropic"), NOT under
         // the model UUID. All models in the same (provider, endpoint) group share the
         // same api_key_ref, so using group[0] is correct — but we must use the ref, not the UUID.
-        let key_ref = if group[0].api_key_ref.is_empty() {
-            &group[0].id
-        } else {
-            &group[0].api_key_ref
-        };
-        let key = crate::phase2_credential_resolver::CredentialResolver::resolve(pool, key_ref)
-            .await?
-            .secret;
+        let key = crate::phase2_credential_resolver::resolve_model_credential(
+            pool,
+            &provider_type,
+            &group[0].api_key_ref,
+            &group[0].id,
+        )
+        .await?
+        .secret;
 
         if key.is_empty() {
             for m in &group {

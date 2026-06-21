@@ -3,16 +3,32 @@
 // dugbee_os.rs — DugBee OS Action Skills
 // =======================================
 // Handles OS-level DugBee skills:
-//   • Launch applications by name (Windows ShellExecute via cmd /c start)
+//   • Launch applications by name (Windows ShellExecute, without cmd/PowerShell wrappers)
 //   • Return current time and date
 //
 // All skills run locally — no internet required.
 
 use chrono::Local;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "windows")]
+use std::sync::{Mutex, OnceLock};
+#[cfg(target_os = "windows")]
+use std::time::{Duration, Instant};
+
+#[cfg(target_os = "windows")]
+use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
 
 #[cfg(target_os = "windows")]
 use winreg::RegKey;
+
+#[cfg(target_os = "windows")]
+use windows::{
+    core::PCWSTR,
+    Win32::{
+        Foundation::HWND,
+        UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+    },
+};
 
 // ---------------------------------------------------------------------------
 // App launcher
@@ -32,6 +48,22 @@ struct LaunchCandidate {
     source_rank: i32,
 }
 
+#[cfg(target_os = "windows")]
+#[derive(Debug, Clone)]
+struct LaunchCandidateCache {
+    loaded_at: Instant,
+    candidates: Vec<LaunchCandidate>,
+}
+
+#[cfg(target_os = "windows")]
+static LAUNCH_CANDIDATE_CACHE: OnceLock<Mutex<Option<LaunchCandidateCache>>> = OnceLock::new();
+
+#[cfg(target_os = "windows")]
+const LAUNCH_CANDIDATE_CACHE_TTL: Duration = Duration::from_secs(300);
+
+#[cfg(target_os = "windows")]
+const LAUNCH_CANDIDATE_CACHE_LIMIT: usize = 512;
+
 /// Maps common app name aliases to Windows executable names or protocol URIs.
 /// Returns `None` if no alias is known (caller falls back to raw name).
 fn known_exe(name_lower: &str) -> Option<&'static str> {
@@ -42,27 +74,45 @@ fn known_exe(name_lower: &str) -> Option<&'static str> {
         "paint" | "ms paint" | "microsoft paint" => "mspaint.exe",
         "file explorer" | "explorer" | "windows explorer" | "files" | "file manager"
         | "my files" | "documents" | "downloads" | "this pc" | "my computer" => "explorer.exe",
-        "task manager" | "taskmgr" | "process manager" => "taskmgr.exe",
+        "task manager" | "windows task manager" | "taskmgr" | "process manager" => "taskmgr.exe",
         "control panel" => "control.exe",
         "cmd" | "command prompt" => "cmd.exe",
         "powershell" | "windows powershell" => "powershell.exe",
         "powershell 7" | "pwsh" => "pwsh.exe",
         "terminal" | "windows terminal" => "wt.exe",
-        "regedit" | "registry" => "regedit.exe",
+        "regedit" | "registry" | "registry editor" => "regedit.exe",
         "device manager" => "devmgmt.msc",
         "services" | "windows services" => "services.msc",
         "event viewer" => "eventvwr.msc",
+        "task scheduler"
+        | "windows task scheduler"
+        | "task schedular"
+        | "windows task schedular"
+        | "scheduled tasks" => "taskschd.msc",
         "disk management" => "diskmgmt.msc",
+        "computer management" => "compmgmt.msc",
+        "network connections" | "network adapters" | "adapter settings" => "ncpa.cpl",
+        "printers" | "printers and scanners" => "ms-settings:printers",
+        "windows security" | "microsoft defender" | "defender" => "ms-settings:windowsdefender",
+        "resource monitor" | "resmon" => "resmon.exe",
+        "performance monitor" | "perfmon" => "perfmon.exe",
         "system information" => "msinfo32.exe",
         "remote desktop" => "mstsc.exe",
         "snipping tool" | "snip" | "screenshot tool" => "SnippingTool.exe",
         "sticky notes" | "notes" => "Microsoft.MicrosoftStickyNotes",
         "clock" | "alarms" | "alarm" => "ms-clock:",
+        "calendar" | "windows calendar" | "microsoft calendar" => "outlookcal:",
         "camera" => "microsoft.windows.camera:",
-        "photos" => "ms-photos:",
+        "photos" | "microsoft photos" | "windows photos" | "photo viewer" => {
+            r"shell:AppsFolder\Microsoft.Windows.Photos_8wekyb3d8bbwe!App"
+        }
+        "pictures" | "my pictures" | "picture folder" | "pictures folder" | "windows pictures"
+        | "gallery" | "windows gallery" | "photo gallery" | "photos gallery" | "gallery folder" => {
+            "shell:My Pictures"
+        }
 
         // Windows Settings (protocol)
-        "settings" | "windows settings" => "ms-settings:",
+        "settings" | "windows settings" | "system settings" | "settings app" => "ms-settings:",
         "display settings" => "ms-settings:display",
         "sound settings" | "audio settings" => "ms-settings:sound",
         "microphone settings" | "mic settings" | "microphone privacy" | "mic privacy" => {
@@ -122,6 +172,7 @@ fn known_exe(name_lower: &str) -> Option<&'static str> {
         "obs" | "obs studio" => "obs64.exe",
         "itunes" => "itunes.exe",
         "windows media player" => "wmplayer.exe",
+        "movies and tv" | "movies & tv" | "movies tv" => "mswindowsvideo:",
 
         // Productivity
         "notion" => "notion.exe",
@@ -133,6 +184,9 @@ fn known_exe(name_lower: &str) -> Option<&'static str> {
         "claude" | "claude desktop" => "Claude.exe",
         "gemini" | "google gemini" => "https://gemini.google.com",
         "perplexity" => "https://www.perplexity.ai",
+        "clipchamp" | "microsoft clipchamp" | "clickchamp" | "microsoft clickchamp" => {
+            "Clipchamp.exe"
+        }
         "copilot" | "microsoft copilot" => "https://copilot.microsoft.com",
 
         _ => return None,
@@ -180,9 +234,57 @@ fn normalize_app_name(app_name: &str) -> String {
 
 fn resolve_launch_target(app_name: &str) -> String {
     let cleaned = normalize_app_name(app_name);
+    if matches!(
+        cleaned.as_str(),
+        "pictures"
+            | "my pictures"
+            | "picture folder"
+            | "pictures folder"
+            | "windows pictures"
+            | "gallery"
+            | "windows gallery"
+            | "photo gallery"
+            | "photos gallery"
+            | "gallery folder"
+    ) {
+        return pictures_folder_target().unwrap_or_else(|| "shell:My Pictures".to_string());
+    }
+
     known_exe(&cleaned)
         .map(str::to_string)
         .unwrap_or_else(|| cleaned)
+}
+
+fn pictures_folder_target() -> Option<String> {
+    let mut candidates = Vec::new();
+    if let Ok(user_profile) = std::env::var("USERPROFILE") {
+        candidates.push(PathBuf::from(&user_profile).join("Pictures"));
+    }
+    for env_name in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
+        if let Ok(one_drive) = std::env::var(env_name) {
+            candidates.push(PathBuf::from(one_drive).join("Pictures"));
+        }
+    }
+
+    candidates
+        .into_iter()
+        .find(|path| path.exists())
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+fn installed_lookup_target(app_name: &str, resolved_target: &str) -> String {
+    if existing_path_string(resolved_target).is_some() {
+        return resolved_target.to_string();
+    }
+
+    let cleaned = normalize_app_name(app_name);
+    match cleaned.as_str() {
+        "gallery" | "windows gallery" | "photo gallery" | "photos gallery" | "gallery folder" => {
+            "pictures".to_string()
+        }
+        _ if looks_like_uri(resolved_target) => cleaned,
+        _ => resolved_target.to_string(),
+    }
 }
 
 fn looks_like_uri(target: &str) -> bool {
@@ -191,12 +293,39 @@ fn looks_like_uri(target: &str) -> bool {
         || lower.starts_with("https://")
         || lower.starts_with("ms-")
         || lower.starts_with("microsoft.")
+        || lower.starts_with("shell:")
+        || lower == "outlookcal:"
+        || lower == "outlookmail:"
         || lower.contains("://")
+}
+
+fn blocked_system_tool_reason(target: &str) -> Option<&'static str> {
+    let lower = Path::new(target.trim())
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_else(|| target.trim())
+        .to_lowercase();
+    match lower.as_str() {
+        "cmd.exe" | "powershell.exe" | "pwsh.exe" | "wt.exe" => {
+            Some("Opening command shells through DugBee is disabled for antivirus and enterprise EDR safety.")
+        }
+        "regedit.exe" => {
+            Some("Opening Registry Editor through DugBee is disabled for antivirus and enterprise EDR safety.")
+        }
+        "devmgmt.msc" | "services.msc" | "eventvwr.msc" | "taskschd.msc"
+        | "compmgmt.msc" | "diskmgmt.msc" => {
+            Some("Opening Windows management consoles through DugBee is disabled for antivirus and enterprise EDR safety.")
+        }
+        "mstsc.exe" => {
+            Some("Opening Remote Desktop through DugBee is disabled for antivirus and enterprise EDR safety.")
+        }
+        _ => None,
+    }
 }
 
 fn is_safe_direct_launch_target(target: &str) -> bool {
     let lower = target.to_lowercase();
-    if looks_like_uri(&lower) || existing_path_string(target).is_some() || lower.ends_with(".msc") {
+    if looks_like_uri(&lower) || existing_path_string(target).is_some() || lower.ends_with(".cpl") {
         return true;
     }
 
@@ -208,11 +337,9 @@ fn is_safe_direct_launch_target(target: &str) -> bool {
             | "explorer.exe"
             | "taskmgr.exe"
             | "control.exe"
-            | "cmd.exe"
-            | "powershell.exe"
-            | "regedit.exe"
+            | "resmon.exe"
+            | "perfmon.exe"
             | "msinfo32.exe"
-            | "mstsc.exe"
             | "snippingtool.exe"
     )
 }
@@ -517,6 +644,31 @@ fn start_menu_candidates() -> Vec<LaunchCandidate> {
 }
 
 #[cfg(target_os = "windows")]
+fn cached_registry_launch_candidates() -> Vec<LaunchCandidate> {
+    let cache = LAUNCH_CANDIDATE_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = cache.lock() {
+        if let Some(cached) = guard.as_ref() {
+            if cached.loaded_at.elapsed() < LAUNCH_CANDIDATE_CACHE_TTL {
+                return cached.candidates.clone();
+            }
+        }
+
+        let mut candidates = Vec::new();
+        candidates.extend(app_paths_candidates());
+        candidates.extend(start_menu_candidates());
+        candidates.extend(uninstall_registry_candidates());
+        candidates.truncate(LAUNCH_CANDIDATE_CACHE_LIMIT);
+        *guard = Some(LaunchCandidateCache {
+            loaded_at: Instant::now(),
+            candidates: candidates.clone(),
+        });
+        return candidates;
+    }
+
+    Vec::new()
+}
+
+#[cfg(target_os = "windows")]
 fn find_probable_exe_in_dir(
     dir: &Path,
     app_name: &str,
@@ -586,11 +738,7 @@ fn find_probable_exe_in_dir(
 
 #[cfg(target_os = "windows")]
 fn installed_app_candidates(spoken_name: &str, requested_target: &str) -> Vec<LaunchCandidate> {
-    let mut candidates = Vec::new();
-
-    candidates.extend(app_paths_candidates());
-    candidates.extend(start_menu_candidates());
-    candidates.extend(uninstall_registry_candidates());
+    let mut candidates = cached_registry_launch_candidates();
 
     let preferred_exe = requested_target
         .rsplit(['\\', '/'])
@@ -688,7 +836,15 @@ pub fn open_application(app_name: &str) -> Result<String, String> {
     }
 
     let target = resolve_launch_target(trimmed);
-    let resolved = resolve_installed_launch_target(trimmed, &target).or_else(|| {
+    let installed_target = installed_lookup_target(trimmed, &target);
+    if let Some(reason) = blocked_system_tool_reason(&target)
+        .or_else(|| blocked_system_tool_reason(&installed_target))
+    {
+        return Err(format!(
+            "{reason} Open {trimmed} yourself from Windows if you really need it."
+        ));
+    }
+    let resolved = resolve_installed_launch_target(trimmed, &installed_target).or_else(|| {
         is_safe_direct_launch_target(&target).then(|| ResolvedLaunchTarget {
             target,
             label: trimmed.to_string(),
@@ -696,30 +852,35 @@ pub fn open_application(app_name: &str) -> Result<String, String> {
     });
 
     match resolved {
-        Some(resolved) => launch_via_start(&resolved.target, &resolved.label),
+        Some(resolved) => launch_resolved_target(&resolved.target, &resolved.label),
         None => Err(format!(
             "I couldn't find an installed application called {trimmed}. Try the common name, like Chrome, Word, Excel, Photoshop, GitHub Desktop, or open Platform > Ext. Apps to scan installed apps."
         )),
     }
 }
 
-/// Open a URI (URL or ms-protocol) via Windows `start`.
+/// Open a URI (URL or ms-protocol) through the platform launcher.
 fn open_uri(uri: &str) -> Result<String, String> {
-    launch_via_start(uri, uri)
+    launch_resolved_target(uri, uri)
 }
 
-/// Run `cmd /c start "" "{target}"` without a visible console window.
-fn launch_via_start(target: &str, display_name: &str) -> Result<String, String> {
+/// Launch an executable, URI, or registered document target without shell wrappers.
+fn launch_resolved_target(target: &str, display_name: &str) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let status = std::process::Command::new("cmd")
-            .args(["/c", "start", "", target])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-            .map_err(|e| format!("Cannot launch '{display_name}': {e}"))?;
-        if status.success() {
+        let operation = wide_null("open");
+        let file = wide_null(target);
+        let result = unsafe {
+            ShellExecuteW(
+                HWND::default(),
+                PCWSTR(operation.as_ptr()),
+                PCWSTR(file.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (result.0 as isize) > 32 {
             Ok(format!("Opening {display_name}…"))
         } else {
             Err(format!(
@@ -746,6 +907,11 @@ fn launch_via_start(target: &str, display_name: &str) -> Result<String, String> 
             Err(format!("Couldn't open {display_name}."))
         }
     }
+}
+
+#[cfg(target_os = "windows")]
+fn wide_null(value: &str) -> Vec<u16> {
+    OsStr::new(value).encode_wide().chain(Some(0)).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -792,6 +958,51 @@ mod tests {
         assert_eq!(resolve_launch_target("Cursor AI"), "Cursor.exe");
         assert_eq!(resolve_launch_target("chrome"), "chrome.exe");
         assert_eq!(resolve_launch_target("GitHub Desktop"), "GitHubDesktop.exe");
+        assert_eq!(resolve_launch_target("windows task manager"), "taskmgr.exe");
+        assert_eq!(
+            resolve_launch_target("windows task schedular"),
+            "taskschd.msc"
+        );
+        assert_eq!(resolve_launch_target("resource monitor"), "resmon.exe");
+        let registry_target = resolve_launch_target("registry editor");
+        assert_eq!(registry_target, "regedit.exe");
+        assert!(blocked_system_tool_reason(&registry_target).is_some());
+        assert_eq!(resolve_launch_target("microsoft edge"), "msedge.exe");
+        assert_eq!(
+            resolve_launch_target("microsoft clipchamp"),
+            "Clipchamp.exe"
+        );
+        assert_eq!(
+            resolve_launch_target("microsoft clickchamp"),
+            "Clipchamp.exe"
+        );
+        assert_eq!(resolve_launch_target("windows calendar"), "outlookcal:");
+        assert_eq!(resolve_launch_target("calendar"), "outlookcal:");
+        assert_eq!(
+            resolve_launch_target("photos"),
+            r"shell:AppsFolder\Microsoft.Windows.Photos_8wekyb3d8bbwe!App"
+        );
+        assert_eq!(
+            resolve_launch_target("microsoft photos"),
+            r"shell:AppsFolder\Microsoft.Windows.Photos_8wekyb3d8bbwe!App"
+        );
+        let pictures_target = resolve_launch_target("pictures");
+        assert!(pictures_target == "shell:My Pictures" || pictures_target.ends_with("\\Pictures"));
+        let gallery_target = resolve_launch_target("gallery");
+        assert!(gallery_target == "shell:My Pictures" || gallery_target.ends_with("\\Pictures"));
+        assert_eq!(
+            installed_lookup_target("gallery", "shell:My Pictures"),
+            "pictures"
+        );
+        assert!(is_safe_direct_launch_target("outlookcal:"));
+        assert!(is_safe_direct_launch_target(
+            r"shell:AppsFolder\Microsoft.Windows.Photos_8wekyb3d8bbwe!App"
+        ));
+        assert!(is_safe_direct_launch_target("shell:My Pictures"));
+        assert!(blocked_system_tool_reason("cmd.exe").is_some());
+        assert!(blocked_system_tool_reason(r"C:\Windows\System32\regedit.exe").is_some());
+        assert!(!is_safe_direct_launch_target("cmd.exe"));
+        assert_eq!(resolve_launch_target("settings"), "ms-settings:");
         assert_eq!(
             resolve_launch_target("default browser"),
             "https://www.google.com"

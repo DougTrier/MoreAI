@@ -342,6 +342,76 @@ impl CredentialResolver {
 
 // ── Migration helpers ─────────────────────────────────────────────────
 
+/// Return all key refs that may legitimately back a model row, ordered from
+/// most specific to broad provider fallback.
+pub fn candidate_key_refs_for_model(
+    provider_type: &str,
+    api_key_ref: &str,
+    model_id: &str,
+) -> Vec<String> {
+    fn push_unique(refs: &mut Vec<String>, value: impl Into<String>) {
+        let value = value.into();
+        if value.trim().is_empty() || refs.iter().any(|existing| existing == &value) {
+            return;
+        }
+        refs.push(value);
+    }
+
+    let mut refs = Vec::new();
+    push_unique(&mut refs, api_key_ref.trim().to_string());
+
+    match provider_type {
+        "openai" | "azure_openai" => push_unique(&mut refs, "direct_key_openai"),
+        "anthropic" => push_unique(&mut refs, "direct_key_anthropic"),
+        "google" => push_unique(&mut refs, "direct_key_google"),
+        "deepseek" => push_unique(&mut refs, "direct_key_deepseek"),
+        "mistral" | "mistralai" => push_unique(&mut refs, "direct_key_mistral"),
+        "xai" => push_unique(&mut refs, "direct_key_xai"),
+        "groq" => push_unique(&mut refs, "direct_key_groq"),
+        "openrouter" | "custom_openai" => {
+            push_unique(&mut refs, "openrouter_api_key");
+            push_unique(&mut refs, "direct_key_openrouter");
+        }
+        "ollama" | "llama_cpp" | "bitnet" | "lm_studio" | "vllm" | "bridge" => {}
+        other if !other.trim().is_empty() => {
+            push_unique(&mut refs, format!("direct_key_{other}"));
+        }
+        _ => {}
+    }
+
+    push_unique(&mut refs, model_id.to_string());
+    refs
+}
+
+/// Resolve the usable secret for a concrete model row.
+///
+/// This is intentionally tolerant of older rows where `api_key_ref` is blank:
+/// catalog/provider-sync models use stable refs like `direct_key_openai`,
+/// while manually-added legacy rows may still use their own model UUID.
+pub async fn resolve_model_credential(
+    pool: &SqlitePool,
+    provider_type: &str,
+    api_key_ref: &str,
+    model_id: &str,
+) -> Result<ResolvedCredential, String> {
+    let refs = candidate_key_refs_for_model(provider_type, api_key_ref, model_id);
+    for key_ref in &refs {
+        let credential = CredentialResolver::resolve(pool, key_ref).await?;
+        if !credential.secret.trim().is_empty() {
+            return Ok(credential);
+        }
+    }
+
+    let original_ref = refs.first().cloned().unwrap_or_default();
+    Ok(ResolvedCredential {
+        canonical_ref: original_ref.clone(),
+        secret: String::new(),
+        key_hint: String::new(),
+        was_legacy_alias: LegacyAliasMap::is_legacy_alias(&original_ref),
+        original_ref,
+    })
+}
+
 /// Scan all models in the database and catalog the credential references found.
 /// Returns a map of legacy ref -> canonical ref for each discovered pattern.
 pub async fn scan_credential_references(
@@ -471,6 +541,22 @@ mod tests {
     fn test_local_runtime_no_key() {
         // Local runtimes should always return empty key
         assert!(LegacyAliasMap::resolve("credential:local:ollama:desktop").is_none());
+    }
+
+    #[test]
+    fn test_model_candidate_refs_include_stable_provider_fallback() {
+        assert_eq!(
+            candidate_key_refs_for_model("openai", "", "model-row-1"),
+            vec!["direct_key_openai", "model-row-1"]
+        );
+        assert_eq!(
+            candidate_key_refs_for_model("anthropic", "custom-ref", "model-row-2"),
+            vec!["custom-ref", "direct_key_anthropic", "model-row-2"]
+        );
+        assert_eq!(
+            candidate_key_refs_for_model("openrouter", "", "model-row-3"),
+            vec!["openrouter_api_key", "direct_key_openrouter", "model-row-3"]
+        );
     }
 
     #[test]

@@ -18,6 +18,7 @@ interface SetupAppOptions {
   initialTab?: TabId;
   expectStartupShellWithinMs?: number;
   beeTtsReadyAfterMs?: number;
+  beeTtsAudioDurationSeconds?: number;
 }
 
 type TabId =
@@ -84,7 +85,7 @@ function makeSilentWavBuffer(durationSeconds = 0.08, sampleRate = 8000): Buffer 
 
 export async function setupApp(page: Page, options: SetupAppOptions = {}) {
   page.on('pageerror', err => console.error('PAGE ERROR:', err.message));
-  const silentWav = makeSilentWavBuffer();
+  const silentWav = makeSilentWavBuffer(options.beeTtsAudioDurationSeconds ?? 0.08);
   let beeTtsFirstProbeAt: number | null = null;
   const beeTtsReadyAfterMs = Math.max(0, options.beeTtsReadyAfterMs ?? 0);
   const isBeeTtsReady = () => {
@@ -112,6 +113,15 @@ export async function setupApp(page: Page, options: SetupAppOptions = {}) {
         server: 'online',
         engine: 'mock',
         engine_label: 'Mock Bee TTS',
+        preferred_engine: 'Mock Bee TTS',
+        last_engine_used: 'Mock Bee TTS',
+        total_speak_calls: 1,
+        edge_success_count: 1,
+        piper_success_count: 0,
+        web_fallback_count: 0,
+        edge_tts_available: true,
+        edge_voice: 'Mock Neural Voice',
+        piper_ready: true,
         script_source: 'source_checkout',
         script_path: 'G:\\More AI by Trier OS\\bee_server.py',
         python_path: 'G:\\More AI by Trier OS\\src-tauri\\resources\\python_env\\python.exe',

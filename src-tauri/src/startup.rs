@@ -216,13 +216,48 @@ pub(crate) async fn reconcile_provider_enabled_flags(pool: &SqlitePool) {
             .bind(&key_ref)
             .execute(pool)
             .await;
+        } else {
+            let _ = sqlx::query(
+                "UPDATE models SET
+                    enabled = 1,
+                    api_key_ref = CASE
+                        WHEN source_class = 'online_api' AND COALESCE(api_key_ref, '') = '' THEN ?
+                        ELSE api_key_ref
+                    END,
+                    availability_status = CASE
+                        WHEN availability_status = 'deprecated' THEN availability_status
+                        ELSE 'available'
+                    END,
+                    auth_status = CASE
+                        WHEN auth_status IN ('missing', 'invalid') THEN 'unknown'
+                        ELSE auth_status
+                    END,
+                    health_status = CASE
+                        WHEN health_status IN ('offline', 'error', 'timeout', 'key_missing') THEN NULL
+                        ELSE health_status
+                    END,
+                    updated_at = ?
+                 WHERE provider_type = ?
+                   AND source_class = 'online_api'
+                   AND COALESCE(user_deleted, 0) = 0",
+            )
+            .bind(&key_ref)
+            .bind(&now)
+            .bind(provider)
+            .execute(pool)
+            .await;
         }
     }
 
     // OpenRouter: disable all OR-routed models if no key is stored.
-    let or_key = crate::key_store::retrieve_key("openrouter_api_key")
+    let mut or_key = crate::key_store::retrieve_key("openrouter_api_key")
         .await
         .unwrap_or_default();
+    if or_key.is_empty() {
+        or_key = crate::key_store::retrieve_key("direct_key_openrouter")
+            .await
+            .unwrap_or_default();
+    }
     if or_key.is_empty() {
         let _ = sqlx::query(
             "UPDATE models SET
@@ -232,6 +267,34 @@ pub(crate) async fn reconcile_provider_enabled_flags(pool: &SqlitePool) {
                 health_status = 'key_missing',
                 updated_at = ?
              WHERE api_key_ref = 'openrouter_api_key'",
+        )
+        .bind(&now)
+        .execute(pool)
+        .await;
+    } else {
+        let _ = sqlx::query(
+            "UPDATE models SET
+                enabled = 1,
+                api_key_ref = CASE
+                    WHEN source_class = 'online_api' AND COALESCE(api_key_ref, '') = '' THEN 'openrouter_api_key'
+                    ELSE api_key_ref
+                END,
+                availability_status = CASE
+                    WHEN availability_status = 'deprecated' THEN availability_status
+                    ELSE 'available'
+                END,
+                auth_status = CASE
+                    WHEN auth_status IN ('missing', 'invalid') THEN 'unknown'
+                    ELSE auth_status
+                END,
+                health_status = CASE
+                    WHEN health_status IN ('offline', 'error', 'timeout', 'key_missing') THEN NULL
+                    ELSE health_status
+                END,
+                updated_at = ?
+             WHERE (api_key_ref = 'openrouter_api_key' OR provider_type IN ('openrouter', 'custom_openai') OR endpoint_url LIKE '%openrouter.ai%')
+               AND source_class = 'online_api'
+               AND COALESCE(user_deleted, 0) = 0",
         )
         .bind(&now)
         .execute(pool)
@@ -290,8 +353,18 @@ pub fn spawn_seeding_tasks(pool: SqlitePool, app: AppHandle) {
     // Seed agent skill catalog
     let pool_for_skills = pool.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = crate::commands::agent_skills::seed_skill_catalog(&pool_for_skills).await {
-            eprintln!("[agent_skills] Seed failed: {e}");
+        let mut last_error = None;
+        for attempt in 1..=6 {
+            match crate::commands::agent_skills::seed_skill_catalog(&pool_for_skills).await {
+                Ok(()) => return,
+                Err(e) => {
+                    last_error = Some(e);
+                    tokio::time::sleep(std::time::Duration::from_millis(250 * attempt)).await;
+                }
+            }
+        }
+        if let Some(e) = last_error {
+            eprintln!("[agent_skills] Seed failed after retries: {e}");
         }
     });
 

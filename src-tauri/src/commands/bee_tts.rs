@@ -86,12 +86,16 @@ fn extract_server_script(app: &AppHandle) -> Result<ServerScript, String> {
     // bundled file avoids rewriting an executable Python script into AppData on
     // every startup, which several AV products treat as suspicious behavior.
     if let Ok(resource_dir) = app.path().resource_dir() {
-        let bundled = resource_dir.join("bee_server.py");
-        if bundled.exists() {
-            return Ok(ServerScript {
-                path: bundled,
-                source: "bundled_resource",
-            });
+        for bundled in [
+            resource_dir.join("resources").join("bee_server.py"),
+            resource_dir.join("bee_server.py"),
+        ] {
+            if bundled.exists() {
+                return Ok(ServerScript {
+                    path: bundled,
+                    source: "bundled_resource",
+                });
+            }
         }
     }
 

@@ -20,6 +20,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '../lib/tauriEvents';
 import './OpenRouterWorkspace.css';
 import { useTranslation } from '../i18n';
 
@@ -57,6 +58,16 @@ function ctxLabel(ctx: number | null): string | null {
   if (ctx >= 1_000_000) return `${(ctx / 1_000_000).toFixed(0)}M ctx`;
   if (ctx >= 1_000)     return `${Math.round(ctx / 1_000)}K ctx`;
   return `${ctx} ctx`;
+}
+
+function dedupeOpenRouterRows(rows: OrModelRow[]): OrModelRow[] {
+  const seen = new Set<string>();
+  return rows.filter(row => {
+    const id = row.id.trim().toLowerCase();
+    if (!id || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -127,7 +138,7 @@ export default function OpenRouterWorkspace() {
     setLoadError(null);
     try {
       const rows = await invoke<OrModelRow[]>('get_openrouter_catalog', { search: q || null });
-      setModels(rows);
+      setModels(dedupeOpenRouterRows(rows));
     } catch (e) {
       setLoadError(String(e));
     }
@@ -160,6 +171,24 @@ export default function OpenRouterWorkspace() {
     loadKeyHint();
     loadCatalog('');
   }, [loadCount, loadAdded, loadKeyHint, loadCatalog]);
+
+  useEffect(() => {
+    const refreshOpenRouterKeyState = () => {
+      loadKeyHint();
+      loadAdded();
+    };
+    const unlistenModels = listen('models:updated', refreshOpenRouterKeyState);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') refreshOpenRouterKeyState();
+    };
+    window.addEventListener('focus', refreshOpenRouterKeyState);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      unlistenModels.then(unlisten => unlisten());
+      window.removeEventListener('focus', refreshOpenRouterKeyState);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [loadAdded, loadKeyHint]);
 
   // Debounced search
   useEffect(() => {
@@ -262,6 +291,7 @@ export default function OpenRouterWorkspace() {
   // ── Render ────────────────────────────────────────────────────────────────────
 
   const isEmpty = catalogCount === 0;
+  const visibleModels = dedupeOpenRouterRows(sortedModels(models));
 
   return (
     <div className="or-workspace">
@@ -354,6 +384,7 @@ export default function OpenRouterWorkspace() {
           {t('or.keyNote', 'Required to use OpenRouter models in Chat. Get a free key at')}{' '}
           <span className="or-link-text">openrouter.ai/keys</span>
           {' '}{t('or.keyNoteTrail', '— catalog browsing and adding models works without a key.')}
+          {' '}{t('or.sharedKeyNote', 'This is the same key used by Add Model > OpenRouter. Saving it in either place replaces the same stored key and does not duplicate billing.')}
         </p>
       </div>
 
@@ -416,7 +447,7 @@ export default function OpenRouterWorkspace() {
               </tr>
             </thead>
             <tbody>
-              {sortedModels(models).map(row => {
+              {visibleModels.map((row, index) => {
                 const promptCost = parsePricing(row.pricing_prompt);
                 const promptPer1M = promptCost !== null ? promptCost * 1_000_000 : null;
                 const price = pricingBadge(promptPer1M);
@@ -425,7 +456,7 @@ export default function OpenRouterWorkspace() {
                 const msg = rowMsg[row.id];
 
                 return (
-                  <tr key={row.id} className={`or-row${isAdded ? ' or-row--added' : ''}`}>
+                  <tr key={`${row.id || row.name}-${index}`} className={`or-row${isAdded ? ' or-row--added' : ''}`}>
                     <td className="or-td or-td--name">
                       <div className="or-model-name">{row.name}</div>
                       <div className="or-model-id">{row.id}</div>
@@ -471,7 +502,7 @@ export default function OpenRouterWorkspace() {
                   </tr>
                 );
               })}
-              {models.length === 0 && !isEmpty && (
+              {visibleModels.length === 0 && !isEmpty && (
                 <tr>
                   <td colSpan={5} className="or-no-results">{t('or.noModelsMatch', 'No models match')} "{search}"</td>
                 </tr>
@@ -483,4 +514,3 @@ export default function OpenRouterWorkspace() {
     </div>
   );
 }
-

@@ -981,6 +981,8 @@ pub async fn health_check_models(
     model_ids: Vec<String>,
 ) -> Result<Vec<ModelHealthResult>, String> {
     use futures::future::join_all;
+    use std::sync::Arc;
+    use tokio::sync::Semaphore;
 
     let pool = &*state.pool;
 
@@ -1008,13 +1010,30 @@ pub async fn health_check_models(
         }
     }
 
+    // Run checks with bounded parallelism. Each model still gets an isolated
+    // reqwest client, but the semaphore prevents large selections from opening
+    // a burst of outbound connections that can upset enterprise firewalls/EDR.
+    let health_check_gate = Arc::new(Semaphore::new(4));
+
     // Run checks in parallel — one fresh reqwest::Client per model so there is
     // no shared H2 connection pool that can suffer stream-exhaustion errors when
-    // many checks hit the same host simultaneously in join_all.
+    // many checks hit the same host.
     let futures_vec: Vec<_> = configs
         .into_iter()
         .map(|cfg| {
+            let health_check_gate = health_check_gate.clone();
             async move {
+                let _permit = match health_check_gate.acquire_owned().await {
+                    Ok(permit) => permit,
+                    Err(e) => {
+                        return ModelHealthResult {
+                            model_id: cfg.id,
+                            healthy: false,
+                            error: Some(format!("Health check gate closed: {e}")),
+                        };
+                    }
+                };
+
                 // Per-model client: isolated connection, no cross-model interference.
                 let client = match reqwest::Client::builder()
                     .timeout(std::time::Duration::from_secs(10))
