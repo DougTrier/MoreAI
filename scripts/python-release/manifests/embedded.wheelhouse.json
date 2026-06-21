@@ -16,9 +16,9 @@
       "size": 15062
     },
     {
-      "filename": "aiohttp-3.14.0-cp311-cp311-win_amd64.whl",
-      "sha256": "d488e6e9d3bb8ba5ae7066d5be885ae9670eba021b8c6ccb9a3a568e6b19d6e5",
-      "size": 479334
+      "filename": "aiohttp-3.14.1-cp311-cp311-win_amd64.whl",
+      "sha256": "03ab4530fdcb3a543a122ba4b65ac9919da9fe9f78a03d328a6e38ff962f7aa5",
+      "size": 483406
     },
     {
       "filename": "aiosignal-1.4.0-py3-none-any.whl",
@@ -41,9 +41,9 @@
       "size": 388164
     },
     {
-      "filename": "anyio-4.13.0-py3-none-any.whl",
-      "sha256": "08b310f9e24a9594186fd75b4f73f4a4152069e3853f1ed8bfbf58369f4ad708",
-      "size": 114353
+      "filename": "anyio-4.14.0-py3-none-any.whl",
+      "sha256": "dd9b7a2a9799ed6552fde617b2c5df02b7fdd7d88392fc48101e51bae46164d9",
+      "size": 123506
     },
     {
       "filename": "argostranslate-1.11.0-py3-none-any.whl",
@@ -86,9 +86,9 @@
       "size": 17325
     },
     {
-      "filename": "certifi-2026.5.20-py3-none-any.whl",
-      "sha256": "3c52e209ba0a4ad7aebe60436a4ab349c39e1e602e8c134221e546902ad25897",
-      "size": 134134
+      "filename": "certifi-2026.6.17-py3-none-any.whl",
+      "sha256": "2227dcbaafe0d2f59279d1762ddddc37783ed4354594f194ffc31d20f41fc3db",
+      "size": 133289
     },
     {
       "filename": "cffi-2.0.0-cp311-cp311-win_amd64.whl",
@@ -126,9 +126,9 @@
       "size": 35902
     },
     {
-      "filename": "ctranslate2-4.7.2-cp311-cp311-win_amd64.whl",
-      "sha256": "e77879fcaf90ce96f23a8981824bd1a08a3067589f80630442695faa6363d1d3",
-      "size": 18844431
+      "filename": "ctranslate2-4.8.0-cp311-cp311-win_amd64.whl",
+      "sha256": "402472d283d844579961b8522589401bc2c50f77f1b820783b01c25060260c3c",
+      "size": 19217441
     },
     {
       "filename": "cymem-2.0.13-cp311-cp311-win_amd64.whl",
@@ -211,9 +211,9 @@
       "size": 117683
     },
     {
-      "filename": "filelock-3.29.0-py3-none-any.whl",
-      "sha256": "96f5f6344709aa1572bbf631c640e4ebeeb519e08da902c39a001882f30ac258",
-      "size": 39812
+      "filename": "filelock-3.29.4-py3-none-any.whl",
+      "sha256": "dac1648087d5115554850d113e7dd8c83ab2d38e3435dde2d4f163847e57b767",
+      "size": 42757
     },
     {
       "filename": "flatbuffers-25.12.19-py2.py3-none-any.whl",
@@ -226,9 +226,9 @@
       "size": 44064
     },
     {
-      "filename": "fsspec-2026.4.0-py3-none-any.whl",
-      "sha256": "11ef7bb35dab8a394fde6e608221d5cf3e8499401c249bebaeaad760a1a8dec2",
-      "size": 203402
+      "filename": "fsspec-2026.6.0-py3-none-any.whl",
+      "sha256": "02e0b71817df9b2169dc30a16832045764def1191b43dcff5bb85bdee212d2a1",
+      "size": 203949
     },
     {
       "filename": "ftfy-6.3.1-py3-none-any.whl",
@@ -236,9 +236,9 @@
       "size": 44821
     },
     {
-      "filename": "greenlet-3.5.1-cp311-cp311-win_amd64.whl",
-      "sha256": "88e300d136eac057b2397aa1cfd7328b4c87c7eb66a09c7bc6a1292234db474e",
-      "size": 238089
+      "filename": "greenlet-3.5.2-cp311-cp311-win_amd64.whl",
+      "sha256": "e063263ce9047878480d7e536012fc8b7c8e1922989eb5f03b9ab998a2ee7b7e",
+      "size": 238643
     },
     {
       "filename": "h11-0.16.0-py3-none-any.whl",
@@ -266,9 +266,9 @@
       "size": 14689
     },
     {
-      "filename": "idna-3.17-py3-none-any.whl",
-      "sha256": "466e48829084efe2548012b855df21540b96f2e20e51bd124c851536556a592c",
-      "size": 65316
+      "filename": "idna-3.18-py3-none-any.whl",
+      "sha256": "7f952cbe720b688055e3f87de14f5c3e5fdaa8bc3928985c4077ca689de849a2",
+      "size": 65455
     },
     {
       "filename": "imageio-2.37.3-py3-none-any.whl",
@@ -326,9 +326,9 @@
       "size": 18437
     },
     {
-      "filename": "julius-0.2.7.tar.gz",
-      "sha256": "3c0f5f5306d7d6016fcc95196b274cae6f07e2c9596eed314e4e7641554fbb08",
-      "size": 59640
+      "filename": "julius-0.2.8-py3-none-any.whl",
+      "sha256": "6891235cbc355e629d839f87489bff8ca46e57a0e7cc35abb909c7a2aa538c25",
+      "size": 21819
     },
     {
       "filename": "keyring-25.7.0-py3-none-any.whl",
@@ -406,9 +406,9 @@
       "size": 536198
     },
     {
-      "filename": "msgpack-1.1.2-cp311-cp311-win_amd64.whl",
-      "sha256": "d198d275222dc54244bf3327eb8cbe00307d220241d9cec4d306d49a44e85f68",
-      "size": 71633
+      "filename": "msgpack-1.2.1-cp311-cp311-win_amd64.whl",
+      "sha256": "2eda0b7ebb1283a98d3e4492ac933c8af6aff59fd3df1c3ed024f536af4b1dc8",
+      "size": 70462
     },
     {
       "filename": "multidict-6.7.1-cp311-cp311-win_amd64.whl",
@@ -419,6 +419,11 @@
       "filename": "murmurhash-1.0.15-cp311-cp311-win_amd64.whl",
       "sha256": "e43a69496342ce530bdd670264cb7c8f45490b296e4764c837ce577e3c7ebd53",
       "size": 25241
+    },
+    {
+      "filename": "narwhals-2.22.1-py3-none-any.whl",
+      "sha256": "60567d774edf77db53906f89d9fbd164e66e56d66d388e1e6990f17ac33cfb53",
+      "size": 454815
     },
     {
       "filename": "networkx-3.6.1-py3-none-any.whl",
@@ -446,9 +451,9 @@
       "size": 81251
     },
     {
-      "filename": "onnx_weekly-1.22.0.dev20260519-cp311-cp311-win_amd64.whl",
-      "sha256": "6691f42121b4848f148a7b8b5e8fcc732c969abfefda39ff44b6747fbb125b89",
-      "size": 16814840
+      "filename": "onnx_weekly-1.22.0.dev20260615-cp311-cp311-win_amd64.whl",
+      "sha256": "9b7b6ca38245c8698876c23ad2685c7e88f2ddb2a4fc0b5f46f550f8c4aa4545",
+      "size": 17229624
     },
     {
       "filename": "onnxruntime-1.26.0-cp311-cp311-win_amd64.whl",
@@ -516,8 +521,8 @@
       "size": 42135
     },
     {
-      "filename": "protobuf-7.35.0-cp310-abi3-win_amd64.whl",
-      "sha256": "f05bcadf9a2a6b8dda047007075135fb7d08c73d9177aabc067e1be46881a201",
+      "filename": "protobuf-7.35.1-cp310-abi3-win_amd64.whl",
+      "sha256": "230a75ddfc2de4806e56696ce9640c1cdfdb6543b7cfce98d42a4c0a0e7bdb87",
       "size": 439996
     },
     {
@@ -601,9 +606,9 @@
       "size": 32157
     },
     {
-      "filename": "pywin32-311-cp311-cp311-win_amd64.whl",
-      "sha256": "3ce80b34b22b17ccbd937a6e78e7225d80c52f5ab9940fe0506a1a16f3dab503",
-      "size": 9508308
+      "filename": "pywin32-312-cp311-cp311-win_amd64.whl",
+      "sha256": "d11417d84412f859b722fad0841b3614459ed0047f7542d8362e77884f6b6e8a",
+      "size": 6928825
     },
     {
       "filename": "pywin32_ctypes-0.2.3-py3-none-any.whl",
@@ -616,9 +621,9 @@
       "size": 158763
     },
     {
-      "filename": "readme_renderer-44.0-py3-none-any.whl",
-      "sha256": "2fbca89b81a08526aadf1357a8c2ae889ec05fb03f5da67f9769c9a592166151",
-      "size": 13310
+      "filename": "readme_renderer-45.0-py3-none-any.whl",
+      "sha256": "3385ed220117104a2bceb4a9dac8c5fdf6d1f96890d7ea2a9c7174fd5c84091f",
+      "size": 14134
     },
     {
       "filename": "referencing-0.37.0-py3-none-any.whl",
@@ -691,9 +696,9 @@
       "size": 11878486
     },
     {
-      "filename": "scikit_learn-1.8.0-cp311-cp311-win_amd64.whl",
-      "sha256": "c57b1b610bd1f40ba43970e11ce62821c2e6569e4d74023db19c6b26f246cb3b",
-      "size": 8081706
+      "filename": "scikit_learn-1.9.0-cp311-cp311-win_amd64.whl",
+      "sha256": "5dc1818c77575d149e25fce9ef82dd7b7263ae372f03494158668ad632a69759",
+      "size": 8272736
     },
     {
       "filename": "scipy-1.17.1-cp311-cp311-win_amd64.whl",
@@ -771,9 +776,9 @@
       "size": 1112060
     },
     {
-      "filename": "starlette-1.2.1-py3-none-any.whl",
-      "sha256": "4de0082d08c8f6764a85a54cf1120d6939507a19905c7768acad2a9f875d2b89",
-      "size": 73350
+      "filename": "starlette-1.3.1-py3-none-any.whl",
+      "sha256": "c7372aae11c3c3f26a42df7bd626cec2f47d03483d261d369516a615a53714c6",
+      "size": 73632
     },
     {
       "filename": "static_ffmpeg-3.0-py3-none-any.whl",
@@ -831,9 +836,9 @@
       "size": 3983943
     },
     {
-      "filename": "tqdm-4.67.3-py3-none-any.whl",
-      "sha256": "ee1e4c0e59148062281c49d80b25b67771a127c85fc9676d3be5f243206826bf",
-      "size": 78374
+      "filename": "tqdm-4.68.3-py3-none-any.whl",
+      "sha256": "39832cc2def2789a6f29df83f172db7416cea70052c0907a57801c5f2fdccb03",
+      "size": 78337
     },
     {
       "filename": "transformers-4.57.3-py3-none-any.whl",
@@ -851,9 +856,9 @@
       "size": 42727
     },
     {
-      "filename": "typer-0.26.5-py3-none-any.whl",
-      "sha256": "4bfd901d564e41608920134aa5d4481200f4ba76d98e982d9f9d32dcb7b84da0",
-      "size": 122451
+      "filename": "typer-0.26.7-py3-none-any.whl",
+      "sha256": "5c87cfbc5d34491c5346ebf49c23e18d56ccb863268d3a8d592b26087c2f5e58",
+      "size": 122456
     },
     {
       "filename": "typing_extensions-4.15.0-py3-none-any.whl",
@@ -881,9 +886,9 @@
       "size": 27880
     },
     {
-      "filename": "wcwidth-0.7.0-py3-none-any.whl",
-      "sha256": "5d69154c429a82910e241c738cd0e2976fac8a2dd47a1a805f4afed1c0f136f2",
-      "size": 110825
+      "filename": "wcwidth-0.8.1-py3-none-any.whl",
+      "sha256": "f453740b1e4a4f3291faa37944c555d71056c4da08d59809b307ef4feba695c8",
+      "size": 323092
     },
     {
       "filename": "weasel-1.0.0-py3-none-any.whl",
@@ -891,9 +896,9 @@
       "size": 50713
     },
     {
-      "filename": "wrapt-2.2.1-cp311-cp311-win_amd64.whl",
-      "sha256": "9c210a6994b21aa9b29e81c8d11560e8fdab54c117e9cff37870d0a27bde1343",
-      "size": 80616
+      "filename": "wrapt-2.2.2-cp311-cp311-win_amd64.whl",
+      "sha256": "8636809939152be6ae20a6cef0fed9fe60f411b47847d0426a826884b469e971",
+      "size": 80368
     },
     {
       "filename": "yarl-1.24.2-cp311-cp311-win_amd64.whl",
