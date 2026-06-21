@@ -335,6 +335,8 @@ pub async fn init_keys_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> 
 
     std::fs::create_dir_all(&app_data_dir)
         .map_err(|e| format!("Failed to create app data directory: {e}"))?;
+    crate::key_store::set_key_store_sentinel_path(app_data_dir.join("keys.meta"));
+    let recovery_path = app_data_dir.join("keys.live-recovery.db");
 
     // keys.db is isolated from migrations, but it can still be blocked by a
     // poisoned WAL sidecar. Use the same write-probed recovery path as the main
@@ -370,6 +372,19 @@ pub async fn init_keys_db(app: &tauri::AppHandle) -> Result<SqlitePool, String> 
         .execute(&pool)
         .await
         .map_err(|e| format!("Failed to create api_keys index: {e}"))?;
+
+    let key_row_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM api_keys")
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| format!("Failed to count key-store rows: {e}"))?;
+
+    if key_row_count > 0 {
+        crate::key_store::mark_key_store_has_contained_keys();
+    } else if recovery_path.exists() && crate::key_store::key_store_has_contained_keys_marker() {
+        crate::key_store::record_health_warning(
+            "keys.live-recovery.db is active but contains no API key records, while this profile previously stored API keys. Security software may have quarantined or removed keys.db or its sidecars; restore a verified backup or re-save provider keys.",
+        );
+    }
 
     Ok(pool)
 }

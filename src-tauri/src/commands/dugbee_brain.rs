@@ -90,6 +90,79 @@ impl Default for BrainType {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ApiHandoffProvider {
+    #[serde(rename = "anthropic")]
+    Anthropic,
+    #[serde(rename = "openai")]
+    OpenAI,
+    #[serde(rename = "deepseek")]
+    DeepSeek,
+    #[serde(rename = "google")]
+    Google,
+    #[serde(rename = "openrouter")]
+    OpenRouter,
+    #[serde(rename = "mistral")]
+    Mistral,
+}
+
+impl ApiHandoffProvider {
+    fn label(self) -> &'static str {
+        match self {
+            ApiHandoffProvider::Anthropic => "Claude",
+            ApiHandoffProvider::OpenAI => "ChatGPT",
+            ApiHandoffProvider::DeepSeek => "DeepSeek",
+            ApiHandoffProvider::Google => "Gemini",
+            ApiHandoffProvider::OpenRouter => "OpenRouter",
+            ApiHandoffProvider::Mistral => "Mistral",
+        }
+    }
+
+    fn provider_type(self) -> &'static str {
+        match self {
+            ApiHandoffProvider::Anthropic => "anthropic",
+            ApiHandoffProvider::OpenAI => "openai",
+            ApiHandoffProvider::DeepSeek => "deepseek",
+            ApiHandoffProvider::Google => "google",
+            ApiHandoffProvider::OpenRouter => "openrouter",
+            ApiHandoffProvider::Mistral => "mistral",
+        }
+    }
+
+    fn fallback_key_ref(self) -> &'static str {
+        match self {
+            ApiHandoffProvider::Anthropic => "direct_key_anthropic",
+            ApiHandoffProvider::OpenAI => "direct_key_openai",
+            ApiHandoffProvider::DeepSeek => "direct_key_deepseek",
+            ApiHandoffProvider::Google => "direct_key_google",
+            ApiHandoffProvider::OpenRouter => "openrouter_api_key",
+            ApiHandoffProvider::Mistral => "direct_key_mistral",
+        }
+    }
+
+    fn fallback_model(self) -> &'static str {
+        match self {
+            ApiHandoffProvider::Anthropic => "claude-haiku-4-5-20251001",
+            ApiHandoffProvider::OpenAI => "gpt-4o-mini",
+            ApiHandoffProvider::DeepSeek => "deepseek-chat",
+            ApiHandoffProvider::Google => "gemini-2.5-flash",
+            ApiHandoffProvider::OpenRouter => "openai/gpt-4o-mini",
+            ApiHandoffProvider::Mistral => "mistral-small-latest",
+        }
+    }
+
+    fn to_brain(self, model: String) -> BrainType {
+        match self {
+            ApiHandoffProvider::Anthropic => BrainType::Anthropic { model },
+            ApiHandoffProvider::OpenAI => BrainType::OpenAI { model },
+            ApiHandoffProvider::DeepSeek => BrainType::DeepSeek { model },
+            ApiHandoffProvider::Google => BrainType::Google { model },
+            ApiHandoffProvider::OpenRouter => BrainType::OpenRouter { model },
+            ApiHandoffProvider::Mistral => BrainType::Mistral { model },
+        }
+    }
+}
+
 /// Brain specialization: maps intent keyword groups to a preferred brain
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrainSpecialization {
@@ -295,7 +368,7 @@ pub enum HandoffSessionState {
     LocalActive,
     /// DugBee has proposed a handoff, waiting for user approval
     HandoffPending,
-    /// Premium model (Claude/ChatGPT) is active, local brain paused
+    /// API model is active, local brain paused
     PremiumActive,
     /// Premium session just ended, summarizing and returning to local
     ReturningToLocal,
@@ -339,7 +412,7 @@ pub struct TurnSummary {
 pub struct HandoffProposal {
     pub handoff_id: String,
     pub from_brain: BrainType,
-    pub suggested_to: BrainType, // Claude default, or ChatGPT if user prefers
+    pub suggested_to: BrainType, // None until the user chooses an API provider
     pub reason: HandoffReason,
     pub user_question: String,
     pub session_summary: String, // ≤3 sentences of what's been discussed
@@ -478,6 +551,391 @@ fn build_session_summary(turns: &[TurnSummary]) -> String {
     recent.join(" ")
 }
 
+async fn available_handoff_choice_prompt() -> String {
+    let providers = [
+        ApiHandoffProvider::OpenAI,
+        ApiHandoffProvider::Anthropic,
+        ApiHandoffProvider::DeepSeek,
+        ApiHandoffProvider::Google,
+        ApiHandoffProvider::Mistral,
+        ApiHandoffProvider::OpenRouter,
+    ];
+    let mut labels = Vec::new();
+    for provider in providers {
+        if handoff_provider_has_key(provider).await {
+            labels.push(provider.label());
+        }
+    }
+
+    if labels.is_empty() {
+        return "I need a live/API-capable provider for this one-shot escalation, but I do not see a ready API provider key right now. Live news will use the built-in news source when reachable; otherwise add or validate a provider key in Agents and Models.".to_string();
+    }
+
+    format!(
+        "Which available API provider should I use for this one-shot escalation? Available now: {}. Say, for example, \"Yes, use {}.\" I will choose the lowest-cost capable model from that provider, answer once, then return to local DugBee.",
+        labels.join(", "),
+        labels[0]
+    )
+}
+
+fn parse_handoff_provider_choice(input: &str) -> Option<ApiHandoffProvider> {
+    let lower = input.to_lowercase();
+    let compact: String = lower
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+
+    if compact.contains("openrouter") {
+        return Some(ApiHandoffProvider::OpenRouter);
+    }
+    if compact.contains("deepseek") {
+        return Some(ApiHandoffProvider::DeepSeek);
+    }
+    if compact.contains("gemini") || compact.contains("google") {
+        return Some(ApiHandoffProvider::Google);
+    }
+    if compact.contains("mistral") || compact.contains("minstral") {
+        return Some(ApiHandoffProvider::Mistral);
+    }
+    if compact.contains("claude") || compact.contains("clause") || compact.contains("anthropic") {
+        return Some(ApiHandoffProvider::Anthropic);
+    }
+    if compact.contains("chatgpt")
+        || compact.contains("chatgtp")
+        || compact.contains("openai")
+        || compact == "gpt"
+        || compact.ends_with("usegpt")
+    {
+        return Some(ApiHandoffProvider::OpenAI);
+    }
+
+    None
+}
+
+fn is_handoff_affirmative(input: &str) -> bool {
+    let lower = input.trim().to_lowercase();
+    let compact: String = lower
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+
+    matches!(
+        compact.as_str(),
+        "y" | "yes"
+            | "yep"
+            | "yeah"
+            | "sure"
+            | "ok"
+            | "okay"
+            | "goahead"
+            | "doit"
+            | "continue"
+            | "tryit"
+            | "giveitatry"
+            | "please"
+    ) || lower.contains("go ahead")
+        || lower.contains("give it a try")
+}
+
+fn is_handoff_decline(input: &str) -> bool {
+    let lower = input.trim().to_lowercase();
+    let compact: String = lower
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+
+    matches!(
+        compact.as_str(),
+        "n" | "no" | "nope" | "cancel" | "stop" | "staylocal" | "stayonlocal" | "stayonbitnet"
+    ) || lower.contains("never mind")
+        || lower.contains("stay local")
+        || lower.contains("stay on bitnet")
+        || lower.contains("do not")
+        || lower.contains("don't")
+}
+
+async fn handoff_provider_has_key(provider: ApiHandoffProvider) -> bool {
+    get_api_key_for_provider(provider.provider_type(), provider.fallback_key_ref())
+        .await
+        .map(|key| !key.is_empty())
+        .unwrap_or(false)
+}
+
+#[derive(Debug, Clone)]
+struct HandoffModelCandidate {
+    model_name: String,
+    cost_tier: String,
+    input_cost_per_mtok: Option<f64>,
+    output_cost_per_mtok: Option<f64>,
+    context_tokens: Option<i64>,
+    can_orchestrate: bool,
+}
+
+fn known_pricing_provider_for_model(
+    provider: ApiHandoffProvider,
+    model_name: &str,
+) -> &'static str {
+    if provider != ApiHandoffProvider::OpenRouter {
+        return provider.provider_type();
+    }
+
+    let lower = model_name.to_lowercase();
+    if lower.starts_with("anthropic/") || lower.contains("claude") {
+        "anthropic"
+    } else if lower.starts_with("openai/") || lower.contains("gpt") || lower.contains("o3") {
+        "openai"
+    } else if lower.starts_with("google/") || lower.contains("gemini") {
+        "google"
+    } else if lower.starts_with("deepseek/") || lower.contains("deepseek") {
+        "deepseek"
+    } else if lower.starts_with("mistral/") || lower.contains("mistral") {
+        "mistral"
+    } else {
+        "openrouter"
+    }
+}
+
+fn is_non_chat_handoff_model(model_name: &str) -> bool {
+    let lower = model_name.to_lowercase();
+    [
+        "embed",
+        "embedding",
+        "whisper",
+        "tts",
+        "speech",
+        "audio",
+        "image",
+        "vision-only",
+        "moderation",
+        "rerank",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+fn handoff_capability_rank(provider: ApiHandoffProvider, candidate: &HandoffModelCandidate) -> i32 {
+    let lower = candidate
+        .model_name
+        .trim_start_matches("models/")
+        .to_lowercase();
+
+    if is_non_chat_handoff_model(&lower) {
+        return 99;
+    }
+    if candidate.can_orchestrate {
+        return 0;
+    }
+
+    match provider {
+        ApiHandoffProvider::Anthropic => {
+            if lower.contains("haiku") || lower.contains("sonnet") || lower.contains("opus") {
+                0
+            } else {
+                1
+            }
+        }
+        ApiHandoffProvider::OpenAI => {
+            if lower.contains("nano") {
+                1
+            } else if lower.contains("gpt-4o-mini")
+                || lower.contains("gpt-4.1-mini")
+                || lower.contains("o4-mini")
+                || lower.contains("gpt-4o")
+                || lower.contains("gpt-5")
+            {
+                0
+            } else {
+                1
+            }
+        }
+        ApiHandoffProvider::DeepSeek => 0,
+        ApiHandoffProvider::Google => {
+            if lower.contains("flash") || lower.contains("pro") {
+                0
+            } else {
+                1
+            }
+        }
+        ApiHandoffProvider::OpenRouter => {
+            if candidate.context_tokens.unwrap_or(0) >= 32_000 {
+                0
+            } else {
+                2
+            }
+        }
+        ApiHandoffProvider::Mistral => {
+            if lower.contains("small")
+                || lower.contains("medium")
+                || lower.contains("large")
+                || lower.contains("codestral")
+            {
+                0
+            } else {
+                1
+            }
+        }
+    }
+}
+
+fn handoff_tier_rank(tier: &str) -> i32 {
+    match tier {
+        "cheap" | "free" => 0,
+        "mid" | "paid" => 1,
+        "premium" => 2,
+        _ => 3,
+    }
+}
+
+fn handoff_candidate_price(candidate: &HandoffModelCandidate) -> f64 {
+    candidate.input_cost_per_mtok.unwrap_or(f64::MAX / 4.0)
+        + candidate.output_cost_per_mtok.unwrap_or(f64::MAX / 4.0)
+}
+
+async fn select_cost_effective_handoff_model(provider: ApiHandoffProvider) -> Option<String> {
+    let pool = PREF_POOL.get()?;
+    let rows = if provider == ApiHandoffProvider::OpenRouter {
+        sqlx::query(
+            "SELECT model_name, cost_tier, input_cost_per_mtok, output_cost_per_mtok,
+                    COALESCE(effective_context_tokens, max_context_tokens, context_length) AS context_tokens,
+                    COALESCE(can_orchestrate, 0) AS can_orchestrate
+             FROM model_selection_view
+             WHERE enabled = 1
+               AND selection_status = 'selectable'
+               AND (provider_type IN ('openrouter', 'custom_openai')
+                    OR api_key_ref IN ('openrouter_api_key', 'direct_key_openrouter')
+                    OR endpoint_url LIKE '%openrouter.ai%')
+               AND (health_status IS NULL OR health_status NOT IN ('offline', 'timeout', 'error'))
+             LIMIT 500",
+        )
+        .fetch_all(pool)
+        .await
+        .ok()?
+    } else {
+        sqlx::query(
+            "SELECT model_name, cost_tier, input_cost_per_mtok, output_cost_per_mtok,
+                    COALESCE(effective_context_tokens, max_context_tokens, context_length) AS context_tokens,
+                    COALESCE(can_orchestrate, 0) AS can_orchestrate
+             FROM model_selection_view
+             WHERE enabled = 1
+               AND selection_status = 'selectable'
+               AND provider_type = ?
+               AND (health_status IS NULL OR health_status NOT IN ('offline', 'timeout', 'error'))
+             LIMIT 200",
+        )
+        .bind(provider.provider_type())
+        .fetch_all(pool)
+        .await
+        .ok()?
+    };
+
+    let mut candidates: Vec<HandoffModelCandidate> = rows
+        .into_iter()
+        .filter_map(|row| {
+            use sqlx::Row;
+            let model_name = row.try_get::<String, _>("model_name").ok()?;
+            if is_non_chat_handoff_model(&model_name) {
+                return None;
+            }
+
+            let pricing_provider = known_pricing_provider_for_model(provider, &model_name);
+            let known = crate::commands::models::known_pricing(pricing_provider, &model_name);
+            let cost_tier = row
+                .try_get::<String, _>("cost_tier")
+                .ok()
+                .filter(|tier| !tier.is_empty())
+                .or_else(|| known.map(|(_, _, _, tier, _)| tier.to_string()))
+                .unwrap_or_else(|| "mid".to_string());
+
+            Some(HandoffModelCandidate {
+                model_name,
+                cost_tier,
+                input_cost_per_mtok: row
+                    .try_get::<Option<f64>, _>("input_cost_per_mtok")
+                    .ok()
+                    .flatten()
+                    .or_else(|| known.map(|(input, _, _, _, _)| input)),
+                output_cost_per_mtok: row
+                    .try_get::<Option<f64>, _>("output_cost_per_mtok")
+                    .ok()
+                    .flatten()
+                    .or_else(|| known.map(|(_, output, _, _, _)| output)),
+                context_tokens: row
+                    .try_get::<Option<i64>, _>("context_tokens")
+                    .ok()
+                    .flatten()
+                    .or_else(|| known.map(|(_, _, ctx, _, _)| ctx)),
+                can_orchestrate: row.try_get::<i64, _>("can_orchestrate").unwrap_or_default() != 0,
+            })
+        })
+        .collect();
+
+    candidates.sort_by(|a, b| {
+        let a_cap = handoff_capability_rank(provider, a);
+        let b_cap = handoff_capability_rank(provider, b);
+        a_cap
+            .cmp(&b_cap)
+            .then_with(|| handoff_tier_rank(&a.cost_tier).cmp(&handoff_tier_rank(&b.cost_tier)))
+            .then_with(|| {
+                handoff_candidate_price(a)
+                    .partial_cmp(&handoff_candidate_price(b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| {
+                b.context_tokens
+                    .unwrap_or(0)
+                    .cmp(&a.context_tokens.unwrap_or(0))
+            })
+            .then_with(|| a.model_name.cmp(&b.model_name))
+    });
+
+    candidates
+        .into_iter()
+        .find(|candidate| handoff_capability_rank(provider, candidate) < 99)
+        .map(|candidate| candidate.model_name)
+}
+
+async fn resolve_cost_effective_handoff_brain(
+    provider: ApiHandoffProvider,
+) -> Result<BrainType, String> {
+    if !handoff_provider_has_key(provider).await {
+        return Err(format!(
+            "I do not have a {} API key saved yet. Add that key in Agents and Models, then say 'Yes, use {}' again.",
+            provider.label(),
+            provider.label()
+        ));
+    }
+
+    let model = select_cost_effective_handoff_model(provider)
+        .await
+        .unwrap_or_else(|| provider.fallback_model().to_string());
+    Ok(provider.to_brain(model))
+}
+
+pub async fn dugbee_brain_handle_handoff_reply(input: &str) -> Option<Result<String, String>> {
+    let pending = {
+        let state = read_brain_state();
+        state.handoff_state == HandoffSessionState::HandoffPending
+            && state.handoff_proposal.is_some()
+    };
+    if !pending {
+        return None;
+    }
+
+    if is_handoff_decline(input) {
+        return Some(Ok(dugbee_brain_decline_handoff()));
+    }
+
+    if let Some(provider) = parse_handoff_provider_choice(input) {
+        return Some(dugbee_brain_approve_handoff_provider(provider).await);
+    }
+
+    if is_handoff_affirmative(input) {
+        return Some(Ok(available_handoff_choice_prompt().await));
+    }
+
+    Some(Ok(available_handoff_choice_prompt().await))
+}
+
 // ---------------------------------------------------------------------------
 // Handoff trigger detection — called from bee.rs after each brain query
 // ---------------------------------------------------------------------------
@@ -526,44 +984,9 @@ pub fn check_handoff_triggers(
     let summary = build_session_summary(&state.turn_history);
     let prior_turns = state.turn_history.clone();
 
-    // Choose suggested premium brain from discovered inventory (best available escalation),
-    // fallback to config specializations, fallback to Anthropic API
-    let suggested_to = {
-        let inventory = read_brain_inventory();
-        inventory
-            .iter()
-            .filter(|b| b.available && b.escalation_class != "local" && b.requires_approval)
-            .max_by_key(|b| b.score)
-            .map(|b| {
-                if b.escalation_class == "bridge" {
-                    BrainType::DesktopBridge { app: b.id.clone() }
-                } else if b.id.contains("claude") {
-                    BrainType::Anthropic {
-                        model: "claude-sonnet-4-6".to_string(),
-                    }
-                } else if b.id.contains("chatgpt") || b.id.contains("openai") {
-                    BrainType::OpenAI {
-                        model: "gpt-4o".to_string(),
-                    }
-                } else {
-                    BrainType::Anthropic {
-                        model: "claude-sonnet-4-6".to_string(),
-                    }
-                }
-            })
-            .unwrap_or_else(|| {
-                // Fallback: check config specializations
-                state
-                    .config
-                    .specializations
-                    .iter()
-                    .find(|s| matches!(&s.brain, BrainType::Anthropic { .. }))
-                    .map(|s| s.brain.clone())
-                    .unwrap_or_else(|| BrainType::Anthropic {
-                        model: "claude-sonnet-4-6".to_string(),
-                    })
-            })
-    };
+    // Handoff approval must be provider-explicit. Do not silently suggest or
+    // approve a default API provider; the user chooses the provider family.
+    let suggested_to = BrainType::None;
 
     let proposal = HandoffProposal {
         handoff_id: generate_session_id(),
@@ -580,8 +1003,8 @@ pub fn check_handoff_triggers(
     };
 
     let spoken = format!(
-        "This is above my local brain's pay grade — {}. I can bring in Claude for a deeper look, \
-         using your API key. Want me to continue?",
+        "This is above my local brain's pay grade - {}. I can escalate one API call if you choose an available provider from TALK TO. \
+         I'll use the lowest-cost capable model for that provider, then return to local DugBee.",
         reason.spoken_label()
     );
 
@@ -941,44 +1364,57 @@ async fn get_api_key_for_provider(
     fallback_ref: &str,
 ) -> Result<String, String> {
     use crate::key_store;
+    use sqlx::Row;
 
-    // 1. Look up the actual api_key_ref from the models table (more_ai.db).
-    let key_ref: String = if let Some(pool) = PREF_POOL.get() {
-        let row = sqlx::query(
-            "SELECT api_key_ref FROM models WHERE provider_type = ? AND enabled = 1 LIMIT 1",
+    // 1. Try every enabled model row for this provider.  A provider can have
+    // many catalog/materialized rows, and the first row may have an empty or
+    // stale key ref while another row has the valid key.
+    if let Some(pool) = PREF_POOL.get() {
+        let rows = sqlx::query(
+            "SELECT id, api_key_ref FROM models WHERE provider_type = ? AND enabled = 1",
         )
         .bind(provider_type)
-        .fetch_optional(pool)
+        .fetch_all(pool)
         .await
-        .ok()
-        .flatten()
-        .and_then(|r| {
-            use sqlx::Row;
-            r.try_get::<String, _>("api_key_ref").ok()
-        })
-        .filter(|s| !s.is_empty());
+        .unwrap_or_default();
 
-        row.unwrap_or_else(|| fallback_ref.to_string())
-    } else {
-        fallback_ref.to_string()
-    };
+        for row in rows {
+            let mut key_refs = Vec::new();
+            if let Ok(api_key_ref) = row.try_get::<String, _>("api_key_ref") {
+                if !api_key_ref.is_empty() {
+                    key_refs.push(api_key_ref);
+                }
+            }
+            if let Ok(model_id) = row.try_get::<String, _>("id") {
+                if !model_id.is_empty() && !key_refs.iter().any(|key_ref| key_ref == &model_id) {
+                    key_refs.push(model_id);
+                }
+            }
 
-    // 2. Retrieve the actual secret from keys.db.
-    let api_key = key_store::retrieve_key(&key_ref)
-        .await
-        .map_err(|e| format!("API key retrieval failed ({key_ref}): {e}"))?;
-
-    if !api_key.is_empty() {
-        return Ok(api_key);
+            for key_ref in key_refs {
+                let api_key = key_store::retrieve_key(&key_ref).await.unwrap_or_default();
+                if !api_key.is_empty() {
+                    return Ok(api_key);
+                }
+            }
+        }
     }
 
-    // 3. If the DB-resolved ref gave nothing, try the stable fallback ref.
-    if key_ref != fallback_ref {
-        let fallback_key = key_store::retrieve_key(fallback_ref)
+    // 2. If no model row produced a secret, try the stable fallback ref.
+    let fallback_key = key_store::retrieve_key(fallback_ref)
+        .await
+        .unwrap_or_default();
+    if !fallback_key.is_empty() {
+        return Ok(fallback_key);
+    }
+
+    // 3. OpenRouter has two stable refs in older installs.
+    if provider_type == "openrouter" && fallback_ref != "direct_key_openrouter" {
+        let direct_key = key_store::retrieve_key("direct_key_openrouter")
             .await
             .unwrap_or_default();
-        if !fallback_key.is_empty() {
-            return Ok(fallback_key);
+        if !direct_key.is_empty() {
+            return Ok(direct_key);
         }
     }
 
@@ -1068,6 +1504,14 @@ async fn resolve_provider_endpoint(
         .unwrap_or_default();
     if !fallback_key.is_empty() {
         return Ok((fallback_url.to_string(), fallback_key));
+    }
+    if provider_type == "openrouter" && fallback_key_ref != "direct_key_openrouter" {
+        let direct_key = key_store::retrieve_key("direct_key_openrouter")
+            .await
+            .unwrap_or_default();
+        if !direct_key.is_empty() {
+            return Ok((fallback_url.to_string(), direct_key));
+        }
     }
 
     Err(format!("No API key configured for {provider_type}"))
@@ -2100,9 +2544,56 @@ pub async fn query_premium_internal(input: &str) -> Result<String, String> {
     Ok(answer)
 }
 
+#[command]
+pub async fn dugbee_brain_approve_handoff_provider(
+    provider: ApiHandoffProvider,
+) -> Result<String, String> {
+    let brain = resolve_cost_effective_handoff_brain(provider).await?;
+    dugbee_brain_approve_handoff(Some(brain)).await
+}
+
 // ---------------------------------------------------------------------------
 // Handoff Tauri commands
 // ---------------------------------------------------------------------------
+
+/// Prepare a one-shot provider-explicit handoff for known live-data gaps.
+#[command]
+pub async fn dugbee_brain_prepare_one_shot_handoff(
+    user_question: String,
+    session_summary: Option<String>,
+) -> String {
+    {
+        let mut state = write_brain_state();
+        let prior_turns = state.turn_history.clone();
+        let summary = session_summary
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                "This request needs current external data. Do not invent unsourced results."
+                    .to_string()
+            });
+
+        let proposal = HandoffProposal {
+            handoff_id: generate_session_id(),
+            from_brain: BrainType::None,
+            suggested_to: BrainType::None,
+            reason: HandoffReason::UserRequested,
+            user_question,
+            session_summary: summary,
+            prior_turns,
+            context_refs: vec![],
+            estimated_cost_usd: 0.0,
+            created_at: chrono_now(),
+            expires_in_secs: 120,
+        };
+
+        state.handoff_state = HandoffSessionState::HandoffPending;
+        state.handoff_proposal = Some((proposal, Instant::now()));
+        state.premium_session = None;
+    }
+
+    available_handoff_choice_prompt().await
+}
 
 /// Get the current handoff proposal (if one is pending)
 #[command]
@@ -2114,15 +2605,17 @@ pub fn dugbee_brain_get_handoff_proposal() -> Option<HandoffProposal> {
 /// Approve the pending handoff — activates premium brain session
 #[command]
 pub async fn dugbee_brain_approve_handoff(to_brain: Option<BrainType>) -> Result<String, String> {
-    let (proposal, brain_to_use) = {
+    let Some(brain_to_use) = to_brain else {
+        return Ok(available_handoff_choice_prompt().await);
+    };
+
+    let proposal = {
         let state = read_brain_state();
-        let proposal = state
+        state
             .handoff_proposal
             .as_ref()
             .map(|(p, _)| p.clone())
-            .ok_or_else(|| "No handoff proposal pending".to_string())?;
-        let brain = to_brain.unwrap_or_else(|| proposal.suggested_to.clone());
-        (proposal, brain)
+            .ok_or_else(|| "No handoff proposal pending".to_string())?
     };
 
     {
@@ -2148,9 +2641,33 @@ pub async fn dugbee_brain_approve_handoff(to_brain: Option<BrainType>) -> Result
         proposal.session_summary, proposal.user_question
     );
 
-    let answer = query_brain(&context_prompt, &brain_to_use)
-        .await
-        .unwrap_or_else(|_| "I've joined the conversation. How can I help?".to_string());
+    let premium_label = brain_to_use.display_name().to_string();
+    let (answer, answered) = match query_brain(&context_prompt, &brain_to_use).await {
+        Ok(answer) if !answer.trim().is_empty() => (answer, true),
+        Ok(_) => (
+            format!(
+                "{} returned an empty handoff response. I returned to local DugBee.",
+                premium_label
+            ),
+            false,
+        ),
+        Err(e) => (
+            format!(
+                "I could not reach {} for that handoff: {}. I returned to local DugBee.",
+                premium_label, e
+            ),
+            false,
+        ),
+    };
+    let answer = if answered {
+        format!(
+            "{} answered via one-shot handoff:\n{}\n\nBack on local DugBee now.",
+            premium_label,
+            answer.trim()
+        )
+    } else {
+        answer
+    };
 
     // Record the premium turn
     {
@@ -2158,12 +2675,16 @@ pub async fn dugbee_brain_approve_handoff(to_brain: Option<BrainType>) -> Result
         if let Some(ref mut ps) = state.premium_session {
             ps.turns += 1;
         }
-        let label = brain_to_use.display_name().to_string();
         state.turn_history.push(TurnSummary {
             question: proposal.user_question.clone(),
             answer: answer.clone(),
-            brain_label: label,
+            brain_label: premium_label,
         });
+        state.handoff_state = HandoffSessionState::LocalActive;
+        state.handoff_proposal = None;
+        state.premium_session = None;
+        state.failed_answer_count = 0;
+        state.correction_count = 0;
     }
 
     Ok(answer)
@@ -2175,7 +2696,7 @@ pub fn dugbee_brain_decline_handoff() -> String {
     let mut state = write_brain_state();
     state.handoff_state = HandoffSessionState::LocalActive;
     state.handoff_proposal = None;
-    "Got it — staying on local BitNet. Ask me anything else.".to_string()
+    "Got it - staying local. Ask me anything else.".to_string()
 }
 
 /// End the premium session and return to local brain
@@ -3049,6 +3570,7 @@ pub async fn dugbee_start_local_brain(
             // Ollama manages its own process; if the model appeared in /api/tags it's
             // already loaded.  Nothing to start here — just acknowledge.
             let model = decode_ollama_brain_id(id).unwrap_or_else(|| id.to_string());
+            crate::commands::ollama_server::ensure_ollama_running(&app).await?;
             // Warm up: fire a no-op generate so Ollama loads the weights
             let client = reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(60))
@@ -3059,7 +3581,8 @@ pub async fn dugbee_start_local_brain(
                 .json(&serde_json::json!({
                     "model": model,
                     "prompt": "",
-                    "stream": false
+                    "stream": false,
+                    "keep_alive": "30m"
                 }))
                 .send()
                 .await;

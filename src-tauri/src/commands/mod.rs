@@ -274,6 +274,7 @@ pub mod bee_tts;
 pub mod location_geocode;
 pub mod location_profile;
 // COE live context - weather via Open-Meteo and provider-gated news/events.
+pub mod enterprise_diagnostics;
 pub mod live_context;
 // DugBee OS & Info Skills (Phase D1)
 pub mod dugbee_os;

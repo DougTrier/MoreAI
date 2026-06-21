@@ -744,8 +744,190 @@ const SKILL_CATALOG: &[SkillSeed] = &[
 // Seed — called from lib.rs at startup, idempotent
 // ─────────────────────────────────────────────────────────────────────────────
 
+const DUGBEE_ASSISTANT_SKILL_CATALOG: &[SkillSeed] = &[
+    SkillSeed {
+        id: "dugbee_explain_current_screen",
+        category: "dugbee_workspace",
+        label: "Explain Current Screen",
+        description: "Explain the active More AI page, controls, and likely next step.",
+        boundary_type: "internal",
+        icon: "INFO",
+    },
+    SkillSeed {
+        id: "dugbee_list_surface_actions",
+        category: "dugbee_workspace",
+        label: "List Surface Actions",
+        description: "List available actions, tools, models, and controls for the current workspace.",
+        boundary_type: "internal",
+        icon: "LIST",
+    },
+    SkillSeed {
+        id: "dugbee_explain_control_state",
+        category: "dugbee_workspace",
+        label: "Explain Control State",
+        description: "Explain what a button or control does and why it may be disabled.",
+        boundary_type: "internal",
+        icon: "WHY",
+    },
+    SkillSeed {
+        id: "dugbee_open_relevant_settings",
+        category: "dugbee_workspace",
+        label: "Open Relevant Settings",
+        description: "Navigate to the safest matching More AI settings section for the user's task.",
+        boundary_type: "internal",
+        icon: "SET",
+    },
+    SkillSeed {
+        id: "dugbee_navigate_workspace",
+        category: "dugbee_navigation",
+        label: "Navigate More AI Workspace",
+        description: "Navigate to Chat, Build, Create, Platform, Colosseum, Manual, or other More AI workspaces.",
+        boundary_type: "internal",
+        icon: "NAV",
+    },
+    SkillSeed {
+        id: "dugbee_launch_windows_tool",
+        category: "dugbee_os",
+        label: "Launch Windows Tool",
+        description: "Open a Windows administration tool such as Task Manager, Services, Registry Editor, or Settings.",
+        boundary_type: "external",
+        icon: "WIN",
+    },
+    SkillSeed {
+        id: "dugbee_launch_desktop_app",
+        category: "dugbee_os",
+        label: "Launch Desktop App",
+        description: "Open an installed desktop application such as Edge, Word, Excel, VS Code, Notepad, or Paint.",
+        boundary_type: "external",
+        icon: "APP",
+    },
+    SkillSeed {
+        id: "dugbee_scan_installed_apps",
+        category: "dugbee_os",
+        label: "Scan Installed Apps",
+        description: "Read registered installed applications so DugBee can resolve natural language app names.",
+        boundary_type: "external",
+        icon: "SCAN",
+    },
+    SkillSeed {
+        id: "dugbee_set_timer",
+        category: "dugbee_productivity",
+        label: "Set Timer",
+        description: "Create a local timer for a short duration.",
+        boundary_type: "internal",
+        icon: "TIME",
+    },
+    SkillSeed {
+        id: "dugbee_set_reminder",
+        category: "dugbee_productivity",
+        label: "Set Reminder",
+        description: "Create a local reminder tied to a time, model run, or workflow completion.",
+        boundary_type: "internal",
+        icon: "REM",
+    },
+    SkillSeed {
+        id: "dugbee_create_note",
+        category: "dugbee_productivity",
+        label: "Create Note",
+        description: "Create a local note from dictated or typed text.",
+        boundary_type: "internal",
+        icon: "NOTE",
+    },
+    SkillSeed {
+        id: "dugbee_create_task",
+        category: "dugbee_productivity",
+        label: "Create Task",
+        description: "Create a local task or checklist item.",
+        boundary_type: "internal",
+        icon: "TASK",
+    },
+    SkillSeed {
+        id: "dugbee_weather",
+        category: "dugbee_information",
+        label: "Weather and Alerts",
+        description: "Fetch weather, forecasts, radar summaries, and local weather alerts.",
+        boundary_type: "external",
+        icon: "WX",
+    },
+    SkillSeed {
+        id: "dugbee_news",
+        category: "dugbee_information",
+        label: "News Summary",
+        description: "Fetch local, national, world, or breaking news summaries.",
+        boundary_type: "external",
+        icon: "NEWS",
+    },
+    SkillSeed {
+        id: "dugbee_sports",
+        category: "dugbee_information",
+        label: "Sports Scores",
+        description: "Fetch sports scores, standings, and schedules.",
+        boundary_type: "external",
+        icon: "BALL",
+    },
+    SkillSeed {
+        id: "dugbee_market_summary",
+        category: "dugbee_information",
+        label: "Market Summary",
+        description: "Fetch market, ticker, or crypto summary information.",
+        boundary_type: "external",
+        icon: "MKT",
+    },
+    SkillSeed {
+        id: "dugbee_model_status",
+        category: "dugbee_models",
+        label: "Model Status",
+        description: "Explain the active DugBee brain, speaking model, available models, and model source.",
+        boundary_type: "internal",
+        icon: "MODEL",
+    },
+    SkillSeed {
+        id: "dugbee_model_recommendation",
+        category: "dugbee_models",
+        label: "Model Recommendation",
+        description: "Recommend the cheapest, strongest, local, API, coding, or long-context model from the catalog.",
+        boundary_type: "internal",
+        icon: "PICK",
+    },
+    SkillSeed {
+        id: "dugbee_cost_savings_summary",
+        category: "dugbee_models",
+        label: "Cost Savings Summary",
+        description: "Explain current savings, API usage, and local-vs-cloud cost impact.",
+        boundary_type: "internal",
+        icon: "COST",
+    },
+    SkillSeed {
+        id: "dugbee_start_debate",
+        category: "dugbee_collaboration",
+        label: "Start Model Debate",
+        description: "Start a governed debate or comparison between selected models.",
+        boundary_type: "internal",
+        icon: "DEB",
+    },
+    SkillSeed {
+        id: "dugbee_create_research_team",
+        category: "dugbee_collaboration",
+        label: "Create Research Team",
+        description: "Create a focused model team for research, review, or second-opinion workflows.",
+        boundary_type: "internal",
+        icon: "TEAM",
+    },
+    SkillSeed {
+        id: "dugbee_compare_model_answers",
+        category: "dugbee_collaboration",
+        label: "Compare Model Answers",
+        description: "Compare or synthesize answers from multiple selected models.",
+        boundary_type: "internal",
+        icon: "CMP",
+    },
+];
+
 pub async fn seed_skill_catalog(pool: &sqlx::SqlitePool) -> Result<(), sqlx::Error> {
-    for s in SKILL_CATALOG {
+    for s in SKILL_CATALOG
+        .iter()
+        .chain(DUGBEE_ASSISTANT_SKILL_CATALOG.iter())
+    {
         sqlx::query(
             r#"INSERT INTO agent_skill_definitions (id, category, label, description, boundary_type, icon)
                VALUES (?, ?, ?, ?, ?, ?)

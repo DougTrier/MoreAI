@@ -191,19 +191,20 @@ pub async fn ping_model(model_id: String, pool: &sqlx::SqlitePool) -> Result<Hea
         "ollama" | "llama_cpp" | "vllm" | "bridge" | "bitnet"
     );
 
-    // Retrieve API key (empty string for local providers)
-    // When api_key_ref is empty, the key was stored under the model UUID (add_model flow).
-    // Fall back to model_id lookup so probe uses the same path as health_check_models.
+    // Retrieve API key (empty string for local providers). Catalog models share
+    // stable provider refs; older manual rows may still use the model UUID.
     let api_key = if is_local_provider {
         String::new()
     } else {
-        let key_lookup = if api_key_ref.is_empty() {
-            &model_id
-        } else {
-            &api_key_ref
-        };
-        match crate::key_store::retrieve_key(key_lookup).await {
-            Ok(key) => key,
+        match crate::phase2_credential_resolver::resolve_model_credential(
+            pool,
+            &provider_type,
+            &api_key_ref,
+            &model_id,
+        )
+        .await
+        {
+            Ok(credential) => credential.secret,
             Err(e) => {
                 return Ok(HealthResult {
                     model_id: model_id.clone(),

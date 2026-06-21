@@ -31,6 +31,11 @@ import {
   summarizeCoeDelegationDecision,
 } from './lib/coeCapabilityRegistry';
 import {
+  getCoeSurfaceContextSync,
+  type CoeSurfaceAction,
+  type CoeSurfaceContext,
+} from './lib/coeSurfaceContract';
+import {
   buildCoeActionConfirmationPrompt,
   COE_PERMISSION_AUDIT_EVENT,
   COE_PERMISSION_MODE_SEMANTICS,
@@ -147,7 +152,7 @@ const WorkLedgerPanel = lazy(() => import('./components/WorkLedgerPanel'));
 const ColosseumWorkspace = lazy(() => import('./components/ColosseumWorkspace'));
 
 type TabId = 'p2p' | 'webview' | 'colosseum' | 'journal' | 'briefing' | 'chat' | 'ide' | 'ai' | 'music' | 'voice' | 'skills' | 'growth' | 'knowledge' | 'translation' | 'bridge' | 'mcp' | 'metrics' | 'settings' | 'manual' | 'openrouter' | 'orchestra' | 'swarm' | 'execution' | 'scheduler' | 'agent' | 'apps' | 'multiapp' | 'adversary' | 'webagent' | 'docextractor' | 'doccreator' | 'piceditor' | 'emailrep' | 'folderwatchers' | 'playbooks' | 'agents' | 'catalog' | 'editor';
-type SettingsSection = 'governance' | 'models' | 'performance' | 'services' | 'terminal' | 'autonomy' | 'myprofile' | 'dugbee';
+type SettingsSection = 'governance' | 'models' | 'performance' | 'services' | 'terminal' | 'autonomy' | 'myprofile' | 'dugbee' | 'database';
 type CategoryId = 'create' | 'build' | 'grow' | 'platform';
 type CoeMode = CoePermissionMode;
 type CoeBrainMode = 'inherit' | 'dedicated';
@@ -176,6 +181,16 @@ interface CoeBrainConfigChangeDetail {
   brainId?: string;
 }
 
+interface BeeResponse {
+  response: string;
+  source: string;
+  intent?: string | null;
+  confidence: number;
+  template_id?: string | null;
+  emoji?: string | null;
+  navigate_to?: string | null;
+}
+
 interface FirstRunBootstrapStatus {
   completed: boolean;
   starter_required: boolean;
@@ -196,6 +211,12 @@ interface FirstRunBootstrapStatus {
   starter_pack?: {
     next_action?: string;
   };
+}
+
+interface KeyStoreHealthStatus {
+  available: boolean;
+  status: string;
+  degradedReason?: string | null;
 }
 
 type StartupPhaseId =
@@ -266,6 +287,7 @@ const COE_TALK_TO_LIST_EVENT = 'coe:talk-to-list-changed';
 const COE_TALK_TO_LIST_STORAGE_KEY = 'coe_talk_to_entries';
 const COE_INHERIT_OPTION_VALUE = '__coe_inherit__';
 const DUGBEE_BUILT_IN_COE_BRAIN_ID = 'dugbee_local';
+const MORE_AI_SAFE_MODE_STORAGE_KEY = 'more_ai_safe_mode_enabled';
 
 const COE_BRAIN_GROUP_LABELS: Record<string, string> = {
   dugbee: 'Built-in',
@@ -280,6 +302,309 @@ const COE_BRAIN_GROUP_LABELS: Record<string, string> = {
 const MODEL_AWARE_TABS = new Set<TabId>([
   'chat', 'ide', 'orchestra', 'swarm', 'music', 'voice', 'growth', 'multiapp', 'skills', 'doccreator', 'piceditor',
 ]);
+
+interface DugBeeNavigationTarget {
+  tab: TabId;
+  label: string;
+  aliases: string[];
+  settingsSection?: SettingsSection;
+}
+
+interface DugBeeLaunchTarget {
+  label: string;
+  aliases: string[];
+  riskCategory: DugBeeLaunchRiskCategory;
+  riskNote?: string;
+  blockedReason?: string;
+  allowBare?: boolean;
+}
+
+type DugBeeLaunchRiskCategory =
+  | 'normal_app'
+  | 'settings_page'
+  | 'admin_tool'
+  | 'shell'
+  | 'remote_access_tool'
+  | 'url'
+  | 'unknown_executable';
+
+type DugBeeDirectAction =
+  | { kind: 'surface_answer'; message: string }
+  | { kind: 'model_status'; message: string }
+  | { kind: 'navigate'; tab: TabId; label: string; message: string; settingsSection?: SettingsSection }
+  | { kind: 'launch_app'; label: string; targetText: string; riskCategory: DugBeeLaunchRiskCategory; riskNote?: string };
+
+const DUGBEE_NAVIGATION_TARGETS: DugBeeNavigationTarget[] = [
+  { tab: 'chat', label: 'Chat', aliases: ['chat', 'multi model chat', 'multi model ai', 'ask models'] },
+  { tab: 'ide', label: 'Write Code', aliases: ['build', 'write code', 'ai ide', 'ide', 'code editor', 'developer workspace'] },
+  { tab: 'skills', label: 'Build a Skill', aliases: ['build a skill', 'skill builder', 'build skill'] },
+  { tab: 'orchestra', label: 'Orchestra', aliases: ['orchestra', 'orchestrate', 'sequential roles', 'sequential agents'] },
+  { tab: 'swarm', label: 'Swarm Mode', aliases: ['swarm', 'swarm mode', 'parallel agents', 'create swarm'] },
+  { tab: 'scheduler', label: 'Scheduler', aliases: ['scheduler', 'calendar', 'cron', 'scheduled workflows'] },
+  { tab: 'multiapp', label: 'Multi-App', aliases: ['multi app', 'multi-app', 'pipeline engine', 'external app pipeline'] },
+  { tab: 'folderwatchers', label: 'Folder Watchers', aliases: ['folder watchers', 'folder watcher', 'automated drops', 'watch folder'] },
+  { tab: 'playbooks', label: 'Playbooks', aliases: ['playbooks', 'playbook', 'yaml smart contracts'] },
+  { tab: 'music', label: 'Music Studio', aliases: ['music', 'music studio', 'generate music', 'song maker', 'make music'] },
+  { tab: 'voice', label: 'Voice Studio', aliases: ['voice', 'voice studio', 'tts', 'clone voice', 'text to speech'] },
+  { tab: 'editor', label: 'Video Editor', aliases: ['video editor', 'video', 'session polish'] },
+  { tab: 'piceditor', label: 'Picture Editor', aliases: ['picture editor', 'image editor', 'photo editor', 'picture', 'images'] },
+  { tab: 'doccreator', label: 'Doc Creator', aliases: ['doc creator', 'document creator', 'documents and diagrams', 'make a document'] },
+  { tab: 'docextractor', label: 'Doc Extractor', aliases: ['doc extractor', 'document extractor', 'folder to excel', 'pdf to excel'] },
+  { tab: 'colosseum', label: 'AI Colosseum', aliases: ['ai colosseum', 'colosseum', 'arena', 'games', 'calibration games'] },
+  { tab: 'webview', label: 'AI WebView', aliases: ['ai webview', 'webview', 'browser', 'ai browser', 'web page'] },
+  { tab: 'p2p', label: 'Collaborate', aliases: ['collaborate', 'p2p', 'peer to peer', 'shared session'] },
+  { tab: 'agents', label: 'Agents LLM/API', aliases: ['agents llm api', 'connect ai', 'api keys', 'model connections', 'providers'] },
+  { tab: 'catalog', label: 'Catalog', aliases: ['catalog', 'model catalog', 'model index', 'browse models', 'route catalog'] },
+  { tab: 'openrouter', label: 'OpenRouter Catalog', aliases: ['openrouter', 'open router', 'openrouter catalog', 'browse openrouter'] },
+  { tab: 'settings', label: 'Local LLM Settings', aliases: ['local llm settings', 'local model settings', 'models settings', 'model settings'], settingsSection: 'models' },
+  { tab: 'settings', label: 'Services Settings', aliases: ['services settings', 'service settings', 'local services'], settingsSection: 'services' },
+  { tab: 'settings', label: 'DugBee Settings', aliases: ['dugbee settings', 'assistant settings', 'voice assistant settings'], settingsSection: 'dugbee' },
+  { tab: 'settings', label: 'Terminal Settings', aliases: ['terminal settings', 'shell settings'], settingsSection: 'terminal' },
+  { tab: 'settings', label: 'Governance Settings', aliases: ['governance settings', 'policy settings', 'guardrails'], settingsSection: 'governance' },
+  { tab: 'settings', label: 'Settings', aliases: ['settings', 'configuration', 'preferences'] },
+  { tab: 'manual', label: 'Manual', aliases: ['manual', 'help', 'user guide', 'docs', 'documentation'] },
+  { tab: 'emailrep', label: 'Email Reputation', aliases: ['email reputation', 'dmarc', 'spf', 'dkim'] },
+  { tab: 'apps', label: 'External Apps', aliases: ['external apps', 'app registry', 'desktop apps'] },
+  { tab: 'mcp', label: 'MCP Servers', aliases: ['mcp', 'mcp servers', 'model context protocol', 'tool servers'] },
+  { tab: 'bridge', label: 'Bridge Agent', aliases: ['bridge agent', 'distributed compute', 'peer compute'] },
+  { tab: 'metrics', label: 'Usage and Cost', aliases: ['usage and cost', 'metrics', 'usage', 'cost'] },
+];
+
+const DUGBEE_LAUNCH_TARGETS: DugBeeLaunchTarget[] = [
+  { label: 'Task Manager', aliases: ['task manager', 'windows task manager', 'taskmgr', 'process manager'], riskCategory: 'admin_tool', riskNote: 'Task Manager can inspect and end processes after it opens.', allowBare: true },
+  { label: 'Task Scheduler', aliases: ['task scheduler', 'windows task scheduler', 'task schedular', 'windows task schedular', 'scheduled tasks'], riskCategory: 'admin_tool', blockedReason: 'Opening Windows management consoles through DugBee is disabled for antivirus and enterprise EDR safety.', allowBare: true },
+  { label: 'Event Viewer', aliases: ['event viewer', 'windows event viewer'], riskCategory: 'admin_tool', blockedReason: 'Opening Windows management consoles through DugBee is disabled for antivirus and enterprise EDR safety.', allowBare: true },
+  { label: 'Services', aliases: ['services', 'windows services'], riskCategory: 'admin_tool', blockedReason: 'Opening Windows management consoles through DugBee is disabled for antivirus and enterprise EDR safety.', allowBare: true },
+  { label: 'Device Manager', aliases: ['device manager'], riskCategory: 'admin_tool', blockedReason: 'Opening Windows management consoles through DugBee is disabled for antivirus and enterprise EDR safety.', allowBare: true },
+  { label: 'Disk Management', aliases: ['disk management'], riskCategory: 'admin_tool', blockedReason: 'Opening Windows management consoles through DugBee is disabled for antivirus and enterprise EDR safety.', riskNote: 'Disk Management can change drives and partitions after it opens.', allowBare: true },
+  { label: 'Registry Editor', aliases: ['registry editor', 'regedit', 'registry'], riskCategory: 'admin_tool', blockedReason: 'Opening Registry Editor through DugBee is disabled for antivirus and enterprise EDR safety.', riskNote: 'Registry Editor is a high-risk Windows management tool.', allowBare: true },
+  { label: 'Computer Management', aliases: ['computer management'], riskCategory: 'admin_tool', blockedReason: 'Opening Windows management consoles through DugBee is disabled for antivirus and enterprise EDR safety.', allowBare: true },
+  { label: 'Control Panel', aliases: ['control panel'], riskCategory: 'settings_page', allowBare: true },
+  { label: 'Windows Settings', aliases: ['windows settings', 'system settings', 'settings app', 'settings'], riskCategory: 'settings_page' },
+  { label: 'Network Connections', aliases: ['network connections', 'adapter settings', 'network adapters'], riskCategory: 'settings_page' },
+  { label: 'Printers', aliases: ['printers', 'printers and scanners'], riskCategory: 'settings_page' },
+  { label: 'PowerShell', aliases: ['powershell', 'windows powershell'], riskCategory: 'shell', blockedReason: 'Opening command shells through DugBee is disabled for antivirus and enterprise EDR safety.' },
+  { label: 'Command Prompt', aliases: ['command prompt', 'cmd'], riskCategory: 'shell', blockedReason: 'Opening command shells through DugBee is disabled for antivirus and enterprise EDR safety.' },
+  { label: 'Remote Desktop', aliases: ['remote desktop', 'rdp', 'mstsc'], riskCategory: 'remote_access_tool', blockedReason: 'Opening Remote Desktop through DugBee is disabled for antivirus and enterprise EDR safety.' },
+  { label: 'Resource Monitor', aliases: ['resource monitor', 'resmon'], riskCategory: 'admin_tool', riskNote: 'Resource Monitor exposes process and network diagnostics.', allowBare: true },
+  { label: 'Performance Monitor', aliases: ['performance monitor', 'perfmon'], riskCategory: 'admin_tool', riskNote: 'Performance Monitor opens Windows diagnostics.', allowBare: true },
+  { label: 'Windows Security', aliases: ['windows security', 'defender', 'microsoft defender'], riskCategory: 'settings_page' },
+  { label: 'Windows Calendar', aliases: ['calendar', 'windows calendar', 'microsoft calendar'], riskCategory: 'normal_app' },
+  { label: 'Photos', aliases: ['photos', 'microsoft photos', 'windows photos', 'photo viewer'], riskCategory: 'normal_app' },
+  { label: 'Pictures Folder', aliases: ['pictures', 'my pictures', 'picture folder', 'pictures folder', 'windows pictures', 'gallery', 'windows gallery', 'photo gallery', 'photos gallery', 'gallery folder'], riskCategory: 'normal_app' },
+  { label: 'Microsoft Store', aliases: ['store', 'microsoft store'], riskCategory: 'normal_app' },
+  { label: 'File Explorer', aliases: ['file explorer', 'explorer', 'windows explorer', 'files'], riskCategory: 'normal_app' },
+  { label: 'Clock', aliases: ['clock', 'alarms', 'alarm'], riskCategory: 'normal_app' },
+  { label: 'Movies & TV', aliases: ['movies and tv', 'movies & tv', 'movies tv'], riskCategory: 'normal_app' },
+  { label: 'Chrome', aliases: ['chrome', 'google chrome'], riskCategory: 'normal_app' },
+  { label: 'Edge', aliases: ['edge', 'microsoft edge'], riskCategory: 'normal_app' },
+  { label: 'Outlook', aliases: ['outlook', 'microsoft outlook'], riskCategory: 'normal_app' },
+  { label: 'Word', aliases: ['word', 'microsoft word'], riskCategory: 'normal_app' },
+  { label: 'Excel', aliases: ['excel', 'microsoft excel'], riskCategory: 'normal_app' },
+  { label: 'PowerPoint', aliases: ['powerpoint', 'microsoft powerpoint', 'power point'], riskCategory: 'normal_app' },
+  { label: 'Clipchamp', aliases: ['clipchamp', 'microsoft clipchamp', 'clickchamp', 'microsoft clickchamp'], riskCategory: 'normal_app' },
+  { label: 'Microsoft Copilot', aliases: ['copilot', 'microsoft copilot'], riskCategory: 'url' },
+  { label: 'VS Code', aliases: ['vs code', 'visual studio code', 'vscode'], riskCategory: 'normal_app' },
+  { label: 'Notepad', aliases: ['notepad'], riskCategory: 'normal_app' },
+  { label: 'Calculator', aliases: ['calculator', 'calc'], riskCategory: 'normal_app' },
+  { label: 'Paint', aliases: ['paint', 'microsoft paint', 'ms paint'], riskCategory: 'normal_app' },
+];
+
+function normalizeDugBeeText(text: string): string {
+  return text.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function parseDugBeeActionTarget(text: string): { target: string; hasActionPrefix: boolean } {
+  let normalized = normalizeDugBeeText(text);
+  normalized = normalized.replace(/^(?:hey\s+)?(?:dugbee|coe|assistant)\s+/, '').trim();
+  const withoutPrefix = normalized.replace(
+    /^(?:please\s+)?(?:(?:take|bring|send)\s+me\s+to|go\s+to|open|launch|start|run|switch\s+to|navigate\s+to|show\s+me|show|pull\s+up|jump\s+to)\s+/,
+    '',
+  ).trim();
+  return {
+    target: withoutPrefix.replace(/^the\s+/, '').trim(),
+    hasActionPrefix: withoutPrefix !== normalized,
+  };
+}
+
+function targetMatchesAlias(target: string, aliases: string[]): boolean {
+  return aliases.some((alias) => {
+    const normalizedAlias = normalizeDugBeeText(alias);
+    return target === normalizedAlias || target.includes(normalizedAlias);
+  });
+}
+
+function hasDugBeeLaunchVerb(text: string): boolean {
+  let normalized = normalizeDugBeeText(text);
+  normalized = normalized.replace(/^(?:hey|ok|okay)\s+/, '').trim();
+  normalized = normalized.replace(/^(?:dugbee|coe|assistant)\s+/, '').trim();
+  normalized = normalized.replace(/^please\s+/, '').trim();
+  return /^(?:open|launch|start|run|pull up)\b/.test(normalized);
+}
+
+function resolveDugBeeNavigationCommand(text: string): DugBeeDirectAction | null {
+  const parsed = parseDugBeeActionTarget(text);
+  if (!parsed.hasActionPrefix || !parsed.target) return null;
+  const target = DUGBEE_NAVIGATION_TARGETS.find(candidate => targetMatchesAlias(parsed.target, candidate.aliases));
+  if (!target) return null;
+  return {
+    kind: 'navigate',
+    tab: target.tab,
+    label: target.label,
+    settingsSection: target.settingsSection,
+    message: target.settingsSection
+      ? `Opening Settings to ${target.label}.`
+      : `Opening ${target.label}.`,
+  };
+}
+
+function resolveDugBeeLaunchCommand(text: string): DugBeeDirectAction | null {
+  const parsed = parseDugBeeActionTarget(text);
+  if (!parsed.target) return null;
+  const target = DUGBEE_LAUNCH_TARGETS.find(candidate => targetMatchesAlias(parsed.target, candidate.aliases));
+  if (!target) return null;
+  const exactAlias = target.aliases.some(alias => parsed.target === normalizeDugBeeText(alias));
+  if (!hasDugBeeLaunchVerb(text) && !(target.allowBare && exactAlias)) return null;
+  if (target.blockedReason) {
+    return {
+      kind: 'surface_answer',
+      message: `${target.blockedReason} Open ${target.label} yourself from Windows if you really need it.`,
+    };
+  }
+  return {
+    kind: 'launch_app',
+    label: target.label,
+    targetText: target.label,
+    riskCategory: target.riskCategory,
+    riskNote: target.riskNote,
+  };
+}
+
+function formatDugBeeLaunchLabel(target: string): string {
+  return target
+    .split(' ')
+    .filter(Boolean)
+    .map(word => word.length <= 3 ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+function resolveDugBeeInstalledAppLaunchCommand(text: string): DugBeeDirectAction | null {
+  if (!hasDugBeeLaunchVerb(text)) return null;
+  const parsed = parseDugBeeActionTarget(text);
+  const target = parsed.target;
+  if (!target || target.length < 2) return null;
+  if (/^(?:on|this|that|current)\b/.test(target)) return null;
+  if (/\b(?:can|should|would|could|best|model|system)\b/.test(target)) return null;
+  if (DUGBEE_NAVIGATION_TARGETS.some(candidate => targetMatchesAlias(target, candidate.aliases))) return null;
+
+  return {
+    kind: 'launch_app',
+    label: formatDugBeeLaunchLabel(target),
+    targetText: target,
+    riskCategory: 'unknown_executable',
+  };
+}
+
+function formatDugBeeLaunchRiskCategory(category: DugBeeLaunchRiskCategory): string {
+  switch (category) {
+    case 'normal_app': return 'normal app';
+    case 'settings_page': return 'settings page';
+    case 'admin_tool': return 'admin tool';
+    case 'shell': return 'shell';
+    case 'remote_access_tool': return 'remote-access tool';
+    case 'url': return 'URL';
+    case 'unknown_executable': return 'unknown executable';
+    default: return 'external app';
+  }
+}
+
+function requiresDugBeeLaunchConfirmation(category: DugBeeLaunchRiskCategory): boolean {
+  return category === 'admin_tool'
+    || category === 'shell'
+    || category === 'remote_access_tool'
+    || category === 'unknown_executable';
+}
+
+function isMoreAiSafeModeEnabled(): boolean {
+  try {
+    return localStorage.getItem(MORE_AI_SAFE_MODE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function formatDugBeeActions(context: CoeSurfaceContext, limit = 5): string {
+  const actions = context.availableActions.slice(0, limit);
+  if (actions.length === 0) return 'No screen-specific actions are registered for this surface yet.';
+  return actions.map(action => `${action.label}: ${action.description}`).join(' ');
+}
+
+function findMentionedSurfaceAction(context: CoeSurfaceContext, text: string): CoeSurfaceAction | null {
+  const normalized = normalizeDugBeeText(text);
+  return context.availableActions.find((action) => {
+    const phrases = [action.label, ...(action.humanAliases ?? [])];
+    return phrases.some((phrase) => {
+      const alias = normalizeDugBeeText(phrase);
+      return alias && (normalized.includes(alias) || alias.split(' ').every(part => normalized.includes(part)));
+    });
+  }) ?? null;
+}
+
+function resolveDugBeeSurfaceQuestion(text: string, activeTab: TabId): DugBeeDirectAction | null {
+  const normalized = normalizeDugBeeText(text);
+  const asksSurfaceQuestion =
+    /\b(?:what page|which page|where am i|what am i looking at|what are we looking at|what can i do here|explain this|explain the screen|show me this screen|show me this page|current screen|current page|next step|what should i do next|why is|disabled|greyed out|grayed out|what does|button)\b/.test(normalized);
+  if (!asksSurfaceQuestion) return null;
+
+  const context = getCoeSurfaceContextSync(activeTab, activeTab);
+  const action = findMentionedSurfaceAction(context, text);
+  if (action) {
+    return {
+      kind: 'surface_answer',
+      message: `${action.label}: ${action.description}. Safety mode: ${action.safety}; COE mode: ${action.mode}.`,
+    };
+  }
+
+  if (/\b(?:disabled|greyed out|grayed out|cant click|cannot click|why is)\b/.test(normalized)) {
+    return {
+      kind: 'surface_answer',
+      message: `You are on ${context.surfaceLabel}. I can see the registered controls, but this screen context does not expose live disabled-state reasons yet. Usually a disabled control needs a selected model, project, file, input, service, or confirmation first. Tell me the button label and I can narrow it down from the registered actions.`,
+    };
+  }
+
+  if (/\b(?:next step|what should i do next|what can i do here)\b/.test(normalized)) {
+    return {
+      kind: 'surface_answer',
+      message: `You are on ${context.surfaceLabel}. Useful actions here: ${formatDugBeeActions(context, 6)}`,
+    };
+  }
+
+  return {
+    kind: 'surface_answer',
+    message: `You are on ${context.surfaceLabel}. ${context.surfaceDescription} ${formatDugBeeActions(context, 5)}`,
+  };
+}
+
+function resolveDugBeeModelQuestion(
+  text: string,
+  coeBrainState: CoeBrainStateDetail,
+  coeTalkToEntries: CoeTalkToListEntry[],
+): DugBeeDirectAction | null {
+  const normalized = normalizeDugBeeText(text);
+  if (!/\b(?:what model|which model|current model|what brain|which brain|current brain|who am i talking to|what voice|which voice|current voice|current speaker)\b/.test(normalized)) {
+    return null;
+  }
+  const availableCount = coeTalkToEntries.filter(entry => entry.available).length;
+  const modeText = coeBrainState.mode === 'inherit'
+    ? 'COE is following the current Talk To model'
+    : 'COE is using a dedicated brain';
+  const availabilityText = coeBrainState.unavailable ? ' It is currently marked unavailable.' : '';
+  const catalogText = availableCount > 0 ? ` I can see ${availableCount} available Talk To entries cached for the selector.` : '';
+  return {
+    kind: 'model_status',
+    message: `${modeText}: ${coeBrainState.brainLabel}. DugBee voice target: ${coeBrainState.voiceLabel}.${availabilityText}${catalogText} For cheapest, best coding, or capability sorting, open Catalog.`,
+  };
+}
 
 // NAV_CATS is built inside AppInner so it reacts to language changes via t()
 
@@ -450,11 +775,14 @@ function AppInner() {
   const [coeCommandNotice, setCoeCommandNotice] = useState('');
   const [firstRunBootstrapNotice, setFirstRunBootstrapNotice] = useState('');
   const [firstRunBootstrapStatus, setFirstRunBootstrapStatus] = useState<FirstRunBootstrapStatus | null>(null);
+  const [keyStoreHealth, setKeyStoreHealth] = useState<KeyStoreHealthStatus | null>(null);
+  const [keyStoreHealthDismissed, setKeyStoreHealthDismissed] = useState(false);
   const startupStartedAtRef = useRef(performanceNow());
   const startupPhaseStartedAtRef = useRef<Partial<Record<StartupPhaseId, number>>>({
     native_bridge: startupStartedAtRef.current,
   });
   const frontendReadyReportedRef = useRef(false);
+  const coeActivationEffectSeenRef = useRef(false);
   const [startupPhases, setStartupPhases] = useState<StartupPhase[]>(createInitialStartupPhases);
   const [startupShellDismissed, setStartupShellDismissed] = useState(false);
   const [coeLatencyMetrics, setCoeLatencyMetrics] = useState<CoeLatencyMetric[]>([]);
@@ -592,6 +920,30 @@ function AppInner() {
   }, [activeTab, startupPhases]);
   const startupShellVisible = !startupShellDismissed
     && !startupPhases.some(phase => phase.id === 'first_interactive' && phase.status === 'done');
+  const keyStoreHealthVisible = !!keyStoreHealth
+    && keyStoreHealth.status !== 'ok'
+    && !keyStoreHealthDismissed;
+
+  useEffect(() => {
+    let cancelled = false;
+    invoke<KeyStoreHealthStatus>('get_key_store_health')
+      .then(health => {
+        if (!cancelled) setKeyStoreHealth(health);
+      })
+      .catch(error => {
+        console.warn('[MoreAI] Could not read key-store health:', error);
+      });
+
+    const unlisten = listen<KeyStoreHealthStatus>('more-ai:key-store-health', event => {
+      setKeyStoreHealth(event.payload);
+      setKeyStoreHealthDismissed(false);
+    });
+
+    return () => {
+      cancelled = true;
+      unlisten.then(dispose => dispose());
+    };
+  }, []);
 
   useEffect(() => {
     if (frontendReadyReportedRef.current) return;
@@ -721,6 +1073,9 @@ function AppInner() {
   }, [coeActive, coeBrainState]);
 
   useEffect(() => {
+    const isInitialActivationPass = !coeActivationEffectSeenRef.current;
+    coeActivationEffectSeenRef.current = true;
+
     if (!coeActive) {
       setCoeFastPathNotice(null);
       setCoeLocalModelStarting(null);
@@ -758,6 +1113,11 @@ function AppInner() {
     };
 
     if (isLocalCoeBrain(coeBrainState.brainId)) {
+      if (isInitialActivationPass) {
+        setCoeLocalModelStarting(null);
+        setCoeCommandNotice(`COE Brain selected: ${coeBrainState.brainLabel}. It will start on first use.`);
+        return;
+      }
       setCoeLocalModelStarting({
         brainId: coeBrainState.brainId,
         brainLabel: coeBrainState.brainLabel,
@@ -828,7 +1188,7 @@ function AppInner() {
       void waitForDugBeeTtsReady().then(() => {
         if (cancelled || !coeSpeakReplies) return;
         window.dispatchEvent(new CustomEvent('coe:speak-text', {
-          detail: { text: model.speechText, mode: 'normal', source: 'coe-startup-welcome' },
+          detail: { text: model.speechText, mode: 'normal', source: 'coe-startup-welcome', requestId: `startup-${Date.now().toString(36)}` },
         }));
       });
     }, delay);
@@ -915,7 +1275,101 @@ function AppInner() {
     }
     updateCoeBrainId(value);
   };
-  const submitCoeCommand = () => {
+
+  const speakDugBeeDirectMessage = (message: string, requestId?: string) => {
+    if (!coeSpeakReplies || !message.trim()) return;
+    window.dispatchEvent(new CustomEvent('coe:speak-text', {
+      detail: { text: message, mode: 'normal', source: 'dugbee-direct-skill', requestId },
+    }));
+  };
+
+  const finishDugBeeDirectAction = (
+    action: DugBeeDirectAction,
+    message: string,
+    latencyTurnId: string,
+  ) => {
+    const fastPathNotice: CoeFastPathDecision | null = action.kind === 'navigate'
+      ? { route: 'navigation', reason: 'DugBee handled this More AI navigation command directly.' }
+      : action.kind === 'surface_answer' || action.kind === 'model_status'
+        ? { route: 'surface_awareness', reason: 'DugBee answered from the current app context without a model turn.' }
+        : null;
+    setCoeFastPathNotice(fastPathNotice);
+    recordCoeLatencyMetric({
+      turnId: latencyTurnId,
+      name: 'time_to_first_text',
+      valueMs: 0,
+      at: Date.now(),
+      brainId: coeBrainState.brainId,
+      brainLabel: coeBrainState.brainLabel,
+      source: `dugbee-direct:${action.kind}`,
+      status: 'ok',
+    });
+    setCoeCommandNotice(message);
+    speakDugBeeDirectMessage(message, latencyTurnId);
+  };
+
+  const runDugBeeDirectAction = async (
+    action: DugBeeDirectAction,
+    latencyTurnId: string,
+  ): Promise<boolean> => {
+    if (action.kind === 'navigate') {
+      setActiveTab(action.tab);
+      if (action.settingsSection) setSettingsSection(action.settingsSection);
+      setCoeCommandText('');
+      finishDugBeeDirectAction(action, action.message, latencyTurnId);
+      return true;
+    }
+
+    if (action.kind === 'surface_answer' || action.kind === 'model_status') {
+      setCoeCommandText('');
+      finishDugBeeDirectAction(action, action.message, latencyTurnId);
+      return true;
+    }
+
+    if (action.kind === 'launch_app') {
+      if (isMoreAiSafeModeEnabled()) {
+        setCoeCommandText('');
+        finishDugBeeDirectAction(
+          action,
+          'Safe Mode is on. DugBee OS launching is disabled, but local chat, local diagnostics, and local-only skills remain available.',
+          latencyTurnId,
+        );
+        return true;
+      }
+      const warning = action.riskNote ? ` ${action.riskNote}` : '';
+      const riskLabel = formatDugBeeLaunchRiskCategory(action.riskCategory);
+      if (requiresDugBeeLaunchConfirmation(action.riskCategory)) {
+        const confirmed = window.confirm(
+          `DugBee can open ${action.label}.${warning} Risk category: ${riskLabel}. This launches outside More AI and may be visible to endpoint security software. Continue?`,
+        );
+        if (!confirmed) {
+          setCoeCommandNotice(`Cancelled opening ${action.label}.`);
+          return true;
+        }
+      }
+      try {
+        const response = await invoke<BeeResponse>('bee_get_response', {
+          userText: `open ${action.targetText}`,
+          requestId: latencyTurnId,
+        });
+        const message = response.response || `Opening ${action.label}.`;
+        setCoeCommandText('');
+        finishDugBeeDirectAction(action, message, latencyTurnId);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        finishDugBeeDirectAction(
+          action,
+          `DugBee could not open ${action.label}: ${message}. Local chat, local diagnostics, and in-app navigation still work. Check whether Windows, antivirus, or EDR blocked the launch, or open the app manually.`,
+          latencyTurnId,
+        );
+      }
+      return true;
+    }
+
+    return false;
+  };
+
+  const submitCoeCommand = async () => {
     const text = coeCommandText.trim();
     if (!coeActive) {
       setCoeCommandNotice(COE_OFF_COMMAND_NOTICE);
@@ -924,6 +1378,15 @@ function AppInner() {
     if (!text) return;
     const latencyTurnId = makeCoeLatencyTurnId();
     const startedAtMs = performanceNow();
+    const directAction =
+      resolveDugBeeSurfaceQuestion(text, activeTab) ||
+      resolveDugBeeModelQuestion(text, coeBrainState, coeTalkToEntries) ||
+      resolveDugBeeLaunchCommand(text) ||
+      resolveDugBeeInstalledAppLaunchCommand(text) ||
+      resolveDugBeeNavigationCommand(text);
+    if (directAction && await runDugBeeDirectAction(directAction, latencyTurnId)) {
+      return;
+    }
     const fastPath = classifyCoeFastPath(text);
     setCoeFastPathNotice(fastPath);
     if (fastPath) {
@@ -1006,10 +1469,12 @@ function AppInner() {
   const speakStartupText = (text: string) => {
     if (!text.trim() || !coeSpeakReplies) return;
     window.dispatchEvent(new CustomEvent('coe:speak-text', {
-      detail: { text, mode: 'normal', source: 'coe-startup-welcome' },
+      detail: { text, mode: 'normal', source: 'coe-startup-welcome', requestId: `startup-${Date.now().toString(36)}` },
     }));
   };
   const submitStartupText = (text: string) => {
+    const latencyTurnId = makeCoeLatencyTurnId();
+    const startedAtMs = performanceNow();
     window.dispatchEvent(new CustomEvent('coe:submit-text', {
       detail: {
         text,
@@ -1021,6 +1486,8 @@ function AppInner() {
         brainMode: coeBrainState.mode,
         contextLabel: coeContextLabel,
         speakReplies: coeSpeakReplies,
+        latencyTurnId,
+        startedAtMs,
       },
     }));
   };
@@ -2048,6 +2515,31 @@ function AppInner() {
         </div>
       )}
 
+      {keyStoreHealthVisible && keyStoreHealth && (
+        <div className="key-store-health-banner" role="status" data-testid="key-store-health-banner">
+          <span>
+            API key storage is {keyStoreHealth.status}. {keyStoreHealth.degradedReason || 'Open Database Health for details before saving or using API provider keys.'}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setSettingsSection('models');
+              setActiveTab('settings');
+            }}
+          >
+            Database Health
+          </button>
+          <button
+            type="button"
+            className="key-store-health-banner__dismiss"
+            aria-label="Dismiss API key storage warning"
+            onClick={() => setKeyStoreHealthDismissed(true)}
+          >
+            x
+          </button>
+        </div>
+      )}
+
       <div className="app-body">
         <Suspense fallback={<div className="workspace-loading">{t('app.loadingWorkspace', 'Loading workspace...')}</div>}>
         <div style={{ display: activeTab === 'journal' ? 'block' : 'none', width: '100%', height: '100%' }}>
@@ -2340,7 +2832,7 @@ function AppInner() {
       )}
 
       {/* ── Goal Entry Screen (UX-8) ── */}
-      {goalScreenOpen && (
+      {goalScreenOpen && createPortal(
         <GoalEntryScreen
           onSelect={(tab, roleId) => {
             setActiveRole(roleId);
@@ -2360,7 +2852,8 @@ function AppInner() {
               } catch {}
             }
           }}
-        />
+        />,
+        document.body
       )}
 
       {/* ── Workflow Preferences — portalled to body to escape app-shell stacking context ── */}

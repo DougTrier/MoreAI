@@ -289,6 +289,19 @@ src-tauri\target\release\bundle\release-artifacts.json
 
 `release-resources-manifest.json` lists the runtime/resource files injected into the Tauri bundle. `release-artifacts.json` records MSI/EXE file names, sizes, SHA-256 hashes, the recommended installer, and the current MSI release status.
 
+## Signing And Integrity Gate
+
+Before an installer is promoted outside internal testing:
+
+- Sign the recommended installer and any equal public installer with the approved Trier OS code-signing certificate.
+- Preserve unsigned internal artifacts separately from signed release artifacts.
+- Recompute SHA-256 hashes after signing and update `release-artifacts.json`.
+- Verify the signed installer hash on a clean Windows machine before publishing.
+- Confirm Windows SmartScreen, Defender, and Bitdefender do not quarantine the signed installer or installed `MoreAI.exe`.
+- Keep the hash, signing certificate subject, timestamp authority, and verification date in the release evidence bundle.
+
+Do not reuse hashes from unsigned artifacts as customer-facing integrity evidence.
+
 ## Current v1.0.8 Release Artifacts
 
 Built on 2026-06-10 using `.\scripts\build-release.ps1 -UseExistingRuntimeZips` after rebuilding the ACE-Step music runtime and applying the installed-machine hardening pass for Ollama readiness, FFmpeg download recovery, and hidden Windows child processes.

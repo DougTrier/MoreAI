@@ -111,6 +111,35 @@ export interface CoeSportsLookupInput {
   dayOffset: number;
 }
 
+export interface CoeNewsLookupInput {
+  tool: CoeLiveContextTool;
+  queryText: string;
+  locationLabel?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+}
+
+export interface CoeNewsItemSummary {
+  title: string;
+  publisher: string | null;
+  publishedAt: string | null;
+  link: string;
+}
+
+export interface CoeNewsToolResult {
+  tool: CoeLiveContextTool;
+  status: 'ok' | 'no_results' | 'error';
+  provider: 'Google News RSS';
+  sourceUrl: string;
+  generatedAt: string;
+  stale: boolean;
+  cacheTtlMs: number;
+  queryLabel: string;
+  items: CoeNewsItemSummary[];
+  error: string | null;
+}
+
 export interface CoeSportsTeamScore {
   displayName: string;
   shortDisplayName: string;
@@ -154,7 +183,7 @@ export interface CoeSportsToolResult {
 export interface CoeLiveContextAnswer {
   response: string;
   speechText: string;
-  source: 'weather_open_meteo' | 'news_provider_unavailable' | 'sports_espn';
+  source: 'weather_open_meteo' | 'news_google_rss' | 'news_provider_unavailable' | 'sports_espn';
   status: 'ok' | 'needs_location' | 'needs_provider' | 'error';
   intent: CoeLiveContextIntent;
   cacheTtlMs: number;
@@ -703,6 +732,20 @@ export function buildSportsLookupInput(intent: CoeLiveContextIntent): CoeSportsL
   };
 }
 
+export function buildNewsLookupInput(
+  intent: CoeLiveContextIntent,
+  context: LocationContext | null | undefined,
+): CoeNewsLookupInput {
+  return {
+    tool: intent.tool,
+    queryText: intent.query,
+    locationLabel: context?.label,
+    city: context?.city,
+    state: context?.state,
+    country: context?.country,
+  };
+}
+
 function sourceLine(result: CoeWeatherToolResult): string {
   const freshness = freshnessPhrase(result.generatedAt, result.cacheTtlMs, result.stale);
   const observed = result.observedAt ? ` Observed ${formatTimeLabel(result.observedAt)}.` : '';
@@ -1031,6 +1074,46 @@ export function composeSportsLiveContextAnswer(
   };
 }
 
+function newsItemLine(item: CoeNewsItemSummary, index: number): string {
+  const publisher = item.publisher ? ` - ${item.publisher}` : '';
+  const published = item.publishedAt ? ` (${formatTimeLabel(item.publishedAt)})` : '';
+  return `${index + 1}. ${item.title}${publisher}${published}.`;
+}
+
+export function composeNewsLiveContextAnswer(
+  intent: CoeLiveContextIntent,
+  result: CoeNewsToolResult,
+): CoeLiveContextAnswer {
+  if (result.status !== 'ok' || result.items.length === 0) {
+    const target = result.queryLabel || (intent.tool === 'news.topics_today' ? "today's top stories" : intent.query);
+    const response = result.status === 'no_results'
+      ? `I did not find fresh ${target} headlines from yesterday or today in ${result.provider}. I will not read older articles as current news.`
+      : `I could not verify live news from ${result.provider} just now. ${result.error ?? 'The provider did not return matching headlines.'}`;
+    return {
+      response,
+      speechText: response,
+      source: 'news_google_rss',
+      status: 'error',
+      intent,
+      cacheTtlMs: getLiveContextCacheTtlMs(intent.tool),
+    };
+  }
+
+  const target = result.queryLabel || (intent.tool === 'news.topics_today' ? "today's top stories" : intent.query);
+  const lines = result.items.slice(0, 3).map(newsItemLine).join(' ');
+  const source = `Source: ${result.provider}, checked ${formatTimeLabel(result.generatedAt)}.`;
+  const response = `Here are live headlines for ${target}. ${lines} ${source}`;
+  const speechText = `Here are fresh headlines for ${target}. ${lines} Source: ${result.provider}.`;
+  return {
+    response,
+    speechText,
+    source: 'news_google_rss',
+    status: 'ok',
+    intent,
+    cacheTtlMs: result.cacheTtlMs || getLiveContextCacheTtlMs(intent.tool),
+  };
+}
+
 export function composeNewsEventsProviderUnavailable(
   intent: CoeLiveContextIntent,
   context: LocationContext | null | undefined,
@@ -1040,7 +1123,7 @@ export function composeNewsEventsProviderUnavailable(
     : intent.tool === 'news.location_search'
       ? 'location or topic news'
       : "today's top news";
-  const response = `I do not have a live news or events provider configured yet, so I should not invent ${target}. Add a news/events provider in Settings, then I can return sourced items with publisher, timestamp, URL, and freshness labels.`;
+  const response = `I could not reach the built-in live news source for ${target}. Choose an available API provider from TALK TO, and I will use the lowest-cost capable model from that provider once, then return to local DugBee.`;
   return {
     response,
     speechText: response,

@@ -210,6 +210,7 @@ interface BeeChatTurnMeta {
   source?: string;
   speakReplies: boolean;
   beeSessionId?: string;
+  requestId?: string;
   coe: {
     mode?: string;
     tab?: string;
@@ -224,6 +225,13 @@ interface BeeChatTurnMeta {
     startedAtMs?: number;
     recentIntents?: CoeSessionIntentSummary[];
   } | null;
+}
+
+interface BeeReadChatResponseDetail {
+  index?: number;
+  requestId?: string;
+  beeSessionId?: string;
+  inputText?: string;
 }
 
 function stripDugBeeVoiceAddress(text: string): string {
@@ -549,7 +557,7 @@ export default function ChatWorkspace({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const handleSubmitWithPromptRef = useRef<(p: string) => Promise<void>>(async () => {});
   // Set to true by bee:send-to-chat handler; read + cleared at the top of handleSubmitWithPrompt
-  // so stream:done listeners know to emit bee:chat-response-ready for TTS read-back.
+  // so stream:done listeners can honor opt-in bee:chat-response-ready readback.
   const voiceSendPendingRef = useRef(false);
   // Optional per-turn override set by bee:send-to-chat. This keeps voice prompts
   // pinned to the selected TALK TO model even before React selection state rerenders.
@@ -1157,6 +1165,27 @@ export default function ChatWorkspace({
   const modelsRef = useRef<ModelRecord[]>(models);
   useEffect(() => { modelsRef.current = models; }, [models]);
 
+  useEffect(() => {
+    const unlisten = listen<{ model_id?: string; latency_ms?: number }>('metrics:end', (event) => {
+      const rawModelId = event.payload?.model_id;
+      const latency = event.payload?.latency_ms;
+      if (!rawModelId || typeof latency !== 'number' || !Number.isFinite(latency) || latency <= 0) return;
+      const modelId = rawModelId.split('#')[0];
+      const roundedLatency = Math.round(latency);
+      setModels(prev => {
+        let changed = false;
+        const next = prev.map(model => {
+          if (model.id !== modelId || model.last_latency_ms === roundedLatency) return model;
+          changed = true;
+          return { ...model, last_latency_ms: roundedLatency };
+        });
+        if (changed) modelsRef.current = next;
+        return changed ? next : prev;
+      });
+    });
+    return () => { unlisten.then(fn => fn()); };
+  }, []);
+
   // IDs auto-selected by the active swarm — used to show ⚡ Swarm badge in model rows
   const [swarmActiveModelIds, setSwarmActiveModelIds] = useState<Set<string>>(new Set());
   // Ref mirror used inside event closures to avoid stale state during deselection
@@ -1479,6 +1508,78 @@ export default function ChatWorkspace({
   // Keep turnsRef in sync so stream-done closures can read current turns.
   useEffect(() => { turnsRef.current = turns; }, [turns]);
 
+  useEffect(() => {
+    const handler = async (e: Event) => {
+      const detail = (e as CustomEvent<BeeReadChatResponseDetail>).detail ?? {};
+      const rawIndex = Number(detail.index ?? 1);
+      const requestedIndex = Number.isFinite(rawIndex) ? Math.max(1, Math.floor(rawIndex)) : 1;
+      const latestTurn = turnsRef.current.length > 0
+        ? turnsRef.current[turnsRef.current.length - 1]
+        : null;
+      let slots = latestTurn
+        ? latestTurn.models.map((model, idx) => {
+          const effectiveSessionId = latestTurn.chainSessionIds?.[model.id] ?? latestTurn.sessionId;
+          const text =
+            turnResponsesRef.current.get(`${latestTurn.sessionId}:${model.id}`)?.trim() ||
+            turnResponsesRef.current.get(`${effectiveSessionId}:${model.id}`)?.trim() ||
+            '';
+          return {
+            position: idx + 1,
+            modelId: model.id,
+            baseModelId: model.id.split(':')[0],
+            modelName: model.display_name,
+            text,
+          };
+        })
+        : [];
+      let slot = slots[requestedIndex - 1];
+      if (latestTurn && (!slot || !slot.text)) {
+        try {
+          const rows = await invoke<SessionResponseRecord[]>('get_session_responses', { sessionId: latestTurn.sessionId });
+          const byModelId = new Map(rows.map(row => [row.model_id, row.content?.trim() ?? '']));
+          slots = slots.map(item => item.text ? item : {
+            ...item,
+            text: byModelId.get(item.modelId) || byModelId.get(item.baseModelId) || '',
+          });
+          slot = slots[requestedIndex - 1];
+        } catch {
+          // Live ref readback is best-effort; the user still gets a clear not-ready response below.
+        }
+      }
+      const responseText = slot?.text
+        ? `Response ${slot.position} from ${slot.modelName}: ${slot.text}`
+        : slots.length > 0
+          ? `Response ${requestedIndex} is not ready yet. There ${slots.length === 1 ? 'is' : 'are'} ${slots.length} response ${slots.length === 1 ? 'card' : 'cards'} in the latest chat turn.`
+          : 'I do not see a chat response to read yet.';
+      const speechPolicy = applyCoeSpeechPolicy(responseText, {
+        maxWords: slot?.text ? 220 : 45,
+        fallbackSummary: slot?.text
+          ? `Response ${slot.position} from ${slot.modelName} is ready in Chat.`
+          : responseText,
+      });
+      window.dispatchEvent(new CustomEvent('bee:chat-response-ready', {
+        detail: {
+          text: responseText,
+          speechText: speechPolicy.speechText,
+          speechPolicy: {
+            blocked: speechPolicy.blocked,
+            blockedReasons: speechPolicy.blockedReasons,
+            workChannelRequired: speechPolicy.workChannelRequired,
+          },
+          modelName: slot?.modelName ?? 'Chat',
+          speak: true,
+          beeSessionId: detail.beeSessionId,
+          requestId: detail.requestId,
+          inputText: detail.inputText ?? `read response ${requestedIndex}`,
+          source: 'chat_response_readback',
+          coe: null,
+        },
+      }));
+    };
+    window.addEventListener('bee:read-chat-response', handler);
+    return () => window.removeEventListener('bee:read-chat-response', handler);
+  }, []);
+
   // Resolve app data dir once for auto-transcript writes.
   useEffect(() => {
     import('@tauri-apps/api/path')
@@ -1534,6 +1635,7 @@ export default function ChatWorkspace({
         source?: string;
         speakReplies?: boolean;
         beeSessionId?: string;
+        requestId?: string;
         coe?: BeeChatTurnMeta['coe'];
       }>).detail;
       if (detail?.text?.trim()) {
@@ -1561,6 +1663,7 @@ export default function ChatWorkspace({
           source: detail.source ?? 'dugbee-input',
           speakReplies: detail.speakReplies !== false,
           beeSessionId: detail.beeSessionId,
+          requestId: detail.requestId,
           coe: detail.coe ?? fallbackCoe,
         };
         const talkToId = detail.talkToId ?? (() => {
@@ -1569,7 +1672,7 @@ export default function ChatWorkspace({
         const target = findTalkToChatModel(talkToId);
         voiceTargetModelIdsRef.current = target ? [target.id] : null;
         if (target) activateTalkToModelInChat(target);
-        voiceSendPendingRef.current = true; // signal handleSubmitWithPrompt to enable TTS read-back
+        voiceSendPendingRef.current = true; // mark DugBee-originated chat turn; readback is opt-in via speakReplies
         handleSubmitWithPromptRef.current(promptText);
       }
     };
@@ -2122,8 +2225,7 @@ export default function ChatWorkspace({
     if (!isContinue && (!overridePrompt.trim() && attachments.length === 0)) return;
 
     // Voice bridge — capture flag before any awaits so closures see the right value.
-    // When true, the first model's completed response is dispatched as bee:chat-response-ready
-    // so DugBee's TTS can speak it back to the user.
+    // When readback is enabled, Chat can dispatch bee:chat-response-ready for DugBee TTS.
     const isVoiceTrigger = voiceSendPendingRef.current;
     if (isVoiceTrigger) voiceSendPendingRef.current = false;
     const beeTurnMeta = isVoiceTrigger ? beeChatTurnMetaRef.current : null;
@@ -2150,6 +2252,7 @@ export default function ChatWorkspace({
         modelName,
         speak: shouldSpeakBeeResponse && speak,
         beeSessionId: beeTurnMeta?.beeSessionId,
+        requestId: beeTurnMeta?.requestId,
         inputText: overridePrompt,
         source: beeTurnMeta?.coe ? 'coe_chat_response' : 'chat_model',
         coe: beeTurnMeta?.coe ?? null,
@@ -2196,7 +2299,7 @@ export default function ChatWorkspace({
     // In voice mode with a spokesperson, exclude them from the initial parallel run.
     // They only speak after all other models respond (synthesis step below).
     // If the spokesperson is the ONLY model, they respond directly (no synthesis needed).
-    const selectedSpokeId = isVoiceTrigger ? spokespersonModelIdRef.current : null;
+    const selectedSpokeId = isVoiceTrigger && shouldSpeakBeeResponse ? spokespersonModelIdRef.current : null;
     const allChatModels = modelsToRun.filter(m => m.source_class !== 'local_video');
     const shouldSynthesizeVoice = Boolean(selectedSpokeId && allChatModels.length > 1);
     const spokeId = shouldSynthesizeVoice ? selectedSpokeId : null;
@@ -2554,6 +2657,7 @@ export default function ChatWorkspace({
             detail: {
               text: rawText,
               speechText,
+              requestId: beeTurnMeta?.requestId,
               coe: beeTurnMeta?.coe ?? null,
             },
           }));
@@ -2645,7 +2749,7 @@ export default function ChatWorkspace({
               // non-spokesperson responses and send to dugbee_brain_synthesize.
               // The synthesis result is spoken back to the user via DugBee TTS.
               // If no spokesperson (or only one model), speak the direct response.
-              if (isVoiceTrigger && !voiceResponseSent) {
+              if (isVoiceTrigger && shouldSpeakBeeResponse && !voiceResponseSent) {
                 voiceResponseSent = true;
                 if (spokeId && expandedInstances.length > 0) {
                   // Build the responses array for synthesis

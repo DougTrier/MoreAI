@@ -1535,7 +1535,26 @@ fn extract_server_script(app: &AppHandle) -> Result<PathBuf, String> {
         .app_data_dir()
         .map_err(|e| format!("browser script app data dir: {e}"))?;
     let p = dir.join("browser_server.py");
-    std::fs::write(&p, SERVER_SCRIPT).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("browser script dir: {e}"))?;
+    let needs_write = match std::fs::read_to_string(&p) {
+        Ok(existing) => existing != SERVER_SCRIPT,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
+            return Err(format!(
+                "Cannot inspect browser helper script at {}: {e}",
+                p.display()
+            ));
+        }
+    };
+    if needs_write {
+        std::fs::write(&p, SERVER_SCRIPT).map_err(|e| {
+            format!(
+                "Cannot write browser helper script at {}: {e}. \
+                 Your security software may be blocking this optional browser agent.",
+                p.display()
+            )
+        })?;
+    }
     Ok(p)
 }
 

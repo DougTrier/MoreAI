@@ -42,7 +42,7 @@ The full scoped Playwright release traversal passed twice in a row at the primar
 
 ## Records
 
-- Full release report: `G:\More AI by Trier OS\Release Verification Report 6-19-2026.MD`
+- Full release report: `G:\More AI by Trier OS\docs\Release Verification Report 6-19-2026.MD`
 - Playwright spec: `G:\More AI by Trier OS\e2e\release-verification.spec.ts`
 - Screenshots folder: `G:\More AI by Trier OS\test-results\release-verification-1920x1080\screenshots`
 - Discovery JSON: `G:\More AI by Trier OS\test-results\release-verification-1920x1080\pass-1-discovery.json`

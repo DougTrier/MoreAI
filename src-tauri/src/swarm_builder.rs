@@ -540,9 +540,11 @@ pub async fn build_swarm_config(
     // IDs to exclude — used by the frontend backfill loop when health-checked models
     // all failed and we need a fresh batch without repeating the same candidates.
     exclude_model_ids: Option<Vec<String>>,
+    api_only_fallback: Option<bool>,
 ) -> Result<SwarmConfiguration, String> {
     let registry = crate::commands::easy_swarm::load_model_registry(&app)?;
     let headroom = calculate_headroom_pure(&profile, &registry, &intent);
+    let api_only_fallback = api_only_fallback.unwrap_or(false);
 
     let mut pending_downloads: Vec<String> = Vec::new();
     let mut pending_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -551,36 +553,47 @@ pub async fn build_swarm_config(
     let mut ram_lanes = Vec::new();
     let mut api_lane_model_ids = Vec::new();
 
-    // Get local ollama library
-    let local_models = crate::commands::ollama::list_local_ollama_models()
-        .await
-        .unwrap_or_default();
-    let local_tags: std::collections::HashSet<String> =
-        local_models.into_iter().map(|m| m.name).collect();
+    // Get local ollama library. API-first fallback mode skips local runtime
+    // probing so slow/stopped local services cannot block API-backed swarms.
+    let local_tags: std::collections::HashSet<String> = if api_only_fallback {
+        std::collections::HashSet::new()
+    } else {
+        crate::commands::ollama::list_local_ollama_models()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| m.name)
+            .collect()
+    };
 
     // Get installed llama.cpp models from DB — these cover the CPU/RAM lane.
     // Only ONE model is used: llama-server loads a single GGUF at a time.
     // Prefer instruction-tuned models; deprioritize embedding/specialized models
     // (trilm, embed) which are not suitable for open-ended chat.
-    let llama_cpp_rows = sqlx::query_as::<_, (String, String)>(
-        r#"SELECT id, model_name FROM model_selection_view
-           WHERE provider_type = 'llama_cpp' AND selection_status = 'selectable'
-           ORDER BY
-             CASE
-               WHEN LOWER(model_name) LIKE '%instruct%' THEN 0
-               WHEN LOWER(model_name) LIKE '%chat%'     THEN 1
-               WHEN LOWER(model_name) LIKE '%trilm%'    THEN 9
-               WHEN LOWER(model_name) LIKE '%embed%'    THEN 9
-               ELSE 5
-             END,
-             model_name
-           LIMIT 1"#,
-    )
-    .fetch_all(&*state.pool)
-    .await
-    .unwrap_or_default();
-    let llama_cpp_lane_model_ids: Vec<String> =
-        llama_cpp_rows.into_iter().map(|(id, _)| id).collect();
+    let llama_cpp_lane_model_ids: Vec<String> = if api_only_fallback {
+        Vec::new()
+    } else {
+        sqlx::query_as::<_, (String, String)>(
+            r#"SELECT id, model_name FROM model_selection_view
+               WHERE provider_type = 'llama_cpp' AND selection_status = 'selectable'
+               ORDER BY
+                 CASE
+                   WHEN LOWER(model_name) LIKE '%instruct%' THEN 0
+                   WHEN LOWER(model_name) LIKE '%chat%'     THEN 1
+                   WHEN LOWER(model_name) LIKE '%trilm%'    THEN 9
+                   WHEN LOWER(model_name) LIKE '%embed%'    THEN 9
+                   ELSE 5
+                 END,
+                 model_name
+               LIMIT 1"#,
+        )
+        .fetch_all(&*state.pool)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect()
+    };
     let has_llama_cpp = !llama_cpp_lane_model_ids.is_empty();
 
     let mut total_download_size_mb: u64 = 0;
@@ -591,26 +604,27 @@ pub async fn build_swarm_config(
     // matching so locally installed variants are used instead of re-downloading.
     // When a local match is found, register it in the models DB immediately so
     // ChatWorkspace auto-select can find it by model_name.
-    let now_ts = chrono::Utc::now().to_rfc3339();
-    for tag in headroom.gpu_model_slots {
-        if let Some(local_match) = local_ollama_family_match(&local_tags, &tag) {
-            // Skip if this local model is already in a lane — two registry candidates
-            // (different quants) can resolve to the same installed model tag; running
-            // the same model twice adds no diversity and wastes VRAM.
-            if !gpu_lanes_seen.insert(local_match.clone()) {
-                continue;
-            }
-            gpu_lanes.push(local_match.clone());
-            // Ensure it's in the models DB — only insert if no row already exists
-            // for this model_name+provider_type combination, so repeated swarm
-            // activations never accumulate duplicate rows.
-            let reg_id = uuid::Uuid::new_v4().to_string();
-            let display = local_match
-                .split(':')
-                .next()
-                .unwrap_or(&local_match)
-                .replace(['-', '_'], " ");
-            let _ = sqlx::query!(
+    if !api_only_fallback {
+        let now_ts = chrono::Utc::now().to_rfc3339();
+        for tag in headroom.gpu_model_slots {
+            if let Some(local_match) = local_ollama_family_match(&local_tags, &tag) {
+                // Skip if this local model is already in a lane — two registry candidates
+                // (different quants) can resolve to the same installed model tag; running
+                // the same model twice adds no diversity and wastes VRAM.
+                if !gpu_lanes_seen.insert(local_match.clone()) {
+                    continue;
+                }
+                gpu_lanes.push(local_match.clone());
+                // Ensure it's in the models DB — only insert if no row already exists
+                // for this model_name+provider_type combination, so repeated swarm
+                // activations never accumulate duplicate rows.
+                let reg_id = uuid::Uuid::new_v4().to_string();
+                let display = local_match
+                    .split(':')
+                    .next()
+                    .unwrap_or(&local_match)
+                    .replace(['-', '_'], " ");
+                let _ = sqlx::query!(
                 "INSERT INTO models
                    (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,
                     model_name, enabled, supports_streaming, cost_tier, shareable, created_at, updated_at)
@@ -622,22 +636,23 @@ pub async fn build_swarm_config(
             )
             .execute(&*state.pool)
             .await;
-        } else {
-            // Not installed — only queue one pending download per unique tag
-            if pending_seen.insert(tag.clone()) {
-                // Also skip if we already have a download queued that resolves to the
-                // same family (e.g., two quants of qwen2.5 — only download one)
-                let base = tag.split('-').next().unwrap_or(&tag).to_string();
-                let already_queued = pending_downloads
-                    .iter()
-                    .any(|t| t.split('-').next().unwrap_or(t) == base);
-                if !already_queued {
-                    gpu_lanes.push(tag.clone());
-                    pending_downloads.push(tag.clone());
-                    if let Some(vram_mb) =
-                        crate::commands::easy_swarm::estimate_vram_for_tag(&registry, &tag)
-                    {
-                        total_download_size_mb += vram_mb as u64;
+            } else {
+                // Not installed — only queue one pending download per unique tag
+                if pending_seen.insert(tag.clone()) {
+                    // Also skip if we already have a download queued that resolves to the
+                    // same family (e.g., two quants of qwen2.5 — only download one)
+                    let base = tag.split('-').next().unwrap_or(&tag).to_string();
+                    let already_queued = pending_downloads
+                        .iter()
+                        .any(|t| t.split('-').next().unwrap_or(t) == base);
+                    if !already_queued {
+                        gpu_lanes.push(tag.clone());
+                        pending_downloads.push(tag.clone());
+                        if let Some(vram_mb) =
+                            crate::commands::easy_swarm::estimate_vram_for_tag(&registry, &tag)
+                        {
+                            total_download_size_mb += vram_mb as u64;
+                        }
                     }
                 }
             }
@@ -648,7 +663,7 @@ pub async fn build_swarm_config(
     // If llama.cpp models are installed, they cover the CPU/RAM slot — skip
     // any Ollama download for that tier to avoid downloading a duplicate copy
     // of a model the user already has as a GGUF file.
-    if !has_llama_cpp {
+    if !api_only_fallback && !has_llama_cpp {
         for tag in headroom.ram_model_slots {
             ram_lanes.push(tag.clone());
             if !local_tags.contains(&tag) && pending_seen.insert(tag.clone()) {

@@ -36,6 +36,7 @@ import type { ModelRecord } from '../types/models';
 
 const OLLAMA_EXTERNAL_DOWNLOAD_CONFIRM =
   'More AI will download the Ollama Windows installer from https://ollama.com/download before installing the managed external runtime. Continue?';
+const MORE_AI_SAFE_MODE_STORAGE_KEY = 'more_ai_safe_mode_enabled';
 
 function confirmOllamaExternalDownload(): boolean {
   return typeof window !== 'undefined' && window.confirm(OLLAMA_EXTERNAL_DOWNLOAD_CONFIRM);
@@ -425,6 +426,14 @@ interface ProviderInfo {
   provider_type: string;
 }
 
+interface EnterpriseHealthRow {
+  id: string;
+  label: string;
+  status: 'ok' | 'warning' | 'degraded' | 'blocked' | 'unknown';
+  detail: string;
+  lastKnownGood?: string | null;
+}
+
 const formatOfflineBytes = (bytes: number) => {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
   if (bytes >= 1024 ** 4) return `${(bytes / 1024 ** 4).toFixed(2)} TB`;
@@ -448,6 +457,41 @@ const databaseStatusStyle = (status?: string): CSSProperties => {
   if (normalized === 'ok') return { color: 'var(--color-success)', borderColor: 'rgba(52,211,153,0.35)', background: 'rgba(52,211,153,0.10)' };
   if (normalized.includes('warning') || normalized.includes('recovery') || normalized.includes('degraded')) return { color: 'var(--color-warning)', borderColor: 'rgba(251,191,36,0.35)', background: 'rgba(251,191,36,0.10)' };
   return { color: 'var(--color-error)', borderColor: 'rgba(248,113,113,0.35)', background: 'rgba(248,113,113,0.10)' };
+};
+
+const ENTERPRISE_HEALTH_LKG_PREFIX = 'more_ai_lkg_';
+
+const enterpriseHealthLkgKey = (id: string) => `${ENTERPRISE_HEALTH_LKG_PREFIX}${id}`;
+
+const rememberEnterpriseLastKnownGood = (id: string) => {
+  try {
+    localStorage.setItem(enterpriseHealthLkgKey(id), new Date().toISOString());
+  } catch {
+    // localStorage can be unavailable in hardened WebView profiles.
+  }
+};
+
+const readEnterpriseLastKnownGood = (id: string): string | null => {
+  try {
+    return localStorage.getItem(enterpriseHealthLkgKey(id));
+  } catch {
+    return null;
+  }
+};
+
+const formatEnterpriseLastKnownGood = (value?: string | null) => {
+  if (!value) return 'No successful check recorded yet.';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString();
+};
+
+const enterpriseHealthStatusStyle = (status: EnterpriseHealthRow['status']): CSSProperties => {
+  if (status === 'ok') return { color: 'var(--color-success)', borderColor: 'rgba(52,211,153,0.35)', background: 'rgba(52,211,153,0.10)' };
+  if (status === 'blocked') return { color: 'var(--color-warning)', borderColor: 'rgba(251,191,36,0.40)', background: 'rgba(251,191,36,0.12)' };
+  if (status === 'warning') return { color: 'var(--color-warning)', borderColor: 'rgba(251,191,36,0.35)', background: 'rgba(251,191,36,0.10)' };
+  if (status === 'degraded') return { color: 'var(--color-error)', borderColor: 'rgba(248,113,113,0.40)', background: 'rgba(248,113,113,0.12)' };
+  return { color: 'var(--color-text-secondary)', borderColor: 'rgba(148,163,184,0.30)', background: 'rgba(148,163,184,0.08)' };
 };
 
 const starterTrackStyle: CSSProperties = {
@@ -2512,7 +2556,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                   <strong style={{ color: 'var(--color-text-primary)', fontSize: 13 }}>Key Store</strong>
                   <span
                     style={{
-                      ...databaseStatusStyle(databaseHealthReport.keyStoreProcessState.available ? 'ok' : 'degraded'),
+                      ...databaseStatusStyle(databaseHealthReport.keyStoreProcessState.status),
                       border: '1px solid',
                       borderRadius: 999,
                       padding: '2px 7px',
@@ -4814,6 +4858,11 @@ function DatabasePanel() {
   const [loading, setLoading] = useState(true);
   const [cleaning, setCleaning] = useState(false);
   const [cleanResult, setCleanResult] = useState<string | null>(null);
+  const [diagnosticExportPath, setDiagnosticExportPath] = useState<string | null>(null);
+  const [diagnosticExporting, setDiagnosticExporting] = useState(false);
+  const [enterpriseHealthRows, setEnterpriseHealthRows] = useState<EnterpriseHealthRow[]>([]);
+  const [enterpriseHealthLoading, setEnterpriseHealthLoading] = useState(false);
+  const [enterpriseHealthUpdatedAt, setEnterpriseHealthUpdatedAt] = useState<string | null>(null);
 
   const loadStats = useCallback(async () => {
     setLoading(true);
@@ -4845,6 +4894,185 @@ function DatabasePanel() {
     }
   };
 
+  const handleExportDiagnostics = async () => {
+    setDiagnosticExporting(true);
+    setDiagnosticExportPath(null);
+    try {
+      const path = await invoke<string>('export_enterprise_diagnostic_bundle');
+      setDiagnosticExportPath(path);
+    } catch (e) {
+      setDiagnosticExportPath(`Export failed: ${String(e)}`);
+    } finally {
+      setDiagnosticExporting(false);
+    }
+  };
+
+  const loadEnterpriseHealth = useCallback(async () => {
+    setEnterpriseHealthLoading(true);
+    const safeModeEnabled = (() => {
+      try { return localStorage.getItem(MORE_AI_SAFE_MODE_STORAGE_KEY) === 'true'; } catch { return false; }
+    })();
+
+    const [
+      databaseResult,
+      keyStoreResult,
+      runtimeResult,
+      providersResult,
+      ttsResult,
+    ] = await Promise.allSettled([
+      invoke<DatabaseHealthReport>('get_database_health_report'),
+      invoke<KeyStoreHealthStatus>('get_key_store_health'),
+      invoke<RuntimeDependencyReport>('list_runtime_dependency_status'),
+      invoke<ProviderInfo[]>('list_configured_providers'),
+      invoke<boolean>('bee_tts_status'),
+    ]);
+
+    const rows: EnterpriseHealthRow[] = [];
+    const databaseReport = databaseResult.status === 'fulfilled' ? databaseResult.value : null;
+    const keyStoreHealth = keyStoreResult.status === 'fulfilled'
+      ? keyStoreResult.value
+      : databaseReport?.keyStoreProcessState ?? null;
+    const runtimeReport = runtimeResult.status === 'fulfilled' ? runtimeResult.value : null;
+    const providers = providersResult.status === 'fulfilled' ? providersResult.value : null;
+    const ttsReady = ttsResult.status === 'fulfilled' ? ttsResult.value : null;
+
+    if (keyStoreHealth?.available && keyStoreHealth.status === 'ok') {
+      rememberEnterpriseLastKnownGood('key_store');
+    }
+    rows.push({
+      id: 'key_store',
+      label: 'API key store',
+      status: keyStoreHealth?.available && keyStoreHealth.status === 'ok'
+        ? 'ok'
+        : keyStoreHealth?.available
+          ? 'warning'
+          : keyStoreHealth
+            ? 'degraded'
+            : 'unknown',
+      detail: keyStoreHealth
+        ? (keyStoreHealth.status === 'ok'
+          ? 'keys.db is initialized and encrypted keys can be read through the key-store process.'
+          : keyStoreHealth.degradedReason || 'API key storage is degraded; provider keys cannot be saved or read until fixed.')
+        : `Key-store health check failed: ${keyStoreResult.status === 'rejected' ? String(keyStoreResult.reason) : 'unknown'}`,
+      lastKnownGood: readEnterpriseLastKnownGood('key_store'),
+    });
+
+    if (databaseReport?.overallStatus === 'ok') {
+      rememberEnterpriseLastKnownGood('database_health');
+    }
+    const dbProblems = databaseReport?.databases.filter(db => db.status !== 'ok') ?? [];
+    rows.push({
+      id: 'database_health',
+      label: 'Main, memory, scores, provenance DBs',
+      status: databaseReport
+        ? (databaseReport.overallStatus === 'ok' ? 'ok' : dbProblems.some(db => db.fatalToStartup) ? 'degraded' : 'warning')
+        : 'unknown',
+      detail: databaseReport
+        ? (dbProblems.length === 0
+          ? 'All primary database files and WAL/SHM sidecars reported healthy.'
+          : `${dbProblems.length} database health item(s) need attention; open Database Health details before release.`)
+        : `Database health check failed: ${databaseResult.status === 'rejected' ? String(databaseResult.reason) : 'unknown'}`,
+      lastKnownGood: readEnterpriseLastKnownGood('database_health'),
+    });
+
+    const runtimeWarnings = runtimeReport ? runtimeReport.warning_count + runtimeReport.missing_count : 0;
+    if (runtimeReport && runtimeWarnings === 0) {
+      rememberEnterpriseLastKnownGood('local_runtimes');
+    }
+    rows.push({
+      id: 'local_runtimes',
+      label: 'Local runtimes and bundled dependencies',
+      status: runtimeReport ? (runtimeWarnings === 0 ? 'ok' : 'warning') : 'unknown',
+      detail: runtimeReport
+        ? `${runtimeReport.installed_count} runtime/dependency item(s) ready, ${runtimeReport.warning_count} warning, ${runtimeReport.missing_count} missing.`
+        : `Runtime dependency check failed: ${runtimeResult.status === 'rejected' ? String(runtimeResult.reason) : 'unknown'}`,
+      lastKnownGood: readEnterpriseLastKnownGood('local_runtimes'),
+    });
+
+    const runningSidecars = runtimeReport?.dependencies.filter(dep => dep.running).map(dep => dep.label) ?? [];
+    if (runningSidecars.length > 0) {
+      rememberEnterpriseLastKnownGood('sidecar_startup');
+    }
+    rows.push({
+      id: 'sidecar_startup',
+      label: 'Sidecars',
+      status: runtimeReport ? (runningSidecars.length > 0 ? 'ok' : 'warning') : 'unknown',
+      detail: runtimeReport
+        ? (runningSidecars.length > 0
+          ? `Running sidecar/runtime checks: ${runningSidecars.slice(0, 3).join(', ')}${runningSidecars.length > 3 ? '...' : ''}.`
+          : 'No sidecar currently reports running; start feature-specific sidecars from the feature that needs them.')
+        : 'Runtime dependency status is unavailable.',
+      lastKnownGood: readEnterpriseLastKnownGood('sidecar_startup'),
+    });
+
+    if (ttsReady) {
+      rememberEnterpriseLastKnownGood('tts');
+    }
+    rows.push({
+      id: 'tts',
+      label: 'DugBee TTS',
+      status: ttsReady === true ? 'ok' : ttsReady === false ? 'warning' : 'unknown',
+      detail: ttsReady === true
+        ? 'Bee TTS sidecar answered health successfully.'
+        : ttsReady === false
+          ? 'Bee TTS is not ready; text replies and Web Speech fallback may still work.'
+          : `Bee TTS health check failed: ${ttsResult.status === 'rejected' ? String(ttsResult.reason) : 'unknown'}`,
+      lastKnownGood: readEnterpriseLastKnownGood('tts'),
+    });
+
+    if (providers && providers.length > 0) {
+      rememberEnterpriseLastKnownGood('model_provider');
+    }
+    rows.push({
+      id: 'model_provider',
+      label: 'Model providers',
+      status: safeModeEnabled ? 'blocked' : providers ? (providers.length > 0 ? 'ok' : 'warning') : 'unknown',
+      detail: safeModeEnabled
+        ? 'Safe Mode is on; external provider scans and DugBee provider-backed brain requests are blocked.'
+        : providers
+          ? (providers.length > 0
+            ? `${providers.length} configured provider route(s). Provider calls still require user-triggered requests.`
+            : 'No hosted provider routes are configured; local models and local DugBee skills can still work.')
+          : `Provider list check failed: ${providersResult.status === 'rejected' ? String(providersResult.reason) : 'unknown'}`,
+      lastKnownGood: readEnterpriseLastKnownGood('model_provider'),
+    });
+
+    rows.push({
+      id: 'network_policy',
+      label: 'Network policy',
+      status: safeModeEnabled ? 'blocked' : 'ok',
+      detail: safeModeEnabled
+        ? 'Safe Mode blocks external network requests from provider scans and DugBee live/provider calls.'
+        : 'External calls remain user-triggered and scoped to documented provider, DugBee, model-weight, and optional P2P domains.',
+      lastKnownGood: readEnterpriseLastKnownGood('network_policy'),
+    });
+
+    rows.push({
+      id: 'dugbee_skill',
+      label: 'DugBee skills',
+      status: readEnterpriseLastKnownGood('dugbee_skill') ? 'ok' : 'unknown',
+      detail: readEnterpriseLastKnownGood('dugbee_skill')
+        ? 'A DugBee skill/model turn completed successfully in this profile.'
+        : 'No completed DugBee skill/model turn has been recorded in this profile yet.',
+      lastKnownGood: readEnterpriseLastKnownGood('dugbee_skill'),
+    });
+
+    setEnterpriseHealthRows(rows);
+    setEnterpriseHealthUpdatedAt(new Date().toISOString());
+    setEnterpriseHealthLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void loadEnterpriseHealth();
+    const reload = () => { void loadEnterpriseHealth(); };
+    window.addEventListener('more-ai:safe-mode-changed', reload);
+    window.addEventListener('storage', reload);
+    return () => {
+      window.removeEventListener('more-ai:safe-mode-changed', reload);
+      window.removeEventListener('storage', reload);
+    };
+  }, [loadEnterpriseHealth]);
+
   const getBarWidth = (mb: number, max: number) => {
     const minW = 2;
     const w = Math.max(minW, Math.min(100, (mb / max) * 100));
@@ -4860,6 +5088,102 @@ function DatabasePanel() {
       <p className="settings-description">
         Manage your local ledger and state.
       </p>
+
+      <div className="gov-card" style={{ maxWidth: 680, marginTop: 20 }}>
+        <div className="gov-card-header">
+          <h3>Enterprise AV / EDR Setup</h3>
+        </div>
+        <div style={{ padding: '16px 20px', display: 'grid', gap: 10, fontSize: 13, lineHeight: 1.5, color: 'var(--color-text-secondary)' }}>
+          <div>
+            Add trust entries for <strong style={{ color: 'var(--color-text-primary)' }}>MoreAI.exe</strong>, the user AppData database folder, <strong style={{ color: 'var(--color-text-primary)' }}>keys.db</strong> with WAL/SHM sidecars, <strong style={{ color: 'var(--color-text-primary)' }}>keys.live-recovery.db</strong>, <strong style={{ color: 'var(--color-text-primary)' }}>keys.meta</strong>, and the extracted bundled Python runtime.
+          </div>
+          <div>
+            Allow outbound HTTPS only to configured model providers, DugBee weather/news/geocoding providers, approved model-weight hosts, and optional P2P relay domains. API keys are never included in diagnostics or allowlist text.
+          </div>
+          <div>
+            If Bitdefender or Windows Security quarantines database sidecars, restore the files, re-open More AI, check Database Health, then re-save provider keys if the key store reports a verified failure.
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <button
+              className="btn-secondary"
+              onClick={handleExportDiagnostics}
+              disabled={diagnosticExporting}
+              style={{ fontSize: 13, padding: '8px 14px' }}
+            >
+              {diagnosticExporting ? 'Exporting...' : 'Export Redacted Diagnostics'}
+            </button>
+            {diagnosticExportPath && (
+              <span style={{ fontSize: 11, color: diagnosticExportPath.startsWith('Export failed') ? 'var(--color-error)' : 'var(--color-text-dim)', wordBreak: 'break-all' }}>
+                {diagnosticExportPath}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="gov-card" style={{ maxWidth: 680, marginTop: 20 }}>
+        <div className="gov-card-header">
+          <h3>Unified Enterprise Health</h3>
+          <button
+            className="btn-secondary"
+            onClick={() => { void loadEnterpriseHealth(); }}
+            disabled={enterpriseHealthLoading}
+            style={{ fontSize: 12, padding: '6px 12px' }}
+          >
+            {enterpriseHealthLoading ? 'Checking...' : 'Refresh'}
+          </button>
+        </div>
+        <div style={{ padding: '16px 20px', display: 'grid', gap: 10 }}>
+          {enterpriseHealthRows.map(row => (
+            <div
+              key={row.id}
+              data-testid={`enterprise-health-${row.id}`}
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                gap: 12,
+                alignItems: 'start',
+                borderBottom: '1px solid var(--color-border)',
+                paddingBottom: 10,
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                {row.label}
+              </div>
+              <span
+                style={{
+                  ...enterpriseHealthStatusStyle(row.status),
+                  border: '1px solid',
+                  borderRadius: 6,
+                  padding: '3px 8px',
+                  textTransform: 'uppercase',
+                  fontSize: 10,
+                  fontWeight: 800,
+                  textAlign: 'center',
+                }}
+              >
+                {row.status}
+              </span>
+              <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+                <div>{row.detail}</div>
+                <div style={{ color: 'var(--color-text-dim)', marginTop: 3 }}>
+                  Last known good: {formatEnterpriseLastKnownGood(row.lastKnownGood)}
+                </div>
+              </div>
+            </div>
+          ))}
+          {enterpriseHealthRows.length === 0 && (
+            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+              {enterpriseHealthLoading ? 'Checking enterprise health...' : 'No health snapshot loaded yet.'}
+            </div>
+          )}
+          {enterpriseHealthUpdatedAt && (
+            <div style={{ fontSize: 11, color: 'var(--color-text-dim)' }}>
+              Snapshot: {formatEnterpriseLastKnownGood(enterpriseHealthUpdatedAt)}
+            </div>
+          )}
+        </div>
+      </div>
 
       {loading && !stats ? (
         <div style={{ marginTop: 20 }}>Loading...</div>
@@ -5190,6 +5514,9 @@ function DugBeeStartupPanel() {
   const [coeActive, setCoeActive] = useState<boolean>(() => {
     try { return localStorage.getItem(COE_ACTIVE_STORAGE_KEY) !== 'false'; } catch { return true; }
   });
+  const [safeMode, setSafeMode] = useState<boolean>(() => {
+    try { return localStorage.getItem(MORE_AI_SAFE_MODE_STORAGE_KEY) === 'true'; } catch { return false; }
+  });
 
   const updateQuietMode = (enabled: boolean) => {
     setQuietMode(enabled);
@@ -5200,6 +5527,13 @@ function DugBeeStartupPanel() {
     setCoeActive(enabled);
     try { localStorage.setItem(COE_ACTIVE_STORAGE_KEY, String(enabled)); } catch {}
     window.dispatchEvent(new StorageEvent('storage', { key: COE_ACTIVE_STORAGE_KEY, newValue: String(enabled) }));
+  };
+
+  const updateSafeMode = (enabled: boolean) => {
+    setSafeMode(enabled);
+    try { localStorage.setItem(MORE_AI_SAFE_MODE_STORAGE_KEY, String(enabled)); } catch {}
+    window.dispatchEvent(new StorageEvent('storage', { key: MORE_AI_SAFE_MODE_STORAGE_KEY, newValue: String(enabled) }));
+    window.dispatchEvent(new CustomEvent('more-ai:safe-mode-changed'));
   };
 
   return (
@@ -5242,6 +5576,19 @@ function DugBeeStartupPanel() {
             <span>
               Keep COE active at startup for context, routing, and screen-aware guidance.
               This does not let COE write files, call providers, or run actions without a clear request.
+            </span>
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+            <input
+              type="checkbox"
+              checked={safeMode}
+              onChange={event => updateSafeMode(event.target.checked)}
+              data-testid="more-ai-safe-mode-toggle"
+              style={{ marginTop: 3 }}
+            />
+            <span>
+              Safe Mode: disable external provider scans and DugBee OS launching while keeping local chat, local diagnostics, and local-only skills available.
             </span>
           </label>
 
@@ -5518,6 +5865,12 @@ export default function SettingsWorkspace({ initialSection, onNavigate, gpuVram 
             onClick={() => setActiveSection('dugbee')}
           >
             DugBee
+          </li>
+          <li
+            className={`settings-nav-item ${activeSection === 'database' ? 'active' : ''}`}
+            onClick={() => setActiveSection('database')}
+          >
+            Database Storage
           </li>
           <li
             className={`settings-nav-item ${activeSection === 'p2p' ? 'active' : ''}`}

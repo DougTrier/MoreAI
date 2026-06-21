@@ -1,8 +1,8 @@
 //! Live context tools for COE / DugBee.
 //!
 //! Weather uses Open-Meteo because it is free and does not require an API key.
-//! News and events are intentionally provider-gated in the frontend contract
-//! until a user configures a source.
+//! News uses Google News RSS because it is a low-friction live source for
+//! headlines and topic searches without storing another user credential.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -129,6 +129,41 @@ pub struct WeatherAlertsToolResult {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewsLookupInput {
+    pub tool: String,
+    pub query_text: String,
+    pub location_label: Option<String>,
+    pub city: Option<String>,
+    pub state: Option<String>,
+    pub country: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewsItemSummary {
+    pub title: String,
+    pub publisher: Option<String>,
+    pub published_at: Option<String>,
+    pub link: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewsToolResult {
+    pub tool: String,
+    pub status: String,
+    pub provider: String,
+    pub source_url: String,
+    pub generated_at: String,
+    pub stale: bool,
+    pub cache_ttl_ms: u64,
+    pub query_label: String,
+    pub items: Vec<NewsItemSummary>,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 struct ResolvedLocation {
     lat: f64,
@@ -147,6 +182,8 @@ fn cache_ttl_ms(tool: &str) -> u64 {
         "weather.current" | "weather.jacket_judgment" | "weather.alerts" => 5 * 60 * 1000,
         "weather.precipitation_risk" => 10 * 60 * 1000,
         "weather.forecast" => 30 * 60 * 1000,
+        "news.local_events" => 10 * 60 * 1000,
+        "news.topics_today" | "news.location_search" => 5 * 60 * 1000,
         _ => 5 * 60 * 1000,
     }
 }
@@ -195,6 +232,297 @@ fn empty_alerts_result(
         alerts: Vec::new(),
         error,
     }
+}
+
+fn encode_news_query(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>()
+}
+
+fn news_location_label(input: &NewsLookupInput) -> Option<String> {
+    clean(input.location_label.as_ref(), 120).or_else(|| {
+        let parts = [
+            clean(input.city.as_ref(), 80),
+            clean(input.state.as_ref(), 40),
+            clean(input.country.as_ref(), 40),
+        ];
+        let label = parts
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if label.is_empty() {
+            None
+        } else {
+            Some(label)
+        }
+    })
+}
+
+fn normalize_news_query(value: &str) -> String {
+    value
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn is_generic_top_news_query(query: &str) -> bool {
+    let normalized = normalize_news_query(query);
+    matches!(
+        normalized.as_str(),
+        "" | "news"
+            | "the news"
+            | "headlines"
+            | "top stories"
+            | "top news"
+            | "today s news"
+            | "todays news"
+            | "today s headlines"
+            | "todays headlines"
+            | "what is the news"
+            | "whats the news"
+            | "what s the news"
+            | "what happened today"
+            | "what is happening today"
+            | "what s happening today"
+            | "tell me the news"
+            | "give me the news"
+            | "show me the news"
+    )
+}
+
+fn append_news_recency(search: String, hours: i64) -> String {
+    if search.to_ascii_lowercase().contains("when:") {
+        return search;
+    }
+    let days = ((hours + 23) / 24).max(1);
+    format!("{search} when:{days}d")
+}
+
+fn build_news_query(input: &NewsLookupInput) -> (String, String) {
+    let query = clean_text(Some(input.query_text.as_str()), 180).unwrap_or_default();
+    let location = news_location_label(input);
+    if input.tool == "news.topics_today" && is_generic_top_news_query(&query) {
+        return ("today's top stories".to_string(), String::new());
+    }
+    let mut search = query;
+    let mut label = search.clone();
+    if input.tool == "news.local_events" {
+        search = if let Some(location) = location {
+            format!("events near {location}")
+        } else if search.is_empty() {
+            "local events".to_string()
+        } else {
+            search
+        };
+        label = search.clone();
+        search = append_news_recency(search, fresh_news_window_hours(&input.tool));
+    } else if input.tool == "news.location_search" {
+        if let Some(location) = location {
+            let normalized = normalize_news_query(&search);
+            let generic_location_news =
+                normalized.contains("news") && !normalized.contains("about");
+            if generic_location_news {
+                label = format!("fresh local headlines for {location}");
+                search = format!("{location} local news");
+            } else if !search.to_lowercase().contains(&location.to_lowercase()) {
+                search = format!("{search} {location}");
+                label = search.clone();
+            } else {
+                label = search.clone();
+            }
+        }
+        search = append_news_recency(search, fresh_news_window_hours(&input.tool));
+    } else if search.is_empty() {
+        search = "top news today".to_string();
+        label = "top news today".to_string();
+    } else {
+        label = search.clone();
+        search = append_news_recency(search, fresh_news_window_hours(&input.tool));
+    }
+    (label, search)
+}
+
+fn fresh_news_window_hours(tool: &str) -> i64 {
+    match tool {
+        "news.local_events" => 14 * 24,
+        _ => 48,
+    }
+}
+
+fn parse_news_published_at(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc2822(value)
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .or_else(|_| {
+            chrono::DateTime::parse_from_rfc3339(value).map(|dt| dt.with_timezone(&chrono::Utc))
+        })
+        .ok()
+}
+
+fn split_google_news_title(title: String, publisher: Option<String>) -> (String, Option<String>) {
+    if publisher.is_some() {
+        return (title, publisher);
+    }
+    if let Some((headline, source)) = title.rsplit_once(" - ") {
+        let headline = headline.trim();
+        let source = source.trim();
+        if !headline.is_empty() && !source.is_empty() {
+            return (headline.to_string(), Some(source.to_string()));
+        }
+    }
+    (title, publisher)
+}
+
+fn parse_google_news_rss(xml: &str, limit: usize) -> Vec<NewsItemSummary> {
+    use quick_xml::events::Event;
+    use quick_xml::Reader;
+
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut in_item = false;
+    let mut current_tag = String::new();
+    let mut title = String::new();
+    let mut link = String::new();
+    let mut publisher: Option<String> = None;
+    let mut published_at: Option<String> = None;
+    let mut items = Vec::new();
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(event)) => {
+                let name = String::from_utf8_lossy(event.name().as_ref()).to_string();
+                if name == "item" {
+                    in_item = true;
+                    current_tag.clear();
+                    title.clear();
+                    link.clear();
+                    publisher = None;
+                    published_at = None;
+                } else if in_item {
+                    current_tag = name;
+                }
+            }
+            Ok(Event::Text(event)) => {
+                if in_item {
+                    let text = event.unescape().map(|v| v.into_owned()).unwrap_or_default();
+                    match current_tag.as_str() {
+                        "title" => title.push_str(&text),
+                        "link" => link.push_str(&text),
+                        "source" => publisher = Some(text),
+                        "pubDate" => published_at = Some(text),
+                        _ => {}
+                    }
+                }
+            }
+            Ok(Event::End(event)) => {
+                let name = String::from_utf8_lossy(event.name().as_ref()).to_string();
+                if name == "item" {
+                    let title = clean_text(Some(title.as_str()), 240).unwrap_or_default();
+                    let link = clean_text(Some(link.as_str()), 500).unwrap_or_default();
+                    if !title.is_empty() && !link.is_empty() {
+                        let (title, publisher) = split_google_news_title(title, publisher.clone());
+                        let published_at = published_at.as_ref().and_then(|s| {
+                            parse_news_published_at(s)
+                                .map(|dt| dt.to_rfc3339())
+                                .or_else(|| clean_text(Some(s.as_str()), 120))
+                        });
+                        items.push(NewsItemSummary {
+                            title,
+                            publisher: publisher.and_then(|s| clean_text(Some(s.as_str()), 120)),
+                            published_at,
+                            link,
+                        });
+                    }
+                    in_item = false;
+                    current_tag.clear();
+                    if items.len() >= limit {
+                        break;
+                    }
+                } else if in_item && name == current_tag {
+                    current_tag.clear();
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => break,
+            _ => {}
+        }
+    }
+    items
+}
+
+#[tauri::command]
+pub async fn lookup_news_live_context(input: NewsLookupInput) -> Result<NewsToolResult, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .user_agent("More AI by Trier OS live-context news")
+        .build()
+        .map_err(|e| format!("news client could not start: {e}"))?;
+
+    let (query_label, search_query) = build_news_query(&input);
+    let source_url = if search_query.trim().is_empty() {
+        "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en".to_string()
+    } else {
+        format!(
+            "https://news.google.com/rss/search?q={}&hl=en-US&gl=US&ceid=US:en",
+            encode_news_query(&search_query)
+        )
+    };
+
+    let response = client
+        .get(&source_url)
+        .send()
+        .await
+        .map_err(|e| format!("news provider request failed: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("news provider returned an error: {e}"))?;
+    let body = response
+        .text()
+        .await
+        .map_err(|e| format!("news provider response was not readable: {e}"))?;
+    let freshness_hours = fresh_news_window_hours(&input.tool);
+    let cutoff = chrono::Utc::now() - chrono::Duration::hours(freshness_hours);
+    let mut items = parse_google_news_rss(&body, 8);
+    items.retain(|item| {
+        item.published_at
+            .as_deref()
+            .and_then(parse_news_published_at)
+            .map(|published| published >= cutoff)
+            .unwrap_or(false)
+    });
+    items.truncate(5);
+    if items.is_empty() {
+        return Ok(NewsToolResult {
+            tool: input.tool.clone(),
+            status: "no_results".to_string(),
+            provider: "Google News RSS".to_string(),
+            source_url,
+            generated_at: chrono::Utc::now().to_rfc3339(),
+            stale: true,
+            cache_ttl_ms: cache_ttl_ms(&input.tool),
+            query_label,
+            items: Vec::new(),
+            error: Some(format!(
+                "No fresh Google News RSS items from the last {freshness_hours} hours."
+            )),
+        });
+    }
+
+    Ok(NewsToolResult {
+        tool: input.tool.clone(),
+        status: "ok".to_string(),
+        provider: "Google News RSS".to_string(),
+        source_url,
+        generated_at: chrono::Utc::now().to_rfc3339(),
+        stale: false,
+        cache_ttl_ms: cache_ttl_ms(&input.tool),
+        query_label,
+        items,
+        error: None,
+    })
 }
 
 fn value_f64(value: &Value, key: &str) -> Option<f64> {

@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
 import type { ModelRecord } from '../types/models';
-import { filterSelectableModels } from '../lib/modelUtils';
+import { filterSelectableModels, modelMatchesUseCase } from '../lib/modelUtils';
 import { registerCoeSurfaceAdapter } from '../lib/coeSurfaceContract';
 import type { CoeCapabilityDecisionSummary } from '../lib/coeCapabilityRegistry';
 import {
@@ -155,6 +155,52 @@ interface ModelOption {
   display_name: string;
   provider_type: string;
   role_badges: string[];
+}
+
+function toModelOption(model: ModelRecord): ModelOption {
+  return {
+    id: model.id,
+    display_name: model.display_name,
+    provider_type: model.provider_type,
+    role_badges: model.role_badges ?? [],
+  };
+}
+
+function isStaleOnlineApiSelectable(model: ModelRecord): boolean {
+  if (!model.enabled || model.source_class !== 'online_api') return false;
+  if (!modelMatchesUseCase(model, 'chat')) return false;
+
+  const availability = (model.availability_status ?? '').toLowerCase();
+  if (availability === 'deprecated') return false;
+
+  const selectionStatus = (model.selection_status ?? 'selectable').toLowerCase();
+  if (selectionStatus === 'hidden' || selectionStatus === 'reserved' || selectionStatus === 'occupied') {
+    return false;
+  }
+
+  const health = (model.health_status ?? '').toLowerCase();
+  if (/(key|auth|credential|unauthori[sz]ed|invalid|missing)/.test(health)) return false;
+
+  return true;
+}
+
+function getColosseumSelectableModels(allModels: ModelRecord[]): ModelOption[] {
+  const strict = filterSelectableModels(allModels, { purpose: 'chat' });
+  const onlineApiWithStaleHealth = allModels.filter(isStaleOnlineApiSelectable);
+
+  const byId = new Map<string, ModelRecord>();
+  for (const model of [...strict, ...onlineApiWithStaleHealth]) {
+    byId.set(model.id, model);
+  }
+
+  return Array.from(byId.values())
+    .sort((a, b) => {
+      const aCost = a.input_cost_per_mtok ?? Number.POSITIVE_INFINITY;
+      const bCost = b.input_cost_per_mtok ?? Number.POSITIVE_INFINITY;
+      return aCost - bCost
+        || a.display_name.localeCompare(b.display_name, undefined, { numeric: true, sensitivity: 'base' });
+    })
+    .map(toModelOption);
 }
 
 type ColosseumPacingModel = Pick<
@@ -6069,10 +6115,10 @@ function NewMatchModal({
     invoke<ModelRecord[]>('list_models')
       .then(all => {
         // Colosseum can launch real model work. Use the same chat-purpose
-        // selectability contract as Chat/Talk To so disabled, offline,
-        // deprecated, reserved, and wrong-purpose rows never become defaults.
-        const selectable = filterSelectableModels(all, { purpose: 'chat' })
-          .map(m => ({ id: m.id, display_name: m.display_name, provider_type: m.provider_type, role_badges: m.role_badges ?? [] }));
+        // selectability contract as Chat/Talk To. Online API routes may carry
+        // stale offline health from prior probes, so trust their key-backed
+        // selection_status while still keeping offline local runtimes hidden.
+        const selectable = getColosseumSelectableModels(all);
         setModels(selectable);
         setPlayerAId(current => {
           if (initialModelId && selectable.some(m => m.id === initialModelId)) return initialModelId;

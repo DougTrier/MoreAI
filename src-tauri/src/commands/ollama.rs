@@ -326,7 +326,7 @@ async fn register_ollama_model_in_db(
         .next()
         .unwrap_or(model_name)
         .replace(['-', '_'], " ");
-    let endpoint = "http://127.0.0.1:11434/v1";
+    let endpoint = "http://127.0.0.1:11434";
     sqlx::query!(
         "INSERT OR IGNORE INTO models
            (id, display_name, provider_type, endpoint_url, source_class, api_key_ref,

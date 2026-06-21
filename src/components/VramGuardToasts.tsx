@@ -1,6 +1,6 @@
 // Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '../lib/tauriEvents';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
@@ -20,10 +20,36 @@ export default function VramGuardToasts() {
   const [pressureOpen, setPressureOpen] = useState(false);
   const [recoveredOpen, setRecoveredOpen] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const restoreInFlightRef = useRef(false);
+  const restoreTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const scheduleRestoreNoticeClose = useCallback(() => {
+    if (restoreTimeoutRef.current) clearTimeout(restoreTimeoutRef.current);
+    restoreTimeoutRef.current = setTimeout(() => {
+      setRestoring(false);
+      setRecoveredOpen(false);
+      restoreInFlightRef.current = false;
+    }, 3000);
+  }, []);
+
+  const triggerRestore = useCallback(async () => {
+    if (restoreInFlightRef.current) return;
+    restoreInFlightRef.current = true;
+    setPressureOpen(false);
+    setRecoveredOpen(true);
+    setRestoring(true);
+    try {
+      await invoke('restore_vram_lane');
+    } catch (e) {
+      console.error('Failed to restore VRAM lane', e);
+      restoreInFlightRef.current = false;
+    } finally {
+      scheduleRestoreNoticeClose();
+    }
+  }, [scheduleRestoreNoticeClose]);
 
   useEffect(() => {
     let pressureTimeout: ReturnType<typeof setTimeout>;
-    let restoreTimeout: ReturnType<typeof setTimeout>;
 
     const unlisteners: (() => void)[] = [];
 
@@ -37,34 +63,21 @@ export default function VramGuardToasts() {
     }).then(u => unlisteners.push(u));
 
     listen<RecoveredPayload>('vram_guard:recovered', () => {
-      setPressureOpen(false);
-      setRecoveredOpen(true);
+      void triggerRestore();
     }).then(u => unlisteners.push(u));
 
     listen('swarm:restore_lane', () => {
       setRestoring(true);
-      clearTimeout(restoreTimeout);
-      restoreTimeout = setTimeout(() => {
-        setRestoring(false);
-        setRecoveredOpen(false);
-      }, 3000);
+      setRecoveredOpen(true);
+      scheduleRestoreNoticeClose();
     }).then(u => unlisteners.push(u));
 
     return () => {
       unlisteners.forEach(un => un());
       clearTimeout(pressureTimeout);
-      clearTimeout(restoreTimeout);
+      if (restoreTimeoutRef.current) clearTimeout(restoreTimeoutRef.current);
     };
-  }, []);
-
-  const handleRestore = async () => {
-    setRecoveredOpen(false);
-    try {
-      await invoke('restore_vram_lane');
-    } catch (e) {
-      console.error('Failed to restore VRAM lane', e);
-    }
-  };
+  }, [scheduleRestoreNoticeClose, triggerRestore]);
 
   if (!pressureOpen && !recoveredOpen) return null;
 
@@ -82,11 +95,6 @@ export default function VramGuardToasts() {
           <span className="vram-toast-text">
             {restoring ? t('vramguard.restoring', 'Restoring GPU lane…') : t('vramguard.recovered')}
           </span>
-          {!restoring && (
-            <button className="vram-toast-btn" onClick={handleRestore}>
-              {t('vramguard.restore')}
-            </button>
-          )}
           <button className="vram-toast-close" onClick={() => setRecoveredOpen(false)}>×</button>
         </div>
       )}

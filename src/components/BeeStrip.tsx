@@ -75,9 +75,11 @@ import {
 } from '../lib/coeLocationContext';
 import {
   buildLiveContextCacheKey,
+  buildNewsLookupInput,
   buildSportsLookupInput,
   buildWeatherLookupInput,
   classifyLiveContextRequest,
+  composeNewsLiveContextAnswer,
   composeNewsEventsProviderUnavailable,
   composeSportsLiveContextAnswer,
   composeWeatherLiveContextAnswer,
@@ -85,7 +87,9 @@ import {
   inferWeatherResponseMode,
   resolveLiveContextLocation,
   type CoeLiveContextAnswer,
+  type CoeNewsToolResult,
   type CoeSportsToolResult,
+  type CoeWeatherLookupInput,
   type CoeWeatherToolResult,
 } from '../lib/coeLiveContextContract';
 import {
@@ -174,6 +178,7 @@ interface LastVoiceDocumentTask {
 
 interface CoeSpeakOptions {
   allowBargeIn?: boolean;
+  requestId?: string;
   speechMode?: CoeSpeechMode;
   preserveText?: boolean;
 }
@@ -290,6 +295,7 @@ interface EdgeVoiceEntry {
 
 interface CoeSubmitDetail {
   text?: string;
+  requestId?: string;
   mode?: string;
   tab?: string;
   contextLabel?: string;
@@ -389,6 +395,37 @@ const WAKE_WORD_BRAIN_IDS: Record<string, string> = {
   'anti gravity':     'antigravity',
 };
 
+const MORE_AI_SAFE_MODE_STORAGE_KEY = 'more_ai_safe_mode_enabled';
+const MORE_AI_LKG_DUGBEE_SKILL_KEY = 'more_ai_lkg_dugbee_skill';
+const MORE_AI_LKG_TTS_KEY = 'more_ai_lkg_tts';
+const MORE_AI_LKG_NETWORK_SKILL_KEY = 'more_ai_lkg_network_policy';
+
+function isMoreAiSafeModeEnabled(): boolean {
+  try {
+    return localStorage.getItem(MORE_AI_SAFE_MODE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function recordEnterpriseLastKnownGood(key: string): void {
+  try {
+    localStorage.setItem(key, new Date().toISOString());
+  } catch {
+    // localStorage can be unavailable in hardened WebView profiles.
+  }
+}
+
+function isExternalDugBeeNetworkRequest(text: string): boolean {
+  const normalized = text.toLowerCase();
+  return /\b(weather|forecast|temperature|temp|rain|snow|storm|alert|warning|news|headlines|distance|how far|geocode|radar)\b/.test(normalized);
+}
+
+function isProviderBackedDugBeeBrain(brainId: string): boolean {
+  return /(?:_api$|openrouter|anthropic|openai|google|deepseek|groq|mistral|xai)/i.test(brainId)
+    && !isOllamaTalkToId(brainId);
+}
+
 /** Build the serde-tagged BrainType argument for a routing-phrase brain ID. */
 function brainArgForWakeWordId(id: string): Record<string, unknown> | null {
   switch (id) {
@@ -419,6 +456,38 @@ function stripDugBeeAddress(text: string): string {
     .replace(new RegExp(`^${interfaceName}[\\s,;:.-]+`, 'i'), '')
     .trim();
   return cleaned || text.trim();
+}
+
+function parseChatResponseReadbackRequest(input: string): { index: number } | null {
+  const normalized = stripDugBeeAddress(input)
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return null;
+  if (!/\b(?:read|speak|say|play)\b/.test(normalized)) return null;
+  if (!/\b(?:response|answer|reply|card)\b/.test(normalized)) return null;
+
+  const direct = normalized.match(/\b(?:response|answer|reply|card)\s*(\d{1,2})\b/);
+  const ordinalNumber = normalized.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:response|answer|reply|card)\b/);
+  const wordOrdinals: Array<[RegExp, number]> = [
+    [/\bfirst\b/, 1],
+    [/\bsecond\b/, 2],
+    [/\bthird\b/, 3],
+    [/\bfourth\b/, 4],
+    [/\bfifth\b/, 5],
+    [/\bsixth\b/, 6],
+    [/\bseventh\b/, 7],
+    [/\beighth\b/, 8],
+    [/\bninth\b/, 9],
+    [/\btenth\b/, 10],
+  ];
+  const rawIndex = direct?.[1] ?? ordinalNumber?.[1];
+  const index = rawIndex
+    ? Number(rawIndex)
+    : wordOrdinals.find(([pattern]) => pattern.test(normalized))?.[1];
+  if (!index || !Number.isFinite(index) || index < 1) return null;
+  return { index: Math.min(Math.floor(index), 50) };
 }
 
 function isDugBeeWakeOnly(text: string): boolean {
@@ -1516,6 +1585,127 @@ function resolveWebShortcut(input: string): WebShortcut | null {
   return null;
 }
 
+const EXTERNAL_APP_LAUNCH_TARGETS = [
+  'task manager',
+  'windows task manager',
+  'taskmgr',
+  'resource monitor',
+  'resmon',
+  'registry editor',
+  'registry',
+  'regedit',
+  'task scheduler',
+  'windows task scheduler',
+  'task schedular',
+  'windows task schedular',
+  'settings',
+  'windows settings',
+  'system settings',
+  'calendar',
+  'windows calendar',
+  'microsoft calendar',
+  'photos',
+  'microsoft photos',
+  'windows photos',
+  'pictures',
+  'my pictures',
+  'picture folder',
+  'pictures folder',
+  'windows pictures',
+  'gallery',
+  'windows gallery',
+  'photo gallery',
+  'photos gallery',
+  'store',
+  'microsoft store',
+  'powerpoint',
+  'microsoft powerpoint',
+  'power point',
+  'outlook',
+  'microsoft outlook',
+  'file explorer',
+  'explorer',
+  'windows explorer',
+  'clock',
+  'alarms',
+  'movies and tv',
+  'movies tv',
+  'word',
+  'microsoft word',
+  'excel',
+  'microsoft excel',
+  'edge',
+  'microsoft edge',
+  'clipchamp',
+  'microsoft clipchamp',
+  'clickchamp',
+  'microsoft clickchamp',
+  'copilot',
+  'microsoft copilot',
+];
+
+const BARE_EXTERNAL_APP_LAUNCH_TARGETS = new Set([
+  'task manager',
+  'windows task manager',
+  'taskmgr',
+  'resource monitor',
+  'resmon',
+  'registry editor',
+  'registry',
+  'regedit',
+  'task scheduler',
+  'windows task scheduler',
+  'task schedular',
+  'windows task schedular',
+  'photos',
+  'microsoft photos',
+  'windows photos',
+  'pictures',
+  'my pictures',
+  'picture folder',
+  'pictures folder',
+  'windows pictures',
+  'gallery',
+  'windows gallery',
+  'photo gallery',
+  'photos gallery',
+  'store',
+  'microsoft store',
+  'clock',
+  'alarms',
+  'file explorer',
+  'windows explorer',
+]);
+
+function isLikelyExternalAppLaunch(input: string): boolean {
+  const quickTarget = normalizeQuickNav(input);
+  let addressed = input
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/&/g, ' and ')
+    .replace(/[-_]/g, ' ')
+    .replace(/[^a-z0-9'\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  addressed = addressed.replace(/^(?:hey|ok|okay)\s+/, '').trim();
+  addressed = addressed.replace(/^(?:dugbee|coe|assistant)\s+/, '').trim();
+  addressed = addressed.replace(/^please\s+/, '').trim();
+
+  const target = addressed
+    .replace(/^(?:open|launch|start|run|pull up)\s+(?:the\s+)?/, '')
+    .trim();
+  const hasLaunchVerb = target !== addressed;
+  const candidates = [target, quickTarget].filter(Boolean);
+
+  if (hasLaunchVerb) {
+    return EXTERNAL_APP_LAUNCH_TARGETS.some(alias =>
+      candidates.some(candidate => candidate === alias || candidate.includes(alias))
+    );
+  }
+
+  return candidates.some(candidate => BARE_EXTERNAL_APP_LAUNCH_TARGETS.has(candidate));
+}
+
 interface WeatherRadarWebViewTarget {
   url: string;
   label: string;
@@ -1797,6 +1987,205 @@ function normalizeDugBeeVoiceTranscript(text: string): string {
     .replace(/\b(?:a\s*i|ai)\s+columns?\b/gi, 'AI Colosseum')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function normalizeAssistantDirectedVoiceText(text: string): string {
+  return normalizeDugBeeVoiceTranscript(text)
+    .toLowerCase()
+    .replace(/[^a-z0-9'\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function hasDugBeeWakePhrase(text: string): boolean {
+  const normalized = normalizeAssistantDirectedVoiceText(text);
+  return /^(?:(?:hey|ok|okay|hi|hello)\s+)?(?:dugbee|more ai|coe)\b/.test(normalized);
+}
+
+function hasModelWakePhrase(text: string): boolean {
+  const normalized = normalizeAssistantDirectedVoiceText(text);
+  return /^(?:ok|okay|hey|hi|hello)\s+(?:bitnet|claude|chatgpt|gemini|deepseek|grok|mistral|openrouter|ollama)\b/.test(normalized);
+}
+
+function isLikelyHandoffProviderReply(text: string): boolean {
+  const normalized = normalizeAssistantDirectedVoiceText(stripDugBeeAddress(text));
+  if (!normalized) return false;
+  const provider =
+    '(?:chat\\s*g\\s*p\\s*t|chat\\s*g\\s*t\\s*p|chatgpt|open\\s*ai|openai|gpt|claude|clause|anthropic|deep\\s*seek|deepseek|gemini|google|mistral|minstral|open\\s*router|openrouter)';
+  return new RegExp(`^(?:yes|yeah|yep|sure|ok|okay|please|go ahead)?\\s*(?:use|try|with|route to|send to)?\\s*${provider}\\b`, 'i').test(normalized)
+    || new RegExp(`\\b(?:yes|yeah|yep|sure|ok|okay|use|try)\\b.{0,40}\\b${provider}\\b`, 'i').test(normalized);
+}
+
+function isWeatherVoiceQuestion(text: string): boolean {
+  const normalized = normalizeAssistantDirectedVoiceText(text);
+  if (!normalized) return false;
+  const hasWeatherSubject = /\b(?:weather|whether|forecast|temperature|temp|outside|rain|raining|snow|snowing|storm|storms|wind|windy|humidity|umbrella|jacket|coat|hoodie|degrees)\b/.test(normalized);
+  if (!hasWeatherSubject) return false;
+  return /^(?:what|whats|what's|what is|how|hows|how's|how is|will|is|are|do|does|should|can|could|tell me|check|show me|give me)\b/.test(normalized)
+    || /\b(?:weather|forecast|temperature|temp)\s+(?:today|now|outside|tomorrow|this week|for|in|near)\b/.test(normalized)
+    || /\b(?:will it|is it|is there|do i|should i)\b.*\b(?:rain|snow|storm|umbrella|jacket|coat|hoodie)\b/.test(normalized);
+}
+
+function isExplicitDugBeeVoiceCommand(text: string): boolean {
+  const normalized = normalizeAssistantDirectedVoiceText(text);
+  if (!normalized) return false;
+  if (/^(?:please\s+)?(?:open|launch|start|run|close|stop|mute|unmute|pull up|go to|take me to|bring me to|send me to|switch to|navigate to|show|show me|set|add|create|make|remind me|wake me|find|search for)\b/.test(normalized)) {
+    return true;
+  }
+  return /^(?:what|whats|what's|tell me|check)\s+(?:the\s+)?(?:time|date|weather)\b/.test(normalized)
+    || isWeatherVoiceQuestion(normalized)
+    || /^(?:set|start|cancel|stop)\s+(?:a\s+)?(?:timer|alarm|reminder)\b/.test(normalized);
+}
+
+function shouldAcceptAutomaticVoiceTranscript(text: string): boolean {
+  return hasDugBeeWakePhrase(text)
+    || hasModelWakePhrase(text)
+    || isLikelyHandoffProviderReply(text)
+    || isExplicitDugBeeVoiceCommand(text);
+}
+
+function isLocalBrainOfflineNotice(text: string): boolean {
+  return /\b(?:isn't|is not|isnt)\s+running\s+right\s+now\b/i.test(text)
+    || /\b(?:bitnet|ollama|local brain|selected dugbee brain)\b[\s\S]{0,120}\b(?:not available|request failed|offline|connection refused|running right now)\b/i.test(text);
+}
+
+function summarizeLiveProviderError(error: unknown): string {
+  const raw = String(error ?? '').toLowerCase();
+  if (/\b(?:timed out|timeout|deadline)\b/.test(raw)) return 'request timed out from the app process';
+  if (/\b(?:certificate|cert|tls|ssl|rustls|unknown issuer|invalid peer)\b/.test(raw)) return 'TLS/certificate trust failed in the app process';
+  if (/\b(?:dns|resolve|lookup|no such host|name or service)\b/.test(raw)) return 'DNS lookup failed in the app process';
+  if (/\bproxy\b/.test(raw)) return 'proxy connection failed in the app process';
+  if (/\b(?:connection refused|could not connect|failed to connect|connect error)\b/.test(raw)) return 'network connect failed in the app process';
+  if (/\b429\b|too many requests|rate limit/.test(raw)) return 'provider rate-limited the request';
+  if (/\b403\b|forbidden/.test(raw)) return 'provider denied the request';
+  if (/\b5\d\d\b/.test(raw)) return 'provider returned a server error';
+  if (/\b(?:request failed|error sending request)\b/.test(raw)) return 'network send failed in the app process';
+  return 'app network request failed';
+}
+
+function weatherNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function weatherString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null;
+}
+
+function weatherArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function weatherArrayNumber(container: Record<string, unknown>, key: string, index: number): number | null {
+  return weatherNumber(weatherArray(container[key])[index]);
+}
+
+function weatherArrayString(container: Record<string, unknown>, key: string, index: number): string | null {
+  return weatherString(weatherArray(container[key])[index]);
+}
+
+function weatherFallbackLocationLabel(input: CoeWeatherLookupInput): string {
+  return input.locationLabel
+    || [input.city, input.state, input.country, input.zip].filter(Boolean).join(', ')
+    || 'your selected location';
+}
+
+async function lookupWeatherViaBrowserFetch(input: CoeWeatherLookupInput): Promise<CoeWeatherToolResult> {
+  if (typeof input.lat !== 'number' || typeof input.lon !== 'number') {
+    return {
+      tool: input.tool,
+      status: 'needs_location',
+      provider: 'Open-Meteo',
+      sourceUrl: 'https://open-meteo.com/',
+      generatedAt: new Date().toISOString(),
+      observedAt: null,
+      locationLabel: weatherFallbackLocationLabel(input),
+      locationConfidence: input.locationConfidence ?? 'unknown',
+      stale: false,
+      cacheTtlMs: getLiveContextCacheTtlMs(input.tool),
+      current: null,
+      daily: [],
+      hourly: [],
+      error: 'Browser fallback needs saved coordinates for this weather request.',
+    };
+  }
+
+  const forecastDays = Math.max(1, Math.min(10, input.forecastDays || 1));
+  const params = new URLSearchParams({
+    latitude: String(input.lat),
+    longitude: String(input.lon),
+    current: 'temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m',
+    daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum',
+    hourly: 'precipitation_probability,precipitation,weather_code',
+    temperature_unit: 'fahrenheit',
+    wind_speed_unit: 'mph',
+    precipitation_unit: 'inch',
+    timezone: input.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'auto',
+    forecast_days: String(forecastDays),
+  });
+
+  const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params.toString()}`, {
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    throw new Error(`browser weather fetch returned HTTP ${response.status}`);
+  }
+  const json = await response.json() as Record<string, unknown>;
+  const current = (json.current && typeof json.current === 'object' ? json.current : {}) as Record<string, unknown>;
+  const daily = (json.daily && typeof json.daily === 'object' ? json.daily : {}) as Record<string, unknown>;
+  const hourly = (json.hourly && typeof json.hourly === 'object' ? json.hourly : {}) as Record<string, unknown>;
+
+  const parsedCurrent = Object.keys(current).length > 0 ? {
+    temperatureF: weatherNumber(current.temperature_2m),
+    feelsLikeF: weatherNumber(current.apparent_temperature),
+    humidityPercent: weatherNumber(current.relative_humidity_2m),
+    windMph: weatherNumber(current.wind_speed_10m),
+    windDirectionDegrees: weatherNumber(current.wind_direction_10m),
+    weatherCode: weatherNumber(current.weather_code),
+    observedAt: weatherString(current.time),
+  } : null;
+
+  const dailyLength = weatherArray(daily.time).length;
+  const parsedDaily = Array.from({ length: dailyLength }, (_, index) => {
+    const date = weatherArrayString(daily, 'time', index);
+    if (!date) return null;
+    return {
+      date,
+      highF: weatherArrayNumber(daily, 'temperature_2m_max', index),
+      lowF: weatherArrayNumber(daily, 'temperature_2m_min', index),
+      weatherCode: weatherArrayNumber(daily, 'weather_code', index),
+      precipitationProbabilityMax: weatherArrayNumber(daily, 'precipitation_probability_max', index),
+      precipitationInches: weatherArrayNumber(daily, 'precipitation_sum', index),
+    };
+  }).filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+  const hourlyLength = Math.min(weatherArray(hourly.time).length, 72);
+  const parsedHourly = Array.from({ length: hourlyLength }, (_, index) => {
+    const time = weatherArrayString(hourly, 'time', index);
+    if (!time) return null;
+    return {
+      time,
+      precipitationProbability: weatherArrayNumber(hourly, 'precipitation_probability', index),
+      precipitationInches: weatherArrayNumber(hourly, 'precipitation', index),
+      weatherCode: weatherArrayNumber(hourly, 'weather_code', index),
+    };
+  }).filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+  return {
+    tool: input.tool,
+    status: 'ok',
+    provider: 'Open-Meteo',
+    sourceUrl: 'https://open-meteo.com/',
+    generatedAt: new Date().toISOString(),
+    observedAt: parsedCurrent?.observedAt ?? null,
+    locationLabel: weatherFallbackLocationLabel(input),
+    locationConfidence: input.locationConfidence ?? 'medium',
+    stale: false,
+    cacheTtlMs: getLiveContextCacheTtlMs(input.tool),
+    current: parsedCurrent,
+    daily: parsedDaily,
+    hourly: parsedHourly,
+    error: null,
+  };
 }
 
 function scoreSpeechAlternative(transcript: string, confidence: number): number {
@@ -2119,6 +2508,7 @@ export default function BeeStrip() {
   const startPTTRef      = useRef<((opts?: { manual?: boolean }) => void) | null>(null); // always-current PTT fn for conv reopen
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const isListeningRef = useRef(false);
+  const localBrainOfflineNoticeLastSeenAtRef = useRef(0);
 
   // Persist conversation mode preference and keep ref in sync
   useEffect(() => {
@@ -2186,6 +2576,7 @@ export default function BeeStrip() {
   const recentIntentsRef = useRef<CoeSessionIntentSummary[]>([]);
   const recentIntentSessionRef = useRef<string | null>(null);
   const weatherAlertCheckInFlightRef = useRef(false);
+  const beeRequestSeqRef = useRef(0);
   const lastWeatherAlertKeyRef = useRef<string | null>(readLastWeatherAlertKey());
   const ringingReminderIdsRef = useRef<Set<string>>(new Set());
   const reminderRingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -2274,7 +2665,7 @@ export default function BeeStrip() {
   const currentSpokenTextRef = useRef('');
   const bargeInAwaitingCorrectionRef = useRef<CoeVoiceBargeInDetail | null>(null);
   // Streaming TTS sentence queue — sentences arrive from ChatWorkspace as chunks complete
-  const sentenceQueueRef   = useRef<string[]>([]);
+  const sentenceQueueRef   = useRef<Array<{ text: string; requestId?: string }>>([]);
   const queueDrainingRef   = useRef(false);
 
   // getUserMedia on mount removed — triggered WebView2 PermissionRequested before
@@ -2876,6 +3267,7 @@ export default function BeeStrip() {
     queueDrainingRef.current = false;
     convPendingRef.current = false;
     stopVoiceBargeInMonitor();
+    beeRequestSeqRef.current += 1;
     ttsSpeakSeqRef.current += 1;
     if (ttsFetchAbortRef.current) {
       try { ttsFetchAbortRef.current.abort(); } catch { /* ignore */ }
@@ -3192,6 +3584,20 @@ export default function BeeStrip() {
   const speak = useCallback(async (rawText: string, options: CoeSpeakOptions = {}) => {
     if (isMuted) return;
     const allowBargeIn = options.allowBargeIn !== false;
+    const requestId = options.requestId ?? null;
+    const emitTtsPlaybackStatus = (status: 'started' | 'completed' | 'fallback' | 'failed' | 'stopped') => {
+      window.dispatchEvent(new CustomEvent('dugbee:tts-playback', {
+        detail: { requestId, status, at: Date.now() },
+      }));
+      if (requestId) {
+        invoke('bee_log_event', {
+          eventType: `tts.${status}`,
+          eventSource: 'dugbee_tts',
+          content: null,
+          requestId,
+        }).catch(() => {});
+      }
+    };
     const speakSeq = ttsSpeakSeqRef.current + 1;
     ttsSpeakSeqRef.current = speakSeq;
     if (ttsFetchAbortRef.current) {
@@ -3226,6 +3632,7 @@ export default function BeeStrip() {
     const speechSegments = chunkCoeSpeechText(prepareCoeSpeechText(baseText, activeSpeechMode), activeSpeechMode);
     const text = speechSegments.join(activeSpeechMode === 'normal' ? ' ' : '. ... ');
     if (!text) return;
+    emitTtsPlaybackStatus('started');
     const spellingTtsUnits = activeSpeechMode === 'spelling' ? splitSpellingTtsUnits(text) : [];
     const ttsUtterances = spellingTtsUnits.length ? spellingTtsUnits : [text];
     const spellingPauseMs = spellingTtsUnits.length ? coeSpeechPauseMs('spelling') : 0;
@@ -3310,6 +3717,7 @@ export default function BeeStrip() {
           for (const source of activeSources) {
             try { source.stop(); } catch { /* ignore */ }
           }
+          emitTtsPlaybackStatus('stopped');
           finishPlayback();
         };
 
@@ -3361,6 +3769,10 @@ export default function BeeStrip() {
             }
           }
 
+          if (!stopped && speakSeq === ttsSpeakSeqRef.current) {
+            recordEnterpriseLastKnownGood(MORE_AI_LKG_TTS_KEY);
+            emitTtsPlaybackStatus('completed');
+          }
           finishPlayback();
           await playbackDone;
           return;
@@ -3422,6 +3834,7 @@ export default function BeeStrip() {
               Date.now() + TTS_ECHO_SUPPRESSION_MS,
             );
           }
+          emitTtsPlaybackStatus('stopped');
           resolvePlayback(); // unblock any awaiting caller
         };
 
@@ -3470,6 +3883,10 @@ export default function BeeStrip() {
               }
             }
 
+            if (!stopped && speakSeq === ttsSpeakSeqRef.current) {
+              recordEnterpriseLastKnownGood(MORE_AI_LKG_TTS_KEY);
+              emitTtsPlaybackStatus('completed');
+            }
             if (!stopped && speakSeq === ttsSpeakSeqRef.current) setBeeState('idle');
             stopVoiceBargeInMonitor();
             if (speakSeq === ttsSpeakSeqRef.current) {
@@ -3513,6 +3930,8 @@ export default function BeeStrip() {
             if (!stopped && speakSeq === ttsSpeakSeqRef.current) setBeeState('idle');
             stopVoiceBargeInMonitor();
             if (speakSeq === ttsSpeakSeqRef.current) {
+              if (!stopped) recordEnterpriseLastKnownGood(MORE_AI_LKG_TTS_KEY);
+              if (!stopped) emitTtsPlaybackStatus('completed');
               voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_finished');
               voiceOutputGuardUntilRef.current = Math.max(
                 voiceOutputGuardUntilRef.current,
@@ -3539,6 +3958,7 @@ export default function BeeStrip() {
           serverFailure || serverStatus || 'unknown failure',
           '-- falling back to Web Speech',
         );
+        emitTtsPlaybackStatus('fallback');
       }
     } catch (err) {
       if (speakTimeout !== null) window.clearTimeout(speakTimeout);
@@ -3546,6 +3966,7 @@ export default function BeeStrip() {
       if (isAbortError && !speakTimedOut) return;
       if (speakSeq !== ttsSpeakSeqRef.current) return;
       console.warn('[BeeStrip] bee_server /speak failed:', err, '— falling back to Web Speech');
+      emitTtsPlaybackStatus('fallback');
     }
 
     // Web Speech API — last-resort fallback (only fires if server is unreachable)
@@ -3555,6 +3976,7 @@ export default function BeeStrip() {
     if (!isSpeechAvailable()) {
       setBeeState('happy');
       setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 1200);
+      emitTtsPlaybackStatus('failed');
       return;
     }
     window.speechSynthesis.cancel();
@@ -3587,18 +4009,21 @@ export default function BeeStrip() {
             Date.now() + TTS_ECHO_SUPPRESSION_MS,
           );
         }
+        emitTtsPlaybackStatus('stopped');
         resolve();
       };
       utter.onend   = () => {
         stopVoiceBargeInMonitor();
         ttsStopRef.current = null;
         if (speakSeq === ttsSpeakSeqRef.current) {
+          recordEnterpriseLastKnownGood(MORE_AI_LKG_TTS_KEY);
           setBeeState('idle');
           voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_finished');
           voiceOutputGuardUntilRef.current = Math.max(
             voiceOutputGuardUntilRef.current,
             Date.now() + TTS_ECHO_SUPPRESSION_MS,
           );
+          emitTtsPlaybackStatus('completed');
         }
         resolve();
       };
@@ -3613,6 +4038,7 @@ export default function BeeStrip() {
             Date.now() + TTS_ECHO_SUPPRESSION_MS,
           );
         }
+        emitTtsPlaybackStatus('failed');
         resolve();
       };
       window.speechSynthesis.speak(utter);
@@ -3782,7 +4208,7 @@ export default function BeeStrip() {
 
   useEffect(() => {
     const onCoeSpeakText = (event: Event) => {
-      const detail = (event as CustomEvent<{ text?: string; displayText?: string; mode?: CoeSpeechMode }>).detail;
+      const detail = (event as CustomEvent<{ text?: string; displayText?: string; mode?: CoeSpeechMode; requestId?: string }>).detail;
       const text = detail?.text?.trim();
       if (!text) return;
       const speechMode = detail?.mode;
@@ -3790,7 +4216,7 @@ export default function BeeStrip() {
         setCoeSpeechMode(parseCoeSpeechMode(speechMode, coeSpeechModeRef.current));
       }
       if (detail?.displayText?.trim()) setResponseText(detail.displayText.trim());
-      speakRef.current(text, speechMode ? { speechMode } : undefined);
+      speakRef.current(text, { ...(speechMode ? { speechMode } : {}), requestId: detail?.requestId });
     };
     window.addEventListener('coe:speak-text', onCoeSpeakText);
     return () => window.removeEventListener('coe:speak-text', onCoeSpeakText);
@@ -3852,6 +4278,7 @@ export default function BeeStrip() {
           workChannelRequired?: boolean;
         };
         beeSessionId?: string;
+        requestId?: string;
         inputText?: string;
         source?: string;
         coe?: {
@@ -3883,7 +4310,7 @@ export default function BeeStrip() {
       // Agent responded — track for conversation session state machine.
       // (reset to 0 happens in rec.onresult when user speaks)
       invoke('bee_log_turn', {
-        sessionId: detail.beeSessionId ?? sessionId.current, turn: 'bee',
+        sessionId: detail.beeSessionId ?? sessionId.current, requestId: detail.requestId, turn: 'bee',
         inputText: detail.inputText ?? '', responseText: text,
         responseSource: detail.source ?? (detail.coe ? 'coe_chat_response' : 'chat_model'),
         intent: detail.coe ? `coe_chat_response:${detail.coe.mode ?? 'ask'}` : 'chat_response',
@@ -3910,7 +4337,7 @@ export default function BeeStrip() {
         fallbackSummary: 'The model response is ready in the work panel. I will keep the spoken version short.',
       });
       // speak() aborts any live SR, sets 'speaking', plays audio, sets 'idle' when done
-      await speak(speechPolicy.speechText);
+      await speak(speechPolicy.speechText, { requestId: detail.requestId });
       if (detail.coe) finishCoeLatencyTurn('ok');
     };
     window.addEventListener('bee:chat-response-ready', handler);
@@ -3928,7 +4355,7 @@ export default function BeeStrip() {
       try {
         while (sentenceQueueRef.current.length > 0) {
           const sentence = sentenceQueueRef.current.shift()!;
-          await speakRef.current(sentence);
+          await speakRef.current(sentence.text, { requestId: sentence.requestId });
         }
       } finally {
         queueDrainingRef.current = false;
@@ -3936,9 +4363,10 @@ export default function BeeStrip() {
     };
 
     const handler = (e: Event) => {
-      const { text, speechText, coe } = (e as CustomEvent<{
+      const { text, speechText, coe, requestId } = (e as CustomEvent<{
         text: string;
         speechText?: string;
+        requestId?: string;
         coe?: {
           latencyTurnId?: string;
           startedAtMs?: number;
@@ -3963,7 +4391,7 @@ export default function BeeStrip() {
       unansweredAgentTurnsRef.current += 1;
       const policy = applyCoeSpeechPolicy(speechText ?? text, { maxWords: 60, streaming: true });
       if (!policy.speechText) return;
-      sentenceQueueRef.current.push(policy.speechText.trim());
+      sentenceQueueRef.current.push({ text: policy.speechText.trim(), requestId });
       drainQueue();
     };
 
@@ -4124,16 +4552,10 @@ export default function BeeStrip() {
       }
     };
 
-    // COE-6-1: Chat response read-back (non-voice-triggered)
-    const onChatResp = (e: Event) => {
-      if (!canNarrate() || !guard('chat:resp', 15_000)) return;
-      const { text, speechText } = (e as CustomEvent<{ text: string; speechText?: string }>).detail;
-      if (!text) return;
-      const policy = applyCoeSpeechPolicy(speechText ?? text, {
-        maxWords: 35,
-        fallbackSummary: 'Chat response is ready in the work panel.',
-      });
-      speakRef.current(`Chat response: ${policy.speechText}`);
+    // Chat/swarm responses stay visual by default. Explicit readback is handled
+    // through "DugBee, read response 1" so COE never narrates cards by surprise.
+    const onChatResp = () => {
+      // Intentionally silent.
     };
 
     window.addEventListener('coe:music_event',    onMusic);
@@ -4168,8 +4590,29 @@ export default function BeeStrip() {
   // ── Submit ──────────────────────────────────────────────────────────────────
   const handleSubmit = useCallback(async (text: string, options: BeeSubmitOptions = {}) => {
     const trimmed = text.trim();
-    if (!trimmed || beeState === 'thinking') return;
+    if (!trimmed) return;
+    if (beeState === 'thinking') {
+      setIntentLabel('request busy');
+      setResponseText('I am finishing the current request. Send the next one when this finishes.');
+      return;
+    }
+    const requestSeq = beeRequestSeqRef.current + 1;
+    beeRequestSeqRef.current = requestSeq;
+    const requestId = options.requestId ?? generateSessionId();
+    const isCurrentBeeRequest = () => beeRequestSeqRef.current === requestSeq;
     const cleanedTrimmed = stripDugBeeAddress(trimmed);
+    if (isMoreAiSafeModeEnabled()) {
+      const selectedBrainId = (() => {
+        try { return localStorage.getItem('bee_talk_to_active') ?? 'dugbee_local'; } catch { return 'dugbee_local'; }
+      })();
+      if (isExternalDugBeeNetworkRequest(cleanedTrimmed) || isProviderBackedDugBeeBrain(selectedBrainId)) {
+        setIntentLabel('safe mode');
+        setResponseText('Safe Mode is on. External DugBee network requests are disabled, but local questions, math, timers, local diagnostics, and local-only skills still work.');
+        setBeeState('alert');
+        setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 3000);
+        return;
+      }
+    }
     const pendingBargeIn = options.source === 'voice' ? bargeInAwaitingCorrectionRef.current : null;
     const bargeInCorrectionText = pendingBargeIn
       ? buildVoiceBargeInCorrectionPrompt(cleanedTrimmed, pendingBargeIn.interruptedText)
@@ -4232,8 +4675,46 @@ export default function BeeStrip() {
       capabilityDecision: options.capabilityDecision,
       latencyTurnId: options.latencyTurnId,
       startedAtMs: options.startedAtMs,
+      requestId,
       recentIntents: recentIntentsRef.current.slice(0, 3),
     } : null;
+    const logBeeEvent = (eventType: string, eventSource: string, content?: string | null) => {
+      invoke('bee_log_event', {
+        eventType,
+        eventSource,
+        content: content ?? null,
+        requestId,
+      }).catch(() => {});
+    };
+    const speakWithRequest = (speechText: string, speakOptions: CoeSpeakOptions = {}) => (
+      speak(speechText, { ...speakOptions, requestId })
+    );
+    logBeeEvent('request.received', 'dugbee_request', JSON.stringify({
+      source: options.source ?? 'dugbee-input',
+      coe: isCoeTurn,
+    }));
+
+    const readbackRequest = parseChatResponseReadbackRequest(cleanedTrimmed);
+    if (readbackRequest) {
+      setBeeState('happy');
+      setIntentLabel('chat:read-response');
+      setResponseText(`Reading response ${readbackRequest.index}.`);
+      markCoeFirstText();
+      logBeeEvent('skill.started', 'chat_response_readback', JSON.stringify({ index: readbackRequest.index }));
+      window.dispatchEvent(new CustomEvent('bee:read-chat-response', {
+        detail: {
+          index: readbackRequest.index,
+          requestId,
+          beeSessionId: sessionId.current,
+          inputText: cleanedTrimmed,
+        },
+      }));
+      setTimeout(() => {
+        setResponseText('');
+        setBeeState(prev => prev === 'happy' ? (isMuted ? 'muted' : 'idle') : prev);
+      }, 1800);
+      return;
+    }
 
     const answerLocalDugBeeSkill = async (
       response: string,
@@ -4247,13 +4728,14 @@ export default function BeeStrip() {
       setIntentLabel(intent);
       setResponseText(response);
       markCoeFirstText();
+      logBeeEvent('skill.completed', responseSource, JSON.stringify({ intent, status: latencyStatus }));
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'user',
+        sessionId: sessionId.current, requestId, turn: 'user',
         inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
         intent: null, intentConfidence: null, latencyMs: null,
       }).catch(() => {});
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: cleanedTrimmed, responseText: response, responseSource,
         intent, intentConfidence: 1.0, latencyMs: 0,
       }).catch(() => {});
@@ -4266,7 +4748,7 @@ export default function BeeStrip() {
         label: intent,
         tab: coeTab,
       }));
-      if (!isMuted && coeSpeakReplies && speechText.trim()) await speak(speechText, { allowBargeIn: false });
+      if (!isMuted && coeSpeakReplies && speechText.trim()) await speakWithRequest(speechText, { allowBargeIn: false });
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn(latencyStatus);
     };
@@ -4280,6 +4762,57 @@ export default function BeeStrip() {
       setResponseText('Listening...');
       setBeeState('idle');
       voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'mic_started');
+      return;
+    }
+
+    const pendingHandoff = await invoke<unknown>('dugbee_brain_get_handoff_proposal').catch(() => null);
+    if (pendingHandoff) {
+      setBeeState('thinking');
+      setResponseText('');
+      setIntentLabel('handoff');
+      const startMs = Date.now();
+      try {
+        logBeeEvent('skill.started', 'brain_handoff_reply');
+        const res = await invoke<BeeResponse>('bee_get_response', {
+          userText: cleanedTrimmed,
+          requestId,
+        });
+        if (!isCurrentBeeRequest()) return;
+        const latencyMs = Date.now() - startMs;
+        const displayResponse = applyDugBeeSessionResponseRules(res, res.response);
+        setBeeState('speaking');
+        setResponseText(displayResponse);
+        setIntentLabel(res.intent ?? 'handoff_reply');
+        markCoeFirstText();
+        logBeeEvent('skill.completed', res.source, JSON.stringify({ intent: res.intent ?? 'handoff_reply' }));
+        invoke('bee_log_turn', {
+          sessionId: sessionId.current, requestId, turn: 'user',
+          inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
+          intent: null, intentConfidence: null, latencyMs: null,
+        }).catch(() => {});
+        invoke('bee_log_turn', {
+          sessionId: sessionId.current, requestId, turn: 'bee',
+          inputText: cleanedTrimmed, responseText: displayResponse, responseSource: res.source,
+          intent: res.intent ?? 'handoff_reply', intentConfidence: res.confidence, latencyMs,
+        }).catch(() => {});
+        logCoeTurn('user', cleanedTrimmed);
+        logCoeTurn('assistant', displayResponse);
+        if (!isMuted && coeSpeakReplies) await speakWithRequest(displayResponse);
+        else setBeeState(isMuted ? 'muted' : 'idle');
+        finishCoeLatencyTurn('ok');
+      } catch (err) {
+        if (!isCurrentBeeRequest()) return;
+        const safeError = redactOnboardingSecrets(err instanceof Error ? err.message : String(err));
+        const response = `I could not complete that handoff: ${safeError || 'unknown error'}. I stayed on local DugBee.`;
+        setBeeState('alert');
+        setResponseText(response);
+        setIntentLabel('handoff:error');
+        markCoeFirstText();
+        logBeeEvent('skill.failed', 'brain_handoff_reply', safeError);
+        if (!isMuted && coeSpeakReplies) await speakWithRequest(response);
+        else setBeeState(isMuted ? 'muted' : 'idle');
+        finishCoeLatencyTurn('failed');
+      }
       return;
     }
 
@@ -4297,6 +4830,7 @@ export default function BeeStrip() {
 
     if (isDugBeeDatabaseHealthQuestion(cleanedTrimmed)) {
       try {
+        logBeeEvent('tool.started', 'database_health');
         const report = await invoke<DugBeeDatabaseHealthReport>('get_database_health_report');
         await answerLocalDugBeeSkill(
           summarizeDugBeeDatabaseHealth(report),
@@ -4407,12 +4941,12 @@ export default function BeeStrip() {
       setResponseText(response);
       markCoeFirstText();
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'user',
+        sessionId: sessionId.current, requestId, turn: 'user',
         inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
         intent: null, intentConfidence: null, latencyMs: null,
       }).catch(() => {});
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: cleanedTrimmed, responseText: response, responseSource: personalityIntent.source,
         intent: personalityIntent.intent, intentConfidence: 1.0, latencyMs: 0,
       }).catch(() => {});
@@ -4425,7 +4959,7 @@ export default function BeeStrip() {
         label: personalityIntent.intent,
         tab: coeTab,
       }));
-      if (!isMuted && coeSpeakReplies && speechText.trim()) await speak(speechText, { allowBargeIn: false });
+      if (!isMuted && coeSpeakReplies && speechText.trim()) await speakWithRequest(speechText, { allowBargeIn: false });
       else if (!isPlayfulVisual) setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn('ok');
       return;
@@ -4440,18 +4974,18 @@ export default function BeeStrip() {
       setResponseText(response);
       markCoeFirstText();
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'user',
+        sessionId: sessionId.current, requestId, turn: 'user',
         inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
         intent: null, intentConfidence: null, latencyMs: null,
       }).catch(() => {});
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: cleanedTrimmed, responseText: response, responseSource: 'tts_pronunciation',
         intent: 'voice:pronunciation', intentConfidence: 1.0, latencyMs: 0,
       }).catch(() => {});
       logCoeTurn('user', cleanedTrimmed);
       logCoeTurn('assistant', response);
-      if (!isMuted && coeSpeakReplies) await speak(response);
+      if (!isMuted && coeSpeakReplies) await speakWithRequest(response);
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn('ok');
       return;
@@ -4473,12 +5007,12 @@ export default function BeeStrip() {
       setResponseText(plan.response);
       markCoeFirstText();
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'user',
+        sessionId: sessionId.current, requestId, turn: 'user',
         inputText: safeInputText, responseText: '', responseSource: 'user',
         intent: null, intentConfidence: null, latencyMs: null,
       }).catch(() => {});
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: safeInputText, responseText: plan.response, responseSource: 'coe_guided_onboarding',
         intent: plan.intentLabel, intentConfidence: 1.0, latencyMs: 0,
       }).catch(() => {});
@@ -4491,7 +5025,7 @@ export default function BeeStrip() {
         label: `${plan.request.capability}:${plan.primaryReadiness.providerId}`,
         tab: coeTab,
       }));
-      if (!isMuted && coeSpeakReplies) await speak(plan.speechText);
+      if (!isMuted && coeSpeakReplies) await speakWithRequest(plan.speechText);
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn(onboardingRequest.kind === 'credential_guard' ? 'failed' : 'ok');
       return;
@@ -4521,12 +5055,12 @@ export default function BeeStrip() {
         markCoeFirstText();
         setIntentLabel(answer.intent);
         invoke('bee_log_turn', {
-          sessionId: sessionId.current, turn: 'user',
+          sessionId: sessionId.current, requestId, turn: 'user',
           inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
           intent: null, intentConfidence: null, latencyMs: null,
         }).catch(() => {});
         invoke('bee_log_turn', {
-          sessionId: sessionId.current, turn: 'bee',
+          sessionId: sessionId.current, requestId, turn: 'bee',
           inputText: cleanedTrimmed, responseText: answer.response, responseSource: 'location_context',
           intent: answer.intent, intentConfidence: answer.confidence === 'exact' ? 1.0 : answer.confidence === 'high' ? 0.9 : answer.confidence === 'medium' ? 0.65 : 0.35, latencyMs: 0,
         }).catch(() => {});
@@ -4540,7 +5074,7 @@ export default function BeeStrip() {
           label: answer.intent,
           tab: coeTab,
         }));
-        if (!isMuted && coeSpeakReplies) await speak(answer.response);
+        if (!isMuted && coeSpeakReplies) await speakWithRequest(answer.response);
         else setBeeState(isMuted ? 'muted' : 'idle');
         finishCoeLatencyTurn('ok');
         return;
@@ -4551,17 +5085,19 @@ export default function BeeStrip() {
     if (weatherAlertRequest) {
       setBeeState('thinking');
       setIntentLabel('weather.alerts');
+      logBeeEvent('network.started', 'weather_alerts_nws');
       const answer = await lookupDugBeeWeatherAlerts(cleanedTrimmed, { manual: true });
+      logBeeEvent('network.completed', 'weather_alerts_nws', JSON.stringify({ status: answer.status }));
       setBeeState(answer.status === 'ok' ? 'alert' : answer.status === 'no_alerts' ? 'speaking' : 'alert');
       setResponseText(answer.response);
       markCoeFirstText();
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'user',
+        sessionId: sessionId.current, requestId, turn: 'user',
         inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
         intent: null, intentConfidence: null, latencyMs: null,
       }).catch(() => {});
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: cleanedTrimmed, responseText: answer.response, responseSource: 'weather_alerts_nws',
         intent: 'weather.alerts', intentConfidence: answer.status === 'ok' ? 0.98 : 0.75, latencyMs: null,
       }).catch(() => {});
@@ -4575,7 +5111,7 @@ export default function BeeStrip() {
         label: answer.result?.provider ?? 'National Weather Service alerts',
         tab: coeTab,
       }));
-      if (!isMuted && coeSpeakReplies) await speak(answer.speechText, { allowBargeIn: false });
+      if (!isMuted && coeSpeakReplies) await speakWithRequest(answer.speechText, { allowBargeIn: false });
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn(answer.status === 'error' ? 'failed' : 'ok');
       return;
@@ -4604,12 +5140,12 @@ export default function BeeStrip() {
       markCoeFirstText();
       setIntentLabel('weather.radar');
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'user',
+        sessionId: sessionId.current, requestId, turn: 'user',
         inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
         intent: null, intentConfidence: null, latencyMs: null,
       }).catch(() => {});
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: cleanedTrimmed, responseText: response, responseSource: 'weather_radar_webview',
         intent: 'weather.radar', intentConfidence: radarTarget.centered ? 0.95 : 0.7, latencyMs: 0,
       }).catch(() => {});
@@ -4626,7 +5162,7 @@ export default function BeeStrip() {
       window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'webview' }));
       queueAiWebViewOpen({ url: radarTarget.url, label: radarTarget.label, source: 'dugbee-weather-radar' });
       setBeeState('happy');
-      if (!isMuted && coeSpeakReplies) await speak(response, { allowBargeIn: false });
+      if (!isMuted && coeSpeakReplies) await speakWithRequest(response, { allowBargeIn: false });
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn('ok');
       return;
@@ -4661,27 +5197,44 @@ export default function BeeStrip() {
         if (cached && cached.expiresAt > Date.now()) {
           answer = cached.answer;
         } else {
+          const weatherInput = buildWeatherLookupInput(liveContextIntent, liveLocationContext);
           try {
+            logBeeEvent('network.started', 'weather_open_meteo', JSON.stringify({ tool: liveContextIntent.tool }));
             const result = await invoke<CoeWeatherToolResult>('lookup_weather_live_context', {
-              input: buildWeatherLookupInput(liveContextIntent, liveLocationContext),
+              input: weatherInput,
             });
             answer = composeWeatherLiveContextAnswer(liveContextIntent, result, liveLocationContext, responseMode);
+            logBeeEvent('network.completed', 'weather_open_meteo', JSON.stringify({ status: answer.status }));
             if (answer.status === 'ok') {
               liveContextCacheRef.current.set(cacheKey, {
                 expiresAt: Date.now() + answer.cacheTtlMs,
                 answer,
               });
             }
-          } catch (error) {
-            const response = `I could not reach the live weather provider just now. ${String(error)}`;
-            answer = {
-              response,
-              speechText: response,
-              source: 'weather_open_meteo',
-              status: 'error',
-              intent: liveContextIntent,
-              cacheTtlMs: getLiveContextCacheTtlMs(liveContextIntent.tool),
-            };
+          } catch (rustWeatherError) {
+            try {
+              logBeeEvent('network.fallback_started', 'weather_browser_fetch', JSON.stringify({ tool: liveContextIntent.tool }));
+              const browserResult = await lookupWeatherViaBrowserFetch(weatherInput);
+              answer = composeWeatherLiveContextAnswer(liveContextIntent, browserResult, liveLocationContext, responseMode);
+              logBeeEvent('network.completed', 'weather_browser_fetch', JSON.stringify({ status: answer.status }));
+              if (answer.status === 'ok') {
+                liveContextCacheRef.current.set(cacheKey, {
+                  expiresAt: Date.now() + answer.cacheTtlMs,
+                  answer,
+                });
+              }
+            } catch (browserWeatherError) {
+              const response = `I could not reach the live weather provider just now. Details: ${summarizeLiveProviderError(rustWeatherError)}; browser fallback ${summarizeLiveProviderError(browserWeatherError)}.`;
+              logBeeEvent('network.failed', 'weather_open_meteo', JSON.stringify({ tool: liveContextIntent.tool }));
+              answer = {
+                response,
+                speechText: '',
+                source: 'weather_open_meteo',
+                status: 'error',
+                intent: liveContextIntent,
+                cacheTtlMs: getLiveContextCacheTtlMs(liveContextIntent.tool),
+              };
+            }
           }
         }
       } else if (liveContextIntent.topic === 'sports') {
@@ -4692,10 +5245,12 @@ export default function BeeStrip() {
           answer = cached.answer;
         } else {
           try {
+            logBeeEvent('network.started', 'sports_espn', JSON.stringify({ tool: liveContextIntent.tool }));
             const result = await invoke<CoeSportsToolResult>('lookup_sports_live_context', {
               input: buildSportsLookupInput(liveContextIntent),
             });
             answer = composeSportsLiveContextAnswer(liveContextIntent, result, responseMode);
+            logBeeEvent('network.completed', 'sports_espn', JSON.stringify({ status: answer.status }));
             if (answer.status === 'ok') {
               liveContextCacheRef.current.set(cacheKey, {
                 expiresAt: Date.now() + answer.cacheTtlMs,
@@ -4704,6 +5259,7 @@ export default function BeeStrip() {
             }
           } catch (error) {
             const response = `I could not reach the live sports provider just now. ${String(error)}`;
+            logBeeEvent('network.failed', 'sports_espn', JSON.stringify({ tool: liveContextIntent.tool }));
             answer = {
               response,
               speechText: response,
@@ -4717,7 +5273,44 @@ export default function BeeStrip() {
       } else {
         ttsReadyRef.current = false;
         markTtsStartupStatus('fallback', WEB_SPEECH_TTS_ENGINE_LABEL);
-        answer = composeNewsEventsProviderUnavailable(liveContextIntent, liveLocationContext);
+        const cacheKey = buildLiveContextCacheKey(liveContextIntent, liveLocationContext);
+        const cached = liveContextCacheRef.current.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+          answer = cached.answer;
+        } else {
+          try {
+            logBeeEvent('network.started', 'news_google_rss', JSON.stringify({ tool: liveContextIntent.tool }));
+            const result = await invoke<CoeNewsToolResult>('lookup_news_live_context', {
+              input: buildNewsLookupInput(liveContextIntent, liveLocationContext),
+            });
+            answer = composeNewsLiveContextAnswer(liveContextIntent, result);
+            logBeeEvent('network.completed', 'news_google_rss', JSON.stringify({ status: answer.status }));
+            if (answer.status === 'ok') {
+              liveContextCacheRef.current.set(cacheKey, {
+                expiresAt: Date.now() + answer.cacheTtlMs,
+                answer,
+              });
+            }
+          } catch (error) {
+            logBeeEvent('network.failed', 'news_google_rss', String(error));
+            const unavailableAnswer = composeNewsEventsProviderUnavailable(liveContextIntent, liveLocationContext);
+            try {
+              logBeeEvent('handoff.prepared', 'news_events_live_context', JSON.stringify({ tool: liveContextIntent.tool }));
+              const handoffPrompt = await invoke<string>('dugbee_brain_prepare_one_shot_handoff', {
+                userQuestion: cleanedTrimmed,
+                sessionSummary: `Live news/events request ${liveContextIntent.tool} could not reach Google News RSS. If the selected provider cannot browse live web sources, say that directly and do not invent current headlines.`,
+              });
+              answer = {
+                ...unavailableAnswer,
+                response: handoffPrompt || unavailableAnswer.response,
+                speechText: handoffPrompt || unavailableAnswer.speechText,
+              };
+            } catch (handoffError) {
+              logBeeEvent('handoff.prepare_failed', 'news_events_live_context', String(handoffError));
+              answer = unavailableAnswer;
+            }
+          }
+        }
       }
 
       setBeeState(answer.status === 'ok' ? 'speaking' : 'alert');
@@ -4725,12 +5318,12 @@ export default function BeeStrip() {
       markCoeFirstText();
       setIntentLabel(answer.intent.tool);
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'user',
+        sessionId: sessionId.current, requestId, turn: 'user',
         inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
         intent: null, intentConfidence: null, latencyMs: null,
       }).catch(() => {});
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: cleanedTrimmed, responseText: answer.response, responseSource: 'live_context',
         intent: answer.intent.tool, intentConfidence: answer.status === 'ok' ? 0.95 : 0.7, latencyMs: null,
       }).catch(() => {});
@@ -4751,7 +5344,7 @@ export default function BeeStrip() {
           sportsTeam: answer.intent.sportsTeam,
         }));
       }
-      if (!isMuted && coeSpeakReplies) await speak(answer.speechText);
+      if (!isMuted && coeSpeakReplies && answer.speechText.trim()) await speakWithRequest(answer.speechText);
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn(answer.status === 'error' ? 'failed' : 'ok');
       return;
@@ -4776,18 +5369,18 @@ export default function BeeStrip() {
       setResponseText(response);
       markCoeFirstText();
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'user',
+        sessionId: sessionId.current, requestId, turn: 'user',
         inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
         intent: null, intentConfidence: null, latencyMs: null,
       }).catch(() => {});
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: cleanedTrimmed, responseText: response, responseSource: 'coe_session_recall',
         intent: 'coe_session:recap', intentConfidence: 1.0, latencyMs: 0,
       }).catch(() => {});
       logCoeTurn('user', cleanedTrimmed);
       logCoeTurn('assistant', response);
-      if (!isMuted && coeSpeakReplies) await speak(response);
+      if (!isMuted && coeSpeakReplies) await speakWithRequest(response);
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn('ok');
       return;
@@ -4841,7 +5434,7 @@ export default function BeeStrip() {
         label: targetLabel,
         tab: coeTab,
       }));
-      if (!isMuted && coeSpeakReplies) await speak(speechText, { allowBargeIn: false, speechMode });
+      if (!isMuted && coeSpeakReplies) await speakWithRequest(speechText, { allowBargeIn: false, speechMode });
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn(lastTask ? 'ok' : 'failed');
       return;
@@ -4866,7 +5459,7 @@ export default function BeeStrip() {
         label: voiceDocIntent.speechMode,
         tab: coeTab,
       }));
-      if (!isMuted && coeSpeakReplies) await speak(response);
+      if (!isMuted && coeSpeakReplies) await speakWithRequest(response);
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn('ok');
       return;
@@ -4899,7 +5492,7 @@ export default function BeeStrip() {
         label: target || 'spell_text',
         tab: coeTab,
       }));
-      if (!isMuted && coeSpeakReplies) await speak(speechText, { allowBargeIn: false, speechMode: target ? 'spelling' : 'slow' });
+      if (!isMuted && coeSpeakReplies) await speakWithRequest(speechText, { allowBargeIn: false, speechMode: target ? 'spelling' : 'slow' });
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn('ok');
       return;
@@ -4936,7 +5529,7 @@ export default function BeeStrip() {
         label: target || voiceDocIntent.intent,
         tab: coeTab,
       }));
-      if (!isMuted && coeSpeakReplies) await speak(response, {
+      if (!isMuted && coeSpeakReplies) await speakWithRequest(response, {
         allowBargeIn: false,
         speechMode: target ? voiceDocIntent.speechMode : undefined,
       });
@@ -4947,14 +5540,15 @@ export default function BeeStrip() {
 
     // ── Quick-nav shortcuts — "IDE", "chat", "colosseum", "go to music" etc. ──
     // Runs BEFORE the template engine so short inputs navigate instantly.
-    const webShortcut = resolveWebShortcut(cleanedTrimmed);
+    const externalAppLaunch = isLikelyExternalAppLaunch(cleanedTrimmed);
+    const webShortcut = externalAppLaunch ? null : resolveWebShortcut(cleanedTrimmed);
     if (webShortcut) {
       const response = `Opening ${webShortcut.label} in AI WebView.`;
       setResponseText(response);
       markCoeFirstText();
       setIntentLabel('web navigation');
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: trimmed, responseText: response, responseSource: 'quick_nav',
         intent: 'web_navigation', intentConfidence: 1.0, latencyMs: 0,
       }).catch(() => {});
@@ -4970,13 +5564,13 @@ export default function BeeStrip() {
       window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'webview' }));
       queueAiWebViewOpen({ url: webShortcut.url, label: webShortcut.label, source: 'dugbee' });
       setBeeState('happy');
-      if (!isMuted && coeSpeakReplies) await speak(response, { allowBargeIn: false });
+      if (!isMuted && coeSpeakReplies) await speakWithRequest(response, { allowBargeIn: false });
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn('ok');
       return;
     }
 
-    const quickRoute = resolveQuickNav(cleanedTrimmed);
+    const quickRoute = externalAppLaunch ? null : resolveQuickNav(cleanedTrimmed);
     if (quickRoute) {
       const label = NAV_LABELS[quickRoute] ?? quickRoute;
       const tabId = ROUTE_TO_TAB[quickRoute] ?? quickRoute;
@@ -4984,7 +5578,7 @@ export default function BeeStrip() {
       markCoeFirstText();
       setIntentLabel('navigation');
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: trimmed, responseText: `Taking you to ${label} now.`, responseSource: 'quick_nav',
         intent: 'navigation', intentConfidence: 1.0, latencyMs: 0,
       }).catch(() => {});
@@ -4999,13 +5593,13 @@ export default function BeeStrip() {
       }));
       window.dispatchEvent(new CustomEvent('navigate:tab', { detail: tabId }));
       setBeeState('happy');
-      if (!isMuted && coeSpeakReplies) await speak(`Taking you to ${label} now.`, { allowBargeIn: false });
+      if (!isMuted && coeSpeakReplies) await speakWithRequest(`Taking you to ${label} now.`, { allowBargeIn: false });
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn('ok');
       return;
     }
 
-    const uiNavTarget = resolveHumanUiNavigationTarget(cleanedTrimmed, coeTab);
+    const uiNavTarget = externalAppLaunch ? null : resolveHumanUiNavigationTarget(cleanedTrimmed, coeTab);
     if (uiNavTarget) {
       const tabId = uiNavTarget.routeId;
       const targetLabel = uiNavTarget.kind === 'surface'
@@ -5018,7 +5612,7 @@ export default function BeeStrip() {
       markCoeFirstText();
       setIntentLabel('ui navigation');
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: trimmed, responseText: response, responseSource: 'quick_nav_ui_map',
         intent: 'navigation', intentConfidence: 0.92, latencyMs: 0,
       }).catch(() => {});
@@ -5040,7 +5634,7 @@ export default function BeeStrip() {
         }, uiNavTarget.isCurrentSurface ? 80 : 350);
       }
       setBeeState('happy');
-      if (!isMuted && coeSpeakReplies) await speak(response, { allowBargeIn: false });
+      if (!isMuted && coeSpeakReplies) await speakWithRequest(response, { allowBargeIn: false });
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn('ok');
       return;
@@ -5055,7 +5649,7 @@ export default function BeeStrip() {
       markCoeFirstText();
       setIntentLabel('navigation');
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: trimmed, responseText: response, responseSource: 'quick_nav_unknown',
         intent: 'navigation_unknown', intentConfidence: 0.55, latencyMs: 0,
       }).catch(() => {});
@@ -5068,7 +5662,7 @@ export default function BeeStrip() {
         label: heard || 'unknown tab',
         tab: coeTab,
       }));
-      if (!isMuted && coeSpeakReplies) await speak(response);
+      if (!isMuted && coeSpeakReplies) await speakWithRequest(response);
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn('failed');
       return;
@@ -5086,18 +5680,18 @@ export default function BeeStrip() {
         markCoeFirstText();
         setIntentLabel('echo');
         invoke('bee_log_turn', {
-          sessionId: sessionId.current, turn: 'user',
+          sessionId: sessionId.current, requestId, turn: 'user',
           inputText: trimmed, responseText: '', responseSource: 'user',
           intent: null, intentConfidence: null, latencyMs: null,
         }).catch(() => {});
         invoke('bee_log_turn', {
-          sessionId: sessionId.current, turn: 'bee',
+          sessionId: sessionId.current, requestId, turn: 'bee',
           inputText: trimmed, responseText: textToSay, responseSource: 'echo',
           intent: 'echo', intentConfidence: 1.0, latencyMs: 0,
         }).catch(() => {});
         logCoeTurn('user', cleanedTrimmed);
         logCoeTurn('assistant', textToSay);
-        if (!isMuted && coeSpeakReplies) await speak(textToSay, { preserveText: true });
+        if (!isMuted && coeSpeakReplies) await speakWithRequest(textToSay, { preserveText: true });
         else setBeeState(isMuted ? 'muted' : 'idle');
         finishCoeLatencyTurn('ok');
         return;
@@ -5125,12 +5719,12 @@ export default function BeeStrip() {
         if (coord && coeWin.setCoeAiCursor) coeWin.setCoeAiCursor(coord, awareness.pointTarget);
       }
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'user',
+        sessionId: sessionId.current, requestId, turn: 'user',
         inputText: trimmed, responseText: '', responseSource: 'user',
         intent: null, intentConfidence: null, latencyMs: null,
       }).catch(() => {});
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: trimmed, responseText: awareness.response, responseSource: 'coe_awareness',
         intent: awareness.intent, intentConfidence: 1.0, latencyMs: 0,
       }).catch(() => {});
@@ -5143,7 +5737,7 @@ export default function BeeStrip() {
         label: awareness.intent,
         tab: coeTab,
       }));
-      if (!isMuted && coeSpeakReplies) await speak(awareness.response);
+      if (!isMuted && coeSpeakReplies) await speakWithRequest(awareness.response);
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn('ok');
       return;
@@ -5158,12 +5752,12 @@ export default function BeeStrip() {
       markCoeFirstText();
       setIntentLabel(capabilityDecision.taskType ? `coe:${capabilityDecision.taskType}` : 'coe:capability');
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'user',
+        sessionId: sessionId.current, requestId, turn: 'user',
         inputText: cleanedTrimmed, responseText: '', responseSource: 'user',
         intent: null, intentConfidence: null, latencyMs: null,
       }).catch(() => {});
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: cleanedTrimmed, responseText: notice, responseSource: 'coe_capability_broker',
         intent: capabilityDecision.taskType ? `coe:${capabilityDecision.taskType}` : capabilityDecision.path,
         intentConfidence: 1.0, latencyMs: 0,
@@ -5186,7 +5780,7 @@ export default function BeeStrip() {
         try { return localStorage.getItem('bee_talk_to_active') ?? 'dugbee_local'; } catch { return 'dugbee_local'; }
       })();
       if (isUnavailable || selectedBrainNow === 'dugbee_local') {
-        if (!isMuted && coeSpeakReplies) await speak(notice);
+        if (!isMuted && coeSpeakReplies) await speakWithRequest(notice);
         else setBeeState(isMuted ? 'muted' : 'idle');
         setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 2500);
         finishCoeLatencyTurn(isUnavailable ? 'failed' : 'ok');
@@ -5304,17 +5898,21 @@ export default function BeeStrip() {
       const chatText = bargeInCorrectionText ?? userChatText;
       rememberIntent(inferSessionIntentFromText(userChatText, coeTab));
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'user',
+        sessionId: sessionId.current, requestId, turn: 'user',
         inputText: userChatText, responseText: '', responseSource: options.source === 'coe-command-bar' ? 'coe_command_bar' : 'dugbee_chat_bridge',
         intent: isCoeTurn ? 'coe_chat_bridge' : 'chat_bridge', intentConfidence: null, latencyMs: null,
       }).catch(() => {});
       logCoeTurn('user', userChatText);
+      logBeeEvent('model.handoff', 'dugbee_chat_bridge', JSON.stringify({ talkToId: effectiveBrainId }));
       window.dispatchEvent(new CustomEvent('bee:send-to-chat', {
         detail: {
           text: chatText,
           talkToId: effectiveBrainId,
+          requestId,
           source: options.source ?? 'dugbee-input',
-          speakReplies: coeSpeakReplies,
+          // Chat/swarm cards are visual by default. DugBee reads a card only
+          // when the user explicitly asks, e.g. "read response 1."
+          speakReplies: false,
           beeSessionId: sessionId.current,
           coe: makeCoeMeta(),
         },
@@ -5345,8 +5943,11 @@ export default function BeeStrip() {
     const startMs = Date.now();
     try {
       const brainRequestText = bargeInCorrectionText ?? activeText;
-      const res = await invoke<BeeResponse>('bee_get_response', { userText: brainRequestText });
+      logBeeEvent('skill.started', 'bee_get_response');
+      const res = await invoke<BeeResponse>('bee_get_response', { userText: brainRequestText, requestId });
+      if (!isCurrentBeeRequest()) return;
       const latencyMs = Date.now() - startMs;
+      logBeeEvent('skill.completed', res.source, JSON.stringify({ intent: res.intent ?? null, source: res.source }));
 
       // COE-3-4: extract [POINT: selector] directives and strip from display/spoken text
       const { clean: cleanedResponse, selectors: pointSelectors } = extractPointDirectives(res.response);
@@ -5361,6 +5962,10 @@ export default function BeeStrip() {
       }
       const rawDisplayResponse = pointSelectors.length > 0 ? cleanedResponse : res.response;
       const displayResponse = applyDugBeeSessionResponseRules(res, rawDisplayResponse);
+      recordEnterpriseLastKnownGood(MORE_AI_LKG_DUGBEE_SKILL_KEY);
+      if (isExternalDugBeeNetworkRequest(brainRequestText)) {
+        recordEnterpriseLastKnownGood(MORE_AI_LKG_NETWORK_SKILL_KEY);
+      }
 
       const attrMatch = displayResponse.match(/^(Claude|ChatGPT|the local model)\s+says?:\s*/i);
       setAgentAttribution(attrMatch ? attrMatch[1] : null);
@@ -5368,12 +5973,12 @@ export default function BeeStrip() {
       markCoeFirstText();
       setIntentLabel(res.intent ?? '');
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'user',
+        sessionId: sessionId.current, requestId, turn: 'user',
         inputText: activeText, responseText: '', responseSource: 'user',
         intent: null, intentConfidence: null, latencyMs: null,
       }).catch(() => {});
       invoke('bee_log_turn', {
-        sessionId: sessionId.current, turn: 'bee',
+        sessionId: sessionId.current, requestId, turn: 'bee',
         inputText: activeText, responseText: displayResponse, responseSource: res.source,
         intent: res.intent, intentConfidence: res.confidence, latencyMs,
       }).catch(() => {});
@@ -5415,7 +6020,16 @@ export default function BeeStrip() {
 
       }
 
-      if (!isMuted && coeSpeakReplies) await speak(displayResponse);
+      const isOfflineNotice = isLocalBrainOfflineNotice(displayResponse);
+      let shouldSpeakDisplayResponse = !isMuted && coeSpeakReplies;
+      if (isOfflineNotice) {
+        const now = Date.now();
+        shouldSpeakDisplayResponse = shouldSpeakDisplayResponse
+          && options.source !== 'voice'
+          && now - localBrainOfflineNoticeLastSeenAtRef.current > 60_000;
+        localBrainOfflineNoticeLastSeenAtRef.current = now;
+      }
+      if (shouldSpeakDisplayResponse) await speakWithRequest(displayResponse);
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn('ok');
 
@@ -5427,16 +6041,25 @@ export default function BeeStrip() {
         setResponseText(navDoneResponse);
         markCoeFirstText();
         setBeeState('happy');
-        if (!isMuted && coeSpeakReplies) await speak(navDoneResponse, { allowBargeIn: false });
+        if (!isMuted && coeSpeakReplies) await speakWithRequest(navDoneResponse, { allowBargeIn: false });
         else setBeeState(isMuted ? 'muted' : 'idle');
       }
     } catch (err) {
+      if (!isCurrentBeeRequest()) return;
       ttsReadyRef.current = false;
       markTtsStartupStatus('fallback', WEB_SPEECH_TTS_ENGINE_LABEL);
       console.error('[BeeStrip] bee_get_response error:', err);
+      logBeeEvent('skill.failed', 'bee_get_response');
       setResponseText(t('bee.error', 'I hit a snag — try again in a moment.'));
       setBeeState('alert');
       markCoeFirstText();
+      const safeError = redactOnboardingSecrets(err instanceof Error ? err.message : String(err));
+      setResponseText(
+        t(
+          'bee.error',
+          'DugBee request failed: {error}. Local questions, math, timers, app navigation help, and local diagnostics still work. Check provider keys, network/AV policy, or try a local-only request.',
+        ).replace('{error}', safeError || 'unknown error'),
+      );
       finishCoeLatencyTurn('failed');
       setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 3000);
     }
@@ -5913,6 +6536,13 @@ export default function BeeStrip() {
         stopListening();
         return;
       }
+      if (!manual && conversationModeRef.current && !shouldAcceptAutomaticVoiceTranscript(text)) {
+        setIntentLabel('voice:ambient ignored');
+        silenceStartRef.current = Date.now();
+        noSpeechRestart = true;
+        try { rec.stop(); } catch { stopListening(); }
+        return;
+      }
       if (text) {
         voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'speech_final');
         handleSubmit(text, { source: 'voice' });
@@ -5991,12 +6621,27 @@ export default function BeeStrip() {
         setVoiceInputHealth(getBrowserSpeechRecognitionCtor() ? 'ready' : 'unavailable');
       }
       setBeeState(prev => prev === 'listening' ? 'idle' : prev);
-      if (!handledFinalResult && latestInterimText && !noSpeechRestart) {
+      const acceptedAutomaticFallback = Boolean(
+        latestInterimText
+          && noSpeechRestart
+          && !manual
+          && conversationModeRef.current
+          && shouldAcceptAutomaticVoiceTranscript(latestInterimText),
+      );
+      if (!handledFinalResult && latestInterimText && (!noSpeechRestart || acceptedAutomaticFallback)) {
         const fallbackText = normalizeDugBeeVoiceTranscript(latestInterimText);
         latestInterimText = '';
         setInputValue('');
         if (fallbackText && !isLikelyDugBeeEcho(fallbackText, currentSpokenTextRef.current)) {
+          if (!manual && conversationModeRef.current && !shouldAcceptAutomaticVoiceTranscript(fallbackText)) {
+            setIntentLabel('voice:ambient ignored');
+            silenceStartRef.current = Date.now();
+            noSpeechRestart = true;
+            return;
+          }
           handledFinalResult = true;
+          noSpeechRestart = false;
+          silenceStartRef.current = null;
           voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'speech_final');
           handleSubmit(fallbackText, { source: 'voice' });
           if (conversationModeRef.current) convPendingRef.current = true;

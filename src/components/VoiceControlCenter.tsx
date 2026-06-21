@@ -2010,7 +2010,7 @@ export default function VoiceControlCenter({
                   Escalation Requested
                 </div>
                 <div style={{ fontSize: 11, color: '#9ca3af' }}>
-                  BitNet is out of its depth — proposing premium brain
+                  Choose one API provider for a single elevated answer
                 </div>
               </div>
               <div style={{
@@ -2030,41 +2030,45 @@ export default function VoiceControlCenter({
             <div style={{
               fontSize: 11, color: '#9ca3af', marginBottom: 8,
             }}>
-              Suggested: <strong style={{ color: '#c4b5fd' }}>
-                {brainState.handoff_proposal.suggested_to.type === 'Anthropic' ? '🟣 Claude' :
-                 brainState.handoff_proposal.suggested_to.type === 'OpenAI' ? '🟢 ChatGPT' : '🔵 Local'}
-              </strong>
-              {' '}· Est. cost: <strong style={{ color: '#86efac' }}>
-                ${brainState.handoff_proposal.estimated_cost_usd.toFixed(4)}
-              </strong>
+              One-shot handoff. DugBee uses the lowest-cost capable model for the provider, then returns local.
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {[
+                ['openai', 'ChatGPT (OpenAI)'],
+                ['anthropic', 'Claude (Anthropic)'],
+                ['deepseek', 'DeepSeek'],
+                ['google', 'Gemini (Google)'],
+                ['mistral', 'Mistral Large'],
+                ['openrouter', 'OpenRouter'],
+              ].map(([provider, label]) => (
+                <button
+                  key={provider}
+                  onClick={() => {
+                    onSendText(`Yes, use ${label}`);
+                    setTimeout(() => { void refreshBrainState(); }, 1200);
+                  }}
+                  style={{
+                    flex: '1 1 30%', padding: '8px 0', borderRadius: 6,
+                    background: '#166534', border: '1px solid #16a34a',
+                    color: '#86efac', cursor: 'pointer', fontSize: 12, fontWeight: 700,
+                    minWidth: 116,
+                  }}
+                >
+                  Yes, use {label}
+                </button>
+              ))}
               <button
-                onClick={async () => {
-                  await invoke('dugbee_brain_approve_handoff', { toBrain: null }).catch(() => {});
-                  await refreshBrainState();
+                onClick={() => {
+                  onSendText('Stay local');
+                  setTimeout(() => { void refreshBrainState(); }, 1200);
                 }}
                 style={{
-                  flex: 1, padding: '8px 0', borderRadius: 6,
-                  background: '#166534', border: '1px solid #16a34a',
-                  color: '#86efac', cursor: 'pointer', fontSize: 13, fontWeight: 700,
-                }}
-              >
-                ✓ Yes, bring in Claude
-              </button>
-              <button
-                onClick={async () => {
-                  const msg = await invoke<string>('dugbee_brain_decline_handoff').catch(() => '');
-                  if (msg) onSendText(msg);
-                  await refreshBrainState();
-                }}
-                style={{
-                  flex: 1, padding: '8px 0', borderRadius: 6,
+                  flex: '1 1 100%', padding: '8px 0', borderRadius: 6,
                   background: '#374151', border: '1px solid #4b5563',
                   color: '#9ca3af', cursor: 'pointer', fontSize: 13,
                 }}
               >
-                ✗ Stay on BitNet
+                Stay local
               </button>
             </div>
           </section>

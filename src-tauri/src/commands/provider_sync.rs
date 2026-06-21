@@ -831,7 +831,10 @@ pub async fn save_direct_provider_key(
         let _ = sqlx::query(
             "UPDATE models SET enabled = 1,
                 api_key_ref = 'openrouter_api_key',
-                health_status = CASE WHEN health_status = 'offline' THEN NULL ELSE health_status END,
+                health_status = CASE
+                    WHEN health_status IN ('offline', 'error', 'timeout', 'key_missing') THEN NULL
+                    ELSE health_status
+                END,
                 updated_at = ?
              WHERE endpoint_url LIKE '%openrouter.ai%'
                AND source_class = 'online_api'
@@ -840,6 +843,7 @@ pub async fn save_direct_provider_key(
         .bind(&now)
         .execute(&*state.pool)
         .await;
+        crate::api_catalog::clear_stale_offline_for_keyed_providers(&*state.pool).await;
         let _ = app.emit("models:updated", ());
         let _ = app.emit("swarms:updated", ());
         return Ok(());
@@ -851,6 +855,7 @@ pub async fn save_direct_provider_key(
 
     // Immediately populate catalog models so swarm builder finds them
     crate::api_catalog::ensure_catalog_models_for_provider(&provider_type, &*state.pool).await;
+    crate::api_catalog::clear_stale_offline_for_keyed_providers(&*state.pool).await;
     crate::commands::models::apply_known_pricing_bulk_force(&*state.pool).await;
     let _ = app.emit("models:updated", ());
     let _ = app.emit("swarms:updated", ());

@@ -1,7 +1,7 @@
 # Engineering Specification - More AI by Trier OS
 
 **Version:** 1.0.8  
-**Date:** 2026-06-15
+**Date:** 2026-06-21
 **Author:** Doug Trier / Trier OS  
 **Classification:** Internal - Current Application State
 
@@ -624,6 +624,43 @@ Known related areas:
 - Bee/DugBee frontend strip and model routing
 - COE context packet and prompt injection
 - Voice server and voice changer server
+
+### 13.1 Swarm / Model Claim Grounding Contract
+
+On 2026-06-21, the exported Chat Swarm transcript was audited against the current app surface, Manual language, `App.tsx` routing, `uiMap.ts`, key workspaces, runtime notes, and release-gate docs. The broad product description given by the swarm is mostly grounded: the app does expose Chat swarms, Swarm Mode, Orchestra, IDE, Skill Builder, Playbooks, Folder Watchers, Scheduler, AI WebView, Knowledge Base, Model Registry/Catalog, OpenRouter/API routes, local Ollama/llama.cpp/BitNet routes, DugBee/COE, Manual, Debug Context, Work Ledger/Savings, and creative/document workspaces.
+
+The risk is not that every broad feature reference is false. The risk is that model participants can convert a visible surface, Manual chapter, command module, or test harness into an overconfident claim of fully ready runtime behavior. Model-facing prompts, Manual Agent answers, onboarding text, and release notes must therefore follow this grounding rule:
+
+- A visible workspace may be described as present when it is mounted in `App.tsx` or documented in the current Manual.
+- A runtime-dependent capability may be described as available only when its runtime, provider key, model, or sidecar is installed/configured and the relevant health check is green.
+- A test-harness capability may be described as verified only for the named harness; it must not be promoted to installed-build or enterprise readiness without clean-machine evidence.
+- A blocked or removed feature must not be resurrected by model narration. 3D Studio, Avatar Studio, and Game Asset Studio remain removed from the app UI even though legacy files or vendor assets may still exist in the repository.
+- Cost, savings, pricing, model quality, and catalog facts must be labeled as estimates or provenance-backed metadata unless backed by the Work Ledger, pricing provenance, or provider catalog data visible in the current build.
+- "Enterprise ready," "production ready," "fully governed," "offline," "local-only," and "no cloud" are release claims, not style words. They require the specific release gates and runtime caveats listed in this spec.
+
+Grounded examples from the 2026-06-21 audit:
+
+| Claim Area | Current Evidence | Required Qualification |
+|---|---|---|
+| Local-first Tauri/React/Rust app | `src\App.tsx`, Tauri config, Rust command registry, current docs | Local-first does not mean no network; API, OpenRouter, P2P relay, web, and model downloads are explicit opt-in paths. |
+| Multi-model Chat and Swarm | Chat workspace, Swarm Mode workspace, swarm builder/dispatch commands | Swarm output is model-generated and may disagree; it is not a proof system without verifier/audit gates. |
+| COE/DugBee screen-aware layer | COE command bar, Talk To selector, `uiMap.ts`, Manual COE chapter | Screen awareness is based on app surface/context packets and permission mode; it is not unrestricted OS automation. |
+| Knowledge Base / Local RAG | `KnowledgeWorkspace.tsx`, `rag_chat`, local document indexing/search UI | Retrieval/indexing is local, but answer generation can use the selected model route; if that route is an API model, context may leave the machine by user configuration. |
+| YAML Smart Contracts / Playbooks | `PlaybooksWorkspace.tsx`, playbook parser/compiler commands, `uiMap.ts` | Playbooks can be edited, compiled, analyzed, and optimized; execution readiness depends on the compiled steps and approval/runtime setup. |
+| Scheduler confidence circuit breaker | Scheduler UI and backend scheduler policy code | Circuit behavior is a scheduler feature, not a global guarantee for every model answer. |
+| Debug Context | Chat/IDE Debug Context button and console capture contract | Debug context is explicitly attached by the user; it is not silently injected. |
+| Savings / Work Ledger | `SavingsMeter`, `WorkLedgerPanel`, pricing provenance migration | Savings are estimates versus a configured baseline and must be presented as estimates/proof ledger, not guaranteed cash savings. |
+| Voice / TTS / voice cloning | Voice workspace, Bee TTS sidecar, voice server/changer server | Voice quality, cloning, STT/TTS, and barge-in are runtime/hardware dependent and must expose fallback state. |
+
+Known overclaim patterns from the transcript audit:
+
+- Treating Manual or `uiMap.ts` feature descriptions as proof of clean-machine readiness.
+- Saying "all retrieval is local" without noting that the selected answer model may be an API route.
+- Referring to aspirational or recommended capabilities such as voice biometrics, cloud STT fallback, or human-in-the-loop escalation as if they already ship.
+- Presenting removed 3D/Game/Avatar studios as current product surfaces.
+- Describing "production-grade guardrails" without naming the specific approval gate, audit chain, permission mode, or no-money/installed-build gate that has actually passed.
+
+This claim-grounding contract should be included in future Manual Agent, Swarm, COE, and release-summary prompts so model participants can praise the platform without overstating runtime truth.
 
 ---
 

@@ -1,6 +1,7 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import type { ModelRecord, ModelInput, ProviderType, SourceClass, ScannedModel, ProbeResult } from '../types/models';
 import { PROVIDER_LABELS, SOURCE_CLASS_LABELS } from '../types/models';
@@ -13,6 +14,12 @@ interface Props {
   defaultProviderType?: string;
   onSave: (record: ModelRecord) => void;
   onClose: () => void;
+}
+
+interface KeyStoreHealthStatus {
+  available: boolean;
+  status: string;
+  degradedReason?: string | null;
 }
 
 const EMPTY_FORM: ModelInput = {
@@ -48,18 +55,105 @@ const PROVIDER_ENDPOINTS: Partial<Record<string, string>> = {
 
 // Local providers that don't use an API key
 const LOCAL_PROVIDERS = new Set(['ollama', 'lm_studio', 'vllm', 'llama_cpp', 'test_adapter']);
+const DIRECT_PROVIDER_KEY_TYPES = new Set([
+  'openrouter',
+  'anthropic',
+  'openai',
+  'google',
+  'deepseek',
+  'xai',
+  'groq',
+  'mistral',
+]);
+const PROVIDER_OPTION_ENTRIES = Object.entries(PROVIDER_LABELS).filter(
+  ([value]) => value !== 'test_adapter',
+);
+const MORE_AI_SAFE_MODE_STORAGE_KEY = 'more_ai_safe_mode_enabled';
+
+const readSafeModeEnabled = () => {
+  try {
+    return localStorage.getItem(MORE_AI_SAFE_MODE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
+
+const formatScanError = (error: unknown) => {
+  const message = String(error);
+  const lower = message.toLowerCase();
+  if (message.includes('os error 10013') || lower.includes('access permissions')) {
+    return 'Scan blocked by Windows or security software. Your key can still be saved and used after More AI is allowed to reach provider APIs.';
+  }
+  if (lower.includes('timed out') || lower.includes('deadline') || lower.includes('elapsed')) {
+    return 'Scan timed out before the provider replied. Your key save is separate; try again later or check firewall/proxy rules.';
+  }
+  if (lower.includes('dns') || lower.includes('resolve') || lower.includes('name or service not known')) {
+    return 'Scan could not resolve the provider host. Your key save is separate; check DNS, VPN, proxy, or endpoint URL settings.';
+  }
+  if (lower.includes('certificate') || lower.includes('tls') || lower.includes('ssl')) {
+    return 'Scan failed during TLS/certificate validation. Your key save is separate; check enterprise TLS inspection or the provider endpoint.';
+  }
+  if (lower.includes('401') || lower.includes('unauthorized') || lower.includes('forbidden') || lower.includes('403')) {
+    return 'Provider rejected the scan credentials. Re-check the API key and provider permissions; this does not mean local key storage failed.';
+  }
+  if (lower.includes('429') || lower.includes('rate limit')) {
+    return 'Provider rate-limited the scan. Your key save is separate; wait and scan again later.';
+  }
+  return message;
+};
+
+const scanDomainLabel = (endpointUrl: string) => {
+  try {
+    return new URL(endpointUrl).hostname;
+  } catch {
+    return endpointUrl.trim() || 'provider endpoint';
+  }
+};
+
+const classifyScanHealthState = (error: unknown): string | null => {
+  const message = String(error);
+  const lower = message.toLowerCase();
+  if (message.includes('os error 10013') || lower.includes('access permissions')) {
+    return 'Network blocked by Windows, firewall, antivirus, or EDR policy.';
+  }
+  if (lower.includes('dns') || lower.includes('resolve') || lower.includes('name or service not known')) {
+    return 'Network blocked or filtered by DNS, VPN, proxy, or enterprise policy.';
+  }
+  if (lower.includes('certificate') || lower.includes('tls') || lower.includes('ssl')) {
+    return 'Network blocked by TLS inspection or certificate trust policy.';
+  }
+  if (lower.includes('timed out') || lower.includes('deadline') || lower.includes('elapsed')) {
+    return 'Provider scan timed out repeatedly enough to treat the network path as unhealthy.';
+  }
+  return null;
+};
+
+const dedupeScannedModels = (models: ScannedModel[]) => {
+  const seen = new Set<string>();
+  return models.filter(model => {
+    const id = model.id.trim();
+    if (!id || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+};
 
 export default function AddEditModelModal({ model, defaultProviderType, onSave, onClose }: Props) {
   const { t } = useTranslation();
   const [form, setForm] = useState<ModelInput>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+  const [keyStoreHealth, setKeyStoreHealth] = useState<KeyStoreHealthStatus | null>(null);
+  const [safeModeEnabled, setSafeModeEnabled] = useState(readSafeModeEnabled);
   const isEdit = model !== null;
 
   // Scan state
   const [scanning, setScanning] = useState(false);
   const [scanned, setScanned] = useState<ScannedModel[] | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [scanProgress, setScanProgress] = useState<string | null>(null);
+  const [scanHealthState, setScanHealthState] = useState<string | null>(null);
   const [selectedModels, setSelectedModels] = useState<Set<string>>(new Set());
   const [showAdvanced, setShowAdvanced] = useState(false);
 
@@ -95,8 +189,11 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
       setShowAdvanced(false);
     }
     setError(null);
+    setSaveSuccess(null);
     setScanned(null);
     setScanError(null);
+    setScanProgress(null);
+    setScanHealthState(null);
     setSelectedModels(new Set());
     setProbeResults(new Map());
   }, [model, defaultProviderType]);
@@ -107,8 +204,42 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
     return () => document.removeEventListener('keydown', handler);
   }, [onClose]);
 
-  const set = (field: keyof ModelInput, value: unknown) =>
+  useEffect(() => {
+    let cancelled = false;
+    invoke<KeyStoreHealthStatus>('get_key_store_health')
+      .then(health => {
+        if (!cancelled) setKeyStoreHealth(health);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setKeyStoreHealth({
+            available: false,
+            status: 'degraded',
+            degradedReason: 'Key storage health could not be read.',
+          });
+        }
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    const syncSafeMode = () => setSafeModeEnabled(readSafeModeEnabled());
+    window.addEventListener('storage', syncSafeMode);
+    window.addEventListener('more-ai:safe-mode-changed', syncSafeMode);
+    return () => {
+      window.removeEventListener('storage', syncSafeMode);
+      window.removeEventListener('more-ai:safe-mode-changed', syncSafeMode);
+    };
+  }, []);
+
+  const set = (field: keyof ModelInput, value: unknown) => {
+    if (field === 'api_key' || field === 'provider_type' || field === 'endpoint_url') {
+      setSaveSuccess(null);
+      setScanProgress(null);
+      setScanHealthState(null);
+    }
     setForm(prev => ({ ...prev, [field]: value }));
+  };
 
   const handleProviderChange = (pt: ProviderType) => {
     const knownEndpoint = PROVIDER_ENDPOINTS[pt] ?? '';
@@ -120,8 +251,11 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
       source_class: LOCAL_PROVIDERS.has(pt) ? 'local_llm' : 'online_api',
       display_name: prev.display_name || suggestedName,
     }));
+    setSaveSuccess(null);
     setScanned(null);
     setScanError(null);
+    setScanProgress(null);
+    setScanHealthState(null);
     setSelectedModels(new Set());
     setProbeResults(new Map());
   };
@@ -158,9 +292,15 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
     const url = form.endpoint_url.trim();
     const key = (form.api_key ?? '').trim();
     if (!url) return setScanError('Endpoint URL is required. Check Advanced Settings.');
+    if (safeModeEnabled && !isLocal) {
+      setScanHealthState('Safe Mode is on. External provider scans are disabled; saved keys and local-only features remain available.');
+      return setScanError('Safe Mode blocks outbound provider scans. Turn Safe Mode off when you are ready to test network providers.');
+    }
 
     setScanning(true);
     setScanError(null);
+    setScanHealthState(null);
+    setScanProgress(`Scanning ${scanDomainLabel(url)} for available models...`);
     setScanned(null);
     setSelectedModels(new Set());
     setProbeResults(new Map());
@@ -169,17 +309,24 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
         endpointUrl: url,
         apiKey: key,
       });
-      setScanned(models);
+      const uniqueModels = dedupeScannedModels(models);
+      setScanned(uniqueModels);
       // Pre-select only chat/reasoning models — embeddings, audio, image-gen are unchecked
       const chatCapable = new Set(
-        models.filter(m => m.kind === 'chat' || m.kind === 'reasoning').map(m => m.id)
+        uniqueModels.filter(m => m.kind === 'chat' || m.kind === 'reasoning').map(m => m.id)
       );
       setSelectedModels(chatCapable);
       if (!form.display_name.trim()) {
         set('display_name', PROVIDER_LABELS[form.provider_type] ?? form.provider_type);
       }
+      const duplicates = models.length - uniqueModels.length;
+      setScanProgress(duplicates > 0
+        ? `Scan complete for ${scanDomainLabel(url)}. ${duplicates} duplicate provider entr${duplicates === 1 ? 'y was' : 'ies were'} collapsed.`
+        : `Scan complete for ${scanDomainLabel(url)}.`);
     } catch (e) {
-      setScanError(String(e));
+      setScanError(formatScanError(e));
+      setScanHealthState(classifyScanHealthState(e));
+      setScanProgress(`Scan stopped for ${scanDomainLabel(url)}.`);
     } finally {
       setScanning(false);
     }
@@ -193,8 +340,18 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
     });
   };
 
-  const bulkAddMode = !isEdit && scanned !== null && selectedModels.size > 0;
   const isLocal = LOCAL_PROVIDERS.has(form.provider_type);
+  const bulkAddMode = !isEdit && scanned !== null && selectedModels.size > 0;
+  const providerKeyOnlyMode = !isEdit
+    && !isLocal
+    && !bulkAddMode
+    && DIRECT_PROVIDER_KEY_TYPES.has(form.provider_type)
+    && (form.api_key ?? '').trim().length > 0
+    && !form.model_name.trim();
+  const apiKeyPresent = (form.api_key ?? '').trim().length > 0;
+  const keyStoreApplies = !isLocal && apiKeyPresent;
+  const keyStoreUnavailable = keyStoreApplies && keyStoreHealth?.available === false;
+  const keyStoreNeedsAttention = keyStoreApplies && keyStoreHealth && keyStoreHealth.status !== 'ok';
 
   const KIND_LABEL: Record<string, string> = {
     chat:       'Chat',
@@ -208,15 +365,38 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
 
   const handleSave = async () => {
     setError(null);
-    if (!form.display_name.trim()) return setError('Display name is required.');
+    setSaveSuccess(null);
+    if (keyStoreUnavailable) {
+      return setError('API key storage is unavailable. Open Settings > Database Health before saving provider keys.');
+    }
+    if (!providerKeyOnlyMode && !form.display_name.trim()) return setError('Display name is required.');
     if (!form.endpoint_url.trim() && form.provider_type !== 'test_adapter')
       return setError('Endpoint URL is required.');
-    if (!bulkAddMode && !form.model_name.trim())
+    if (!bulkAddMode && !providerKeyOnlyMode && !form.model_name.trim())
       return setError('Model name is required — scan above or enter it manually in Advanced Settings.');
 
     setSaving(true);
     try {
-      if (bulkAddMode) {
+      if (providerKeyOnlyMode) {
+        const providerLabel = PROVIDER_LABELS[form.provider_type] ?? form.provider_type;
+        await invoke('save_direct_provider_key', {
+          providerType: form.provider_type,
+          key: (form.api_key ?? '').trim(),
+        });
+
+        setForm(prev => ({ ...prev, api_key: '' }));
+        setSaveSuccess(`${providerLabel} key saved and verified. Scan is optional.`);
+        try {
+          const rows = await invoke<ModelRecord[]>('list_models');
+          const record = rows.find(row => row.provider_type === form.provider_type && row.source_class === 'online_api')
+            ?? rows.find(row => row.provider_type === form.provider_type);
+          if (!record) {
+            setSaveSuccess(`${providerLabel} key saved and verified. Catalog models were not available yet; refresh Catalog if they do not appear.`);
+          }
+        } catch {
+          setSaveSuccess(`${providerLabel} key saved and verified. Refresh the model registry if catalog models do not appear.`);
+        }
+      } else if (bulkAddMode) {
         const ids = [...selectedModels];
         // Build a quick lookup of scanned model metadata
         const scannedMap = new Map((scanned ?? []).map(m => [m.id, m]));
@@ -260,13 +440,14 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
 
   const saveLabel = saving ? 'Saving…'
     : isEdit ? 'Save Changes'
+    : providerKeyOnlyMode ? 'Save Provider Key'
     : bulkAddMode ? `Add ${selectedModels.size} Model${selectedModels.size > 1 ? 's' : ''}`
     : 'Add Model';
 
   const canScan = form.endpoint_url.trim().length > 0
-    && (isLocal || (form.api_key ?? '').trim().length > 0);
+    && (isLocal || (!safeModeEnabled && (form.api_key ?? '').trim().length > 0 && !keyStoreUnavailable));
 
-  return (
+  const modal = (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="modal-card" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
@@ -285,7 +466,7 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
                 value={form.provider_type}
                 onChange={e => handleProviderChange(e.target.value as ProviderType)}
               >
-                {Object.entries(PROVIDER_LABELS).map(([value, label]) => (
+                {PROVIDER_OPTION_ENTRIES.map(([value, label]) => (
                   <option key={value} value={value}>{label}</option>
                 ))}
               </select>
@@ -316,7 +497,18 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
                 placeholder="Paste your API key (sk-...)"
                 autoComplete="new-password"
               />
+              {form.provider_type === 'openrouter' && (
+                <p className="form-key-note">
+                  {t('addModel.openRouterSharedKeyNote', 'Same OpenRouter key used by Browse Models. Saving it here replaces the same stored key; OpenRouter only bills when a model request runs.')}
+                </p>
+              )}
             </div>
+          )}
+
+          {keyStoreNeedsAttention && (
+            <p className={keyStoreUnavailable ? 'form-error' : 'form-warning'}>
+              API key storage is {keyStoreHealth.status}. {keyStoreHealth.degradedReason || 'Open Settings > Database Health for details.'}
+            </p>
           )}
 
           {/* ── Step 3: Scan button ── */}
@@ -335,10 +527,16 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
               </button>
               {!canScan && !scanning && (
                 <span className="scan-hint">
-                  {isLocal ? t('addModel.scanHintLocal', 'Endpoint URL required (check Advanced)') : t('addModel.scanHintApi', 'Enter API key above to scan')}
+                  {keyStoreUnavailable
+                    ? 'Key storage unavailable'
+                    : safeModeEnabled && !isLocal
+                      ? 'Safe Mode blocks external scans'
+                      : isLocal ? t('addModel.scanHintLocal', 'Endpoint URL required (check Advanced)') : t('addModel.scanHintApi', 'Enter API key above to scan')}
                 </span>
               )}
-              {scanError && <p className="form-error" style={{ marginTop: '6px' }}>{scanError}</p>}
+              {scanProgress && <p className="scan-progress">{scanProgress}</p>}
+              {scanHealthState && <p className="form-warning network-health-state">{scanHealthState}</p>}
+              {scanError && <p className="form-error scan-error">{scanError}</p>}
 
               {scanned !== null && !scanError && (
                 <div className="scan-results">
@@ -520,6 +718,7 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
             )}
           </div>
 
+          {saveSuccess && <p className="form-success">{saveSuccess}</p>}
           {error && <p className="form-error">{error}</p>}
         </div>
 
@@ -529,7 +728,7 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
             id="btn-save-model"
             className="btn-primary"
             onClick={handleSave}
-            disabled={saving}
+            disabled={saving || keyStoreUnavailable}
           >
             {saveLabel}
           </button>
@@ -537,5 +736,6 @@ export default function AddEditModelModal({ model, defaultProviderType, onSave, 
       </div>
     </div>
   );
-}
 
+  return typeof document === 'undefined' ? modal : createPortal(modal, document.body);
+}
