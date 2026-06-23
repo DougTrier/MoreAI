@@ -49,9 +49,10 @@ assert.ok(
   appSource.includes("localStorage.removeItem('app_mounted_tabs')"),
   'App must clear legacy persisted mounted tabs so old sessions do not preload every workspace',
 );
-assert.ok(
-  appSource.includes('<Suspense fallback={<div className="workspace-loading">Loading workspace...</div>}>'),
-  'App body must keep a Suspense fallback for lazy workspace navigation',
+assert.match(
+  appSource,
+  /<Suspense fallback=\{<div className="workspace-loading">\{t\('app\.loadingWorkspace', 'Loading workspace\.\.\.'\)\}<\/div>\}>/,
+  'App body must keep a translated Suspense fallback for lazy workspace navigation',
 );
 
 console.log('frontend lazy tab contract OK');

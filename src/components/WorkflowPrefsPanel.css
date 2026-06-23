@@ -7,6 +7,15 @@
   inset: 0;
   z-index: 200;
   pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.16s ease, visibility 0s linear 0.16s;
+}
+
+.wfp-overlay--open {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.16s ease, visibility 0s;
 }
 
 .wfp-panel {
@@ -22,6 +31,7 @@
   z-index: 201;
   pointer-events: all;
   transform: translateX(100%);
+  visibility: hidden;
   transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1);
   box-shadow: -8px 0 40px rgba(0, 0, 0, 0.5);
   overflow: hidden;
@@ -29,6 +39,7 @@
 
 .wfp-panel--open {
   transform: translateX(0);
+  visibility: visible;
 }
 
 /* Header */
@@ -499,4 +510,3 @@
   transform: translateX(16px);
   background: #2dd4bf;
 }
-

@@ -847,7 +847,7 @@
   background: #0d1020;
   border: 1px solid rgba(255,193,7,0.20);
   border-radius: 10px;
-  z-index: 2147483647;
+  z-index: 2147483000;
   padding: 6px 0;
   box-shadow: 0 18px 48px rgba(0,0,0,0.82);
 }

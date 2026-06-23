@@ -74,6 +74,7 @@
     "e2e:model-selection": "playwright test e2e/model-selection-matrix.spec.ts",
     "e2e:ide-release-blockers": "playwright test e2e/ide-release-blockers.spec.ts",
     "e2e:ide-world-class": "playwright test e2e/ide-world-class-layout.spec.ts",
+    "e2e:full-traversal": "playwright test --config=playwright.full-traversal.config.ts full-ui-traversal.spec.ts",
     "e2e:smoke": "playwright test e2e/smoke.spec.ts",
     "e2e:coe-phase15": "playwright test e2e/coe-phase15.spec.ts",
     "report:phase15": "node scripts/generate_phase15_playwright_report.cjs",

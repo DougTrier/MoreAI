@@ -99,7 +99,7 @@ export default function WorkflowPrefsPanel({
     : null;
 
   return (
-    <div className="wfp-overlay" aria-hidden={!isOpen}>
+    <div className={`wfp-overlay${isOpen ? ' wfp-overlay--open' : ''}`} aria-hidden={!isOpen}>
       <div className={`wfp-panel${isOpen ? ' wfp-panel--open' : ''}`} role="dialog" aria-label="Workflow Preferences">
 
         {/* Header */}
@@ -273,4 +273,3 @@ export default function WorkflowPrefsPanel({
     </div>
   );
 }
-
