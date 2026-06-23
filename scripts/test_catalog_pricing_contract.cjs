@@ -52,7 +52,7 @@ assert.match(catalogWorkspace, /Add OpenRouter for the broadest hosted model lis
 assert.match(catalogWorkspace, /The catalog can be browsed without a key/);
 assert.match(catalogWorkspace, /usable when your OpenRouter key is configured/);
 assert.match(catalogWorkspace, /compareNullableNumber\([^)]*dir: SortDir = 'asc'/s);
-assert.match(catalogWorkspace, /if \(mySortCol === 'input' \|\| mySortCol === 'output' \|\| mySortCol === 'context'\) return cmp;/);
+assert.match(catalogWorkspace, /if \(mySortCol === 'input' \|\| mySortCol === 'output' \|\| mySortCol === 'context' \|\|[\s\S]*mySortCol === 'reasoning'\) return cmp;/);
 assert.match(catalogWorkspace, /if \(orSortCol === 'input' \|\| orSortCol === 'output' \|\| orSortCol === 'context'\) return cmp;/);
 assert.ok(
   !catalogWorkspace.includes('toFixed(3)'),
