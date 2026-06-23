@@ -12,7 +12,10 @@ const fail = (message) => {
 };
 
 const ide = read('src/components/IdeWorkspace.tsx');
+const ideEditor = read('src/components/IdeEditor.tsx');
 const css = read('src/components/IdeWorkspace.css');
+const beeStrip = read('src/components/BeeStrip.tsx');
+const coeIde = read('src/lib/coeIdeContract.ts');
 const conductor = read('src-tauri/src/commands/conductor_mode.rs');
 const agentTools = read('src-tauri/src/commands/agent_tools.rs');
 const agentKernel = read('src-tauri/src/agent_kernel.rs');
@@ -404,6 +407,295 @@ for (const required of [
 }
 
 for (const required of [
+  'function formatAgentToolCallForCopy',
+  'function formatMaybeJson',
+  'Tool Calls:',
+  '### Tool Call ${index + 1}:',
+  '- Call ID:',
+  '- Truncated:',
+  'Error / Result:',
+  '_Session: ${sessionId}_',
+  '_Agent model: ${agentModelName',
+  '_Selected IDE models: ${selectedModels}_',
+  'activeIdeModels',
+  'provider_type',
+  'model_name',
+]) {
+  if (!ide.includes(required)) {
+    fail(`IDE agent copy/export must preserve model/session/tool-call details: ${required}`);
+  }
+}
+
+for (const required of [
+  'terminalHistoryStorageKey',
+  'terminalCwdLabel',
+  'terminalStatusLabel',
+  'visibleTerminalHistory',
+  'copyTerminalTranscript',
+  'clearTerminalHistory',
+  'terminalRunningSessionId',
+  'lastTerminalCommands',
+  'stopTerminalCommand',
+  'restartTerminalCommand',
+  "execute_terminal_command_session",
+  "cancel_terminal_command",
+  'Project Memory',
+  'loadProjectMemory',
+  'saveProjectMemory',
+  'archiveProjectMemory',
+  'clearProjectMemory',
+  'Project memory loaded for this workspace. Use it to resume safely after reload',
+  'GitStatusSnapshot',
+  'refreshGitStatus',
+  'gitFilesByBucket',
+  'Search / Replace',
+  'runWorkspaceSearch',
+  'replaceWorkspaceSearchResult',
+  'replaceAllWorkspaceSearchResults',
+  'workspaceSearchRegex',
+  'simpleGlobMatch',
+  'Problems',
+  'diagnosticCounts',
+  'Project Health',
+  'projectHealthSummary',
+  'Build Confidence',
+  'buildConfidence',
+  'Cost / Capability Planner',
+  'capabilityPlanner',
+  'IdeTaskRecord',
+  'ideTaskBoardStorageKey',
+  'promoteLatestPromptToTask',
+  'updateIdeTaskStatus',
+  'Task Board',
+  'planned',
+  'needs_review',
+  'governanceOverrideStorageKey',
+  'saveGovernanceOverride',
+  'Governance',
+  'Network: governed',
+  'Destructive actions: confirm',
+  'Workspace boundary: recursive inside root',
+  'IDE SOP',
+  'workspaceLayoutStorageKey',
+  'layoutStorageKeyLoaded',
+  'markdownPreviewOpen',
+  'minimapEnabled',
+  'writeLocalFileHistorySnapshot',
+  '.more_ai/file-history/',
+  'resolveAgentPromptReferences',
+  '@file',
+  '@selection',
+  '@changed-files',
+  '@symbol',
+  'IDE_REFERENCE_TOKENS',
+  'insertPromptReferenceToken',
+  'terminalDiagnostics',
+  'allIdeDiagnostics',
+  'inlineAutocompleteEnabled',
+  'renderMarkdownPreviewLine',
+  'IDE_PROJECT_SNIPPETS',
+  'Snippets',
+  'Flight Recorder',
+  'git_file_diff',
+  'git_stage_file',
+  'git_unstage_file',
+  'git_discard_file',
+  'git_commit_staged',
+  'git_list_branches',
+  'git_switch_branch',
+  'git_create_branch',
+  'gitDiffMode',
+  'diffRowsFromUnified',
+  'workspaceReplacePreview',
+  'previewWorkspaceReplacement',
+  'problemCountsByPath',
+  'searchCountsByPath',
+  'gitBucketsByPath',
+  'terminalSessionsStorageKey',
+  'createTerminalSession',
+  'closeTerminalSession',
+  'visualEvidenceStorageKey',
+  'registerVisualEvidence',
+  'compareLatestVisualEvidence',
+  'visualCompareItems',
+  'Visual evidence available: cite screenshot paths before marking UI work complete',
+  'modelCompetencyStorageKey',
+  'recordModelCompetency',
+  'Agent Competency Profiles',
+  'Human Approval Simulator',
+  'Ask the Codebase Memory Graph',
+  'debateSynthesis',
+  'Agreed Changes',
+  'Disputed Risks',
+  'Debate Review - run a sandboxed',
+  'runVisualUiRuleAudit',
+  'Visual UI Rule Auditor',
+  'ide-visual-rule-auditor-panel',
+  'ide-visual-audit-issue',
+]) {
+  if (!ide.includes(required)) {
+    fail(`IDE everyday workflow surface missing frontend snippet: ${required}`);
+  }
+}
+
+for (const required of [
+  'moreai-ide-open-find',
+  'moreai-ide-open-replace',
+  'moreai-ide-peek-definition',
+  'moreai-ide-peek-references',
+  'moreai-ide-quick-fix',
+  'editor.action.revealDefinition',
+  'editor.action.referenceSearch.trigger',
+  'editor.action.quickFix',
+  'editor.action.startFindReplaceAction',
+  'actions.find',
+]) {
+  if (!ideEditor.includes(required)) {
+    fail(`IDE Monaco current-file find/replace integration missing snippet: ${required}`);
+  }
+}
+
+for (const required of [
+  'COE_IDE_VOICE_COMMAND_EVENT',
+  'classifyCoeIdeVoiceCommand',
+  'explain_function',
+  'agent_changes',
+  'find_usages',
+  'run_tests',
+]) {
+  if (!coeIde.includes(required)) {
+    fail(`COE IDE voice command contract missing snippet: ${required}`);
+  }
+}
+
+for (const required of [
+  'classifyCoeIdeVoiceCommand(cleanedTrimmed)',
+  'new CustomEvent(COE_IDE_VOICE_COMMAND_EVENT',
+  "'dugbee_ide_voice_command'",
+  "detail: 'ide'",
+]) {
+  if (!beeStrip.includes(required)) {
+    fail(`BeeStrip DugBee IDE voice routing missing snippet: ${required}`);
+  }
+}
+
+for (const required of [
+  'COE_IDE_VOICE_COMMAND_EVENT',
+  'CoeIdeVoiceCommandDetail',
+  'handleIdeVoiceCommand',
+  'moreai-ide-peek-references',
+  'DugBee voice',
+  'approval/autopilot policy',
+]) {
+  if (!ide.includes(required)) {
+    fail(`IDE DugBee voice command listener missing snippet: ${required}`);
+  }
+}
+
+for (const required of [
+  'minimapEnabled?: boolean',
+  'minimapEnabled = false',
+  'inlineCompletionsEnabled?: boolean',
+  'inlineCompletionContextLabel?: string',
+  'registerInlineCompletionsProvider',
+  'disposeInlineCompletions',
+  'inlineSuggest: { enabled: inlineCompletionsEnabled',
+  'createEditorOptions(readOnly, minimapEnabled, inlineCompletionsEnabled)',
+  'updateOptions({ minimap: { enabled: minimapEnabled',
+  'updateOptions({ inlineSuggest: { enabled: inlineCompletionsEnabled',
+]) {
+  if (!ideEditor.includes(required)) {
+    fail(`IDE Monaco editor options missing snippet: ${required}`);
+  }
+}
+
+for (const required of [
+  'version?: string',
+  'author_model?: string',
+  'permissions?: string[]',
+  'tests?: string[]',
+  'hash?: string',
+  'changelog?: string',
+  'trust_label?: string',
+  'enabled?: boolean',
+  'tool.trust_label',
+  'permissions:',
+  'testSessionTool',
+  'setSessionToolEnabled',
+  'deleteSessionTool',
+  'rollbackSessionTool',
+  'Rollback',
+]) {
+  if (!ide.includes(required)) {
+    fail(`IDE tool registry UI missing manifest metadata/control snippet: ${required}`);
+  }
+}
+
+for (const required of [
+  'execute_terminal_command_session',
+  'cancel_terminal_command',
+  'TerminalCommandState',
+  'terminate_terminal_process_tree',
+  'Command stopped by user',
+]) {
+  if (!read('src-tauri/src/commands/terminal.rs').includes(required)) {
+    fail(`IDE terminal session control missing backend snippet: ${required}`);
+  }
+}
+
+for (const required of [
+  'commands::terminal::execute_terminal_command_session',
+  'commands::terminal::cancel_terminal_command',
+  'commands::agent_tools::set_session_tool_enabled',
+  'commands::agent_tools::delete_workspace_tool',
+  'commands::agent_tools::rollback_workspace_tool',
+  'commands::agent_tools::test_session_tool',
+]) {
+  if (!tauriLib.includes(required)) {
+    fail(`IDE terminal/tool command is not registered: ${required}`);
+  }
+}
+
+for (const required of [
+  'pub struct GitChangedFile',
+  'dirty_count',
+  'staged_count',
+  'unstaged_count',
+  'untracked_count',
+  'conflict_count',
+  'changed_files',
+  '.arg("status")',
+  '.arg("--porcelain")',
+]) {
+  if (!read('src-tauri/src/commands/git.rs').includes(required)) {
+    fail(`IDE read-only Git snapshot missing backend snippet: ${required}`);
+  }
+}
+
+for (const required of [
+  'pub version: String',
+  'pub author_model: String',
+  'pub permissions: Vec<String>',
+  'pub tests: Vec<String>',
+  'pub hash: String',
+  'pub changelog: String',
+  'pub trust_label: String',
+  'pub enabled: bool',
+  'session_tool_hash',
+  'set_session_tool_enabled',
+  'delete_workspace_tool',
+  'rollback_workspace_tool',
+  'test_session_tool',
+  'session_tool_execution',
+  'imported unsigned',
+  'local workspace',
+]) {
+  if (!agentTools.includes(required)) {
+    fail(`IDE tool registry backend missing manifest metadata snippet: ${required}`);
+  }
+}
+
+for (const required of [
   '.ide-world-panel-stack',
   '.ide-world-panel-stack--center',
   '.ide-tools-page',
@@ -420,9 +712,75 @@ for (const required of [
   '.ide-command-palette-overlay',
   '.cap-badge--tool-uncertain',
   '.ide-tooling-warning',
+  '.ide-terminal-info-strip',
+  '.ide-terminal-mini-btn.danger',
+  '.ide-agent-reference-chips',
+  '.ide-project-memory-panel',
+  '.ide-git-panel',
+  '.ide-search-panel',
+  '.ide-problems-panel',
+  '.ide-project-health-panel',
+  '.ide-confidence-panel',
+  '.ide-capability-planner-panel',
+  '.ide-task-board-panel',
+  '.ide-governance-panel',
+  '.ide-rule-chip-row',
+  '.ide-editor-breadcrumbs',
+  '.ide-editor-mini-toggle',
+  '.ide-editor-split--preview',
+  '.ide-markdown-preview',
+  '.ide-snippet-grid',
+  '.ide-flight-recorder-list',
+  '.ide-tree-badge',
+  '.ide-git-diff-panel',
+  '.ide-git-diff-side',
+  '.ide-replace-preview',
+  '.ide-terminal-tab--session',
+  '.ide-terminal-search',
+  '.ide-visual-evidence-panel',
+  '.ide-visual-compare',
+  '.ide-visual-rule-auditor-panel',
+  '.ide-visual-audit-issue--warn',
+  '.ide-model-competency-panel',
+  '.ide-approval-simulator-panel',
+  '.ide-debate-synthesis',
 ]) {
   if (!css.includes(required)) {
   fail(`IDE world-class shell missing CSS snippet: ${required}`);
+  }
+}
+
+for (const required of [
+  'pub struct GitBranchSummary',
+  'validate_relative_git_path',
+  'git_file_diff',
+  'git_stage_file',
+  'git_unstage_file',
+  'git_discard_file',
+  'git_commit_staged',
+  'git_list_branches',
+  'git_switch_branch',
+  'git_create_branch',
+  'Git path cannot leave the workspace',
+  'clean_branch.contains("..")',
+]) {
+  if (!read('src-tauri/src/commands/git.rs').includes(required)) {
+    fail(`IDE governed Git workflow missing backend snippet: ${required}`);
+  }
+}
+
+for (const required of [
+  'commands::git::git_file_diff',
+  'commands::git::git_stage_file',
+  'commands::git::git_unstage_file',
+  'commands::git::git_discard_file',
+  'commands::git::git_commit_staged',
+  'commands::git::git_list_branches',
+  'commands::git::git_switch_branch',
+  'commands::git::git_create_branch',
+]) {
+  if (!tauriLib.includes(required)) {
+    fail(`IDE governed Git command not registered in Tauri invoke handler: ${required}`);
   }
 }
 

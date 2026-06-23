@@ -562,6 +562,22 @@ pub struct SessionToolDef {
     pub source: String,
     #[serde(default)]
     pub approved_at: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub author_model: String,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default)]
+    pub tests: Vec<String>,
+    #[serde(default)]
+    pub hash: String,
+    #[serde(default)]
+    pub changelog: String,
+    #[serde(default)]
+    pub trust_label: String,
+    #[serde(default)]
+    pub enabled: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -572,6 +588,14 @@ pub struct SessionToolSummary {
     pub script: String,
     pub source: String,
     pub approved_at: String,
+    pub version: String,
+    pub author_model: String,
+    pub permissions: Vec<String>,
+    pub tests: Vec<String>,
+    pub hash: String,
+    pub changelog: String,
+    pub trust_label: String,
+    pub enabled: bool,
 }
 
 fn now_unix_string() -> String {
@@ -583,6 +607,28 @@ fn now_unix_string() -> String {
 }
 
 fn session_tool_summary(session_id: &str, tool: SessionToolDef) -> SessionToolSummary {
+    let hash = if tool.hash.trim().is_empty() {
+        session_tool_hash(&tool.name, &tool.description, &tool.script)
+    } else {
+        tool.hash
+    };
+    let trust_label = if tool.trust_label.trim().is_empty() {
+        if tool.source.to_ascii_lowercase().contains("import") {
+            "imported unsigned".to_string()
+        } else if tool.source.to_ascii_lowercase().contains("workspace") {
+            "local workspace".to_string()
+        } else {
+            "session local".to_string()
+        }
+    } else {
+        tool.trust_label
+    };
+    let version = if tool.version.trim().is_empty() {
+        "0.1.0".to_string()
+    } else {
+        tool.version
+    };
+    let enabled = tool.enabled || !tool.approved_at.trim().is_empty();
     SessionToolSummary {
         session_id: session_id.to_string(),
         name: tool.name,
@@ -590,7 +636,24 @@ fn session_tool_summary(session_id: &str, tool: SessionToolDef) -> SessionToolSu
         script: tool.script,
         source: tool.source,
         approved_at: tool.approved_at,
+        version,
+        author_model: tool.author_model,
+        permissions: tool.permissions,
+        tests: tool.tests,
+        hash,
+        changelog: tool.changelog,
+        trust_label,
+        enabled,
     }
+}
+
+fn session_tool_hash(name: &str, description: &str, script: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    name.hash(&mut hasher);
+    description.hash(&mut hasher);
+    script.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
 }
 
 /// Managed state for J1 dynamic tool authoring.
@@ -657,6 +720,19 @@ async fn load_workspace_tools_into_session(
         if tool.approved_at.is_empty() {
             tool.approved_at = now_unix_string();
         }
+        if tool.version.is_empty() {
+            tool.version = "0.1.0".to_string();
+        }
+        if tool.permissions.is_empty() {
+            tool.permissions = vec!["workspace".to_string()];
+        }
+        if tool.hash.is_empty() {
+            tool.hash = session_tool_hash(&tool.name, &tool.description, &tool.script);
+        }
+        if tool.trust_label.is_empty() {
+            tool.trust_label = "imported unsigned".to_string();
+        }
+        tool.enabled = true;
         imported.push(tool);
     }
 
@@ -741,12 +817,29 @@ pub async fn promote_session_tool(
         .map_err(|e| format!("Cannot create workspace tools directory: {e}"))?;
     let tool_name = name.clone();
     let target = workspace_tool_file(&workspace_path, &tool_name)?;
+    if target.exists() {
+        let history_dir = resolve_path(&workspace_path, ".more_ai/tools/history")?;
+        std::fs::create_dir_all(&history_dir)
+            .map_err(|e| format!("Cannot create workspace tool history: {e}"))?;
+        let backup = history_dir.join(format!("{}-{}.tool.json", tool_name, now_unix_string()));
+        std::fs::copy(&target, &backup)
+            .map_err(|e| format!("Cannot snapshot previous workspace tool '{}': {e}", target.display()))?;
+    }
+    let hash = session_tool_hash(&name, &description, &script);
     let payload = SessionToolDef {
         name,
         description,
         script,
         source: "workspace".to_string(),
         approved_at: now_unix_string(),
+        version: "0.1.0".to_string(),
+        author_model: "".to_string(),
+        permissions: vec!["workspace".to_string()],
+        tests: Vec::new(),
+        hash,
+        changelog: "Promoted from IDE session tool.".to_string(),
+        trust_label: "local workspace".to_string(),
+        enabled: true,
     };
     let json = serde_json::to_string_pretty(&payload)
         .map_err(|e| format!("Cannot serialize session tool: {e}"))?;
@@ -762,6 +855,178 @@ pub async fn import_workspace_tool(
     session_id: String,
 ) -> Result<Vec<SessionToolSummary>, String> {
     load_workspace_tools_into_session(&tool_state, &workspace_path, &session_id).await
+}
+
+#[tauri::command]
+pub async fn set_session_tool_enabled(
+    tool_state: State<'_, SessionToolState>,
+    session_id: String,
+    name: String,
+    enabled: bool,
+) -> Result<Vec<SessionToolSummary>, String> {
+    validate_session_tool_name(&name)?;
+    let mut tools = tool_state.tools.lock().await;
+    let session_tools = tools
+        .get_mut(&session_id)
+        .ok_or_else(|| "No tools are registered for this session".to_string())?;
+    let tool = session_tools
+        .iter_mut()
+        .find(|tool| tool.name == name)
+        .ok_or_else(|| format!("Session tool '{name}' was not found"))?;
+    if enabled && tool.permissions.is_empty() {
+        return Err(format!(
+            "Session tool '{name}' cannot be enabled until its manifest declares permissions"
+        ));
+    }
+    tool.enabled = enabled;
+    if tool.trust_label.trim().is_empty() {
+        tool.trust_label = if enabled {
+            "session local".to_string()
+        } else {
+            "blocked".to_string()
+        };
+    }
+    Ok(session_tools
+        .iter()
+        .cloned()
+        .map(|tool| session_tool_summary(&session_id, tool))
+        .collect())
+}
+
+#[tauri::command]
+pub async fn delete_workspace_tool(
+    tool_state: State<'_, SessionToolState>,
+    workspace_path: String,
+    session_id: String,
+    name: String,
+) -> Result<Vec<SessionToolSummary>, String> {
+    validate_session_tool_name(&name)?;
+    let target = workspace_tool_file(&workspace_path, &name)?;
+    if target.exists() {
+        std::fs::remove_file(&target)
+            .map_err(|e| format!("Cannot delete workspace tool '{}': {e}", target.display()))?;
+    }
+    let mut tools = tool_state.tools.lock().await;
+    let session_tools = tools.entry(session_id.clone()).or_default();
+    session_tools.retain(|tool| tool.name != name);
+    Ok(session_tools
+        .iter()
+        .cloned()
+        .map(|tool| session_tool_summary(&session_id, tool))
+        .collect())
+}
+
+#[tauri::command]
+pub async fn rollback_workspace_tool(
+    tool_state: State<'_, SessionToolState>,
+    workspace_path: String,
+    session_id: String,
+    name: String,
+) -> Result<Vec<SessionToolSummary>, String> {
+    validate_session_tool_name(&name)?;
+    let history_dir = resolve_path(&workspace_path, ".more_ai/tools/history")?;
+    let target = workspace_tool_file(&workspace_path, &name)?;
+    if !history_dir.exists() {
+        return Err(format!("No rollback history exists for session tool '{name}'"));
+    }
+    let mut candidates = Vec::new();
+    for entry in std::fs::read_dir(&history_dir)
+        .map_err(|e| format!("Cannot read workspace tool history: {e}"))?
+    {
+        let entry = entry.map_err(|e| format!("Cannot read workspace tool history entry: {e}"))?;
+        let file_name = entry.file_name().to_string_lossy().to_string();
+        if file_name.starts_with(&format!("{name}-")) && file_name.ends_with(".tool.json") {
+            candidates.push(entry.path());
+        }
+    }
+    candidates.sort();
+    let Some(latest) = candidates.pop() else {
+        return Err(format!("No rollback snapshot exists for session tool '{name}'"));
+    };
+    std::fs::copy(&latest, &target)
+        .map_err(|e| format!("Cannot restore workspace tool '{}': {e}", latest.display()))?;
+    load_workspace_tools_into_session(&tool_state, &workspace_path, &session_id).await
+}
+
+#[tauri::command]
+pub async fn test_session_tool(
+    tool_state: State<'_, SessionToolState>,
+    workspace_path: String,
+    session_id: String,
+    name: String,
+) -> Result<String, String> {
+    validate_session_tool_name(&name)?;
+    let tool = {
+        let tools = tool_state.tools.lock().await;
+        tools
+            .get(&session_id)
+            .and_then(|session_tools| session_tools.iter().find(|tool| tool.name == name).cloned())
+            .ok_or_else(|| format!("Session tool '{name}' was not found"))?
+    };
+    if tool.script.trim().is_empty() {
+        return Err(format!("Session tool '{name}' has no script to execute"));
+    }
+    if tool.permissions.is_empty() {
+        return Err(format!(
+            "Session tool '{name}' is missing a permission declaration"
+        ));
+    }
+    if tool.tests.is_empty() {
+        return Ok(format!(
+            "Manifest valid for session tool '{name}'. No executable tests are declared; enable remains a manual choice."
+        ));
+    }
+
+    let workspace = std::path::Path::new(&workspace_path)
+        .canonicalize()
+        .map_err(|e| format!("Cannot resolve workspace '{workspace_path}': {e}"))?;
+    let mut results = Vec::new();
+    for test_command in tool.tests.iter().take(5) {
+        if test_command.trim().is_empty() {
+            continue;
+        }
+        let mut cmd = if cfg!(windows) {
+            let mut c = tokio::process::Command::new("cmd");
+            c.args(["/C", test_command]);
+            c
+        } else {
+            let mut c = tokio::process::Command::new("sh");
+            c.args(["-c", test_command]);
+            c
+        };
+        crate::commands::process_utils::hide_window_tokio(&mut cmd);
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            cmd.current_dir(&workspace).output(),
+        )
+        .await
+        .map_err(|_| format!("Session tool '{name}' test timed out after 10 seconds"))?
+        .map_err(|e| format!("Session tool '{name}' test failed to start: {e}"))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        results.push(format!(
+            "{} => {}\n{}{}",
+            test_command,
+            output.status,
+            stdout,
+            if stderr.is_empty() {
+                "".to_string()
+            } else {
+                format!("\n[stderr]\n{stderr}")
+            }
+        ));
+        if !output.status.success() {
+            return Err(format!(
+                "Session tool '{name}' failed sandbox test:\n{}",
+                results.join("\n---\n")
+            ));
+        }
+    }
+    Ok(format!(
+        "Session tool '{name}' passed {} sandbox test(s).\n{}",
+        results.len(),
+        results.join("\n---\n")
+    ))
 }
 
 /// J1: Approve or deny a pending `define_session_tool` request.
@@ -5769,6 +6034,14 @@ async fn execute_tool(
                         script: script.clone(),
                         source: "session".to_string(),
                         approved_at: now_unix_string(),
+                        version: "0.1.0".to_string(),
+                        author_model: "".to_string(),
+                        permissions: vec!["workspace".to_string(), "terminal".to_string()],
+                        tests: Vec::new(),
+                        hash: session_tool_hash(&name, &description, &script),
+                        changelog: "Created during IDE agent session.".to_string(),
+                        trust_label: "session local".to_string(),
+                        enabled: true,
                     });
             }
 
@@ -5971,6 +6244,36 @@ async fn execute_tool(
             };
 
             if let Some(st) = session_tool {
+                if !st.enabled {
+                    return Err(format!(
+                        "Session tool '{}' is disabled and blocked until the user enables it in the IDE Tools tab.",
+                        st.name
+                    ));
+                }
+                let gov_hash = crate::commands::audit_chain::resolve_governance_hash(pool).await;
+                let audit_payload = serde_json::json!({
+                    "tool": st.name,
+                    "source": st.source,
+                    "trust_label": st.trust_label,
+                    "permissions": st.permissions,
+                    "session_id": session_id,
+                });
+                let _ = append_internal(
+                    pool,
+                    AppendEntryInput {
+                        session_id: session_id.to_string(),
+                        entry_type: "session_tool_execution".to_string(),
+                        payload: audit_payload.to_string(),
+                        payload_ref: format!("ide/session-tool/{}", st.name),
+                        payload_preview: Some(format!(
+                            "Session tool '{}' executed through governed run_command",
+                            st.name
+                        )),
+                        actor: "ide_agent".to_string(),
+                        governance_hash: gov_hash,
+                    },
+                )
+                .await;
                 // Execute the session tool script, substituting {{arg}} placeholders
                 let mut cmd = st.script.clone();
                 if let Some(obj) = tool_input.as_object() {
