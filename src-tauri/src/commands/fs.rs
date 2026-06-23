@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024; // 5 MB
 const MAX_IMAGE_PREVIEW_SIZE: u64 = 25 * 1024 * 1024; // 25 MB
+const MAX_WORKSPACE_IMPORT_SIZE: usize = 50 * 1024 * 1024; // 50 MB
 
 /// Filenames that are ALWAYS denied from save/write APIs regardless of caller.
 /// Protects governance, database, and key material from being overwritten.
@@ -85,6 +86,44 @@ fn check_save_denylist(path: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn sanitize_import_filename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|ch| match ch {
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            ch if ch.is_control() => '_',
+            _ => ch,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_start_matches('.').trim();
+    if trimmed.is_empty() {
+        "dropped-file".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn unique_import_destination(target_dir: &Path, file_name: &str) -> PathBuf {
+    let safe = sanitize_import_filename(file_name);
+    let safe_path = Path::new(&safe);
+    let stem = safe_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("dropped-file");
+    let ext = safe_path.extension().and_then(|e| e.to_str());
+    let mut candidate = target_dir.join(&safe);
+    let mut index = 2;
+    while candidate.exists() {
+        let next_name = match ext {
+            Some(ext) if !ext.is_empty() => format!("{stem} ({index}).{ext}"),
+            _ => format!("{stem} ({index})"),
+        };
+        candidate = target_dir.join(next_name);
+        index += 1;
+    }
+    candidate
 }
 
 fn normalize_path(path: &Path) -> PathBuf {
@@ -462,6 +501,99 @@ pub async fn write_file_content(
     }
     fs::write(&normalized, content).map_err(|e| format!("Failed to write file: {}", e))?;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn import_workspace_file_base64(
+    workspace_path: String,
+    relative_path: String,
+    data_base64: String,
+) -> Result<(), String> {
+    let workspace =
+        fs::canonicalize(&workspace_path).map_err(|e| format!("Invalid workspace path: {}", e))?;
+    let joined = workspace.join(&relative_path);
+    let normalized = normalize_path(&joined);
+    if !normalized.starts_with(&workspace) {
+        return Err("Security violation: path is outside the active workspace.".to_string());
+    }
+    let bytes = B64
+        .decode(data_base64)
+        .map_err(|e| format!("Invalid dropped file data: {e}"))?;
+    if bytes.len() > MAX_WORKSPACE_IMPORT_SIZE {
+        return Err(format!(
+            "Import skipped: file is larger than {} MB.",
+            MAX_WORKSPACE_IMPORT_SIZE / (1024 * 1024)
+        ));
+    }
+    let destination = if normalized.exists() {
+        let parent = normalized
+            .parent()
+            .ok_or_else(|| "Invalid dropped file target.".to_string())?;
+        let file_name = normalized
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("dropped-file");
+        unique_import_destination(parent, file_name)
+    } else {
+        normalized
+    };
+    if !destination.starts_with(&workspace) {
+        return Err(
+            "Security violation: imported path is outside the active workspace.".to_string(),
+        );
+    }
+    check_save_denylist(&destination)?;
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create parent directories: {}", e))?;
+    }
+    fs::write(&destination, bytes).map_err(|e| format!("Failed to import file: {}", e))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn import_workspace_file_from_path(
+    workspace_path: String,
+    source_path: String,
+    target_relative_dir: String,
+) -> Result<String, String> {
+    let workspace =
+        fs::canonicalize(&workspace_path).map_err(|e| format!("Invalid workspace path: {}", e))?;
+    let target_dir = normalize_path(&workspace.join(target_relative_dir.trim()));
+    if !target_dir.starts_with(&workspace) {
+        return Err("Security violation: drop target is outside the active workspace.".to_string());
+    }
+
+    let source =
+        fs::canonicalize(&source_path).map_err(|e| format!("Cannot read dropped file: {}", e))?;
+    let source_meta =
+        fs::metadata(&source).map_err(|e| format!("Cannot inspect dropped file: {}", e))?;
+    if !source_meta.is_file() {
+        return Err("Only individual files can be dropped into the IDE right now.".to_string());
+    }
+    if source_meta.len() > MAX_WORKSPACE_IMPORT_SIZE as u64 {
+        return Err(format!(
+            "Import skipped: file is larger than {} MB.",
+            MAX_WORKSPACE_IMPORT_SIZE / (1024 * 1024)
+        ));
+    }
+
+    fs::create_dir_all(&target_dir).map_err(|e| format!("Failed to create drop target: {}", e))?;
+    let file_name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("dropped-file");
+    let destination = unique_import_destination(&target_dir, file_name);
+    let normalized_destination = normalize_path(&destination);
+    if !normalized_destination.starts_with(&workspace) {
+        return Err(
+            "Security violation: imported path is outside the active workspace.".to_string(),
+        );
+    }
+    check_save_denylist(&normalized_destination)?;
+    fs::copy(&source, &normalized_destination)
+        .map_err(|e| format!("Failed to import dropped file: {}", e))?;
+    Ok(normalized_destination.to_string_lossy().to_string())
 }
 
 #[tauri::command]

@@ -30,6 +30,37 @@ static USER_STOPPED: AtomicBool = AtomicBool::new(true);
 
 pub const OLLAMA_BASE: &str = "http://127.0.0.1:11434";
 
+fn ollama_executable() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        let mut candidates: Vec<String> = Vec::new();
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+            candidates.push(
+                std::path::PathBuf::from(local_app_data)
+                    .join("Programs")
+                    .join("Ollama")
+                    .join("ollama.exe")
+                    .to_string_lossy()
+                    .to_string(),
+            );
+        }
+        candidates.push(r"C:\Program Files\Ollama\ollama.exe".to_string());
+        candidates.push(r"C:\Program Files (x86)\Ollama\ollama.exe".to_string());
+
+        for candidate in candidates {
+            if std::path::Path::new(&candidate).exists() {
+                return candidate;
+            }
+        }
+    }
+
+    "ollama".to_string()
+}
+
+fn ollama_tokio_command() -> TokioCmd {
+    TokioCmd::new(ollama_executable())
+}
+
 fn supported_num_parallel(requested: Option<u32>) -> u32 {
     requested
         .unwrap_or(MIN_NUM_PARALLEL)
@@ -74,7 +105,7 @@ pub async fn start_ollama_server(
         format!("[More AI] Starting Ollama server (OLLAMA_NUM_PARALLEL={parallel})…"),
     );
 
-    let mut command = TokioCmd::new("ollama");
+    let mut command = ollama_tokio_command();
     crate::commands::process_utils::hide_window_tokio(&mut command);
     let mut child = command
         .arg("serve")
@@ -285,7 +316,7 @@ pub async fn ensure_ollama_running(app: &tauri::AppHandle) -> Result<(), String>
 
     let parallel = NUM_PARALLEL.load(Ordering::Relaxed);
 
-    let mut command = TokioCmd::new("ollama");
+    let mut command = ollama_tokio_command();
     crate::commands::process_utils::hide_window_tokio(&mut command);
     let mut child = command
         .arg("serve")
@@ -439,7 +470,7 @@ pub async fn restart_ollama_service(app: tauri::AppHandle) -> Result<(), String>
     emit_status(&app, false);
 
     let parallel = NUM_PARALLEL.load(Ordering::Relaxed);
-    let mut command = TokioCmd::new("ollama");
+    let mut command = ollama_tokio_command();
     crate::commands::process_utils::hide_window_tokio(&mut command);
     let child = command
         .arg("serve")

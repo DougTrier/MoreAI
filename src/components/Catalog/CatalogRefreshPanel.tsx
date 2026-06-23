@@ -1,11 +1,11 @@
 // Intentionally retained: dormant component pending future phase.
-// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright (c) 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
- * CatalogRefreshPanel.tsx — Phase 19D
+ * CatalogRefreshPanel.tsx - Phase 19D
  * =====================================
  * Per-provider catalog refresh state with manual "Refresh now" button.
- * Drops into Settings ? Services. Reads via get_catalog_refresh_state.
+ * Drops into Settings > Services. Reads via get_catalog_refresh_state.
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -81,7 +81,7 @@ export default function CatalogRefreshPanel() {
           disabled={busy !== null}
           data-testid="crp-refresh-all"
         >
-          {busy === '__all__' ? t('catref.refreshing', 'Refreshing…') : t('catref.check_all', 'Check all providers')}
+          {busy === '__all__' ? t('catref.refreshing', 'RefreshingÂ…') : t('catref.check_all', 'Check all providers')}
         </button>
       </div>
       {rows.length === 0 ? (
@@ -122,7 +122,7 @@ export default function CatalogRefreshPanel() {
                     disabled={busy !== null}
                     data-testid={`crp-refresh-${r.provider}`}
                   >
-                    {busy === r.provider ? '…' : t('catref.refresh', 'Refresh')}
+                    {busy === r.provider ? 'Â…' : t('catref.refresh', 'Refresh')}
                   </button>
                 </td>
               </tr>

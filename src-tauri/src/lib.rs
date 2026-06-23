@@ -978,6 +978,8 @@ pub fn run() {
             commands::fs::read_file_content,
             commands::fs::read_workspace_image_data_url,
             commands::fs::write_file_content,
+            commands::fs::import_workspace_file_base64,
+            commands::fs::import_workspace_file_from_path,
             commands::fs::read_conductor_file,
             commands::fs::write_conductor_file,
             commands::fs::delete_conductor_file,
@@ -2720,6 +2722,10 @@ pub fn run() {
             agent_memory::set_project_temperament_override,
             // J1 / Sprint 10: Session tool approval
             commands::agent_tools::respond_to_tool_approval,
+            commands::agent_tools::list_session_tools,
+            commands::agent_tools::revoke_session_tool,
+            commands::agent_tools::promote_session_tool,
+            commands::agent_tools::import_workspace_tool,
             // I0 / Sprint 10: Debate Mode sandbox
             commands::debate::create_debate_worktree,
             commands::debate::get_debate_diff,

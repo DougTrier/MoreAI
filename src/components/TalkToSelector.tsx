@@ -174,7 +174,7 @@ function isDugBeeLocalEntry(entry: Pick<TalkToEntry, 'id' | 'group'> | undefined
 function getTalkToDisplayIcon(entry: TalkToEntry | undefined): string {
   if (isDugBeeLocalEntry(entry)) return DUGBEE_TALK_TO_ICON;
   const icon = entry?.icon?.trim();
-  if (!icon || /[�Ââð]/.test(icon)) return DEFAULT_TALK_TO_ICON;
+  if (!icon || /[\uFFFD\u00C2\u00E2\u00F0]/.test(icon)) return DEFAULT_TALK_TO_ICON;
   return icon;
 }
 
@@ -373,7 +373,7 @@ export default function TalkToSelector() {
       const data = await invoke<TalkToEntry[]>('dugbee_get_talk_to_list');
       setList(data);
       const saved = (() => { try { return localStorage.getItem('bee_talk_to_active') ?? ''; } catch { return ''; } })();
-      const first = data.find(e => e.group === 'local');
+      const first = data.find(e => e.id === DUGBEE_LOCAL_TALK_TO_ID || e.group === 'dugbee') ?? data.find(e => e.group === 'local');
       setActive(saved && data.some(e => e.id === saved) ? saved : (first?.id ?? ''));
     } catch (e) {
       console.error('[TalkTo] load failed', e);
@@ -436,6 +436,11 @@ export default function TalkToSelector() {
     try { localStorage.setItem('bee_talk_to_active', entry.id); } catch {}
     // Store friendly label so BeeStrip can show it instead of the raw UUID
     try { localStorage.setItem('bee_talk_to_label', entry.label); } catch {}
+    if (coeActive && coeBrainMode === 'dedicated' && coeBrainId !== entry.id) {
+      setCoeBrainId(entry.id);
+      writeStorage(COE_BRAIN_ID_KEY, entry.id);
+      setCoeBrainNotice('');
+    }
     // Notify BeeStrip in the same window — window.storage only fires cross-tab
     window.dispatchEvent(new CustomEvent('bee:brain-changed', { detail: { id: entry.id, label: entry.label } }));
     if (entry.id === 'dugbee_local') {
@@ -504,7 +509,7 @@ export default function TalkToSelector() {
     } catch (e) {
       console.error('[TalkTo] set brain failed', e, brainArg);
     }
-  }, [catalogModels]);
+  }, [catalogModels, coeActive, coeBrainId, coeBrainMode]);
 
   // Build catalog entries from Edit List selection
   const catalogEntries: TalkToEntry[] = useMemo(() => catalogModels.map(m => ({

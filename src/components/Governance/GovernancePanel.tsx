@@ -1,7 +1,7 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
- * GovernancePanel.tsx â€" Universal Trier OS Governance Pack
+ * GovernancePanel.tsx - Universal Trier OS Governance Pack
  * =========================================================
  * Shows trust posture + each pack file's verification state. Lets user
  * opt out (with reason) or restore. Audit timeline at the bottom.
@@ -248,4 +248,3 @@ export default function GovernancePanel() {
     </div>
   );
 }
-

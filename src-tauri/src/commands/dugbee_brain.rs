@@ -913,9 +913,20 @@ async fn resolve_cost_effective_handoff_brain(
 
 pub async fn dugbee_brain_handle_handoff_reply(input: &str) -> Option<Result<String, String>> {
     let pending = {
-        let state = read_brain_state();
-        state.handoff_state == HandoffSessionState::HandoffPending
-            && state.handoff_proposal.is_some()
+        let mut state = write_brain_state();
+        if state.handoff_state != HandoffSessionState::HandoffPending {
+            false
+        } else if let Some((proposal, started)) = state.handoff_proposal.as_ref() {
+            if Instant::now().duration_since(*started).as_secs() <= proposal.expires_in_secs {
+                true
+            } else {
+                state.handoff_state = HandoffSessionState::LocalActive;
+                state.handoff_proposal = None;
+                false
+            }
+        } else {
+            false
+        }
     };
     if !pending {
         return None;
@@ -933,7 +944,8 @@ pub async fn dugbee_brain_handle_handoff_reply(input: &str) -> Option<Result<Str
         return Some(Ok(available_handoff_choice_prompt().await));
     }
 
-    Some(Ok(available_handoff_choice_prompt().await))
+    let _ = dugbee_brain_decline_handoff();
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -2598,8 +2610,25 @@ pub async fn dugbee_brain_prepare_one_shot_handoff(
 /// Get the current handoff proposal (if one is pending)
 #[command]
 pub fn dugbee_brain_get_handoff_proposal() -> Option<HandoffProposal> {
-    let state = read_brain_state();
-    state.handoff_proposal.as_ref().map(|(p, _)| p.clone())
+    let mut state = write_brain_state();
+    let active = if state.handoff_state == HandoffSessionState::HandoffPending {
+        state
+            .handoff_proposal
+            .as_ref()
+            .and_then(|(proposal, started)| {
+                (Instant::now().duration_since(*started).as_secs() <= proposal.expires_in_secs)
+                    .then(|| proposal.clone())
+            })
+    } else {
+        None
+    };
+    if active.is_none() && state.handoff_proposal.is_some() {
+        if state.handoff_state == HandoffSessionState::HandoffPending {
+            state.handoff_state = HandoffSessionState::LocalActive;
+        }
+        state.handoff_proposal = None;
+    }
+    active
 }
 
 /// Approve the pending handoff — activates premium brain session

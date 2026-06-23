@@ -1811,7 +1811,8 @@ export default function ChatWorkspace({
   const loadModels = useCallback(async () => {
     try {
       const result = await invoke<ModelRecord[]>('list_models');
-      const selectable = filterSelectableModels(result);
+      // Keep all enabled non-deprecated models so offline Ollama models stay visible.
+      const selectable = result.filter(m => m.enabled && (m.availability_status ?? '') !== 'deprecated');
       setModels(selectable);
       // AI-1: warm the Rust-side profile cache after model list loads
       refreshProfileCache();

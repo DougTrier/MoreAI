@@ -17,6 +17,7 @@ const conductor = read('src-tauri/src/commands/conductor_mode.rs');
 const agentTools = read('src-tauri/src/commands/agent_tools.rs');
 const agentKernel = read('src-tauri/src/agent_kernel.rs');
 const tauriLib = read('src-tauri/src/lib.rs');
+const governancePack = read('src-tauri/src/commands/governance_pack.rs');
 const mock = read('e2e/mock-tauri.ts');
 const conductorEventsMigration = read('src-tauri/migrations/0310_conductor_events_audit_repair_types.sql');
 const pkg = JSON.parse(read('package.json'));
@@ -192,8 +193,259 @@ if (!conductor.includes('parse_conductor_plan(&plan_result.text, &worker_model_i
   fail('Conductor invalid-plan fallback must include the user task and concrete tool-oriented worker directives.');
 }
 
+if (!agentTools.includes('extract_printed_tool_calls')
+  || !agentTools.includes('validate_printed_tool_recovery')
+  || !agentTools.includes('printed_tool_call_from_value')
+  || !agentTools.includes('is_known_agent_tool_name')
+  || !agentTools.includes('Recovered {recovered} printed tool request(s)')
+  || !agentTools.includes('Rejected noisy printed tool batch')
+  || !agentTools.includes('let printed_calls = extract_printed_tool_calls(&text_parts.join("\\n\\n"))')) {
+  fail('IDE Autopilot must recover local models that print JSON tool requests instead of native tool calls.');
+}
+
+if (agentTools.includes("Good examples: 'Next: fix test in Y after editing Z'")) {
+  fail('message_next_agent tool description must not seed stale generic handoff examples into local models.');
+}
+
+if (!agentTools.includes('model_has_uncertain_ide_tool_calling')
+  || !agentTools.includes('retain_core_coding_tools_for_uncertain_model')
+  || !agentTools.includes('reduce_uncertain_model_tool_batch')
+  || !agentTools.includes('model_has_uncertain_ide_tool_calling(&model_name)')
+  || !agentTools.includes('Tool-calling uncertain model requested {original_tool_count} tool call(s); executing one core coding action at a time.')
+  || !agentTools.includes('printed unknown tool')
+  || !agentTools.includes("i'm sorry, but i can't complete this task")
+  || !agentTools.includes('requires significant development effort')
+  || !agentTools.includes("since i can't directly create files or run commands here")
+  || !agentTools.includes('looks_like_placeholder_file_content')
+  || !agentTools.includes('placeholder/stub content is not a valid implementation')
+  || !agentTools.includes('command_requires_missing_manifest')
+  || !agentTools.includes('Node package command requested but no package.json exists')
+  || !agentTools.includes('Cargo command requested but no Cargo.toml exists')
+  || !agentTools.includes('let use_native_tools = !model_has_uncertain_ide_tool_calling(model_name)')
+  || !agentTools.includes('"list_dir"')
+  || !agentTools.includes('"write_file"')
+  || !agentTools.includes('"run_command"')) {
+  fail('Tool-calling-uncertain local models must be restricted to the core coding toolset.');
+}
+
+if (!agentTools.includes('let base_sys = {')
+  || !agentTools.includes('## Session Mode Instructions')
+  || !agentTools.includes('Do not mix prose with tool JSON')
+  || !agentTools.includes('format!("{base_sys}\\n\\n---\\n## Session Mode Instructions\\n{extra_sys}\\n---")')
+  || agentTools.includes('let sys = input.system_prompt.clone().unwrap_or_else')) {
+  fail('IDE session/persona/autopilot prompts must append to the base IDE engineer prompt, not replace it.');
+}
+
+if (agentTools.includes('Before each tool call, state in ONE sentence')) {
+  fail('IDE agent prompt must not instruct local models to mix prose with tool calls.');
+}
+
+if (agentTools.includes('build_peer_message_context()') || agentTools.includes('{peer_msg_ctx}')) {
+  fail('IDE agent prompts must not inject global peer messages; stale handoffs contaminate fresh coding runs.');
+}
+
+if (!agentTools.includes('call_ollama_native_stream')
+  || !agentTools.includes('build_ollama_native_messages')
+  || !agentTools.includes('provider_type == "ollama"')
+  || !agentTools.includes('crate::commands::ollama_server::ensure_ollama_running(&app)')
+  || !agentTools.includes('format!("{base}/api/chat")')) {
+  fail('IDE Ollama agent runs must use the same native /api/chat readiness path as Chat.');
+}
+
+if (!read('src-tauri/src/commands/ollama_server.rs').includes('ollama_executable()')
+  || !read('src-tauri/src/commands/ollama_server.rs').includes('Programs')
+  || !read('src-tauri/src/commands/ollama_server.rs').includes('Ollama')
+  || !read('src-tauri/src/commands/ollama_server.rs').includes('ollama_tokio_command()')) {
+  fail('Ollama lifecycle manager must resolve the installed Windows ollama.exe instead of assuming PATH.');
+}
+
+if (!ide.includes('call the IDE tools directly')
+  || !ide.includes('Prefer native tool calls')
+  || !ide.includes('output exactly one real JSON object for one available file, search, diagnostic, browser, or run action with all required arguments')
+  || !ide.includes('handoff notes, memory probes, tool-authoring requests')
+  || !ide.includes('no markdown fence, no examples, no placeholders')
+  || !ide.includes('scaffolding is not completion')
+  || !ide.includes('Hello World must be followed by real requested behavior')
+  || !ide.includes('No project folder is open. Open a folder in the Explorer before running the IDE agent.')) {
+  fail('IDE Autopilot prompt must tell models to use tools directly instead of instructing the user.');
+}
+
+for (const required of [
+  'SessionToolDef',
+  'source: String',
+  'approved_at: String',
+  'workspace_tool_file',
+  '.more_ai/tools/{tool_name}.tool.json',
+  'load_workspace_tools_into_session',
+  'load_open_project_root_snapshot',
+  'Open Project Root (IDE Explorer)',
+  'The folder open in the left IDE Explorer is the project/workspace root',
+  'Never ask the user to provide the project folder, file tree, or working directory',
+  'Do not use `run_command` for `ls`, `dir`, or simple file listing',
+  'Project memory is per workspace',
+  'working_dirs',
+  'session_working_dir_key',
+  'resolve_session_path',
+  'command_has_directory_escape',
+  'session_dir_after_successful_command',
+  'current agent working folder',
+  'Parent traversal requires explicit user authorization',
+  'Agent working directory is now',
+  'list_session_tools',
+  'promote_session_tool',
+  'import_workspace_tool',
+  'revoke_session_tool',
+  'Session tool \'{}\' executed through governed run_command',
+  'is_placeholder_handoff_message',
+  'message_next_agent rejected: this looks like a placeholder/example handoff',
+  'fix test in y after editing z',
+  'implement github actions',
+  'printed_tool_recovery_block_reason',
+  'accepts the first recoverable action tool from small batches',
+  'printed_tool_recovery_accepts_first_recoverable_action_from_small_batch',
+  'printed_tool_recovery_skips_blocked_leading_call',
+  'printed fallback cannot store handoff messages',
+  'printed ledger probe was rejected',
+  'printed tool-authoring request was rejected',
+  'looks_like_autopilot_instructional_stop',
+  'once i have the project folder structure',
+  'please provide more details',
+  'how do you want me to continue',
+  '<function-name>',
+  'printed_tool_noise',
+  'looks_like_build_app_task',
+  'looks_like_shallow_scaffold_completion',
+  'autopilot_completion_needs_more_work',
+  'modified_files_are_only_scaffold',
+  'Autopilot quality gate failed',
+  'Autopilot rejected a shallow scaffold and is continuing with implementation',
+  'is_basic_listing_shell_command',
+  'run_command refused for basic file/directory discovery',
+  'Autopilot rejected an instructional stop and is continuing with tools',
+  'DEFAULT_GOVERNANCE_READ_FILE',
+  'GOVERNANCE_READ_ALLOWLIST',
+  'list_governance_files',
+  'read_governance_file',
+  'governance file path must be relative and cannot contain parent traversal',
+]) {
+  if (!agentTools.includes(required)) {
+    fail(`IDE session tool governance missing backend snippet: ${required}`);
+  }
+}
+
+if (agentTools.includes('IDE_CODING_SOP_FILE')
+  || agentTools.includes('load_ide_coding_sop')
+  || agentTools.includes('Governance SOP: IDE Coding Template')
+  || governancePack.includes('"IDE Coding Template.md"')) {
+  fail('IDE Coding Template SOP must not be injected into IDE agent governance prompts or pack files.');
+}
+
+if ((agentTools.match(/store_peer_message\(message, Some\(session_id\)\)/g) || []).length !== 1) {
+  fail('message_next_agent must persist exactly once inside its tool handler.');
+}
+
+for (const required of [
+  'commands::agent_tools::list_session_tools',
+  'commands::agent_tools::revoke_session_tool',
+  'commands::agent_tools::promote_session_tool',
+  'commands::agent_tools::import_workspace_tool',
+]) {
+  if (!tauriLib.includes(required)) {
+    fail(`IDE session tool command is not registered: ${required}`);
+  }
+}
+
+for (const required of [
+  'IDE_TOOL_INSPECTOR_SESSION',
+  'looksLikeNoisyPrintedToolDump',
+  'printedToolNameCount >= 4',
+  'Tool-calling uncertain model requested',
+  'Autopilot detected a noisy local-model tool dump',
+  'modelHasUncertainIdeToolCalling',
+  'Tool-calling uncertain',
+  'isExplicitAgentContinuationPrompt',
+  'const shouldUseAgentContinuation',
+  'Fresh IDE jobs',
+  "'make', 'build', 'program', 'develop'",
+  'GOVERNED_IDE_TOOL_CATALOG',
+  'LOCAL_TOOL_CALL_CONFORMANCE',
+  'getToolInspectorSessionId',
+  'refreshSessionTools',
+  'importSessionTool',
+  'exportSessionTool',
+  'promoteSessionTool',
+  'revokeSessionTool',
+  'resetIdeLayout',
+  'workspaceHealthItems',
+  'ideTimelineItems',
+  'ideCommandPaletteCommands',
+  'ide-world-panel-stack',
+  "type CenterView = 'editor' | 'agent' | 'tools' | 'plugins'",
+  'renderToolsPage',
+  'renderPluginsPage',
+  "setCenterView('tools')",
+  "setCenterView('plugins')",
+  "format: 'more-ai.workspace-tool.v1'",
+  "centerView === 'editor' && <div className=\"ide-prompt-input-area\"",
+  'ide-agent-split',
+  'ide-agent-pane--conversation',
+  'ide-agent-pane--tools',
+  'renderAgentToolItem',
+  'renderAgentToolCall',
+  'Agent Tools',
+  'Workspace Health',
+  'Tool Calls',
+  'ide-command-palette-overlay',
+  'Reset IDE Layout',
+]) {
+  if (!ide.includes(required)) {
+    fail(`IDE world-class shell missing frontend snippet: ${required}`);
+  }
+}
+
+for (const required of [
+  '.ide-world-panel-stack',
+  '.ide-world-panel-stack--center',
+  '.ide-tools-page',
+  '.ide-plugin-grid',
+  '.ide-agent-split',
+  '.ide-agent-pane',
+  '.ide-agent-tool-list',
+  '.agent-tool-call-target',
+  '.ide-tool-catalog-row',
+  '.ide-governed-tool-grid',
+  '.ide-conformance-matrix',
+  '.ide-health-grid',
+  '.ide-agent-timeline',
+  '.ide-command-palette-overlay',
+  '.cap-badge--tool-uncertain',
+  '.ide-tooling-warning',
+]) {
+  if (!css.includes(required)) {
+  fail(`IDE world-class shell missing CSS snippet: ${required}`);
+  }
+}
+
+for (const required of [
+  'chat_action_tool_protocol',
+  '## IDE Chat-Action Tool Protocol',
+  'exactly one JSON action object per turn',
+  'Do not ask the user to code',
+  'let model_tools = if use_native_tools',
+  'json!([])',
+  '&model_tools',
+]) {
+  if (!agentTools.includes(required)) {
+    fail(`IDE uncertain-model chat-action bridge missing backend snippet: ${required}`);
+  }
+}
+
 if (!pkg.scripts['e2e:ide-release-blockers']) {
   fail('package.json must expose e2e:ide-release-blockers.');
+}
+
+if (!pkg.scripts['e2e:ide-world-class']) {
+  fail('package.json must expose e2e:ide-world-class for the viewport screenshot audit.');
 }
 
 console.log('IDE release blocker contract OK');

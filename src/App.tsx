@@ -35,6 +35,7 @@ import {
   type CoeSurfaceAction,
   type CoeSurfaceContext,
 } from './lib/coeSurfaceContract';
+import { normalizeDugBeeText, stripDugBeeAddressFromText } from './lib/dugbeeWake';
 import {
   buildCoeActionConfirmationPrompt,
   COE_PERMISSION_AUDIT_EVENT,
@@ -410,13 +411,8 @@ const DUGBEE_LAUNCH_TARGETS: DugBeeLaunchTarget[] = [
   { label: 'Paint', aliases: ['paint', 'microsoft paint', 'ms paint'], riskCategory: 'normal_app' },
 ];
 
-function normalizeDugBeeText(text: string): string {
-  return text.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
 function parseDugBeeActionTarget(text: string): { target: string; hasActionPrefix: boolean } {
-  let normalized = normalizeDugBeeText(text);
-  normalized = normalized.replace(/^(?:hey\s+)?(?:dugbee|coe|assistant)\s+/, '').trim();
+  let normalized = normalizeDugBeeText(stripDugBeeAddressFromText(text));
   const withoutPrefix = normalized.replace(
     /^(?:please\s+)?(?:(?:take|bring|send)\s+me\s+to|go\s+to|open|launch|start|run|switch\s+to|navigate\s+to|show\s+me|show|pull\s+up|jump\s+to)\s+/,
     '',
@@ -435,9 +431,8 @@ function targetMatchesAlias(target: string, aliases: string[]): boolean {
 }
 
 function hasDugBeeLaunchVerb(text: string): boolean {
-  let normalized = normalizeDugBeeText(text);
+  let normalized = normalizeDugBeeText(stripDugBeeAddressFromText(text));
   normalized = normalized.replace(/^(?:hey|ok|okay)\s+/, '').trim();
-  normalized = normalized.replace(/^(?:dugbee|coe|assistant)\s+/, '').trim();
   normalized = normalized.replace(/^please\s+/, '').trim();
   return /^(?:open|launch|start|run|pull up)\b/.test(normalized);
 }

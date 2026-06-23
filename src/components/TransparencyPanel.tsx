@@ -1,29 +1,29 @@
 // Intentionally retained: dormant component pending future phase.
-// Copyright � 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright (c) 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
- * TransparencyPanel.tsx � Phase 11J: Execution Transparency Panel
+ * TransparencyPanel.tsx - Phase 11J: Execution Transparency Panel
  * ================================================================
  * Read-only view of a single workflow run. Shows step-by-step execution
  * state, model used per step, cost, timing, cache hits, and intent log.
  *
  * Used in two contexts:
- *   - Sidebar (compact mode) during an active run � receives run_id prop
- *   - Full panel in Metrics ? Run History for any completed run
+ *   - Sidebar (compact mode) during an active run - receives run_id prop
+ *   - Full panel in Metrics > Run History for any completed run
  *
  * Data sources:
- *   - get_workflow_run       � top-level run record
- *   - get_run_steps          � per-step status and timing
- *   - get_intent_log         � pre-action intent and blocked entries
- *   - get_run_report         � export payload (tamper-evident JSON)
+ *   - get_workflow_run       - top-level run record
+ *   - get_run_steps          - per-step status and timing
+ *   - get_intent_log         - pre-action intent and blocked entries
+ *   - get_run_report         - export payload (tamper-evident JSON)
  *
  * Live updates come from Tauri events:
- *   executor:step_update     � { run_id, step_id, status, ...metadata }
- *   executor:run_complete    � { run_id, status }
+ *   executor:step_update     - { run_id, step_id, status, ...metadata }
+ *   executor:run_complete    - { run_id, status }
  *
  * Invariants enforced here:
  *   - Panel never controls or triggers execution (read-only)
- *   - No post-hoc inference � only what the State Store recorded is shown
+ *   - No post-hoc inference - only what the State Store recorded is shown
  *   - If routing reason not recorded, shows "User-selected"
  */
 
@@ -92,14 +92,14 @@ interface Props {
 
 function statusIcon(status: string): string {
   switch (status) {
-    case 'complete':  return '?';
-    case 'running':   return '?';
-    case 'failed':    return '?';
-    case 'blocked':   return '??';
-    case 'skipped':   return '?';
-    case 'retrying':  return '??';
-    case 'pending':   return '?';
-    default:          return '?';
+    case 'complete':  return 'OK';
+    case 'running':   return 'RUN';
+    case 'failed':    return 'ERR';
+    case 'blocked':   return 'BLK';
+    case 'skipped':   return 'SKIP';
+    case 'retrying':  return 'RETRY';
+    case 'pending':   return 'PEND';
+    default:          return 'PEND';
   }
 }
 
@@ -124,7 +124,7 @@ function runStatusClass(status: string): string {
 }
 
 function durationMs(started: string | null, completed: string | null): string {
-  if (!started) return '�';
+  if (!started) return '-';
   const start = new Date(started).getTime();
   const end   = completed ? new Date(completed).getTime() : Date.now();
   const ms    = end - start;
@@ -138,7 +138,7 @@ function totalDuration(created: string, updated: string | null): string {
 }
 
 function formatCents(cents: number | null): string {
-  if (cents === null || cents === undefined) return '�';
+  if (cents === null || cents === undefined) return '-';
   if (cents === 0) return '$0.00 (local)';
   return `$${(cents / 100).toFixed(4)}`;
 }
@@ -248,14 +248,14 @@ const TransparencyPanel: React.FC<Props> = ({ runId, compact = false, onReplay }
   if (error) {
     return (
       <div className="tp-panel tp-panel--error">
-        <span className="tp-error-icon">?</span>
+        <span className="tp-error-icon">!</span>
         <span>{error}</span>
       </div>
     );
   }
 
   if (!run) {
-    return <div className="tp-panel tp-panel--loading"><span className="tp-spinner" />{t('transp.loading_run', 'Loading run�')}</div>;
+    return <div className="tp-panel tp-panel--loading"><span className="tp-spinner" />{t('transp.loading_run', 'Loading run...')}</div>;
   }
 
   const isLive = run.status === 'running';
@@ -272,7 +272,7 @@ const TransparencyPanel: React.FC<Props> = ({ runId, compact = false, onReplay }
           <span className="tp-run-id" title={run.run_id}>
             {run.run_id.slice(0, 8)}
           </span>
-          {isLive && <span className="tp-live-indicator">{t('transp.live', '? LIVE')}</span>}
+          {isLive && <span className="tp-live-indicator">{t('transp.live', 'LIVE')}</span>}
         </div>
         <div className="tp-run-meta">
           <span className="tp-run-meta__item">
@@ -296,7 +296,7 @@ const TransparencyPanel: React.FC<Props> = ({ runId, compact = false, onReplay }
                 onClick={handleReplay}
                 disabled={replaying}
               >
-                {replaying ? t('transp.starting', 'Starting�') : t('transp.replay_run', '? Replay Run')}
+                {replaying ? t('transp.starting', 'Starting...') : t('transp.replay_run', 'Replay Run')}
               </button>
             )}
             <button
@@ -305,7 +305,7 @@ const TransparencyPanel: React.FC<Props> = ({ runId, compact = false, onReplay }
               disabled={exporting || isLive}
               title={isLive ? t('transp.export_live_title', 'Export available after run completes') : t('transp.export_title', 'Download run report JSON')}
             >
-              {exporting ? t('transp.exporting', 'Exporting�') : t('transp.download_report', '? Download Report')}
+              {exporting ? t('transp.exporting', 'Exporting...') : t('transp.download_report', 'Download Report')}
             </button>
           </div>
         )}
@@ -337,7 +337,7 @@ const TransparencyPanel: React.FC<Props> = ({ runId, compact = false, onReplay }
               <span className="tp-step-notes">
                 {step.from_cache && <span className="tp-badge tp-badge--cache">[cached]</span>}
                 {step.retry_count > 0 && (
-                  <span className="tp-badge tp-badge--retry">retry�{step.retry_count}</span>
+                  <span className="tp-badge tp-badge--retry">retry x{step.retry_count}</span>
                 )}
                 {blocked && (
                   <span className="tp-badge tp-badge--blocked" title={blocked.blocked_reason?.explanation}>
@@ -346,7 +346,7 @@ const TransparencyPanel: React.FC<Props> = ({ runId, compact = false, onReplay }
                 )}
                 {step.output_ref && (
                   <span className="tp-output-ref" title={step.output_ref}>
-                    ? {step.output_ref.split('/').pop() ?? step.output_ref}
+                    Output: {step.output_ref.split('/').pop() ?? step.output_ref}
                   </span>
                 )}
               </span>
@@ -362,7 +362,7 @@ const TransparencyPanel: React.FC<Props> = ({ runId, compact = false, onReplay }
             className="tp-intent-toggle"
             onClick={() => setShowLog(v => !v)}
           >
-            {showLog ? '?' : '?'} {t('transp.intent_log', 'Intent Log')} ({intent.length} {t('transp.entries', 'entries')})
+            {showLog ? 'Hide' : 'Show'} {t('transp.intent_log', 'Intent Log')} ({intent.length} {t('transp.entries', 'entries')})
           </button>
           {showLog && (
             <div className="tp-intent-log">
@@ -384,11 +384,11 @@ const TransparencyPanel: React.FC<Props> = ({ runId, compact = false, onReplay }
                   {entry.about_to_do && (
                     <div className="tp-intent-body">
                       <span className="tp-label">{t('transp.intent_action', 'Action:')}</span>
-                      <span>{entry.about_to_do.action ?? '�'}</span>
+                      <span>{entry.about_to_do.action ?? '-'}</span>
                       <span className="tp-label">{t('transp.intent_via', 'Via:')}</span>
-                      <span>{entry.about_to_do.worker ?? '�'}</span>
+                      <span>{entry.about_to_do.worker ?? '-'}</span>
                       <span className="tp-label">{t('transp.intent_context', 'Context:')}</span>
-                      <span>{entry.about_to_do.execution_context ?? '�'}</span>
+                      <span>{entry.about_to_do.execution_context ?? '-'}</span>
                     </div>
                   )}
                   {entry.blocked_reason && (

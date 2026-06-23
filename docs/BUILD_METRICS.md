@@ -248,6 +248,16 @@ Root Python sidecar/agent files total 18 files and 9,375 lines.
 
 ---
 
+## Final Push DugBee / IDE Note
+
+Update date: 2026-06-21.
+
+This source pass added shared DugBee wake normalization, continuation-only `ok` handling, a visible pending-answer state for provider handoffs, voice-chat pending/reply logging, and a center IDE Agent Console for the no-file-active state. IDE Autopilot is now a visible session posture over the governed agent loop: it enables Manual Agent mode, file writes, terminal commands, auto-approved command prompts, no per-file write confirmation, and a minimum 500-tool-call budget. Autopilot also injects explicit continuation and Playwright/browser verification guidance into the agent system prompt when active, records redacted run traces, lazy-starts selected local IDE models, and keeps hard-stop/workspace boundaries intact. The IDE now also supports workspace-bounded drag/drop file import to the open project root or targeted Explorer folder, an explicit Monaco right-click Paste command, and a collapsible model band for reclaiming vertical editor space.
+
+Final-push lightweight validation run after these edits: `node scripts\test_dugbee_wake_ide_contract.cjs`, `node scripts\test_runtime_dependency_contract.cjs`, `node scripts\test_ide_release_blockers_contract.cjs`, full `src/i18n/*.json` parse validation, package JSON parse validation, and targeted dormant-header mojibake scan. No new production asset sizes, browser Playwright runs, npm build, cargo build, release packaging, or clean-machine validation were executed for this final-push note. The measured counts above remain the last build-metrics snapshot until the release validation commands are run again.
+
+---
+
 ## Swarm Transcript Claim-Grounding Audit
 
 Audit date: 2026-06-21.
