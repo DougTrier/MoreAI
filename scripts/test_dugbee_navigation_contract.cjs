@@ -137,9 +137,9 @@ assert.match(beeStrip, /function isLikelyMisheardWorkspaceNav\(input: string\): 
 assert.match(beeStrip, /quick_nav_unknown/);
 assert.match(beeStrip, /quick_nav_ui_map/);
 assert.match(beeStrip, /applyDugBeeSessionResponseRules\(res, rawDisplayResponse\)/);
-assert.match(beeStrip, /await speak\(response, \{ allowBargeIn: false \}\)/);
-assert.match(beeStrip, /await speak\(`Taking you to \$\{label\} now\.`, \{ allowBargeIn: false \}\)/);
-assert.match(beeStrip, /await speak\(navDoneResponse, \{ allowBargeIn: false \}\)/);
+assert.match(beeStrip, /await speakWithRequest\(response, \{ allowBargeIn: false \}\)/);
+assert.match(beeStrip, /await speakWithRequest\(`Taking you to \$\{label\} now\.`, \{ allowBargeIn: false \}\)/);
+assert.match(beeStrip, /await speakWithRequest\(navDoneResponse, \{ allowBargeIn: false \}\)/);
 assert.doesNotMatch(beeStrip, /if \(!isMuted && coeSpeakReplies\) speak\(/);
 assert.doesNotMatch(beeStrip, /setTimeout\(\(\) => setBeeState\(isMuted \? 'muted' : 'idle'\), 2000\)/);
 

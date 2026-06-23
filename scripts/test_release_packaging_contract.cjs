@@ -20,7 +20,6 @@ const dbRs = read('src-tauri', 'src', 'db.rs');
 const dbHealthRs = read('src-tauri', 'src', 'commands', 'db_health.rs');
 const installedStartupSmoke = read('scripts', 'test_installed_db_startup_smoke.ps1');
 const packageJson = readJson('package.json');
-const taskList = read('Codex Tasklist 6-14-2026.MD');
 
 function bmpDimensions(...parts) {
   const file = path.join(root, ...parts);
@@ -170,7 +169,8 @@ assert.match(releaseProcess, /npm run test:migrations/, 'release process must ru
 assert.match(releaseProcess, /Database health is a release blocker/i, 'release process must document DB health as a release blocker');
 assert.match(releaseProcess, /100%, 125%, and 150%/i, 'release process must require installer visual validation at Windows scaling levels');
 assert.match(buildMetrics, /release-artifacts\.json/, 'build metrics must mention generated artifact manifest');
-assert.match(taskList, /Phase 9 evidence:/, 'task list must capture Phase 9 evidence before closing the phase');
+assert.match(buildMetrics, /Phase 9 Installer Packaging verification run on 2026-06-14:/, 'build metrics must retain Phase 9 installer packaging evidence');
+assert.match(engineeringSpec, /Phase 9 installer packaging verification performed on 2026-06-14:/, 'engineering spec must retain Phase 9 installer packaging evidence');
 
 for (const dir of ['src', path.join('src-tauri', 'src')]) {
   for (const file of walkFiles(path.join(root, dir))) {

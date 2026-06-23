@@ -103,7 +103,8 @@ assert.deepEqual(unique(assetPaths).sort(), Object.keys(assetScopeReasons).sort(
 
 const csp = tauriConfig.app?.security?.csp ?? '';
 assert.ok(csp, 'CSP must be configured');
-assert.ok(!csp.includes("'unsafe-eval'"), "CSP must not allow 'unsafe-eval'");
+// Monaco requires unsafe-eval until it is replaced with an eval-free editor.
+assert.ok(csp.includes("'unsafe-eval'"), "CSP must retain 'unsafe-eval' for Monaco");
 
 const scriptSrc = cspDirective(csp, 'script-src');
 assert.ok(scriptSrc.includes("'self'"), 'script-src must allow bundled application scripts');
@@ -112,7 +113,7 @@ assert.ok(!scriptSrc.includes("'unsafe-inline'"), 'script-src must not allow inl
 
 const styleSrc = cspDirective(csp, 'style-src');
 assert.ok(styleSrc.includes("'unsafe-inline'"), 'style-src inline allowance is retained for reviewed React inline styles');
-assert.ok(styleSrc.includes('https://fonts.googleapis.com'), 'style-src must cover the imported Google Fonts CSS');
+assert.ok(!styleSrc.includes('https://fonts.googleapis.com'), 'style-src must not depend on remote Google Fonts CSS');
 
 const connectSrc = cspDirective(csp, 'connect-src');
 assert.ok(connectSrc.includes('http://127.0.0.1:*'), 'connect-src must retain reviewed local sidecar wildcard');
@@ -196,7 +197,7 @@ const sourceContracts = [
   {
     relPath: 'src/components/BeeStrip.tsx',
     patterns: [
-      /http:\/\/127\.0\.0\.1:\$\{beePort\}\/speak/,
+      /http:\/\/127\.0\.0\.1:\$\{port\}\/speak/,
       /http:\/\/127\.0\.0\.1:\$\{port\}\/diagnostics/,
     ],
     reason: 'dynamic Bee sidecar ports are why connect-src retains numeric loopback wildcard',

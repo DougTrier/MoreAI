@@ -8,7 +8,7 @@ const read = (...parts) => fs.readFileSync(path.join(root, ...parts), 'utf8');
 const workspace = read('src', 'components', 'ExternalAppsWorkspace.tsx');
 const commands = read('src-tauri', 'src', 'commands', 'external_apps.rs');
 const lib = read('src-tauri', 'src', 'lib.rs');
-const migration = read('src-tauri', 'migrations', '0307_external_app_api_contract.sql');
+const migration = read('src-tauri', 'migrations', '0308_external_app_api_contract.sql');
 const packageJson = JSON.parse(read('package.json'));
 
 for (const column of [

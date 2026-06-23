@@ -419,6 +419,7 @@
 .ide-mode-toggle {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 5px 10px;
   background: rgba(14, 16, 24, 0.6);
@@ -427,7 +428,8 @@
 }
 
 .ide-mode-btn {
-  flex: 1;
+  flex: 1 1 78px;
+  min-width: 0;
   padding: 4px 8px;
   border-radius: 5px;
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -439,6 +441,12 @@
   cursor: pointer;
   transition: all 0.15s ease;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ide-mode-toggle .ide-mode-btn:last-child {
+  flex: 0 0 auto;
 }
 
 .ide-mode-btn:hover:not(.ide-mode-btn--active) {

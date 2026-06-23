@@ -198,7 +198,8 @@ function loadModule(filePath) {
   assert.equal(COE_PANIC_STOP_EVENT, 'coe:panic-stop');
   assert.equal(requestCoePanicStop('test', 'stop test').source, 'test');
 
-  assert.ok(appSource.includes('data-testid="coe-mode-chip"'), 'Command bar must surface current permission mode');
+  assert.ok(appSource.includes('data-testid="coe-mode-selector"'), 'Command bar must surface current permission mode');
+  assert.ok(appSource.includes('aria-label="COE permission mode"'), 'Permission mode selector must stay accessible');
   assert.ok(appSource.includes('data-testid="coe-panic-stop"'), 'Command bar must expose a panic/stop button');
   assert.ok(appSource.includes('window.confirm(buildCoeActionConfirmationPrompt'), 'Command bar must prompt before risky handoffs');
   assert.ok(appSource.includes('COE_PERMISSION_AUDIT_EVENT'), 'App must listen for permission audit entries');

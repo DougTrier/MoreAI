@@ -39,6 +39,7 @@ src-tauri/target/
 src-tauri/target-antigravity/
 more-ai-bridge/target/
 playwright-report/
+playwright-report-full-traversal/
 test-results/
 
 # Planning docs — exclude archives only
