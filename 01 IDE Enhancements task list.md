@@ -297,18 +297,18 @@ This list uses `IDE Full Audit.MD` as a guideline, but it is not a blind copy of
 
 ## Acceptance Gates
 
-- [ ] No regression in API key save/test flows.
-- [ ] No regression in OpenRouter catalog key reflection.
-- [ ] No regression in local model startup behavior.
-- [ ] No regression in DugBee weather and news handling.
-- [ ] No regression in TTS fallback mode.
+- [x] No regression in API key save/test flows. Evidence: `node scripts\test_add_model_enterprise_contract.cjs`.
+- [x] No regression in OpenRouter catalog key reflection. Evidence: `node scripts\test_catalog_pricing_contract.cjs`, `node scripts\test_model_management_contract.cjs`, `node scripts\test_model_selectability_matrix.cjs`.
+- [x] No regression in local model startup behavior. Evidence: `node scripts\test_local_provider_routing_contract.cjs`, `node scripts\test_coe_latency_contract.cjs`, `node scripts\test_local_model_inventory_contract.cjs`.
+- [x] No regression in DugBee weather and news handling. Evidence: `node scripts\test_coe_live_context_contract.cjs`, `node scripts\test_dugbee_request_fallback_contract.cjs`.
+- [x] No regression in TTS fallback mode. Evidence: `node scripts\test_bee_voice_contract.cjs`, `node scripts\test_first_run_onboarding_contract.cjs`.
 - [x] No regression in Monaco editing, paste, drag/drop import, or file save.
 - [x] No duplicate IDE chat/input panels.
 - [x] No feature added as a permanent large panel unless it is collapsible or resizable.
 - [x] TypeScript typecheck passes.
 - [x] Rust `cargo check` passes.
 - [x] IDE release blocker contract passes.
-- [ ] UI screenshot audit is run when Doug approves the exact Playwright/dev command.
+- [ ] UI screenshot audit is run when Doug approves the exact Playwright/dev command. Pending exact command approval per `AGENTS.md`.
 - [x] Documentation is updated when implementation changes the user workflow.
 
 ## Recommended Implementation Order
