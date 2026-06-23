@@ -425,6 +425,7 @@ pub fn run() {
 
             // Initialize MCP Server state (Phase 3A — More AI MCP Server on port 7875)
             app_handle.manage(commands::mcp_server::McpServerState::new());
+            app_handle.manage(commands::terminal::TerminalCommandState::new());
 
             // Agent inject queue — per-session message injection for running loops
             app_handle.manage(commands::agent_tools::AgentInjectState::new());
@@ -1159,6 +1160,8 @@ pub fn run() {
             commands::gpu::get_gpu_preference,
             commands::gpu::set_gpu_preference,
             commands::terminal::execute_terminal_command,
+            commands::terminal::execute_terminal_command_session,
+            commands::terminal::cancel_terminal_command,
             commands::music::ensure_musicgen_server,
             commands::music::restart_music_server,
             commands::music::generate_music,
@@ -1278,6 +1281,14 @@ pub fn run() {
             commands::secrets::scan_file_for_secrets,
             commands::workflow::get_workflow_presets,
             commands::git::get_git_status,
+            commands::git::git_file_diff,
+            commands::git::git_stage_file,
+            commands::git::git_unstage_file,
+            commands::git::git_discard_file,
+            commands::git::git_commit_staged,
+            commands::git::git_list_branches,
+            commands::git::git_switch_branch,
+            commands::git::git_create_branch,
             commands::git::commit_ai_changes,
             commands::replay::create_replay_scenario,
             commands::replay::execute_replay,
@@ -2726,6 +2737,10 @@ pub fn run() {
             commands::agent_tools::revoke_session_tool,
             commands::agent_tools::promote_session_tool,
             commands::agent_tools::import_workspace_tool,
+            commands::agent_tools::set_session_tool_enabled,
+            commands::agent_tools::delete_workspace_tool,
+            commands::agent_tools::rollback_workspace_tool,
+            commands::agent_tools::test_session_tool,
             // I0 / Sprint 10: Debate Mode sandbox
             commands::debate::create_debate_worktree,
             commands::debate::get_debate_diff,

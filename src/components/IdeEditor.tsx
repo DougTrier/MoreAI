@@ -153,13 +153,13 @@ function disposeIdeModel(model: monacoEditor.editor.ITextModel | null | undefine
   model.dispose();
 }
 
-function createEditorOptions(readOnly: boolean): monacoEditor.editor.IStandaloneEditorConstructionOptions {
+function createEditorOptions(readOnly: boolean, minimapEnabled: boolean, inlineCompletionsEnabled: boolean): monacoEditor.editor.IStandaloneEditorConstructionOptions {
   return {
     readOnly,
     fontSize: 13,
     fontFamily: "'Cascadia Code', 'Fira Code', Consolas, 'Courier New', monospace",
     fontLigatures: true,
-    minimap: { enabled: true, scale: 1 },
+    minimap: { enabled: minimapEnabled, scale: 1 },
     scrollBeyondLastLine: false,
     wordWrap: 'off',
     lineNumbers: 'on',
@@ -184,6 +184,7 @@ function createEditorOptions(readOnly: boolean): monacoEditor.editor.IStandalone
     formatOnPaste: true,
     formatOnType: true,
     inlayHints: { enabled: 'on' },
+    inlineSuggest: { enabled: inlineCompletionsEnabled, mode: 'subword', showToolbar: 'onHover' },
     lightbulb: { enabled: monacoEditor.editor.ShowLightbulbIconMode.On },
     links: true,
     multiCursorModifier: 'alt',
@@ -217,6 +218,9 @@ interface IdeEditorProps {
   filename: string;
   value: string;
   readOnly?: boolean;
+  minimapEnabled?: boolean;
+  inlineCompletionsEnabled?: boolean;
+  inlineCompletionContextLabel?: string;
   onChange?: (value: string) => void;
   onChangeRaw?: (changes: monacoEditor.editor.IModelContentChange[]) => void;
   onSave?: () => void;
@@ -229,6 +233,9 @@ export default function IdeEditor({
   filename,
   value,
   readOnly = false,
+  minimapEnabled = false,
+  inlineCompletionsEnabled = false,
+  inlineCompletionContextLabel = '',
   onChange,
   onChangeRaw,
   onSave,
@@ -252,6 +259,8 @@ export default function IdeEditor({
   const onCursorChangeRef = useRef(onCursorChange);
   const onSelectionChangeRef = useRef(onSelectionChange);
   const onDiagnosticsChangeRef = useRef(onDiagnosticsChange);
+  const inlineCompletionsEnabledRef = useRef(inlineCompletionsEnabled);
+  const inlineCompletionContextLabelRef = useRef(inlineCompletionContextLabel);
 
   onChangeRef.current = onChange;
   onChangeRawRef.current = onChangeRaw;
@@ -259,6 +268,8 @@ export default function IdeEditor({
   onCursorChangeRef.current = onCursorChange;
   onSelectionChangeRef.current = onSelectionChange;
   onDiagnosticsChangeRef.current = onDiagnosticsChange;
+  inlineCompletionsEnabledRef.current = inlineCompletionsEnabled;
+  inlineCompletionContextLabelRef.current = inlineCompletionContextLabel;
 
   useEffect(() => {
     const host = containerRef.current;
@@ -268,7 +279,7 @@ export default function IdeEditor({
       configureMonacoLanguageServices(monacoEditor);
       const model = getOrCreateModel(filename, value, language);
       const editor = monacoEditor.editor.create(host, {
-        ...createEditorOptions(readOnly),
+        ...createEditorOptions(readOnly, minimapEnabled, inlineCompletionsEnabled),
         model,
       });
 
@@ -311,7 +322,42 @@ export default function IdeEditor({
 
       editor.addCommand(monacoEditor.KeyMod.CtrlCmd | monacoEditor.KeyCode.KeyS, () => onSaveRef.current?.());
 
+      const inlineProvider = monacoEditor.languages.registerInlineCompletionsProvider(language, {
+        provideInlineCompletions(activeModel, position) {
+          if (!inlineCompletionsEnabledRef.current || readOnly) {
+            return { items: [], dispose: () => {} };
+          }
+          const lineText = activeModel.getLineContent(position.lineNumber);
+          const prefix = lineText.slice(0, Math.max(0, position.column - 1));
+          const trimmedPrefix = prefix.trim();
+          if (trimmedPrefix.length < 3 || /[{}()[\],.;:]$/.test(trimmedPrefix)) {
+            return { items: [], dispose: () => {} };
+          }
+          const indent = prefix.match(/^\s*/)?.[0] ?? '';
+          const label = inlineCompletionContextLabelRef.current || 'selected IDE context';
+          const suggestion = language === 'markdown'
+            ? `\n${indent}- Continue with ${label}: `
+            : language === 'json'
+              ? ''
+              : trimmedPrefix.startsWith('//') || trimmedPrefix.startsWith('#')
+                ? ` ${label}`
+                : `\n${indent}// Continue with ${label}`;
+          if (!suggestion) return { items: [], dispose: () => {} };
+          return {
+            items: [{
+              insertText: suggestion,
+              range: new monacoEditor.Range(position.lineNumber, position.column, position.lineNumber, position.column),
+            }],
+            dispose: () => {},
+          };
+        },
+        disposeInlineCompletions() {
+          // Monaco calls this after the ghost text lifecycle; no retained resources.
+        },
+      });
+
       disposablesRef.current = [
+        inlineProvider,
         editor.onDidChangeCursorPosition(e => {
           onCursorChangeRef.current?.(e.position.lineNumber, e.position.column);
         }),
@@ -398,6 +444,41 @@ export default function IdeEditor({
   useEffect(() => {
     editorRef.current?.updateOptions({ readOnly });
   }, [readOnly]);
+
+  useEffect(() => {
+    editorRef.current?.updateOptions({ minimap: { enabled: minimapEnabled, scale: 1 } });
+  }, [minimapEnabled]);
+
+  useEffect(() => {
+    editorRef.current?.updateOptions({ inlineSuggest: { enabled: inlineCompletionsEnabled, mode: 'subword', showToolbar: 'onHover' } });
+  }, [inlineCompletionsEnabled]);
+
+  useEffect(() => {
+    const runEditorAction = (actionId: string, fallbackId?: string) => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      editor.focus();
+      const action = editor.getAction(actionId) ?? (fallbackId ? editor.getAction(fallbackId) : null);
+      void action?.run();
+    };
+    const openFind = () => runEditorAction('actions.find');
+    const openReplace = () => runEditorAction('editor.action.startFindReplaceAction', 'actions.find');
+    const openDefinition = () => runEditorAction('editor.action.revealDefinition', 'editor.action.peekDefinition');
+    const openReferences = () => runEditorAction('editor.action.referenceSearch.trigger');
+    const openQuickFix = () => runEditorAction('editor.action.quickFix');
+    window.addEventListener('moreai-ide-open-find', openFind);
+    window.addEventListener('moreai-ide-open-replace', openReplace);
+    window.addEventListener('moreai-ide-peek-definition', openDefinition);
+    window.addEventListener('moreai-ide-peek-references', openReferences);
+    window.addEventListener('moreai-ide-quick-fix', openQuickFix);
+    return () => {
+      window.removeEventListener('moreai-ide-open-find', openFind);
+      window.removeEventListener('moreai-ide-open-replace', openReplace);
+      window.removeEventListener('moreai-ide-peek-definition', openDefinition);
+      window.removeEventListener('moreai-ide-peek-references', openReferences);
+      window.removeEventListener('moreai-ide-quick-fix', openQuickFix);
+    };
+  }, []);
 
   useEffect(() => {
     if (!pasteMenu) return undefined;

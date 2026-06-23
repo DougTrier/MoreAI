@@ -9,6 +9,20 @@ export type CoeIdeActionKind =
   | 'run_audit'
   | 'fix_error';
 
+export const COE_IDE_VOICE_COMMAND_EVENT = 'coe:ide-voice-command';
+
+export type CoeIdeVoiceCommandKind =
+  | 'explain_function'
+  | 'agent_changes'
+  | 'find_usages'
+  | 'run_tests';
+
+export interface CoeIdeVoiceCommandDetail {
+  kind: CoeIdeVoiceCommandKind;
+  originalText: string;
+  symbol?: string;
+}
+
 export interface CoeIdeDiagnostic {
   message: string;
   severity: 'error' | 'warning' | 'info' | 'hint';
@@ -112,6 +126,35 @@ function clip(value: string, max = 1200): string {
 
 function formatOptional(value: string | number | null | undefined): string {
   return value === null || value === undefined || value === '' ? 'none' : String(value);
+}
+
+export function classifyCoeIdeVoiceCommand(text: string): CoeIdeVoiceCommandDetail | null {
+  const normalized = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s_-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return null;
+  const body = normalized
+    .replace(/^(?:ok|okay|hey|hi|hello|please)\s+/, '')
+    .replace(/^(?:dugbee|dug bee|dugg bee|dougbee|doug bee|duckbee|duck bee|dubbee|dub bee|duffbee|duff bee|duffy bee|coe|the bee)\s+/, '')
+    .trim();
+  if (!body) return null;
+
+  if (/\b(explain|describe|walk me through)\b/.test(body) && /\b(function|method|symbol|current file|this code|selection)\b/.test(body)) {
+    return { kind: 'explain_function', originalText: text };
+  }
+  if (/\bwhat\b.*\bagent\b.*\b(change|changed|do|did|write|edited)\b/.test(body) || /\b(summarize|summary)\b.*\b(latest|last)\b.*\b(agent|run|diff|changes)\b/.test(body)) {
+    return { kind: 'agent_changes', originalText: text };
+  }
+  const usageMatch = body.match(/\bfind\s+(?:all\s+)?(?:uses|usages|references)\s+(?:of|for)\s+(.+)$/);
+  if (usageMatch?.[1]) {
+    return { kind: 'find_usages', originalText: text, symbol: usageMatch[1].trim() };
+  }
+  if (/\b(run|start|execute)\s+(?:the\s+)?(?:tests?|test suite|checks?)\b/.test(body) || /\btest\s+(?:this\s+)?(?:project|workspace|repo|app)\b/.test(body)) {
+    return { kind: 'run_tests', originalText: text };
+  }
+  return null;
 }
 
 function formatDiagnostics(diagnostics: CoeIdeDiagnostic[], limit = 8): string {

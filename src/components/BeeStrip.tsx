@@ -145,6 +145,7 @@ import {
   classifyGuidedOnboardingRequest,
   redactOnboardingSecrets,
 } from '../lib/coeGuidedOnboardingContract';
+import { COE_IDE_VOICE_COMMAND_EVENT, classifyCoeIdeVoiceCommand } from '../lib/coeIdeContract';
 import './BeeStrip.css';
 
 // ---------------------------------------------------------------------------
@@ -5822,6 +5823,24 @@ export default function BeeStrip() {
       if (!isMuted && coeSpeakReplies) await speakWithRequest(awareness.response);
       else setBeeState(isMuted ? 'muted' : 'idle');
       finishCoeLatencyTurn('ok');
+      return;
+    }
+
+    const ideVoiceCommand = classifyCoeIdeVoiceCommand(cleanedTrimmed);
+    if (ideVoiceCommand) {
+      window.dispatchEvent(new CustomEvent(COE_IDE_VOICE_COMMAND_EVENT, { detail: ideVoiceCommand }));
+      window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'ide' }));
+      const response =
+        ideVoiceCommand.kind === 'run_tests'
+          ? 'I prepared that in the IDE with command approval still governed.'
+          : 'I prepared that in the IDE using the open project context.';
+      await answerLocalDugBeeSkill(
+        response,
+        `ide_voice:${ideVoiceCommand.kind}`,
+        'dugbee_ide_voice_command',
+        'happy',
+        response,
+      );
       return;
     }
 

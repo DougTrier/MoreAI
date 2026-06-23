@@ -54,6 +54,8 @@ import {
   buildCoeIdeSafeSummary,
   classifyCoeIdeRequest,
   COE_IDE_ACTIONS,
+  COE_IDE_VOICE_COMMAND_EVENT,
+  type CoeIdeVoiceCommandDetail,
   type CoeIdeActionKind,
   type CoeIdeDiagnostic,
   type CoeIdeSnapshot,
@@ -98,6 +100,7 @@ const CONDUCTOR_ROUTE_ORDER: Record<ConductorTier, ConductorRoute[]> = {
   balanced: ['direct', 'local', 'openrouter', 'peer'],
   performance: ['direct', 'openrouter', 'local', 'peer'],
 };
+const IDE_REFERENCE_TOKENS = ['@file:', '@selection', '@diagnostics', '@git-diff', '@symbol', '@folder'] as const;
 
 function getConductorTargetWorkerCount(tier: ConductorTier, visibleSlots: number): number {
   const desired = CONDUCTOR_MIN_WORKERS_BY_TIER[tier] ?? CONDUCTOR_MIN_WORKERS_BY_TIER.balanced;
@@ -239,6 +242,92 @@ interface FileEntry {
 interface TerminalEntry {
   type: 'command' | 'output' | 'error';
   text: string;
+  durationMs?: number;
+  status?: 'running' | 'ok' | 'error';
+}
+
+interface GitChangedFile {
+  path: string;
+  index_status: string;
+  worktree_status: string;
+  bucket: 'staged' | 'unstaged' | 'untracked' | 'conflict' | string;
+}
+
+interface GitStatusSnapshot {
+  is_repo: boolean;
+  branch: string;
+  uncommitted_changes: boolean;
+  dirty_count: number;
+  staged_count: number;
+  unstaged_count: number;
+  untracked_count: number;
+  conflict_count: number;
+  changed_files: GitChangedFile[];
+}
+
+interface GitBranchSummary {
+  name: string;
+  current: boolean;
+}
+
+interface WorkspaceSearchResult {
+  path: string;
+  name: string;
+  line: number;
+  column: number;
+  preview: string;
+  matchText: string;
+  start: number;
+}
+
+interface WorkspaceReplacePreview {
+  result: WorkspaceSearchResult;
+  before: string;
+  after: string;
+}
+
+interface TerminalSessionMeta {
+  id: string;
+  name: string;
+}
+
+interface IdeTaskRecord {
+  id: string;
+  title: string;
+  status: 'planned' | 'running' | 'blocked' | 'needs_review' | 'done';
+  files: string[];
+  commands: string[];
+  prompt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface VisualEvidenceItem {
+  id: string;
+  path: string;
+  route: string;
+  viewport: string;
+  timestamp: string;
+  labels: string[];
+  note: string;
+}
+
+interface VisualUiAuditIssue {
+  id: string;
+  severity: 'ok' | 'warn' | 'error';
+  label: string;
+  detail: string;
+}
+
+interface ModelCompetencyProfile {
+  modelName: string;
+  runs: number;
+  toolRuns: number;
+  editRuns: number;
+  stoppedEarly: number;
+  errors: number;
+  avgToolCalls: number;
+  lastSeen: string;
 }
 
 interface BoundaryEvaluation {
@@ -301,6 +390,14 @@ interface SessionToolSummary {
   session_id: string;
   source?: string;
   approved_at?: string;
+  version?: string;
+  author_model?: string;
+  permissions?: string[];
+  tests?: string[];
+  hash?: string;
+  changelog?: string;
+  trust_label?: string;
+  enabled?: boolean;
 }
 
 interface WorkspaceHealthItem {
@@ -334,6 +431,29 @@ const LOCAL_TOOL_CALL_CONFORMANCE = [
   { label: 'Tool-calling uncertain', detail: 'Models such as qwen2.5-coder:14b may need the fallback path instead of native tool calls.' },
 ] as const;
 
+const IDE_PROJECT_SNIPPETS = [
+  {
+    id: 'web-app',
+    label: 'Web App',
+    prompt: 'Build a polished web app. Inspect the project, identify the framework, implement the requested feature, run the narrowest useful validation, and summarize files changed.',
+  },
+  {
+    id: 'tauri-app',
+    label: 'Tauri App',
+    prompt: 'Work as a Tauri desktop engineer. Keep frontend and Rust command boundaries clear, avoid broad filesystem scope changes, and validate the narrowest affected surface.',
+  },
+  {
+    id: 'game',
+    label: 'Game',
+    prompt: 'Build a playable game loop with clear controls, scoring, restart behavior, polished visual states, and a quick manual test path. Do not stop at scaffolding.',
+  },
+  {
+    id: 'bugfix',
+    label: 'Bug Fix',
+    prompt: 'Reproduce the bug from the current project context, find the smallest safe fix, update or add a focused test when practical, and explain the residual risk.',
+  },
+] as const;
+
 const IDE_AUTOPILOT_TOOLING_GUIDANCE = [
   'call the IDE tools directly',
   'Prefer native tool calls',
@@ -347,6 +467,55 @@ const IDE_AUTOPILOT_TOOLING_GUIDANCE = [
 
 /** B5-1: Return the filename component of a path (last segment). */
 function basename(p: string): string { return p.split(/[/\\]/).pop() ?? p; }
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function simpleGlobMatch(pathValue: string, globList: string): boolean {
+  const normalized = pathValue.replace(/\\/g, '/').toLowerCase();
+  const globs = globList
+    .split(',')
+    .map(item => item.trim().replace(/\\/g, '/').toLowerCase())
+    .filter(Boolean);
+  if (globs.length === 0) return true;
+  return globs.some(glob => {
+    if (glob === '*') return true;
+    if (glob.startsWith('*.')) return normalized.endsWith(glob.slice(1));
+    if (glob.includes('*')) {
+      const pattern = new RegExp(`^${glob.split('*').map(escapeRegExp).join('.*')}$`);
+      return pattern.test(normalized);
+    }
+    return normalized.includes(glob);
+  });
+}
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function formatDuration(ms: number | null | undefined): string {
+  if (ms == null) return '-';
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}s`;
+}
+
+function diffRowsFromUnified(diffText: string): Array<{ left: string; right: string; kind: 'add' | 'del' | 'context' | 'meta' }> {
+  const rows: Array<{ left: string; right: string; kind: 'add' | 'del' | 'context' | 'meta' }> = [];
+  diffText.split('\n').forEach(line => {
+    if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@') || line.startsWith('diff ')) {
+      rows.push({ left: line, right: line, kind: 'meta' });
+    } else if (line.startsWith('+')) {
+      rows.push({ left: '', right: line.slice(1), kind: 'add' });
+    } else if (line.startsWith('-')) {
+      rows.push({ left: line.slice(1), right: '', kind: 'del' });
+    } else {
+      const text = line.startsWith(' ') ? line.slice(1) : line;
+      rows.push({ left: text, right: text, kind: 'context' });
+    }
+  });
+  return rows;
+}
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -373,12 +542,74 @@ function modelHasUncertainIdeToolCalling(modelName: string): boolean {
   return getModelToolCallingWarning(modelName) !== null;
 }
 
+function renderMarkdownPreviewLine(line: string, index: number): React.ReactNode {
+  const heading = /^(#{1,4})\s+(.+)$/.exec(line);
+  if (heading) {
+    const level = heading[1].length;
+    const tag = `h${Math.min(level, 4)}` as 'h1' | 'h2' | 'h3' | 'h4';
+    return React.createElement(tag, { key: index }, heading[2]);
+  }
+  if (/^\s*```/.test(line)) {
+    return <pre key={index} className="ide-markdown-preview-code">{line}</pre>;
+  }
+  const bullet = /^\s*[-*]\s+(.+)$/.exec(line);
+  if (bullet) {
+    return <p key={index} className="ide-markdown-preview-list">- {bullet[1]}</p>;
+  }
+  const quote = /^\s*>\s?(.+)$/.exec(line);
+  if (quote) {
+    return <blockquote key={index}>{quote[1]}</blockquote>;
+  }
+  if (!line.trim()) {
+    return <div key={index} className="ide-markdown-preview-spacer" />;
+  }
+  return <p key={index}>{line}</p>;
+}
+
 function formatAgentMessageForCopy(msg: AgentMessage): string {
   const name = msg.role === 'user' ? 'You' : 'Agent';
-  const toolSummary = (msg.toolCalls ?? []).length > 0
-    ? `\n\nTool calls: ${(msg.toolCalls ?? []).map(tc => tc.tool_name).join(', ')}`
+  const toolDetails = (msg.toolCalls ?? []).length > 0
+    ? `\n\nTool Calls:\n\n${(msg.toolCalls ?? []).map((tc, index) => formatAgentToolCallForCopy(tc, index)).join('\n\n')}`
     : '';
-  return `${name}:\n${msg.text || '(no text)'}${toolSummary}`;
+  return `${name}:\n${msg.text || '(no text)'}${toolDetails}`;
+}
+
+function formatMaybeJson(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '(empty)';
+  try {
+    return JSON.stringify(JSON.parse(trimmed), null, 2);
+  } catch {
+    return trimmed;
+  }
+}
+
+function formatAgentToolCallForCopy(tc: AgentToolCall, index: number): string {
+  const status = tc.is_error ? 'error' : tc.result ? 'done' : 'running';
+  const lines = [
+    `### Tool Call ${index + 1}: ${tc.tool_name}`,
+    '',
+    `- Call ID: ${tc.call_id || 'n/a'}`,
+    `- Status: ${status}`,
+    `- Truncated: ${tc.truncated ? 'yes' : 'no'}`,
+    '',
+    'Input:',
+    '```json',
+    formatMaybeJson(tc.input),
+    '```',
+  ];
+
+  if (tc.result || tc.is_error) {
+    lines.push(
+      '',
+      tc.is_error ? 'Error / Result:' : 'Result:',
+      '```text',
+      tc.result || '(no result text)',
+      '```',
+    );
+  }
+
+  return lines.join('\n');
 }
 
 function looksLikeNoisyPrintedToolDump(text: string): boolean {
@@ -663,11 +894,14 @@ function AuditReportCard({ sections, rawText }: { sections: AuditSection[]; rawT
 }
 
 function FileTreeNode({
-  entry, workspacePath, depth, activeFilePath, peerPresence, onFileSelect, onContextMenu, onDropFiles, onDropStateChange
+  entry, workspacePath, depth, activeFilePath, peerPresence, problemCountsByPath, gitBucketsByPath, searchCountsByPath, onFileSelect, onContextMenu, onDropFiles, onDropStateChange
 }: {
   entry: FileEntry; workspacePath: string; depth: number;
   activeFilePath: string | null;
   peerPresence: Record<string, { peer_id: string; peer_abbrev: string; color: string }[]>;
+  problemCountsByPath?: Record<string, number>;
+  gitBucketsByPath?: Record<string, string>;
+  searchCountsByPath?: Record<string, number>;
   onFileSelect: (entry: FileEntry) => void;
   onContextMenu: (e: React.MouseEvent, entry: FileEntry) => void;
   onDropFiles?: (files: File[], target: FileEntry) => void;
@@ -692,6 +926,14 @@ function FileTreeNode({
   };
 
   const isSelected = !entry.is_dir && entry.path === activeFilePath;
+  const wsNormForBadges = workspacePath.replace(/\\/g, '/');
+  const ptNormForBadges = entry.path.replace(/\\/g, '/');
+  const relForBadges = ptNormForBadges.toLowerCase().startsWith(wsNormForBadges.toLowerCase() + '/')
+    ? ptNormForBadges.slice(wsNormForBadges.length + 1)
+    : ptNormForBadges;
+  const problemCount = problemCountsByPath?.[relForBadges] ?? problemCountsByPath?.[entry.path] ?? 0;
+  const gitBucket = gitBucketsByPath?.[relForBadges] ?? gitBucketsByPath?.[entry.path];
+  const searchCount = searchCountsByPath?.[relForBadges] ?? searchCountsByPath?.[entry.path] ?? 0;
 
   return (
     <div>
@@ -738,6 +980,21 @@ function FileTreeNode({
             <span className="ide-tree-arrow" style={{ visibility: 'hidden' }}>▶</span>
             <span className="ide-file-icon">📄</span>
             <span className="ide-file-name">{entry.name}</span>
+            {problemCount > 0 && (
+              <span className="ide-tree-badge ide-tree-badge--problem" title={`${problemCount} problem${problemCount === 1 ? '' : 's'}`}>
+                {problemCount}
+              </span>
+            )}
+            {searchCount > 0 && (
+              <span className="ide-tree-badge ide-tree-badge--search" title={`${searchCount} search match${searchCount === 1 ? '' : 'es'}`}>
+                {searchCount}
+              </span>
+            )}
+            {gitBucket && (
+              <span className={`ide-tree-badge ide-tree-badge--git ide-tree-badge--${gitBucket}`} title={`Git: ${gitBucket}`}>
+                {gitBucket.slice(0, 1).toUpperCase()}
+              </span>
+            )}
             {(() => {
               const wsNorm = workspacePath.replace(/\\/g, '/');
               const ptNorm = entry.path.replace(/\\/g, '/');
@@ -758,6 +1015,9 @@ function FileTreeNode({
               key={child.path} entry={child} workspacePath={workspacePath}
               depth={depth + 1} activeFilePath={activeFilePath}
               peerPresence={peerPresence}
+              problemCountsByPath={problemCountsByPath}
+              gitBucketsByPath={gitBucketsByPath}
+              searchCountsByPath={searchCountsByPath}
               onFileSelect={onFileSelect} onContextMenu={onContextMenu}
               onDropFiles={onDropFiles}
               onDropStateChange={onDropStateChange}
@@ -942,6 +1202,11 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [peerPresence, setPeerPresence] = useState<Record<string, { peer_id: string; peer_abbrev: string; color: string }[]>>({});
   // Guard: true while we are applying a remote CRDT update so our own onChange doesn't re-broadcast it
   const crdtApplyingRef = useRef(false);
+  const workspaceLayoutStorageKey = useMemo(
+    () => `ide_layout:${workspacePath || 'no-workspace'}`,
+    [workspacePath],
+  );
+  const [layoutStorageKeyLoaded, setLayoutStorageKeyLoaded] = useState('');
 
   const [govValid, setGovValid] = useState<boolean | null>(null);
 
@@ -1485,6 +1750,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [orchestraWidth, setOrchestraWidth] = useState(() => Number(localStorage.getItem('ide_orchestra_width')) || 320);
   const [orchestraSlotCount, setOrchestraSlotCount] = useState(() => Number(localStorage.getItem('ide_orchestra_slot_count')) || 6);
   const [modelBandCollapsed, setModelBandCollapsed] = useState(() => localStorage.getItem('ide_model_band_collapsed') === 'true');
+  const [markdownPreviewOpen, setMarkdownPreviewOpen] = useState(() => localStorage.getItem('ide_markdown_preview_open') === 'true');
+  const [minimapEnabled, setMinimapEnabled] = useState(() => localStorage.getItem('ide_minimap_enabled') === 'true');
+  const [inlineAutocompleteEnabled, setInlineAutocompleteEnabled] = useState(() => localStorage.getItem('ide_inline_autocomplete_enabled') === 'true');
   const [centerView, setCenterView] = useState<CenterView>(() => {
     const stored = localStorage.getItem('ide_center_view');
     return stored === 'agent' || stored === 'tools' || stored === 'plugins' ? stored : 'editor';
@@ -1497,6 +1765,38 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [sessionTools, setSessionTools] = useState<SessionToolSummary[]>([]);
   const [sessionToolsLoading, setSessionToolsLoading] = useState(false);
   const [sessionToolStatus, setSessionToolStatus] = useState<string | null>(null);
+  const [projectMemoryText, setProjectMemoryText] = useState('');
+  const [projectMemoryDraft, setProjectMemoryDraft] = useState('');
+  const [projectMemoryEditing, setProjectMemoryEditing] = useState(false);
+  const [projectMemoryStatus, setProjectMemoryStatus] = useState<string | null>(null);
+  const [gitStatusSnapshot, setGitStatusSnapshot] = useState<GitStatusSnapshot | null>(null);
+  const [gitStatusMessage, setGitStatusMessage] = useState<string>('Not checked');
+  const [gitBranches, setGitBranches] = useState<GitBranchSummary[]>([]);
+  const [gitBranchName, setGitBranchName] = useState('');
+  const [gitCommitMessage, setGitCommitMessage] = useState('');
+  const [gitDiffPath, setGitDiffPath] = useState('');
+  const [gitDiffText, setGitDiffText] = useState('');
+  const [gitDiffMode, setGitDiffMode] = useState<'inline' | 'side_by_side'>('inline');
+  const [gitActionMessage, setGitActionMessage] = useState('');
+  const [workspaceSearchQuery, setWorkspaceSearchQuery] = useState('');
+  const [workspaceSearchInclude, setWorkspaceSearchInclude] = useState('');
+  const [workspaceSearchExclude, setWorkspaceSearchExclude] = useState('node_modules,.git,target,dist,build');
+  const [workspaceSearchCase, setWorkspaceSearchCase] = useState(false);
+  const [workspaceSearchWholeWord, setWorkspaceSearchWholeWord] = useState(false);
+  const [workspaceSearchRegex, setWorkspaceSearchRegex] = useState(false);
+  const [workspaceReplaceText, setWorkspaceReplaceText] = useState('');
+  const [workspaceSearchResults, setWorkspaceSearchResults] = useState<WorkspaceSearchResult[]>([]);
+  const [workspaceSearchStatus, setWorkspaceSearchStatus] = useState('Not searched');
+  const [workspaceReplacePreview, setWorkspaceReplacePreview] = useState<WorkspaceReplacePreview | null>(null);
+  const [ideTaskBoard, setIdeTaskBoard] = useState<IdeTaskRecord[]>([]);
+  const [governanceOverrideDraft, setGovernanceOverrideDraft] = useState('');
+  const [governanceOverrideStatus, setGovernanceOverrideStatus] = useState('Not saved');
+  const [visualEvidenceItems, setVisualEvidenceItems] = useState<VisualEvidenceItem[]>([]);
+  const [visualEvidenceStatus, setVisualEvidenceStatus] = useState('No evidence loaded');
+  const [visualCompareEvidenceIds, setVisualCompareEvidenceIds] = useState<string[]>([]);
+  const [visualUiAuditIssues, setVisualUiAuditIssues] = useState<VisualUiAuditIssue[]>([]);
+  const [visualUiAuditStatus, setVisualUiAuditStatus] = useState('Not run');
+  const [modelCompetencyProfiles, setModelCompetencyProfiles] = useState<Record<string, ModelCompetencyProfile>>({});
   const [lastAgentSessionId, setLastAgentSessionId] = useState<string>('');
   const [agentRunTrace, setAgentRunTrace] = useState<AgentRunTraceItem[]>([]);
   const agentRunTraceRef = useRef<AgentRunTraceItem[]>([]);
@@ -1547,6 +1847,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const agentMessagesRef = useRef<AgentMessage[]>(agentMessages);
   const agentToolNamesByCallIdRef = useRef<Map<string, string>>(new Map());
   const [agentRunning, setAgentRunning] = useState(false);
+  const [agentRunNotice, setAgentRunNotice] = useState<{ kind: 'done' | 'error'; text: string } | null>(null);
   const [agentInterruptCheckpoint, setAgentInterruptCheckpoint] = useState<CoeAgentInterruptCheckpoint | null>(null);
   const agentInterruptCheckpointRef = useRef<CoeAgentInterruptCheckpoint | null>(agentInterruptCheckpoint);
   const agentCleanupRef    = useRef<(() => void) | null>(null);
@@ -1843,6 +2144,19 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
   const IMAGE_EXTENSIONS = new Set(['png','jpg','jpeg','gif','webp','bmp','svg','ico','tiff','tif','avif']);
   const isImageFile = (name: string) => IMAGE_EXTENSIONS.has(name.split('.').pop()?.toLowerCase() ?? '');
+  const activeFileRelativePath = useMemo(() => {
+    if (!activeFile) return '';
+    const workspace = (workspacePath ?? '').replace(/\\/g, '/').replace(/\/$/, '');
+    const filePath = activeFile.path.replace(/\\/g, '/');
+    return workspace && filePath.toLowerCase().startsWith(workspace.toLowerCase() + '/')
+      ? filePath.slice(workspace.length + 1)
+      : filePath;
+  }, [activeFile?.path, workspacePath]);
+  const activeFileBreadcrumbParts = useMemo(
+    () => activeFileRelativePath.split(/[\\/]/).filter(Boolean),
+    [activeFileRelativePath],
+  );
+  const activeFileIsMarkdown = Boolean(activeFile && /\.(md|markdown|mdx)$/i.test(activeFile.name));
   const isMissingImagePreviewCommand = (error: unknown) => {
     const message = String(error).toLowerCase();
     return message.includes('read_workspace_image_data_url')
@@ -2033,6 +2347,34 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     } catch (e) { console.error('Set sync target failed:', e); }
   };
 
+  const writeLocalFileHistorySnapshot = useCallback(async (kind: 'before' | 'after', content: string) => {
+    const wp = workspacePathRef.current;
+    if (!wp || !activeFile || !activeFileRelativePath) return;
+    const safePath = activeFileRelativePath
+      .replace(/^[A-Za-z]:/, '')
+      .replace(/[\\/]+/g, '__')
+      .replace(/[^A-Za-z0-9._-]+/g, '_')
+      .slice(0, 160) || activeFile.name;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const historyPath = `.more_ai/file-history/${safePath}/${stamp}-${kind}.txt`;
+    const historyBody = [
+      `# ${kind} save snapshot`,
+      `file: ${activeFileRelativePath}`,
+      `captured: ${new Date().toISOString()}`,
+      '',
+      content,
+    ].join('\n');
+    try {
+      await invoke('write_file_content', {
+        workspacePath: wp,
+        relativePath: historyPath,
+        content: historyBody,
+      });
+    } catch (error) {
+      console.warn('[IDE] Could not write local file history snapshot:', error);
+    }
+  }, [activeFile, activeFileRelativePath]);
+
   const handleSaveFile = async () => {
     if (!workspacePath || !activeFile || !isDirty) return;
     const workspace = workspacePath.replace(/\\/g, '/');
@@ -2041,7 +2383,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       ? filePath.slice(workspace.length + 1)
       : activeFile.path;
     try {
+      await writeLocalFileHistorySnapshot('before', fileContent);
       await invoke('write_file_content', { workspacePath, relativePath, content: editedContentRef.current });
+      await writeLocalFileHistorySnapshot('after', editedContentRef.current);
       setFileContent(editedContentRef.current);
       setIsDirty(false);
     } catch (e) {
@@ -2308,6 +2652,66 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     }
   }, [getToolInspectorSessionId, refreshSessionTools]);
 
+  const setSessionToolEnabled = useCallback(async (tool: SessionToolSummary, enabled: boolean) => {
+    const sessionId = tool.session_id || getToolInspectorSessionId();
+    try {
+      const tools = await invoke<SessionToolSummary[]>('set_session_tool_enabled', { sessionId, name: tool.name, enabled });
+      setSessionTools(tools);
+      setSessionToolStatus(`${enabled ? 'Enabled' : 'Disabled'} ${tool.name}`);
+    } catch (error) {
+      setSessionToolStatus(`${enabled ? 'Enable' : 'Disable'} failed: ${String(error)}`);
+    }
+  }, [getToolInspectorSessionId]);
+
+  const testSessionTool = useCallback(async (tool: SessionToolSummary) => {
+    if (!workspacePathRef.current) return;
+    const sessionId = tool.session_id || getToolInspectorSessionId();
+    try {
+      const result = await invoke<string>('test_session_tool', {
+        workspacePath: workspacePathRef.current,
+        sessionId,
+        name: tool.name,
+      });
+      setSessionToolStatus(result.split('\n')[0] || `Tested ${tool.name}`);
+    } catch (error) {
+      setSessionToolStatus(`Test failed: ${String(error)}`);
+    }
+  }, [getToolInspectorSessionId]);
+
+  const deleteSessionTool = useCallback(async (tool: SessionToolSummary) => {
+    if (!workspacePathRef.current) return;
+    const sessionId = tool.session_id || getToolInspectorSessionId();
+    try {
+      const tools = await invoke<SessionToolSummary[]>('delete_workspace_tool', {
+        workspacePath: workspacePathRef.current,
+        sessionId,
+        name: tool.name,
+      });
+      setSessionTools(tools);
+      setSessionToolStatus(`Deleted ${tool.name}`);
+      await refreshWorkspaceTree('delete session tool');
+    } catch (error) {
+      setSessionToolStatus(`Delete failed: ${String(error)}`);
+    }
+  }, [getToolInspectorSessionId, refreshWorkspaceTree]);
+
+  const rollbackSessionTool = useCallback(async (tool: SessionToolSummary) => {
+    if (!workspacePathRef.current) return;
+    const sessionId = tool.session_id || getToolInspectorSessionId();
+    try {
+      const tools = await invoke<SessionToolSummary[]>('rollback_workspace_tool', {
+        workspacePath: workspacePathRef.current,
+        sessionId,
+        name: tool.name,
+      });
+      setSessionTools(tools);
+      setSessionToolStatus(`Rolled back ${tool.name}`);
+      await refreshWorkspaceTree('rollback session tool');
+    } catch (error) {
+      setSessionToolStatus(`Rollback failed: ${String(error)}`);
+    }
+  }, [getToolInspectorSessionId, refreshWorkspaceTree]);
+
   const promoteSessionTool = useCallback(async (tool: SessionToolSummary) => {
     if (!workspacePathRef.current) return;
     try {
@@ -2351,6 +2755,14 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       script: tool.script,
       source: tool.source || 'session',
       approved_at: tool.approved_at,
+      version: tool.version || '0.1.0',
+      author_model: tool.author_model || agentModelName || 'unknown',
+      permissions: tool.permissions || ['workspace'],
+      tests: tool.tests || [],
+      hash: tool.hash || '',
+      changelog: tool.changelog || 'Exported from More AI IDE.',
+      trust_label: tool.trust_label || 'exported unsigned',
+      enabled: tool.enabled !== false,
       exported_at: new Date().toISOString(),
       format: 'more-ai.workspace-tool.v1',
     }, null, 2);
@@ -2361,6 +2773,647 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       setSessionToolStatus(`Export failed: ${String(error)}`);
     }
   }, []);
+
+  const loadProjectMemory = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    if (!wp) {
+      setProjectMemoryText('');
+      setProjectMemoryDraft('');
+      setProjectMemoryEditing(false);
+      setProjectMemoryStatus(null);
+      return;
+    }
+    const sep = wp.includes('/') && !wp.includes('\\') ? '/' : '\\';
+    const memoryPath = `${wp}${sep}.more_ai${sep}project_memory.md`;
+    try {
+      const content = await invoke<string>('read_file_content', { workspacePath: wp, targetPath: memoryPath });
+      setProjectMemoryText(content);
+      setProjectMemoryDraft(content);
+      setProjectMemoryStatus('Loaded project memory');
+    } catch {
+      const empty = [
+        '# Project Memory',
+        '',
+        'Current goal:',
+        '',
+        'Last known working state:',
+        '',
+        'Important files:',
+        '',
+        'Commands run:',
+        '',
+        'Blockers:',
+        '',
+        'Next suggested step:',
+        '',
+      ].join('\n');
+      setProjectMemoryText(empty);
+      setProjectMemoryDraft(empty);
+      setProjectMemoryStatus('No project memory yet');
+    }
+  }, []);
+
+  const saveProjectMemory = useCallback(async (content?: string) => {
+    const wp = workspacePathRef.current;
+    if (!wp) return;
+    const next = content ?? projectMemoryDraft;
+    try {
+      await invoke('write_file_content', {
+        workspacePath: wp,
+        relativePath: '.more_ai/project_memory.md',
+        content: next,
+      });
+      setProjectMemoryText(next);
+      setProjectMemoryDraft(next);
+      setProjectMemoryEditing(false);
+      setProjectMemoryStatus('Saved project memory');
+      await refreshWorkspaceTree('project memory saved');
+    } catch (error) {
+      setProjectMemoryStatus(`Save failed: ${String(error)}`);
+    }
+  }, [projectMemoryDraft, refreshWorkspaceTree]);
+
+  const clearProjectMemory = useCallback(async () => {
+    const empty = '# Project Memory\n\nCurrent goal:\n\nLast known working state:\n\nImportant files:\n\nCommands run:\n\nBlockers:\n\nNext suggested step:\n';
+    await saveProjectMemory(empty);
+    setProjectMemoryStatus('Cleared project memory');
+  }, [saveProjectMemory]);
+
+  const archiveProjectMemory = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    if (!wp || !projectMemoryText.trim()) return;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    try {
+      await invoke('write_file_content', {
+        workspacePath: wp,
+        relativePath: `.more_ai/archive/project_memory-${stamp}.md`,
+        content: projectMemoryText,
+      });
+      setProjectMemoryStatus('Archived project memory');
+      await refreshWorkspaceTree('project memory archived');
+    } catch (error) {
+      setProjectMemoryStatus(`Archive failed: ${String(error)}`);
+    }
+  }, [projectMemoryText, refreshWorkspaceTree]);
+
+  const refreshGitStatus = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    if (!wp) {
+      setGitStatusSnapshot(null);
+      setGitStatusMessage('Open a workspace folder');
+      return;
+    }
+    try {
+      const status = await invoke<GitStatusSnapshot>('get_git_status', { repoPath: wp });
+      setGitStatusSnapshot(status);
+      setGitStatusMessage(status.is_repo ? 'Git snapshot ready' : 'Not a Git repository');
+      if (status.is_repo) {
+        invoke<GitBranchSummary[]>('git_list_branches', { repoPath: wp })
+          .then(branches => {
+            setGitBranches(branches);
+            const current = branches.find(branch => branch.current);
+            if (current) setGitBranchName(current.name);
+          })
+          .catch(() => setGitBranches([]));
+      } else {
+        setGitBranches([]);
+      }
+    } catch (error) {
+      setGitStatusSnapshot(null);
+      setGitStatusMessage(`Git status unavailable: ${String(error)}`);
+    }
+  }, []);
+
+  const showGitDiff = useCallback(async (file: GitChangedFile) => {
+    const wp = workspacePathRef.current;
+    if (!wp) return;
+    try {
+      const staged = file.bucket === 'staged';
+      const diff = await invoke<string>('git_file_diff', { repoPath: wp, path: file.path, staged });
+      setGitDiffPath(file.path);
+      setGitDiffText(diff.trim() || `No ${staged ? 'staged' : 'working tree'} diff for ${file.path}.`);
+      setGitActionMessage(`Diff loaded for ${file.path}`);
+    } catch (error) {
+      setGitActionMessage(`Diff failed: ${String(error)}`);
+    }
+  }, []);
+
+  const stageGitFile = useCallback(async (file: GitChangedFile) => {
+    const wp = workspacePathRef.current;
+    if (!wp) return;
+    try {
+      const msg = await invoke<string>('git_stage_file', { repoPath: wp, path: file.path });
+      setGitActionMessage(msg);
+      await refreshGitStatus();
+    } catch (error) {
+      setGitActionMessage(`Stage failed: ${String(error)}`);
+    }
+  }, [refreshGitStatus]);
+
+  const unstageGitFile = useCallback(async (file: GitChangedFile) => {
+    const wp = workspacePathRef.current;
+    if (!wp) return;
+    try {
+      const msg = await invoke<string>('git_unstage_file', { repoPath: wp, path: file.path });
+      setGitActionMessage(msg);
+      await refreshGitStatus();
+    } catch (error) {
+      setGitActionMessage(`Unstage failed: ${String(error)}`);
+    }
+  }, [refreshGitStatus]);
+
+  const discardGitFile = useCallback(async (file: GitChangedFile) => {
+    const wp = workspacePathRef.current;
+    if (!wp) return;
+    const untracked = file.bucket === 'untracked';
+    const message = untracked
+      ? `Delete untracked file ${file.path}? This cannot be undone.`
+      : `Discard working tree changes in ${file.path}? This cannot be undone.`;
+    if (!window.confirm(message)) return;
+    try {
+      const msg = await invoke<string>('git_discard_file', { repoPath: wp, path: file.path, untracked });
+      setGitActionMessage(msg);
+      await refreshGitStatus();
+      await refreshWorkspaceTree('git discard');
+    } catch (error) {
+      setGitActionMessage(`Discard failed: ${String(error)}`);
+    }
+  }, [refreshGitStatus, refreshWorkspaceTree]);
+
+  const commitStagedGitFiles = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    if (!wp || !gitCommitMessage.trim()) return;
+    if (!window.confirm('Commit currently staged files?')) return;
+    try {
+      const hash = await invoke<string>('git_commit_staged', { repoPath: wp, message: gitCommitMessage.trim() });
+      setGitActionMessage(`Committed ${hash.slice(0, 12)}`);
+      setGitCommitMessage('');
+      await refreshGitStatus();
+    } catch (error) {
+      setGitActionMessage(`Commit failed: ${String(error)}`);
+    }
+  }, [gitCommitMessage, refreshGitStatus]);
+
+  const switchGitBranch = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    if (!wp || !gitBranchName.trim()) return;
+    if ((gitStatusSnapshot?.dirty_count ?? 0) > 0 && !window.confirm('Switch branch with local changes present?')) return;
+    try {
+      const msg = await invoke<string>('git_switch_branch', { repoPath: wp, branch: gitBranchName.trim() });
+      setGitActionMessage(msg);
+      await refreshGitStatus();
+      await refreshWorkspaceTree('git branch switch');
+    } catch (error) {
+      setGitActionMessage(`Switch failed: ${String(error)}`);
+    }
+  }, [gitBranchName, gitStatusSnapshot?.dirty_count, refreshGitStatus, refreshWorkspaceTree]);
+
+  const createGitBranch = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    if (!wp || !gitBranchName.trim()) return;
+    try {
+      const msg = await invoke<string>('git_create_branch', { repoPath: wp, branch: gitBranchName.trim() });
+      setGitActionMessage(msg);
+      await refreshGitStatus();
+      await refreshWorkspaceTree('git branch create');
+    } catch (error) {
+      setGitActionMessage(`Create branch failed: ${String(error)}`);
+    }
+  }, [gitBranchName, refreshGitStatus, refreshWorkspaceTree]);
+
+  const buildWorkspaceSearchPattern = useCallback(() => {
+    const raw = workspaceSearchQuery.trim();
+    if (!raw) return null;
+    const source = workspaceSearchRegex ? raw : escapeRegExp(raw);
+    const wrapped = workspaceSearchWholeWord ? `\\b(?:${source})\\b` : source;
+    return new RegExp(wrapped, workspaceSearchCase ? 'g' : 'gi');
+  }, [workspaceSearchCase, workspaceSearchQuery, workspaceSearchRegex, workspaceSearchWholeWord]);
+
+  const runWorkspaceSearch = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    if (!wp || !workspaceSearchQuery.trim()) {
+      setWorkspaceSearchStatus('Open a workspace and enter a search term.');
+      return;
+    }
+    let pattern: RegExp;
+    try {
+      const maybePattern = buildWorkspaceSearchPattern();
+      if (!maybePattern) return;
+      pattern = maybePattern;
+    } catch (error) {
+      setWorkspaceSearchStatus(`Invalid search pattern: ${String(error)}`);
+      return;
+    }
+    setWorkspaceSearchStatus('Searching...');
+    try {
+      const files = await invoke<ContextFile[]>('collect_workspace_context', { workspacePath: wp });
+      const results: WorkspaceSearchResult[] = [];
+      for (const file of files) {
+        const normalizedPath = file.path.replace(/\\/g, '/');
+        if (workspaceSearchInclude.trim() && !simpleGlobMatch(normalizedPath, workspaceSearchInclude)) continue;
+        if (workspaceSearchExclude.trim() && simpleGlobMatch(normalizedPath, workspaceSearchExclude)) continue;
+        const content = file.content ?? '';
+        pattern.lastIndex = 0;
+        let match: RegExpExecArray | null;
+        while ((match = pattern.exec(content)) && results.length < 500) {
+          const start = match.index;
+          const before = content.slice(0, start);
+          const line = before.split(/\r\n|\r|\n/).length;
+          const lastBreak = Math.max(before.lastIndexOf('\n'), before.lastIndexOf('\r'));
+          const column = start - lastBreak;
+          const lineText = content.split(/\r\n|\r|\n/)[line - 1] ?? '';
+          results.push({
+            path: file.path,
+            name: file.name,
+            line,
+            column,
+            preview: lineText.trim().slice(0, 220),
+            matchText: match[0],
+            start,
+          });
+          if (match[0].length === 0) pattern.lastIndex += 1;
+        }
+      }
+      setWorkspaceSearchResults(results);
+      setWorkspaceReplacePreview(null);
+      setWorkspaceSearchStatus(`${results.length} result${results.length === 1 ? '' : 's'}`);
+    } catch (error) {
+      setWorkspaceSearchStatus(`Search failed: ${String(error)}`);
+    }
+  }, [
+    buildWorkspaceSearchPattern,
+    workspaceSearchExclude,
+    workspaceSearchInclude,
+    workspaceSearchQuery,
+  ]);
+
+  const openWorkspaceSearchResult = useCallback((result: WorkspaceSearchResult) => {
+    const wp = workspacePathRef.current;
+    if (!wp) return;
+    const normalizedPath = result.path.replace(/\\/g, '/');
+    const normalizedWorkspace = wp.replace(/\\/g, '/');
+    const fullPath = normalizedPath.toLowerCase().startsWith(normalizedWorkspace.toLowerCase())
+      ? result.path
+      : `${wp}${wp.includes('/') && !wp.includes('\\') ? '/' : '\\'}${result.path}`;
+    setActiveFile({ name: basename(result.path), path: fullPath, is_dir: false, size: null });
+    setCenterView('editor');
+  }, []);
+
+  const relativePathForWorkspaceResult = useCallback((pathValue: string) => {
+    const wp = workspacePathRef.current;
+    if (!wp) return pathValue;
+    const normalizedPath = pathValue.replace(/\\/g, '/');
+    const normalizedWorkspace = wp.replace(/\\/g, '/');
+    return normalizedPath.toLowerCase().startsWith(normalizedWorkspace.toLowerCase() + '/')
+      ? normalizedPath.slice(normalizedWorkspace.length + 1)
+      : normalizedPath;
+  }, []);
+
+  const previewWorkspaceReplacement = useCallback(async (result: WorkspaceSearchResult) => {
+    const wp = workspacePathRef.current;
+    if (!wp) return;
+    try {
+      await invoke<string>('read_file_content', { workspacePath: wp, targetPath: result.path });
+      const beforeLine = result.preview;
+      const replacementLine = beforeLine.replace(result.matchText, workspaceReplaceText);
+      setWorkspaceReplacePreview({
+        result,
+        before: beforeLine,
+        after: replacementLine,
+      });
+      setWorkspaceSearchStatus(`Previewing replacement in ${relativePathForWorkspaceResult(result.path)}`);
+    } catch (error) {
+      setWorkspaceSearchStatus(`Preview failed: ${String(error)}`);
+    }
+  }, [relativePathForWorkspaceResult, workspaceReplaceText]);
+
+  const replaceWorkspaceSearchResult = useCallback(async (result: WorkspaceSearchResult) => {
+    const wp = workspacePathRef.current;
+    if (!wp) return;
+    if (!window.confirm(`Replace one match in ${result.path}?`)) return;
+    const relativePath = relativePathForWorkspaceResult(result.path);
+    const targetPath = result.path;
+    try {
+      const content = await invoke<string>('read_file_content', { workspacePath: wp, targetPath });
+      const before = content.slice(0, result.start);
+      const current = content.slice(result.start, result.start + result.matchText.length);
+      const after = content.slice(result.start + result.matchText.length);
+      const next = current === result.matchText
+        ? `${before}${workspaceReplaceText}${after}`
+        : content.replace(result.matchText, workspaceReplaceText);
+      await invoke('write_file_content', { workspacePath: wp, relativePath, content: next });
+      setWorkspaceSearchStatus(`Replaced one match in ${relativePath}`);
+      setWorkspaceReplacePreview(null);
+      await refreshWorkspaceTree('workspace replace selected');
+      await runWorkspaceSearch();
+    } catch (error) {
+      setWorkspaceSearchStatus(`Replace failed: ${String(error)}`);
+    }
+  }, [refreshWorkspaceTree, relativePathForWorkspaceResult, runWorkspaceSearch, workspaceReplaceText]);
+
+  const replaceAllWorkspaceSearchResults = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    if (!wp || workspaceSearchResults.length === 0) return;
+    const pattern = buildWorkspaceSearchPattern();
+    if (!pattern) return;
+    if (!window.confirm(`Replace ${workspaceSearchResults.length} workspace match(es)?`)) return;
+    const uniquePaths = Array.from(new Set(workspaceSearchResults.map(result => result.path)));
+    try {
+      for (const pathValue of uniquePaths) {
+        const content = await invoke<string>('read_file_content', { workspacePath: wp, targetPath: pathValue });
+        pattern.lastIndex = 0;
+        const next = content.replace(pattern, workspaceReplaceText);
+        await invoke('write_file_content', {
+          workspacePath: wp,
+          relativePath: relativePathForWorkspaceResult(pathValue),
+          content: next,
+        });
+      }
+      setWorkspaceSearchStatus(`Replaced matches in ${uniquePaths.length} file${uniquePaths.length === 1 ? '' : 's'}`);
+      await refreshWorkspaceTree('workspace replace all');
+      await runWorkspaceSearch();
+    } catch (error) {
+      setWorkspaceSearchStatus(`Replace all failed: ${String(error)}`);
+    }
+  }, [
+    buildWorkspaceSearchPattern,
+    refreshWorkspaceTree,
+    relativePathForWorkspaceResult,
+    runWorkspaceSearch,
+    workspaceReplaceText,
+    workspaceSearchResults,
+  ]);
+
+  const ideTaskBoardStorageKey = useMemo(
+    () => `ide_task_board:${workspacePath || 'no-workspace'}`,
+    [workspacePath],
+  );
+  const governanceOverrideStorageKey = useMemo(
+    () => `ide_governance_override:${workspacePath || 'no-workspace'}`,
+    [workspacePath],
+  );
+  const visualEvidenceStorageKey = useMemo(
+    () => `ide_visual_evidence:${workspacePath || 'no-workspace'}`,
+    [workspacePath],
+  );
+  const modelCompetencyStorageKey = useMemo(
+    () => `ide_model_competency:${workspacePath || 'no-workspace'}`,
+    [workspacePath],
+  );
+
+  useEffect(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(ideTaskBoardStorageKey) ?? '[]') as IdeTaskRecord[];
+      setIdeTaskBoard(Array.isArray(parsed) ? parsed.slice(-80) : []);
+    } catch {
+      setIdeTaskBoard([]);
+    }
+  }, [ideTaskBoardStorageKey]);
+
+  useEffect(() => {
+    try {
+      setGovernanceOverrideDraft(localStorage.getItem(governanceOverrideStorageKey) ?? '');
+      setGovernanceOverrideStatus('Loaded workspace override');
+    } catch {
+      setGovernanceOverrideDraft('');
+      setGovernanceOverrideStatus('Override unavailable');
+    }
+  }, [governanceOverrideStorageKey]);
+
+  useEffect(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(visualEvidenceStorageKey) ?? '[]') as VisualEvidenceItem[];
+      setVisualEvidenceItems(Array.isArray(parsed) ? parsed.slice(-60) : []);
+      setVisualCompareEvidenceIds([]);
+      setVisualEvidenceStatus('Evidence registry loaded');
+    } catch {
+      setVisualEvidenceItems([]);
+      setVisualCompareEvidenceIds([]);
+      setVisualEvidenceStatus('Evidence registry unavailable');
+    }
+  }, [visualEvidenceStorageKey]);
+
+  useEffect(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(modelCompetencyStorageKey) ?? '{}') as Record<string, ModelCompetencyProfile>;
+      setModelCompetencyProfiles(parsed && typeof parsed === 'object' ? parsed : {});
+    } catch {
+      setModelCompetencyProfiles({});
+    }
+  }, [modelCompetencyStorageKey]);
+
+  const saveGovernanceOverride = useCallback(() => {
+    try {
+      localStorage.setItem(governanceOverrideStorageKey, governanceOverrideDraft);
+      setGovernanceOverrideStatus('Saved workspace override');
+    } catch (error) {
+      setGovernanceOverrideStatus(`Save failed: ${String(error)}`);
+    }
+  }, [governanceOverrideDraft, governanceOverrideStorageKey]);
+
+  const persistIdeTaskBoard = useCallback((tasks: IdeTaskRecord[]) => {
+    setIdeTaskBoard(tasks);
+    try {
+      localStorage.setItem(ideTaskBoardStorageKey, JSON.stringify(tasks.slice(-80)));
+    } catch {
+      // Task board persistence is convenience state; never block agent flow.
+    }
+  }, [ideTaskBoardStorageKey]);
+
+  const persistVisualEvidence = useCallback((items: VisualEvidenceItem[]) => {
+    setVisualEvidenceItems(items.slice(-60));
+    try {
+      localStorage.setItem(visualEvidenceStorageKey, JSON.stringify(items.slice(-60)));
+    } catch {
+      // Visual evidence registry is a UI helper; never block agent flow.
+    }
+  }, [visualEvidenceStorageKey]);
+
+  const registerVisualEvidence = useCallback(async () => {
+    const activeImage = activeFile && /\.(png|jpe?g|gif|webp)$/i.test(activeFile.name) ? activeFile.path : '';
+    let selectedPath = activeImage;
+    if (!selectedPath) {
+      const picked = await open({
+        multiple: false,
+        filters: [{ name: 'Screenshots', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+      }).catch(() => null);
+      selectedPath = Array.isArray(picked) ? String(picked[0] ?? '') : String(picked ?? '');
+    }
+    if (!selectedPath) return;
+    const item: VisualEvidenceItem = {
+      id: makeId('evidence'),
+      path: selectedPath,
+      route: centerView,
+      viewport: `${window.innerWidth}x${window.innerHeight}`,
+      timestamp: new Date().toISOString(),
+      labels: [],
+      note: activeImage ? 'Registered active image file.' : 'Registered selected screenshot.',
+    };
+    const next = [...visualEvidenceItems, item].slice(-60);
+    persistVisualEvidence(next);
+    setVisualEvidenceStatus(`Registered ${basename(selectedPath)}`);
+  }, [activeFile, centerView, persistVisualEvidence, visualEvidenceItems]);
+
+  const updateVisualEvidenceLabels = useCallback((id: string, labelsText: string) => {
+    const labels = labelsText.split(',').map(label => label.trim()).filter(Boolean).slice(0, 8);
+    persistVisualEvidence(visualEvidenceItems.map(item => item.id === id ? { ...item, labels } : item));
+  }, [persistVisualEvidence, visualEvidenceItems]);
+
+  const compareLatestVisualEvidence = useCallback(() => {
+    const latest = visualEvidenceItems.slice(-2);
+    if (latest.length < 2) {
+      setVisualEvidenceStatus('Register at least two screenshots to compare.');
+      return;
+    }
+    setVisualCompareEvidenceIds(latest.map(item => item.id));
+    setVisualEvidenceStatus(`Comparing ${latest.map(item => basename(item.path)).join(' vs ')}`);
+  }, [visualEvidenceItems]);
+
+  const runVisualUiRuleAudit = useCallback(() => {
+    const root = document.querySelector('.ide-container') as HTMLElement | null;
+    if (!root) {
+      setVisualUiAuditIssues([{ id: 'no-root', severity: 'error', label: 'IDE root', detail: 'IDE root element was not mounted.' }]);
+      setVisualUiAuditStatus('Failed');
+      return;
+    }
+    const issues: VisualUiAuditIssue[] = [];
+    const addIssue = (severity: VisualUiAuditIssue['severity'], label: string, detail: string) => {
+      issues.push({ id: `${label}-${issues.length}`, severity, label, detail });
+    };
+    const elements = Array.from(root.querySelectorAll<HTMLElement>('button, input, textarea, select, [role="button"], .ide-tool-catalog-row, .ide-world-panel'));
+    elements.forEach((element, index) => {
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const label = element.getAttribute('aria-label') || element.getAttribute('title') || element.textContent?.trim().slice(0, 40) || element.tagName.toLowerCase();
+      if ((element.tagName === 'BUTTON' || element.getAttribute('role') === 'button') && (rect.width < 28 || rect.height < 24)) {
+        addIssue('warn', 'Tiny tap target', `${label} is ${Math.round(rect.width)}x${Math.round(rect.height)}.`);
+      }
+      if ((element.scrollWidth - element.clientWidth > 2 || element.scrollHeight - element.clientHeight > 2) && rect.height < 80) {
+        addIssue('warn', 'Clipped text', `${label} has scroll overflow in a compact control.`);
+      }
+      if (rect.right > window.innerWidth + 1 || rect.bottom > window.innerHeight + 1) {
+        addIssue('error', 'Viewport overflow', `${label} extends outside the visible viewport.`);
+      }
+      if (index < 160) {
+        for (let otherIndex = index + 1; otherIndex < Math.min(elements.length, index + 18); otherIndex += 1) {
+          const other = elements[otherIndex];
+          if (!other || element.contains(other) || other.contains(element)) continue;
+          const otherRect = other.getBoundingClientRect();
+          if (otherRect.width === 0 || otherRect.height === 0) continue;
+          const overlapX = Math.max(0, Math.min(rect.right, otherRect.right) - Math.max(rect.left, otherRect.left));
+          const overlapY = Math.max(0, Math.min(rect.bottom, otherRect.bottom) - Math.max(rect.top, otherRect.top));
+          const overlapArea = overlapX * overlapY;
+          const smallerArea = Math.min(rect.width * rect.height, otherRect.width * otherRect.height);
+          if (smallerArea > 0 && overlapArea / smallerArea > 0.45) {
+            addIssue('warn', 'Possible overlap', `${label} overlaps a nearby ${other.tagName.toLowerCase()} control.`);
+            break;
+          }
+        }
+      }
+    });
+    const finalIssues = issues.slice(0, 40);
+    setVisualUiAuditIssues(finalIssues.length > 0
+      ? finalIssues
+      : [{ id: 'ok', severity: 'ok', label: 'No visible issues', detail: 'No clipped compact controls, tiny tap targets, viewport overflow, or obvious local overlaps were detected.' }]);
+    setVisualUiAuditStatus(`${finalIssues.filter(issue => issue.severity !== 'ok').length} issue${finalIssues.filter(issue => issue.severity !== 'ok').length === 1 ? '' : 's'} found`);
+  }, []);
+
+  const visualCompareItems = useMemo(
+    () => visualCompareEvidenceIds
+      .map(id => visualEvidenceItems.find(item => item.id === id))
+      .filter((item): item is VisualEvidenceItem => Boolean(item)),
+    [visualCompareEvidenceIds, visualEvidenceItems],
+  );
+
+  const persistModelCompetencyProfiles = useCallback((profiles: Record<string, ModelCompetencyProfile>) => {
+    setModelCompetencyProfiles(profiles);
+    try {
+      localStorage.setItem(modelCompetencyStorageKey, JSON.stringify(profiles));
+    } catch {
+      // Competency scores are advisory only.
+    }
+  }, [modelCompetencyStorageKey]);
+
+  const recordModelCompetency = useCallback((modelName: string, outcome: { toolCalls: number; edits: number; error: boolean; stoppedEarly: boolean }) => {
+    if (!modelName) return;
+    const previous = modelCompetencyProfiles[modelName] ?? {
+      modelName,
+      runs: 0,
+      toolRuns: 0,
+      editRuns: 0,
+      stoppedEarly: 0,
+      errors: 0,
+      avgToolCalls: 0,
+      lastSeen: new Date().toISOString(),
+    };
+    const runs = previous.runs + 1;
+    const next: ModelCompetencyProfile = {
+      ...previous,
+      runs,
+      toolRuns: previous.toolRuns + (outcome.toolCalls > 0 ? 1 : 0),
+      editRuns: previous.editRuns + (outcome.edits > 0 ? 1 : 0),
+      stoppedEarly: previous.stoppedEarly + (outcome.stoppedEarly ? 1 : 0),
+      errors: previous.errors + (outcome.error ? 1 : 0),
+      avgToolCalls: Math.round(((previous.avgToolCalls * previous.runs) + outcome.toolCalls) / runs),
+      lastSeen: new Date().toISOString(),
+    };
+    persistModelCompetencyProfiles({ ...modelCompetencyProfiles, [modelName]: next });
+  }, [modelCompetencyProfiles, persistModelCompetencyProfiles]);
+
+  const updateIdeTaskStatus = useCallback((id: string, status: IdeTaskRecord['status']) => {
+    persistIdeTaskBoard(ideTaskBoard.map(task => (
+      task.id === id ? { ...task, status, updatedAt: new Date().toISOString() } : task
+    )));
+  }, [ideTaskBoard, persistIdeTaskBoard]);
+
+  const promoteLatestPromptToTask = useCallback(() => {
+    const latestUser = [...agentMessagesRef.current].reverse().find(msg => msg.role === 'user' && msg.text.trim());
+    const prompt = (promptText.trim() || latestUser?.text.trim() || '').replace(/^💬\s*/, '');
+    if (!prompt) return;
+    const now = new Date().toISOString();
+    const toolCalls = agentMessagesRef.current.flatMap(msg => msg.toolCalls ?? []);
+    const files = Array.from(new Set([
+      activeFile?.path,
+      ...toolCalls
+        .map(tc => {
+          try {
+            const parsed = JSON.parse(tc.input || '{}');
+            return parsed.path || parsed.file || parsed.relativePath || '';
+          } catch {
+            return '';
+          }
+        }),
+    ].filter(Boolean) as string[])).slice(0, 12);
+    const commands = toolCalls
+      .filter(tc => tc.tool_name === 'run_command')
+      .map(tc => {
+        try {
+          return JSON.parse(tc.input || '{}').command || tc.input;
+        } catch {
+          return tc.input;
+        }
+      })
+      .slice(-8);
+    const taskStatus: IdeTaskRecord['status'] = agentRunning ? 'running' : 'planned';
+    persistIdeTaskBoard([
+      {
+        id: crypto.randomUUID(),
+        title: prompt.slice(0, 90),
+        status: taskStatus,
+        files,
+        commands,
+        prompt,
+        createdAt: now,
+        updatedAt: now,
+      },
+      ...ideTaskBoard,
+    ].slice(0, 80));
+  }, [activeFile?.path, agentRunning, ideTaskBoard, persistIdeTaskBoard, promptText]);
+
+  useEffect(() => {
+    void loadProjectMemory();
+    void refreshGitStatus();
+  }, [loadProjectMemory, refreshGitStatus, workspacePath]);
 
   useEffect(() => {
     const unlistens = [
@@ -2545,10 +3598,61 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orchSessionId]);
 
-  useEffect(() => { localStorage.setItem('ide_sidebar_width', String(sidebarWidth)); }, [sidebarWidth]);
-  useEffect(() => { localStorage.setItem('ide_prompt_width', String(promptWidth)); }, [promptWidth]);
-  useEffect(() => { localStorage.setItem('ide_terminal_height', String(terminalHeight)); }, [terminalHeight]);
-  useEffect(() => { localStorage.setItem('ide_orchestra_width', String(orchestraWidth)); }, [orchestraWidth]);
+  useEffect(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(workspaceLayoutStorageKey) ?? '{}') as Partial<{
+        sidebarWidth: number;
+        promptWidth: number;
+        terminalHeight: number;
+        orchestraWidth: number;
+        markdownPreviewOpen: boolean;
+        minimapEnabled: boolean;
+        inlineAutocompleteEnabled: boolean;
+      }>;
+      setSidebarWidth(Number(parsed.sidebarWidth) || Number(localStorage.getItem('ide_sidebar_width')) || 250);
+      setPromptWidth(Number(parsed.promptWidth) || Number(localStorage.getItem('ide_prompt_width')) || 350);
+      setTerminalHeight(Number(parsed.terminalHeight) || Number(localStorage.getItem('ide_terminal_height')) || 200);
+      setOrchestraWidth(Number(parsed.orchestraWidth) || Number(localStorage.getItem('ide_orchestra_width')) || 320);
+      setMarkdownPreviewOpen(Boolean(parsed.markdownPreviewOpen));
+      setMinimapEnabled(Boolean(parsed.minimapEnabled));
+      setInlineAutocompleteEnabled(Boolean(parsed.inlineAutocompleteEnabled));
+    } catch {
+      setSidebarWidth(Number(localStorage.getItem('ide_sidebar_width')) || 250);
+      setPromptWidth(Number(localStorage.getItem('ide_prompt_width')) || 350);
+      setTerminalHeight(Number(localStorage.getItem('ide_terminal_height')) || 200);
+      setOrchestraWidth(Number(localStorage.getItem('ide_orchestra_width')) || 320);
+      setMarkdownPreviewOpen(false);
+      setMinimapEnabled(false);
+      setInlineAutocompleteEnabled(false);
+    } finally {
+      setLayoutStorageKeyLoaded(workspaceLayoutStorageKey);
+    }
+  }, [workspaceLayoutStorageKey]);
+
+  useEffect(() => {
+    if (layoutStorageKeyLoaded !== workspaceLayoutStorageKey) return;
+    try {
+      localStorage.setItem(workspaceLayoutStorageKey, JSON.stringify({
+        sidebarWidth,
+        promptWidth,
+        terminalHeight,
+        orchestraWidth,
+        markdownPreviewOpen,
+        minimapEnabled,
+        inlineAutocompleteEnabled,
+      }));
+    } catch {}
+  }, [
+    layoutStorageKeyLoaded,
+    inlineAutocompleteEnabled,
+    markdownPreviewOpen,
+    minimapEnabled,
+    orchestraWidth,
+    promptWidth,
+    sidebarWidth,
+    terminalHeight,
+    workspaceLayoutStorageKey,
+  ]);
   useEffect(() => { localStorage.setItem('ide_orchestra_slot_count', String(orchestraSlotCount)); }, [orchestraSlotCount]);
   useEffect(() => { localStorage.setItem('ide_mode', ideMode); }, [ideMode]);
   useEffect(() => { localStorage.setItem('ide_agent_submode', agentSubMode); }, [agentSubMode]);
@@ -2556,6 +3660,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('agent_allow_write', String(agentAllowWrite)); }, [agentAllowWrite]);
   useEffect(() => { localStorage.setItem('agent_allow_terminal', String(agentAllowTerminal)); }, [agentAllowTerminal]);
   useEffect(() => { localStorage.setItem('agent_max_tool_calls', String(agentMaxToolCalls)); }, [agentMaxToolCalls]);
+  useEffect(() => { localStorage.setItem('ide_inline_autocomplete_enabled', String(inlineAutocompleteEnabled)); }, [inlineAutocompleteEnabled]);
   useEffect(() => {
     autoApproveCommandsRef.current = autoApproveCommands;
     try { localStorage.setItem('agent_auto_approve_cmds', String(autoApproveCommands)); } catch {}
@@ -3179,14 +4284,105 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     { type: 'output', text: 'Terminal ready. Open a folder to set working directory.' }
   ]);
   const [isTerminalRunning, setIsTerminalRunning] = useState(false);
+  const [terminalRunningSessionId, setTerminalRunningSessionId] = useState<string | null>(null);
+  const [lastTerminalCommands, setLastTerminalCommands] = useState<Record<string, string>>({});
+  const [terminalSearch, setTerminalSearch] = useState('');
+  const [lastTerminalDurationMs, setLastTerminalDurationMs] = useState<number | null>(null);
   const terminalOutputRef = useRef<HTMLDivElement>(null);
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [cmdHistoryIdx, setCmdHistoryIdx] = useState(-1);
+  const [terminalSessions, setTerminalSessions] = useState<TerminalSessionMeta[]>([
+    { id: 'terminal-1', name: 'Terminal 1' },
+  ]);
+  const [activeTerminalSessionId, setActiveTerminalSessionId] = useState('terminal-1');
 
   // ── Terminal tabs: TERMINAL | INBOX | <module ids> ──
   const [terminalTab, setTerminalTab] = useState<string>('terminal');
   const [directiveText, setDirectiveText] = useState('');
   const [directivesSent, setDirectivesSent] = useState(false);
+  const terminalSessionsStorageKey = useMemo(
+    () => `ide_terminal_sessions:${workspacePath || 'no-workspace'}`,
+    [workspacePath],
+  );
+  const terminalHistoryStorageKey = useMemo(
+    () => `ide_terminal_history:${workspacePath || 'no-workspace'}:${activeTerminalSessionId}`,
+    [activeTerminalSessionId, workspacePath],
+  );
+  const makeDefaultTerminalHistory = useCallback((): TerminalEntry[] => ([
+    {
+      type: 'output',
+      text: workspacePath
+        ? `Terminal ready. Working directory: ${workspacePath}`
+        : 'Terminal ready. Open a folder to set working directory.',
+    },
+  ]), [workspacePath]);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(terminalSessionsStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as TerminalSessionMeta[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const next = parsed.filter(item => item?.id && item?.name).slice(0, 6);
+          if (next.length > 0) {
+            setTerminalSessions(next);
+            setActiveTerminalSessionId(prev => next.some(item => item.id === prev) ? prev : next[0].id);
+            return;
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupted terminal session metadata.
+    }
+    setTerminalSessions([{ id: 'terminal-1', name: 'Terminal 1' }]);
+    setActiveTerminalSessionId('terminal-1');
+  }, [terminalSessionsStorageKey]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(terminalSessionsStorageKey, JSON.stringify(terminalSessions.slice(0, 6)));
+    } catch {
+      // Terminal session metadata is convenience state.
+    }
+  }, [terminalSessions, terminalSessionsStorageKey]);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(terminalHistoryStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as TerminalEntry[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setTerminalHistory(parsed.slice(-250));
+          return;
+        }
+      }
+    } catch {
+      // Ignore corrupted local terminal transcript cache and start clean.
+    }
+    setTerminalHistory(makeDefaultTerminalHistory());
+  }, [makeDefaultTerminalHistory, terminalHistoryStorageKey]);
+  const persistTerminalEntries = useCallback((entries: TerminalEntry[]) => {
+    try {
+      localStorage.setItem(terminalHistoryStorageKey, JSON.stringify(entries.slice(-250)));
+    } catch {
+      // Terminal history is convenience state; never block command flow on storage.
+    }
+  }, [terminalHistoryStorageKey]);
+  const updateTerminalHistory = useCallback((updater: (prev: TerminalEntry[]) => TerminalEntry[]) => {
+    setTerminalHistory(prev => {
+      const next = updater(prev).slice(-250);
+      persistTerminalEntries(next);
+      return next;
+    });
+  }, [persistTerminalEntries]);
+  const visibleTerminalHistory = useMemo(() => {
+    const query = terminalSearch.trim().toLowerCase();
+    if (!query) return terminalHistory;
+    return terminalHistory.filter(entry => entry.text.toLowerCase().includes(query));
+  }, [terminalHistory, terminalSearch]);
+  const terminalCwdLabel = workspacePath || 'No workspace folder';
+  const terminalStatusLabel = isTerminalRunning
+    ? 'running'
+    : lastTerminalDurationMs == null
+      ? 'idle'
+      : `last ${lastTerminalDurationMs} ms`;
 
   // ── Right panel tabs: 'ai' | <module ids> ──
   const [rightTab, setRightTab] = useState<string>(
@@ -3330,6 +4526,47 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   }, [coeIdeSnapshot, prepareCoeIdeFlow]);
 
   // ── IDE Modules ──
+  useEffect(() => {
+    const handleIdeVoiceCommand = (event: Event) => {
+      const detail = (event as CustomEvent<CoeIdeVoiceCommandDetail>).detail;
+      if (!detail?.kind) return;
+      if (detail.kind === 'explain_function') {
+        prepareCoeIdeFlow(
+          'ask_current_file',
+          `${detail.originalText}\n\nExplain the active function, symbol, selected text, or current file using the IDE context. If a symbol is under the cursor, use it as the primary target.`,
+          'DugBee voice',
+        );
+        return;
+      }
+      if (detail.kind === 'agent_changes') {
+        prepareCoeIdeFlow(
+          'ask_current_file',
+          `${detail.originalText}\n\nSummarize what the IDE agent changed in the latest run. Use the last agent summary, changed-file evidence, diagnostics, and visible session context. If there is no latest run, say that clearly.`,
+          'DugBee voice',
+        );
+        return;
+      }
+      if (detail.kind === 'find_usages') {
+        prepareCoeIdeFlow(
+          'ask_current_file',
+          `${detail.originalText}\n\nFind all uses or references of ${detail.symbol ? `"${detail.symbol}"` : 'the active symbol'} inside the open workspace. Use IDE reference/search context and summarize the result by file.`,
+          'DugBee voice',
+        );
+        window.dispatchEvent(new Event('moreai-ide-peek-references'));
+        return;
+      }
+      if (detail.kind === 'run_tests') {
+        prepareCoeIdeFlow(
+          'run_audit',
+          `${detail.originalText}\n\nRun the narrowest appropriate test/check flow for the open workspace. Keep shell commands governed by the IDE approval/autopilot policy and do not run a command until the approval path permits it.`,
+          'DugBee voice',
+        );
+      }
+    };
+    window.addEventListener(COE_IDE_VOICE_COMMAND_EVENT, handleIdeVoiceCommand);
+    return () => window.removeEventListener(COE_IDE_VOICE_COMMAND_EVENT, handleIdeVoiceCommand);
+  }, [prepareCoeIdeFlow]);
+
   const [loadedModules, setLoadedModules] = useState<LoadedModule[]>([]);
 
   // ── File tree context menu ──
@@ -4144,24 +5381,52 @@ Rules:
     }
   }, [terminalHistory]);
 
-  const handleTerminalRun = useCallback(async () => {
-    const cmd = terminalInput.trim();
+  const handleTerminalRun = useCallback(async (commandOverride?: string) => {
+    const cmd = (typeof commandOverride === 'string' ? commandOverride : terminalInput).trim();
     if (!cmd || isTerminalRunning) return;
     const wd = workspacePath || '.';
+    const runSessionId = activeTerminalSessionId;
+    const startedAt = performance.now();
     setTerminalInput('');
+    setLastTerminalCommands(prev => ({ ...prev, [runSessionId]: cmd }));
     setCmdHistory(prev => [cmd, ...prev.slice(0, 49)]);
     setCmdHistoryIdx(-1);
-    setTerminalHistory(prev => [...prev, { type: 'command', text: `${wd}> ${cmd}` }]);
+    updateTerminalHistory(prev => [...prev, { type: 'command', text: `${wd}> ${cmd}`, status: 'running' }]);
     setIsTerminalRunning(true);
+    setTerminalRunningSessionId(runSessionId);
     try {
-      const output = await invoke<string>('execute_terminal_command', { workingDir: wd, command: cmd });
-      if (output) setTerminalHistory(prev => [...prev, { type: 'output', text: output }]);
+      const output = await invoke<string>('execute_terminal_command_session', { workingDir: wd, command: cmd, sessionId: runSessionId });
+      const durationMs = Math.max(0, Math.round(performance.now() - startedAt));
+      setLastTerminalDurationMs(durationMs);
+      updateTerminalHistory(prev => [
+        ...prev,
+        { type: 'output', text: output || '(command completed with no output)', durationMs, status: 'ok' },
+      ]);
     } catch (e: any) {
-      setTerminalHistory(prev => [...prev, { type: 'error', text: String(e) }]);
+      const durationMs = Math.max(0, Math.round(performance.now() - startedAt));
+      setLastTerminalDurationMs(durationMs);
+      updateTerminalHistory(prev => [...prev, { type: 'error', text: String(e), durationMs, status: 'error' }]);
     } finally {
       setIsTerminalRunning(false);
+      setTerminalRunningSessionId(null);
     }
-  }, [terminalInput, isTerminalRunning, workspacePath]);
+  }, [activeTerminalSessionId, isTerminalRunning, terminalInput, updateTerminalHistory, workspacePath]);
+
+  const stopTerminalCommand = useCallback(async () => {
+    if (!terminalRunningSessionId) return;
+    try {
+      await invoke('cancel_terminal_command', { sessionId: terminalRunningSessionId });
+      updateTerminalHistory(prev => [...prev, { type: 'output', text: `Stop requested for ${terminalRunningSessionId}.`, status: 'running' }]);
+    } catch (error) {
+      updateTerminalHistory(prev => [...prev, { type: 'error', text: `Stop failed: ${String(error)}`, status: 'error' }]);
+    }
+  }, [terminalRunningSessionId, updateTerminalHistory]);
+
+  const restartTerminalCommand = useCallback(() => {
+    const command = lastTerminalCommands[activeTerminalSessionId];
+    if (!command || isTerminalRunning) return;
+    void handleTerminalRun(command);
+  }, [activeTerminalSessionId, handleTerminalRun, isTerminalRunning, lastTerminalCommands]);
 
   const handleTerminalKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') { e.preventDefault(); handleTerminalRun(); }
@@ -4177,6 +5442,117 @@ Rules:
       setTerminalInput(idx === -1 ? '' : (cmdHistory[idx] ?? ''));
     }
   };
+
+  const clearTerminalHistory = useCallback(() => {
+    const next = makeDefaultTerminalHistory();
+    setLastTerminalDurationMs(null);
+    setTerminalHistory(next);
+    persistTerminalEntries(next);
+  }, [makeDefaultTerminalHistory, persistTerminalEntries]);
+
+  const copyTerminalTranscript = useCallback(async () => {
+    const text = terminalHistory.map(entry => entry.text).join('\n');
+    await navigator.clipboard.writeText(text);
+  }, [terminalHistory]);
+
+  const createTerminalSession = useCallback(() => {
+    const id = makeId('terminal');
+    setTerminalSessions(prev => {
+      const nextNumber = prev.length + 1;
+      return [...prev, { id, name: `Terminal ${nextNumber}` }].slice(0, 6);
+    });
+    setActiveTerminalSessionId(id);
+    setTerminalTab('terminal');
+    setLastTerminalDurationMs(null);
+    setTerminalInput('');
+  }, []);
+
+  const closeTerminalSession = useCallback((id: string) => {
+    if (terminalSessions.length <= 1 || terminalRunningSessionId === id) return;
+    setTerminalSessions(prev => {
+      const next = prev.filter(session => session.id !== id);
+      if (id === activeTerminalSessionId && next.length > 0) {
+        setActiveTerminalSessionId(next[0].id);
+      }
+      return next.length > 0 ? next : prev;
+    });
+    try {
+      localStorage.removeItem(`ide_terminal_history:${workspacePath || 'no-workspace'}:${id}`);
+    } catch {
+      // Convenience cleanup only.
+    }
+  }, [activeTerminalSessionId, terminalRunningSessionId, terminalSessions.length, workspacePath]);
+
+  const resolveAgentPromptReferences = useCallback(async (rawPrompt: string): Promise<string> => {
+    const wp = workspacePathRef.current;
+    if (!wp || !/@(?:file|folder|selection|diagnostics|problems|changed-files|git-diff|symbol)\b/i.test(rawPrompt)) {
+      return rawPrompt;
+    }
+    const cleanRef = (value: string) => value.trim().replace(/^["'`]+|["'`]+$/g, '');
+    const blocks: string[] = [];
+    const fileRefs = Array.from(rawPrompt.matchAll(/@file(?:\(([^)]+)\)|:([^\s,;]+))/gi))
+      .map(match => cleanRef(match[1] || match[2] || ''))
+      .filter(Boolean);
+    for (const ref of Array.from(new Set(fileRefs)).slice(0, 8)) {
+      try {
+        const content = await invoke<string>('read_file_content', { workspacePath: wp, targetPath: ref });
+        blocks.push(`@file(${ref})\n\`\`\`\n${content.slice(0, 20000)}${content.length > 20000 ? '\n[truncated]' : ''}\n\`\`\``);
+      } catch (error) {
+        blocks.push(`@file(${ref}) could not be read: ${String(error)}`);
+      }
+    }
+    if (/@folder(?:\(([^)]+)\)|:([^\s,;]+))?/i.test(rawPrompt)) {
+      try {
+        const tree = await invoke<string>('list_workspace_tree', { workspacePath: wp });
+        blocks.push(`@folder tree summary\n\`\`\`\n${tree.slice(0, 20000)}${tree.length > 20000 ? '\n[truncated]' : ''}\n\`\`\``);
+      } catch (error) {
+        blocks.push(`@folder tree summary could not be read: ${String(error)}`);
+      }
+    }
+    if (/@selection\b/i.test(rawPrompt)) {
+      blocks.push(selectedText.trim()
+        ? `@selection\n\`\`\`\n${selectedText.trim().slice(0, 12000)}\n\`\`\``
+        : '@selection requested but no Monaco selection is active.');
+    }
+    if (/@(?:diagnostics|problems)\b/i.test(rawPrompt)) {
+      const diagnostics = monacoDiagnostics.slice(0, 80).map(diag =>
+        `${diag.severity.toUpperCase()} ${activeFile?.name || 'active file'}:${diag.line}:${diag.column} ${diag.source || 'Monaco'} - ${diag.message}`,
+      );
+      blocks.push(diagnostics.length > 0
+        ? `@diagnostics\n${diagnostics.join('\n')}`
+        : '@diagnostics requested but the active file has no Monaco diagnostics.');
+    }
+    if (/@(?:changed-files|git-diff)\b/i.test(rawPrompt)) {
+      const changed = gitStatusSnapshot?.changed_files?.slice(0, 120).map(file =>
+        `${file.bucket}: ${file.path} (${file.index_status}${file.worktree_status})`,
+      ) ?? [];
+      blocks.push(changed.length > 0
+        ? `@changed-files\n${changed.join('\n')}`
+        : '@changed-files requested but no Git changes are currently known. Refresh Git in Tools if this looks stale.');
+    }
+    if (/@symbol\b/i.test(rawPrompt)) {
+      if (activeFile && fileContent) {
+        const lines = fileContent.split(/\r?\n/);
+        const lineText = lines[Math.max(0, cursorLine - 1)] || '';
+        const left = lineText.slice(0, Math.max(0, cursorCol - 1));
+        const right = lineText.slice(Math.max(0, cursorCol - 1));
+        const leftMatch = left.match(/[A-Za-z_$][\w$]*$/)?.[0] || '';
+        const rightMatch = right.match(/^[\w$]+/)?.[0] || '';
+        const symbol = `${leftMatch}${rightMatch}` || '(cursor is not on a symbol)';
+        const startLine = Math.max(0, cursorLine - 6);
+        const excerpt = lines.slice(startLine, cursorLine + 5)
+          .map((value, offset) => `${startLine + offset + 1}: ${value}`)
+          .join('\n');
+        blocks.push(
+          `@symbol\nActive file: ${activeFileRelativePath || activeFile.path}\nCursor: ${cursorLine}:${cursorCol}\nSymbol candidate: ${symbol}\nUse find_definition/find_references if LSP data is available.\n\`\`\`\n${excerpt}\n\`\`\``,
+        );
+      } else {
+        blocks.push('@symbol requested but no file is open.');
+      }
+    }
+    if (blocks.length === 0) return rawPrompt;
+    return `${rawPrompt}\n\n---\nResolved IDE References\n${blocks.join('\n\n')}`;
+  }, [activeFile, activeFileRelativePath, cursorCol, cursorLine, fileContent, gitStatusSnapshot?.changed_files, monacoDiagnostics, selectedText]);
 
   const handleSendDirective = async () => {
     const text = directiveText.trim();
@@ -4228,12 +5604,14 @@ Rules:
     const executionUserText = interruptCheckpointForRun
       ? buildAgentInterruptCorrectionPrompt(userText, interruptCheckpointForRun)
       : userText;
+    const agentExecutionText = await resolveAgentPromptReferences(executionUserText);
     if (interruptCheckpointForRun) {
       setAgentInterruptCheckpoint(null);
       agentInterruptPendingRef.current = false;
     }
     setPromptText('');
     setSendError(null);
+    setAgentRunNotice(null);
 
     // B2-2: Auto-detect audit/review prompts → enable Plan First for this send only
     // FAIL-04: Do NOT call setPlanFirst(true) — that persists to localStorage and sticks
@@ -4270,7 +5648,7 @@ Rules:
         { id: crypto.randomUUID(), role: 'user' as const, text: `💬 ${userText}`, toolCalls: [] },
       ]);
       try {
-        await invoke('inject_agent_message', { sessionId, message: userText });
+        await invoke('inject_agent_message', { sessionId, message: agentExecutionText });
       } catch (e: any) {
         setSendError(String(e));
       }
@@ -4429,7 +5807,18 @@ Rules:
                         + (ev.payload.total_output_tokens / 1_000_000) * pricing.out;
           setSessionTotalCost(prev => prev + runCost);
         }
+        {
+          const completedToolCalls = agentMessagesRef.current.flatMap(m => m.toolCalls ?? []);
+          const editCount = completedToolCalls.filter(tc => tc.tool_name === 'write_file' && !tc.is_error).length;
+          recordModelCompetency(runModelName || agentModelName || modelId, {
+            toolCalls: ev.payload.tool_calls_made,
+            edits: editCount,
+            error: false,
+            stoppedEarly: ev.payload.tool_calls_made === 0 && agentAllowWrite,
+          });
+        }
         // B2-1: If this was a plan-first run with no tool calls → show Proceed/Edit buttons
+        setAgentRunNotice({ kind: 'done', text: `Agent finished: ${ev.payload.tool_calls_made} tool calls across ${ev.payload.turns_made} turns.` });
         if (shouldPlanFirst && ev.payload.tool_calls_made === 0) {
           setPlanAwaitingApproval(true);
         }
@@ -4489,6 +5878,13 @@ Rules:
         }
         setSendError(ev.payload.message);
         setAgentRunning(false);
+        setAgentRunNotice({ kind: 'error', text: `Agent failed: ${ev.payload.message}` });
+        recordModelCompetency(runModelName || agentModelName || modelId, {
+          toolCalls: agentToolCallCountRef.current,
+          edits: agentMessagesRef.current.flatMap(m => m.toolCalls ?? []).filter(tc => tc.tool_name === 'write_file' && !tc.is_error).length,
+          error: true,
+          stoppedEarly: true,
+        });
         void refreshWorkspaceTree('agent error');
         appendAgentRunTrace({
           sessionId,
@@ -4635,11 +6031,30 @@ Rules:
           ? `${effectiveSystemPrompt}\n\n${hoverNote}`
           : hoverNote;
       }
+      if (projectMemoryText.trim()) {
+        const memoryNote = `[Project memory loaded for this workspace. Use it to resume safely after reload, but verify before acting.]\n${projectMemoryText.trim().slice(0, 2400)}`;
+        effectiveSystemPrompt = effectiveSystemPrompt
+          ? `${effectiveSystemPrompt}\n\n${memoryNote}`
+          : memoryNote;
+      }
+      const recentVisualEvidence = visualEvidenceItems.slice(-3);
+      if (recentVisualEvidence.length > 0) {
+        const evidenceNote = [
+          '[Visual evidence available: cite screenshot paths before marking UI work complete.]',
+          ...recentVisualEvidence.map(item => {
+            const labels = item.labels.length > 0 ? ` labels=${item.labels.join(', ')}` : '';
+            return `- ${basename(item.path)} path=${item.path} viewport=${item.viewport} route=${item.route}${labels}`;
+          }),
+        ].join('\n');
+        effectiveSystemPrompt = effectiveSystemPrompt
+          ? `${effectiveSystemPrompt}\n\n${evidenceNote}`
+          : evidenceNote;
+      }
 
       await invoke('execute_agent_loop', {
         input: {
           workspace_path:        workspacePath,
-          prompt:                executionUserText,
+          prompt:                agentExecutionText,
           model_id:              modelId,
           session_id:            sessionId,
           system_prompt:         effectiveSystemPrompt,
@@ -5027,6 +6442,42 @@ Rules:
     setDebateError(null);
   };
 
+  const debateSynthesis = useMemo(() => {
+    const defenderText = debateAgentAMsgs
+      .filter(m => m.role === 'assistant')
+      .map(m => m.text)
+      .join('\n');
+    const challengerText = debateAgentBMsgs
+      .filter(m => m.role === 'assistant')
+      .map(m => m.text)
+      .join('\n');
+    const changedFiles = debateDiff?.changed_files ?? [];
+    const pickSentences = (text: string, words: RegExp, fallback: string) => {
+      const sentences = text
+        .split(/(?<=[.!?])\s+|\n+/)
+        .map(line => line.trim().replace(/^[-*]\s+/, ''))
+        .filter(Boolean);
+      const matches = sentences.filter(line => words.test(line)).slice(0, 3);
+      return matches.length > 0 ? matches : [fallback];
+    };
+    const agreed = [
+      changedFiles.length > 0
+        ? `Sandbox review touched ${changedFiles.length} file${changedFiles.length === 1 ? '' : 's'}: ${changedFiles.slice(0, 4).join(', ')}${changedFiles.length > 4 ? ', ...' : ''}.`
+        : 'No sandbox file edits were produced; review stayed read-only.',
+      ...pickSentences(
+        defenderText,
+        /\b(agree|accepted|verified|fixed|implemented|resolved|safe|passes|pass|working)\b/i,
+        'Defender did not state a clear agreement point; inspect the full transcript before applying changes.',
+      ).slice(0, 2),
+    ];
+    const disputed = pickSentences(
+      challengerText,
+      /\b(risk|bug|missing|wrong|fail|failed|flaw|concern|regression|unsafe|unverified|disagree)\b/i,
+      'Challenger did not surface a clear dispute; treat this as low-conflict but still verify changed files.',
+    );
+    return { agreed, disputed };
+  }, [debateAgentAMsgs, debateAgentBMsgs, debateDiff]);
+
   const handleBootIso = async () => {
     try {
       const selected = await open({ title: 'Select ISO image', filters: [{ name: 'Disk Image', extensions: ['iso', 'img'] }], multiple: false });
@@ -5089,20 +6540,32 @@ Rules:
 
   const buildAgentConversationMd = (): string => {
     const date = new Date().toISOString().replace('T', ' ').substring(0, 19);
+    const sessionId = lastAgentSessionId || agentSessionIdRef.current || 'No active run';
+    const selectedModels = activeIdeModels
+      .map((m) => `${m.display_name} [${m.provider_type || 'unknown'}:${m.model_name || m.id}]`)
+      .join(', ');
     const lines: string[] = [
       '# IDE Agent Conversation',
       '',
       `_Exported: ${date}_`,
       workspacePath ? `_Workspace: ${workspacePath}_` : '',
+      `_Session: ${sessionId}_`,
+      `_Agent model: ${agentModelName || selectedModels || 'not selected'}_`,
+      selectedModels ? `_Selected IDE models: ${selectedModels}_` : '',
       '',
     ].filter(Boolean);
-    for (const msg of agentMessages) {
-      lines.push(`## ${msg.role === 'user' ? 'You' : 'Agent'}`);
+    for (const [msgIndex, msg] of agentMessages.entries()) {
+      lines.push(`## ${msgIndex + 1}. ${msg.role === 'user' ? 'You' : 'Agent'}`);
       lines.push('');
       lines.push(msg.text || '(no text)');
       if ((msg.toolCalls ?? []).length > 0) {
         lines.push('');
-        lines.push(`Tool calls: ${(msg.toolCalls ?? []).map(tc => tc.tool_name).join(', ')}`);
+        lines.push('### Tool Calls');
+        lines.push('');
+        for (const [toolIndex, tc] of (msg.toolCalls ?? []).entries()) {
+          lines.push(formatAgentToolCallForCopy(tc, toolIndex));
+          lines.push('');
+        }
       }
       lines.push('');
       lines.push('---');
@@ -5139,6 +6602,17 @@ Rules:
       console.error('save_text_file failed:', e);
     }
   };
+
+  const insertPromptReferenceToken = useCallback((token: typeof IDE_REFERENCE_TOKENS[number]) => {
+    const resolved = token === '@file:' && activeFileRelativePath
+      ? `@file:${activeFileRelativePath}`
+      : token;
+    setPromptText(prev => {
+      const prefix = prev.trim().length > 0 && !/\s$/.test(prev) ? ' ' : '';
+      return `${prev}${prefix}${resolved}`;
+    });
+    setCenterView('agent');
+  }, [activeFileRelativePath]);
 
   // ── Sprint 9: Project Intelligence helpers ───────────────────────────────────
 
@@ -5354,13 +6828,247 @@ Rules:
     return items;
   }, [workspacePath, activeIdeModels, activeToolCallingWarnings, agentAllowWrite, agentAllowTerminal]);
 
+  const gitFilesByBucket = useMemo(() => {
+    const groups: Record<string, GitChangedFile[]> = {
+      staged: [],
+      unstaged: [],
+      untracked: [],
+      conflict: [],
+    };
+    (gitStatusSnapshot?.changed_files ?? []).forEach(file => {
+      const key = groups[file.bucket] ? file.bucket : 'unstaged';
+      groups[key].push(file);
+    });
+    return groups;
+  }, [gitStatusSnapshot]);
+
+  const gitBucketsByPath = useMemo(() => {
+    const map: Record<string, string> = {};
+    (gitStatusSnapshot?.changed_files ?? []).forEach(file => {
+      map[file.path.replace(/\\/g, '/')] = file.bucket;
+    });
+    return map;
+  }, [gitStatusSnapshot]);
+
+  const searchCountsByPath = useMemo(() => {
+    const map: Record<string, number> = {};
+    workspaceSearchResults.forEach(result => {
+      const rel = relativePathForWorkspaceResult(result.path).replace(/\\/g, '/');
+      map[rel] = (map[rel] ?? 0) + 1;
+    });
+    return map;
+  }, [relativePathForWorkspaceResult, workspaceSearchResults]);
+
+  const problemCountsByPath = useMemo(() => {
+    const map: Record<string, number> = {};
+    if (activeFile) {
+      const rel = relativePathForWorkspaceResult(activeFile.path).replace(/\\/g, '/');
+      map[rel] = monacoDiagnostics.length;
+      map[activeFile.path] = monacoDiagnostics.length;
+    }
+    return map;
+  }, [activeFile, monacoDiagnostics.length, relativePathForWorkspaceResult]);
+
+  const terminalDiagnostics = useMemo<CoeIdeDiagnostic[]>(() => {
+    const diagnostics: CoeIdeDiagnostic[] = [];
+    const pushDiagnostic = (diagnostic: CoeIdeDiagnostic) => {
+      if (diagnostics.length < 40) diagnostics.push(diagnostic);
+    };
+    for (const entry of terminalHistory.slice(-30)) {
+      if (entry.type !== 'error' && !/(error|warning|failed|panic|exception|traceback|json|markdownlint)/i.test(entry.text)) {
+        continue;
+      }
+      const lines = entry.text.split(/\r?\n/);
+      for (let i = 0; i < lines.length && diagnostics.length < 40; i += 1) {
+        const line = lines[i];
+        const ts = line.match(/^(.+?)\((\d+),(\d+)\):\s*(error|warning)\s+([A-Z]+\d+):\s*(.+)$/i);
+        if (ts) {
+          pushDiagnostic({
+            message: ts[6].trim(),
+            severity: ts[4].toLowerCase() === 'warning' ? 'warning' : 'error',
+            line: Number(ts[2]) || 1,
+            column: Number(ts[3]) || 1,
+            source: `terminal: ${ts[1].trim()}`,
+            code: ts[5],
+          });
+          continue;
+        }
+        const rustLoc = line.match(/^\s*-->\s+(.+?):(\d+):(\d+)/);
+        if (rustLoc) {
+          const prev = lines.slice(Math.max(0, i - 3), i).reverse().find(value => /(error|warning)(\[|:)/i.test(value));
+          const severity = /warning/i.test(prev || '') ? 'warning' : 'error';
+          pushDiagnostic({
+            message: (prev || line).replace(/^\s*(error|warning)(\[[^\]]+\])?:\s*/i, '').trim() || line.trim(),
+            severity,
+            line: Number(rustLoc[2]) || 1,
+            column: Number(rustLoc[3]) || 1,
+            source: `terminal: ${rustLoc[1].trim()}`,
+          });
+          continue;
+        }
+        const markdown = line.match(/(.+?):(\d+)(?::(\d+))?\s+(MD\d+)\s+(.+)$/i);
+        if (markdown) {
+          pushDiagnostic({
+            message: markdown[5].trim(),
+            severity: 'warning',
+            line: Number(markdown[2]) || 1,
+            column: Number(markdown[3]) || 1,
+            source: `terminal: ${markdown[1].trim()}`,
+            code: markdown[4],
+          });
+          continue;
+        }
+        const jsonLine = line.match(/(?:json|JSON).*?(?:line\s+(\d+)).*?(?:column|col)\s+(\d+)/);
+        if (jsonLine) {
+          pushDiagnostic({
+            message: line.trim(),
+            severity: 'error',
+            line: Number(jsonLine[1]) || 1,
+            column: Number(jsonLine[2]) || 1,
+            source: 'terminal: JSON',
+          });
+          continue;
+        }
+        if (entry.type === 'error' && /(error|failed|panic|exception|traceback)/i.test(line)) {
+          pushDiagnostic({
+            message: line.trim().slice(0, 300),
+            severity: /warning/i.test(line) ? 'warning' : 'error',
+            line: 1,
+            column: 1,
+            source: 'terminal',
+          });
+        }
+      }
+    }
+    return diagnostics;
+  }, [terminalHistory]);
+
+  const allIdeDiagnostics = useMemo(
+    () => [...monacoDiagnostics, ...terminalDiagnostics].slice(0, 80),
+    [monacoDiagnostics, terminalDiagnostics],
+  );
+
+  const diagnosticCounts = useMemo(() => {
+    return allIdeDiagnostics.reduce((acc, diagnostic) => {
+      acc[diagnostic.severity] = (acc[diagnostic.severity] ?? 0) + 1;
+      return acc;
+    }, { error: 0, warning: 0, info: 0, hint: 0 } as Record<CoeIdeDiagnostic['severity'], number>);
+  }, [allIdeDiagnostics]);
+
+  const projectHealthSummary = useMemo(() => {
+    const names = new Set(rootEntries.map(entry => entry.name.toLowerCase()));
+    const hasPackageJson = names.has('package.json');
+    const hasCargo = names.has('cargo.toml');
+    const hasPyProject = names.has('pyproject.toml');
+    const hasRequirements = names.has('requirements.txt');
+    const hasGoMod = names.has('go.mod');
+    const packageManager = hasPackageJson
+      ? 'Node/npm'
+      : hasCargo
+        ? 'Rust/Cargo'
+        : hasPyProject || hasRequirements
+          ? 'Python'
+          : hasGoMod
+            ? 'Go'
+            : 'Unknown';
+    const buildCommands = [
+      hasPackageJson ? 'npm run build' : '',
+      hasCargo ? 'cargo build' : '',
+      hasGoMod ? 'go build ./...' : '',
+      hasPyProject || hasRequirements ? 'python -m compileall .' : '',
+    ].filter(Boolean);
+    const testCommands = [
+      hasPackageJson ? 'npm test' : '',
+      hasCargo ? 'cargo test' : '',
+      hasGoMod ? 'go test ./...' : '',
+      hasPyProject || hasRequirements ? 'python -m pytest' : '',
+    ].filter(Boolean);
+    const likelyEntryPoints = rootEntries
+      .filter(entry => !entry.is_dir)
+      .map(entry => entry.name)
+      .filter(name => ['main.rs', 'main.py', 'app.py', 'index.html', 'package.json', 'Cargo.toml'].includes(name));
+    return {
+      packageManager,
+      buildCommands,
+      testCommands,
+      likelyEntryPoints,
+      dependencyFiles: ['package.json', 'Cargo.toml', 'pyproject.toml', 'requirements.txt', 'go.mod']
+        .filter(name => names.has(name.toLowerCase())),
+    };
+  }, [rootEntries]);
+
+  const buildConfidence = useMemo(() => {
+    let score = 100;
+    const reasons: string[] = [];
+    if (!workspacePath) { score -= 30; reasons.push('No workspace open'); }
+    if (activeIdeModels.length === 0) { score -= 20; reasons.push('No coding model selected'); }
+    if (activeToolCallingWarnings.length > 0) { score -= 12; reasons.push('Selected model may need chat-action fallback'); }
+    if (!agentAllowWrite) { score -= 8; reasons.push('Write files is off'); }
+    if (!agentAllowTerminal) { score -= 8; reasons.push('Run commands is off'); }
+    if (diagnosticCounts.error > 0) { score -= Math.min(30, diagnosticCounts.error * 10); reasons.push(`${diagnosticCounts.error} active error(s)`); }
+    if (diagnosticCounts.warning > 0) { score -= Math.min(12, diagnosticCounts.warning * 3); reasons.push(`${diagnosticCounts.warning} active warning(s)`); }
+    if ((gitStatusSnapshot?.conflict_count ?? 0) > 0) { score -= 30; reasons.push('Git conflicts detected'); }
+    if (projectHealthSummary.buildCommands.length === 0) { score -= 6; reasons.push('No likely build command'); }
+    if (projectHealthSummary.testCommands.length === 0) { score -= 6; reasons.push('No likely test command'); }
+    return {
+      score: Math.max(0, Math.min(100, score)),
+      reasons: reasons.length > 0 ? reasons : ['Workspace is ready for the next governed agent run.'],
+    };
+  }, [
+    activeIdeModels.length,
+    activeToolCallingWarnings.length,
+    agentAllowTerminal,
+    agentAllowWrite,
+    diagnosticCounts.error,
+    diagnosticCounts.warning,
+    gitStatusSnapshot?.conflict_count,
+    projectHealthSummary.buildCommands.length,
+    projectHealthSummary.testCommands.length,
+    workspacePath,
+  ]);
+
+  const capabilityPlanner = useMemo(() => {
+    if (activeIdeModels.length === 0) {
+      return 'Select a coding model. Use a tool-capable API model for full autopilot, or local chat-action fallback for small edits.';
+    }
+    if (activeToolCallingWarnings.length > 0) {
+      return 'Use local for small edits and explanations. Use DeepSeek/OpenAI-style native tool calling for multi-file autopilot or command-heavy work.';
+    }
+    if (activeIdeModels.length >= 3) {
+      return 'Swarm is useful for review or divergent designs. Keep one primary tool-capable agent for actual writes.';
+    }
+    return 'Current selection is suitable for governed tool use. Start cheap for routine work and escalate only if diagnostics or tests stay blocked.';
+  }, [activeIdeModels.length, activeToolCallingWarnings.length]);
+
   const ideTimelineItems = useMemo(() => agentRunTrace.slice(-40).reverse(), [agentRunTrace]);
+
+  const activeFileRunCommand = useMemo(() => {
+    if (!activeFile || activeFile.is_dir) return '';
+    const name = activeFile.name.toLowerCase();
+    const rel = relativePathForWorkspaceResult(activeFile.path).replace(/\\/g, '/');
+    if (name.endsWith('.py')) return `python "${rel}"`;
+    if (name.endsWith('.js') || name.endsWith('.mjs') || name.endsWith('.cjs')) return `node "${rel}"`;
+    if (name.endsWith('.ts') && projectHealthSummary.packageManager === 'Node/npm') return `npx tsx "${rel}"`;
+    if (name === 'cargo.toml' || name.endsWith('.rs')) return 'cargo run';
+    if (name === 'package.json' || name.endsWith('.html')) return projectHealthSummary.buildCommands[0] || 'npm run dev';
+    if (name.endsWith('.go')) return `go run "${rel}"`;
+    return '';
+  }, [activeFile, projectHealthSummary.buildCommands, projectHealthSummary.packageManager, relativePathForWorkspaceResult]);
+
+  const loadActiveFileRunCommand = useCallback(() => {
+    if (!activeFileRunCommand) return;
+    setTerminalInput(activeFileRunCommand);
+    setTerminalTab('terminal');
+    setTerminalOpen(true);
+  }, [activeFileRunCommand]);
 
   const resetIdeLayout = () => {
     setModelBandCollapsed(false);
     setCenterView('editor');
     setToolInspectorOpen(true);
     setWorkspaceHealthOpen(true);
+    setMarkdownPreviewOpen(false);
+    setMinimapEnabled(false);
     setSidebarWidth(250);
     setPromptWidth(350);
     setOrchestraWidth(420);
@@ -5368,6 +7076,7 @@ Rules:
     localStorage.removeItem('ide_center_view');
     localStorage.removeItem('ide_tool_inspector_open');
     localStorage.removeItem('ide_workspace_health_open');
+    localStorage.removeItem(workspaceLayoutStorageKey);
     localStorage.removeItem('ide_sidebar_width');
     localStorage.removeItem('ide_prompt_width');
     localStorage.removeItem('ide_orchestra_width');
@@ -5423,12 +7132,36 @@ Rules:
       },
     },
     {
+      id: 'toggle-markdown-preview',
+      label: markdownPreviewOpen ? 'Hide Markdown Preview' : 'Show Markdown Preview',
+      hint: 'Split the editor with a rendered-safe Markdown preview.',
+      run: () => {
+        setMarkdownPreviewOpen(v => !v);
+        setCenterView('editor');
+      },
+    },
+    {
+      id: 'toggle-minimap',
+      label: minimapEnabled ? 'Disable Minimap' : 'Enable Minimap',
+      hint: 'Toggle Monaco minimap for dense files.',
+      run: () => setMinimapEnabled(v => !v),
+    },
+    {
+      id: 'toggle-inline-autocomplete',
+      label: inlineAutocompleteEnabled ? 'Disable Inline Autocomplete' : 'Enable Inline Autocomplete',
+      hint: 'Opt-in Monaco ghost text for the active editor.',
+      run: () => {
+        setInlineAutocompleteEnabled(v => !v);
+        setCenterView('editor');
+      },
+    },
+    {
       id: 'reset-layout',
       label: 'Reset IDE Layout',
       hint: 'Restore panel widths and collapsed sections.',
       run: resetIdeLayout,
     },
-  ], [modelBandCollapsed, toolInspectorOpen, workspaceHealthOpen]);
+  ], [inlineAutocompleteEnabled, markdownPreviewOpen, minimapEnabled, modelBandCollapsed, toolInspectorOpen, workspaceHealthOpen]);
 
   useEffect(() => {
     const onPaletteKey = (event: KeyboardEvent) => {
@@ -5562,6 +7295,22 @@ Rules:
         </div>
       )}
 
+      {agentRunNotice && (
+        <div className={`ide-agent-run-notice ide-agent-run-notice--${agentRunNotice.kind}`}>
+          <span>{agentRunNotice.text}</span>
+          {agentRunNotice.kind === 'error' && (
+            <button
+              onClick={() => {
+                setPromptText(`Repair the failed agent run and continue from the last safe checkpoint. Failure: ${agentRunNotice.text}`);
+                setCenterView('agent');
+              }}
+            >
+              Repair and Continue
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="ide-agent-split">
         <div className="ide-agent-pane ide-agent-pane--conversation">
           <div className="ide-agent-pane-header">
@@ -5630,6 +7379,13 @@ Rules:
 
       {!compact && (
         <div className="ide-agent-console-input">
+          <div className="ide-agent-reference-chips" aria-label="Agent prompt references">
+            {IDE_REFERENCE_TOKENS.map(token => (
+              <button key={token} type="button" onClick={() => insertPromptReferenceToken(token)}>
+                {token}
+              </button>
+            ))}
+          </div>
           <textarea
             value={promptText}
             onChange={e => setPromptText(e.target.value)}
@@ -5712,17 +7468,409 @@ Rules:
                   <div>
                     <strong>{tool.name}</strong>
                     <span>{tool.description || 'Session-authored tool'}</span>
-                    <small>{tool.source || 'session'} · approved {tool.approved_at || 'unknown'}</small>
+                    <small>{tool.trust_label || tool.source || 'session'} - v{tool.version || '0.1.0'} - {tool.hash ? `hash ${tool.hash.slice(0, 12)}` : 'hash pending'}</small>
+                    <small>permissions: {(tool.permissions ?? ['workspace']).join(', ')} - tests: {(tool.tests ?? []).length}</small>
                   </div>
                   <div className="ide-tool-row-actions">
+                    <button onClick={() => testSessionTool(tool)} disabled={!workspacePath}>Test</button>
+                    <button onClick={() => setSessionToolEnabled(tool, !tool.enabled)}>
+                      {tool.enabled ? 'Disable' : 'Enable'}
+                    </button>
                     <button onClick={() => promoteSessionTool(tool)}>Promote</button>
+                    <button onClick={() => promoteSessionTool(tool)} title="Write the current manifest back to the workspace package.">Update</button>
+                    <button onClick={() => rollbackSessionTool(tool)} disabled={!workspacePath} title="Restore the latest workspace tool snapshot.">Rollback</button>
                     <button onClick={() => exportSessionTool(tool)}>Export</button>
                     <button onClick={() => revokeSessionTool(tool.name)}>Revoke</button>
+                    <button onClick={() => deleteSessionTool(tool)} className="danger" disabled={!workspacePath}>Delete</button>
                   </div>
                 </div>
               ))}
             </div>
           )}
+        </section>
+
+        <section className="ide-world-panel ide-project-memory-panel">
+          <div className="ide-world-panel-header">
+            <span>Project Memory</span>
+            <small>{projectMemoryStatus ?? 'workspace scoped'}</small>
+          </div>
+          {projectMemoryEditing ? (
+            <textarea
+              className="ide-project-memory-editor"
+              value={projectMemoryDraft}
+              onChange={e => setProjectMemoryDraft(e.target.value)}
+              spellCheck={false}
+            />
+          ) : (
+            <pre className="ide-project-memory-preview">
+              {projectMemoryText.trim() || 'No project memory yet.'}
+            </pre>
+          )}
+          <div className="ide-world-panel-actions ide-project-memory-actions">
+            <button onClick={loadProjectMemory} disabled={!workspacePath}>Reload</button>
+            <button onClick={() => setProjectMemoryEditing(v => !v)} disabled={!workspacePath}>
+              {projectMemoryEditing ? 'Preview' : 'Edit'}
+            </button>
+            <button onClick={() => saveProjectMemory()} disabled={!workspacePath || !projectMemoryEditing}>Save</button>
+            <button onClick={archiveProjectMemory} disabled={!workspacePath || !projectMemoryText.trim()}>Archive</button>
+            <button onClick={clearProjectMemory} disabled={!workspacePath}>Clear</button>
+          </div>
+        </section>
+
+        <section className="ide-world-panel ide-git-panel">
+          <div className="ide-world-panel-header">
+            <span>Git</span>
+            <small>{gitActionMessage || gitStatusMessage}</small>
+          </div>
+          <div className="ide-git-summary">
+            <span>Branch <strong>{gitStatusSnapshot?.branch || '-'}</strong></span>
+            <span>Dirty <strong>{gitStatusSnapshot?.dirty_count ?? 0}</strong></span>
+            <span>Staged <strong>{gitStatusSnapshot?.staged_count ?? 0}</strong></span>
+            <span>Unstaged <strong>{gitStatusSnapshot?.unstaged_count ?? 0}</strong></span>
+            <span>Untracked <strong>{gitStatusSnapshot?.untracked_count ?? 0}</strong></span>
+            <span>Conflicts <strong>{gitStatusSnapshot?.conflict_count ?? 0}</strong></span>
+          </div>
+          <div className="ide-git-controls">
+            <button onClick={refreshGitStatus} disabled={!workspacePath}>Refresh</button>
+            <input
+              value={gitCommitMessage}
+              onChange={e => setGitCommitMessage(e.target.value)}
+              placeholder="Commit message for staged files"
+            />
+            <button onClick={commitStagedGitFiles} disabled={!workspacePath || !gitCommitMessage.trim() || (gitStatusSnapshot?.staged_count ?? 0) === 0}>
+              Commit Staged
+            </button>
+          </div>
+          <div className="ide-git-controls">
+            <select value={gitBranchName} onChange={e => setGitBranchName(e.target.value)} disabled={!gitStatusSnapshot?.is_repo || gitBranches.length === 0}>
+              {gitBranches.length === 0 ? (
+                <option value="">No branches loaded</option>
+              ) : gitBranches.map(branch => (
+                <option key={branch.name} value={branch.name}>{branch.current ? '* ' : ''}{branch.name}</option>
+              ))}
+            </select>
+            <input
+              value={gitBranchName}
+              onChange={e => setGitBranchName(e.target.value)}
+              placeholder="Branch name"
+            />
+            <button onClick={switchGitBranch} disabled={!workspacePath || !gitBranchName.trim()}>Switch</button>
+            <button onClick={createGitBranch} disabled={!workspacePath || !gitBranchName.trim()}>Create</button>
+          </div>
+          {!gitStatusSnapshot?.is_repo ? (
+            <p className="ide-world-empty">This workspace is not a Git repository.</p>
+          ) : gitStatusSnapshot.dirty_count === 0 ? (
+            <p className="ide-world-empty">Working tree is clean.</p>
+          ) : (
+            <div className="ide-git-file-groups">
+              {(['conflict', 'staged', 'unstaged', 'untracked'] as const).map(bucket => (
+                gitFilesByBucket[bucket].length === 0 ? null : (
+                  <div key={bucket} className={`ide-git-file-group ide-git-file-group--${bucket}`}>
+                    <strong>{bucket}</strong>
+                    {gitFilesByBucket[bucket].slice(0, 12).map(file => (
+                      <div
+                        key={`${bucket}:${file.path}:${file.index_status}:${file.worktree_status}`}
+                        className="ide-git-file-row"
+                      >
+                        <button
+                          className="ide-git-file-main"
+                          onClick={() => {
+                            const sep = workspacePath?.includes('/') && !workspacePath.includes('\\') ? '/' : '\\';
+                            if (workspacePath && sep) {
+                              const fullPath = `${workspacePath}${sep}${file.path.replace(/\//g, sep)}`;
+                              setActiveFile({ name: basename(file.path), path: fullPath, is_dir: false, size: null });
+                              setCenterView('editor');
+                            }
+                          }}
+                        >
+                          <span>{file.path}</span>
+                          <small>{file.index_status}{file.worktree_status}</small>
+                        </button>
+                        <div className="ide-git-file-actions">
+                          <button onClick={() => showGitDiff(file)}>Diff</button>
+                          {file.bucket !== 'staged' && <button onClick={() => stageGitFile(file)}>Stage</button>}
+                          {file.bucket === 'staged' && <button onClick={() => unstageGitFile(file)}>Unstage</button>}
+                          <button onClick={() => discardGitFile(file)} className="danger">Discard</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ))}
+            </div>
+          )}
+          {gitDiffText && (
+            <div className="ide-git-diff-panel">
+              <div className="ide-git-diff-header">
+                <strong>{gitDiffPath}</strong>
+                <div>
+                  <button className={gitDiffMode === 'inline' ? 'active' : ''} onClick={() => setGitDiffMode('inline')}>Inline</button>
+                  <button className={gitDiffMode === 'side_by_side' ? 'active' : ''} onClick={() => setGitDiffMode('side_by_side')}>Side by Side</button>
+                  <button onClick={() => { setGitDiffText(''); setGitDiffPath(''); }}>Close</button>
+                </div>
+              </div>
+              {gitDiffMode === 'inline' ? (
+                <pre className="ide-git-diff-inline">{gitDiffText}</pre>
+              ) : (
+                <div className="ide-git-diff-side">
+                  {diffRowsFromUnified(gitDiffText).slice(0, 240).map((row, index) => (
+                    <div key={`${row.kind}:${index}`} className={`ide-git-diff-side-row ide-git-diff-side-row--${row.kind}`}>
+                      <pre>{row.left}</pre>
+                      <pre>{row.right}</pre>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section className="ide-world-panel ide-search-panel">
+          <div className="ide-world-panel-header">
+            <span>Search / Replace</span>
+            <small>{workspaceSearchStatus}</small>
+          </div>
+          <div className="ide-search-controls">
+            <input
+              value={workspaceSearchQuery}
+              onChange={e => setWorkspaceSearchQuery(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') void runWorkspaceSearch(); }}
+              placeholder="Find in workspace"
+            />
+            <input
+              value={workspaceReplaceText}
+              onChange={e => setWorkspaceReplaceText(e.target.value)}
+              placeholder="Replace with"
+            />
+            <input
+              value={workspaceSearchInclude}
+              onChange={e => setWorkspaceSearchInclude(e.target.value)}
+              placeholder="include: *.ts,src/*"
+            />
+            <input
+              value={workspaceSearchExclude}
+              onChange={e => setWorkspaceSearchExclude(e.target.value)}
+              placeholder="exclude: node_modules,.git"
+            />
+          </div>
+          <div className="ide-search-toggles">
+            <label><input type="checkbox" checked={workspaceSearchCase} onChange={e => setWorkspaceSearchCase(e.target.checked)} /> Case</label>
+            <label><input type="checkbox" checked={workspaceSearchWholeWord} onChange={e => setWorkspaceSearchWholeWord(e.target.checked)} /> Word</label>
+            <label><input type="checkbox" checked={workspaceSearchRegex} onChange={e => setWorkspaceSearchRegex(e.target.checked)} /> Regex</label>
+            <button onClick={runWorkspaceSearch} disabled={!workspacePath || !workspaceSearchQuery.trim()}>Search</button>
+            <button onClick={replaceAllWorkspaceSearchResults} disabled={!workspacePath || workspaceSearchResults.length === 0}>Replace All</button>
+          </div>
+          {workspaceSearchResults.length === 0 ? (
+            <p className="ide-world-empty">No search results.</p>
+          ) : (
+            <div className="ide-search-results">
+              {workspaceSearchResults.slice(0, 80).map((result, index) => (
+                <div key={`${result.path}:${result.start}:${index}`} className="ide-search-result-row">
+                  <button onClick={() => openWorkspaceSearchResult(result)}>
+                    <strong>{result.name}</strong>
+                    <span>{relativePathForWorkspaceResult(result.path)}:{result.line}:{result.column}</span>
+                    <small>{result.preview}</small>
+                  </button>
+                  <button onClick={() => previewWorkspaceReplacement(result)} disabled={!workspacePath}>
+                    Preview
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {workspaceReplacePreview && (
+            <div className="ide-replace-preview">
+              <div className="ide-world-panel-header">
+                <span>Replace Preview</span>
+                <small>{relativePathForWorkspaceResult(workspaceReplacePreview.result.path)}:{workspaceReplacePreview.result.line}</small>
+              </div>
+              <pre className="before">{workspaceReplacePreview.before}</pre>
+              <pre className="after">{workspaceReplacePreview.after}</pre>
+              <div className="ide-world-panel-actions">
+                <button onClick={() => replaceWorkspaceSearchResult(workspaceReplacePreview.result)}>Apply Replacement</button>
+                <button onClick={() => setWorkspaceReplacePreview(null)}>Cancel</button>
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section className="ide-world-panel ide-task-board-panel">
+          <div className="ide-world-panel-header">
+            <span>Task Board</span>
+            <small>{ideTaskBoard.length} durable task{ideTaskBoard.length === 1 ? '' : 's'}</small>
+          </div>
+          <div className="ide-world-panel-actions ide-project-memory-actions">
+            <button onClick={promoteLatestPromptToTask} disabled={!workspacePath}>Promote Latest Prompt</button>
+          </div>
+          {ideTaskBoard.length === 0 ? (
+            <p className="ide-world-empty">No durable IDE tasks yet.</p>
+          ) : (
+            <div className="ide-task-board-list">
+              {ideTaskBoard.slice(0, 20).map(task => (
+                <div key={task.id} className={`ide-task-card ide-task-card--${task.status}`}>
+                  <div className="ide-task-card-header">
+                    <strong>{task.title}</strong>
+                    <select value={task.status} onChange={e => updateIdeTaskStatus(task.id, e.target.value as IdeTaskRecord['status'])}>
+                      <option value="planned">planned</option>
+                      <option value="running">running</option>
+                      <option value="blocked">blocked</option>
+                      <option value="needs_review">needs review</option>
+                      <option value="done">done</option>
+                    </select>
+                  </div>
+                  <small>Updated {task.updatedAt.slice(0, 19).replace('T', ' ')}</small>
+                  {task.files.length > 0 && <span>Files: {task.files.slice(0, 4).map(basename).join(', ')}</span>}
+                  {task.commands.length > 0 && <span>Commands: {task.commands.slice(0, 2).join(' | ')}</span>}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="ide-world-panel ide-flight-recorder-panel">
+          <div className="ide-world-panel-header">
+            <span>Flight Recorder</span>
+            <small>{lastAgentSessionId ? `.more_ai/agent-traces/${lastAgentSessionId}.json` : 'session scoped'}</small>
+          </div>
+          {ideTimelineItems.length === 0 ? (
+            <p className="ide-world-empty">Run an agent to record tool calls, phases, timing, and failure context.</p>
+          ) : (
+            <div className="ide-flight-recorder-list">
+              {ideTimelineItems.slice(0, 12).map(item => (
+                <div key={`flight-${item.id}`} className="ide-agent-timeline-row">
+                  <span>{item.kind}</span>
+                  <strong>{item.label}</strong>
+                  <small>{Math.round(item.elapsedMs / 1000)}s {shortTraceDetail(item.detail)}</small>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="ide-world-panel ide-visual-evidence-panel">
+          <div className="ide-world-panel-header">
+            <span>Visual Evidence</span>
+            <small>{visualEvidenceStatus}</small>
+          </div>
+          <div className="ide-world-panel-actions">
+            <button onClick={registerVisualEvidence} disabled={!workspacePath}>Register Screenshot</button>
+            <button
+              onClick={() => {
+                const latest = visualEvidenceItems[visualEvidenceItems.length - 1];
+                if (latest) setActiveFile({ name: basename(latest.path), path: latest.path, is_dir: false, size: null });
+              }}
+              disabled={visualEvidenceItems.length === 0}
+            >
+              Open Latest
+            </button>
+            <button onClick={compareLatestVisualEvidence} disabled={visualEvidenceItems.length < 2}>
+              Compare Last Two
+            </button>
+          </div>
+          {visualCompareItems.length === 2 && (
+            <div className="ide-visual-compare">
+              {visualCompareItems.map((item, index) => (
+                <figure key={`compare-${item.id}`}>
+                  <img src={convertFileSrc(item.path)} alt={basename(item.path)} />
+                  <figcaption>{index === 0 ? 'Before' : 'After'} - {basename(item.path)}</figcaption>
+                </figure>
+              ))}
+            </div>
+          )}
+          {visualEvidenceItems.length === 0 ? (
+            <p className="ide-world-empty">No screenshots registered yet. UI agents can cite these before marking visual work complete.</p>
+          ) : (
+            <div className="ide-visual-evidence-grid">
+              {visualEvidenceItems.slice(-4).reverse().map(item => (
+                <div key={item.id} className="ide-visual-evidence-card">
+                  <img src={convertFileSrc(item.path)} alt={basename(item.path)} />
+                  <strong>{basename(item.path)}</strong>
+                  <small>{item.viewport} - {item.timestamp.slice(0, 19).replace('T', ' ')}</small>
+                  <input
+                    value={item.labels.join(', ')}
+                    onChange={e => updateVisualEvidenceLabels(item.id, e.target.value)}
+                    placeholder="blank screen, overflow, overlap..."
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="ide-world-panel ide-visual-rule-auditor-panel">
+          <div className="ide-world-panel-header">
+            <span>Visual UI Rule Auditor</span>
+            <small>{visualUiAuditStatus}</small>
+          </div>
+          <div className="ide-world-panel-actions">
+            <button onClick={runVisualUiRuleAudit}>Run UI Scan</button>
+          </div>
+          <div className="ide-conformance-matrix">
+            {visualUiAuditIssues.length === 0 ? (
+              <div><strong>Ready</strong><span>Run a scan to check clipping, overlap, viewport overflow, and tap-target size.</span></div>
+            ) : visualUiAuditIssues.map(issue => (
+              <div key={issue.id} className={`ide-visual-audit-issue ide-visual-audit-issue--${issue.severity}`}>
+                <strong>{issue.label}</strong>
+                <span>{issue.detail}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="ide-world-panel ide-governance-panel">
+          <div className="ide-world-panel-header">
+            <span>Governance</span>
+            <small>{governanceOverrideStatus}</small>
+          </div>
+          <div className="ide-rule-chip-row">
+            <span>Network: governed</span>
+            <span>Destructive actions: confirm</span>
+            <span>Workspace boundary: recursive inside root</span>
+            <span>Local models: compact hints</span>
+          </div>
+          <div className="ide-governance-sop">
+            <strong>IDE SOP</strong>
+            <p>Inspect the open project root, use file tools for discovery, make real edits, run the narrowest useful check, record blockers and next steps.</p>
+          </div>
+          <textarea
+            className="ide-governance-override"
+            value={governanceOverrideDraft}
+            onChange={e => setGovernanceOverrideDraft(e.target.value)}
+            placeholder="Workspace-only governance override or project convention..."
+          />
+          <div className="ide-world-panel-actions ide-project-memory-actions">
+            <button onClick={saveGovernanceOverride} disabled={!workspacePath}>Save Override</button>
+            <button onClick={() => { setGovernanceOverrideDraft(''); setGovernanceOverrideStatus('Cleared draft'); }} disabled={!workspacePath}>Clear Draft</button>
+          </div>
+        </section>
+
+        <section className="ide-world-panel ide-snippets-panel">
+          <div className="ide-world-panel-header">
+            <span>Snippets</span>
+            <small>{IDE_PROJECT_SNIPPETS.length} project starters</small>
+          </div>
+          <div className="ide-snippet-grid">
+            {IDE_PROJECT_SNIPPETS.map(snippet => (
+              <div key={snippet.id} className="ide-snippet-card">
+                <strong>{snippet.label}</strong>
+                <p>{snippet.prompt}</p>
+                <div className="ide-world-panel-actions">
+                  <button
+                    onClick={() => {
+                      setPromptText(prev => prev.trim() ? `${prev.trim()}\n\n${snippet.prompt}` : snippet.prompt);
+                      setCenterView('agent');
+                    }}
+                    disabled={!workspacePath}
+                  >
+                    Use
+                  </button>
+                  <button onClick={() => navigator.clipboard.writeText(snippet.prompt).catch(() => {})}>
+                    Copy
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
 
         <section className="ide-world-panel">
@@ -5758,6 +7906,64 @@ Rules:
           </div>
         </section>
 
+        <section className="ide-world-panel ide-project-health-panel">
+          <div className="ide-world-panel-header">
+            <span>Project Health</span>
+            <small>{projectHealthSummary.packageManager}</small>
+          </div>
+          <div className="ide-project-health-grid">
+            <div>
+              <strong>Dependencies</strong>
+              <span>{projectHealthSummary.dependencyFiles.join(', ') || 'No root dependency file detected'}</span>
+            </div>
+            <div>
+              <strong>Build</strong>
+              <span>{projectHealthSummary.buildCommands.join(' | ') || 'No likely build command detected'}</span>
+            </div>
+            <div>
+              <strong>Test</strong>
+              <span>{projectHealthSummary.testCommands.join(' | ') || 'No likely test command detected'}</span>
+            </div>
+            <div>
+              <strong>Entry Points</strong>
+              <span>{projectHealthSummary.likelyEntryPoints.join(', ') || 'No common entry point at root'}</span>
+            </div>
+          </div>
+        </section>
+
+        <section className="ide-world-panel ide-problems-panel">
+          <div className="ide-world-panel-header">
+            <span>Problems</span>
+            <small>
+              {diagnosticCounts.error} errors - {diagnosticCounts.warning} warnings
+            </small>
+          </div>
+          <div className="ide-problems-summary">
+            <span className="ide-problem-count ide-problem-count--error">{diagnosticCounts.error} errors</span>
+            <span className="ide-problem-count ide-problem-count--warning">{diagnosticCounts.warning} warnings</span>
+            <span className="ide-problem-count">{diagnosticCounts.info + diagnosticCounts.hint} info</span>
+          </div>
+          {allIdeDiagnostics.length === 0 ? (
+            <p className="ide-world-empty">No Monaco or terminal diagnostics for the active file/session.</p>
+          ) : (
+            <div className="ide-problems-list">
+              {allIdeDiagnostics.slice(0, 40).map((diagnostic, index) => (
+                <button
+                  key={`${diagnostic.severity}:${diagnostic.line}:${diagnostic.column}:${index}`}
+                  className={`ide-problem-row ide-problem-row--${diagnostic.severity}`}
+                  onClick={() => setCenterView('editor')}
+                  title="Open active file in the editor"
+                >
+                  <strong>{diagnostic.severity}</strong>
+                  <span>{activeFile?.name || 'Active file'}:{diagnostic.line}:{diagnostic.column}</span>
+                  <small>{diagnostic.source || 'Monaco'}{diagnostic.code ? ` ${diagnostic.code}` : ''}</small>
+                  <p>{diagnostic.message}</p>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
         <section className="ide-world-panel">
           <div className="ide-world-panel-header">
             <span>Tool Conformance</span>
@@ -5771,6 +7977,80 @@ Rules:
               </div>
             ))}
           </div>
+        </section>
+
+        <section className="ide-world-panel ide-confidence-panel">
+          <div className="ide-world-panel-header">
+            <span>Build Confidence</span>
+            <small>{buildConfidence.score}/100</small>
+          </div>
+          <div className="ide-confidence-meter" aria-label={`Build confidence ${buildConfidence.score} out of 100`}>
+            <span style={{ width: `${buildConfidence.score}%` }} />
+          </div>
+          <ul className="ide-confidence-reasons">
+            {buildConfidence.reasons.slice(0, 5).map(reason => <li key={reason}>{reason}</li>)}
+          </ul>
+        </section>
+
+        <section className="ide-world-panel ide-capability-planner-panel">
+          <div className="ide-world-panel-header">
+            <span>Cost / Capability Planner</span>
+            <small>cheap first</small>
+          </div>
+          <p>{capabilityPlanner}</p>
+        </section>
+
+        <section className="ide-world-panel ide-model-competency-panel">
+          <div className="ide-world-panel-header">
+            <span>Agent Competency Profiles</span>
+            <small>{Object.keys(modelCompetencyProfiles).length} tracked</small>
+          </div>
+          {Object.keys(modelCompetencyProfiles).length === 0 ? (
+            <p className="ide-world-empty">Run the agent a few times to build real model outcome history.</p>
+          ) : (
+            <div className="ide-model-competency-list">
+              {Object.values(modelCompetencyProfiles)
+                .sort((a, b) => b.runs - a.runs)
+                .slice(0, 8)
+                .map(profile => {
+                  const toolRate = profile.runs > 0 ? Math.round((profile.toolRuns / profile.runs) * 100) : 0;
+                  const editRate = profile.runs > 0 ? Math.round((profile.editRuns / profile.runs) * 100) : 0;
+                  const stallRate = profile.runs > 0 ? Math.round((profile.stoppedEarly / profile.runs) * 100) : 0;
+                  return (
+                    <div key={profile.modelName} className="ide-model-competency-row">
+                      <strong>{profile.modelName}</strong>
+                      <span>{profile.runs} runs - {toolRate}% tool - {editRate}% edit - {stallRate}% stalled</span>
+                      <small>avg {profile.avgToolCalls} tool calls - errors {profile.errors} - last {profile.lastSeen.slice(0, 10)}</small>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </section>
+
+        <section className="ide-world-panel ide-codebase-memory-panel">
+          <div className="ide-world-panel-header">
+            <span>Ask the Codebase Memory Graph</span>
+            <small>{ideTaskBoard.length} tasks - {projectHealthSummary.dependencyFiles.length} roots</small>
+          </div>
+          <div className="ide-codebase-memory-grid">
+            <div><strong>Modules</strong><span>{projectHealthSummary.likelyEntryPoints.join(', ') || 'Open files to build a module map.'}</span></div>
+            <div><strong>Decisions</strong><span>{projectMemoryText.includes('Important files:') ? 'Captured in project memory.' : 'No durable decision notes yet.'}</span></div>
+            <div><strong>Failure Points</strong><span>{Object.values(modelCompetencyProfiles).some(p => p.stoppedEarly > 0) ? 'Model stalls detected in competency profiles.' : 'No recurring IDE failures recorded yet.'}</span></div>
+            <div><strong>Next Work</strong><span>{ideTaskBoard.find(task => task.status !== 'done')?.title || 'Promote a prompt into the task board.'}</span></div>
+          </div>
+        </section>
+
+        <section className="ide-world-panel ide-approval-simulator-panel">
+          <div className="ide-world-panel-header">
+            <span>Human Approval Simulator</span>
+            <small>before asking Doug</small>
+          </div>
+          <p>
+            {agentAllowWrite && agentAllowTerminal
+              ? 'Agent has write and command permissions for the open workspace. It should continue unless a boundary, destructive action, or missing external credential blocks it.'
+              : `Exact missing approval: ${!agentAllowWrite ? 'enable Write files' : ''}${!agentAllowWrite && !agentAllowTerminal ? ' and ' : ''}${!agentAllowTerminal ? 'enable Run commands' : ''}.`}
+          </p>
         </section>
       </div>
     </section>
@@ -5808,12 +8088,20 @@ Rules:
                   <div>
                     <strong>{tool.name}</strong>
                     <span>{tool.description || 'Workspace tool package'}</span>
-                    <small>{tool.source || 'session'} · {tool.approved_at || 'not stamped'}</small>
+                    <small>{tool.trust_label || tool.source || 'session'} - v{tool.version || '0.1.0'} - {tool.hash ? `hash ${tool.hash.slice(0, 12)}` : 'hash pending'}</small>
+                    <small>permissions: {(tool.permissions ?? ['workspace']).join(', ')} - changelog: {tool.changelog || 'none'}</small>
                   </div>
                   <div className="ide-tool-row-actions">
+                    <button onClick={() => testSessionTool(tool)} disabled={!workspacePath}>Test</button>
+                    <button onClick={() => setSessionToolEnabled(tool, !tool.enabled)}>
+                      {tool.enabled ? 'Disable' : 'Enable'}
+                    </button>
                     <button onClick={() => promoteSessionTool(tool)}>Promote</button>
+                    <button onClick={() => promoteSessionTool(tool)} title="Write the current manifest back to the workspace package.">Update</button>
+                    <button onClick={() => rollbackSessionTool(tool)} disabled={!workspacePath} title="Restore the latest workspace tool snapshot.">Rollback</button>
                     <button onClick={() => exportSessionTool(tool)}>Export</button>
                     <button onClick={() => revokeSessionTool(tool.name)}>Revoke</button>
+                    <button onClick={() => deleteSessionTool(tool)} className="danger" disabled={!workspacePath}>Delete</button>
                   </div>
                 </div>
               ))}
@@ -6526,6 +8814,9 @@ Rules:
                   depth={0}
                   activeFilePath={activeFile?.path || null}
                   peerPresence={peerPresence}
+                  problemCountsByPath={problemCountsByPath}
+                  gitBucketsByPath={gitBucketsByPath}
+                  searchCountsByPath={searchCountsByPath}
                   onFileSelect={handleFileSelect}
                   onContextMenu={(e, ent) => setContextMenu({ x: e.clientX, y: e.clientY, entry: ent })}
                   onDropFiles={importDroppedFiles}
@@ -6549,11 +8840,83 @@ Rules:
             />
           )}
           <div className="ide-terminal-header">
+            <div className="ide-terminal-info-strip">
+              <span className="ide-terminal-cwd" title={terminalCwdLabel}>{terminalCwdLabel}</span>
+              <span className={`ide-terminal-status ide-terminal-status--${isTerminalRunning ? 'running' : 'idle'}`}>
+                {terminalStatusLabel}
+              </span>
+              {terminalTab === 'terminal' && (
+                <>
+                  <input
+                    className="ide-terminal-search"
+                    value={terminalSearch}
+                    onChange={e => setTerminalSearch(e.target.value)}
+                    placeholder="search"
+                    title="Filter terminal transcript"
+                  />
+                  <button
+                    className="ide-terminal-mini-btn"
+                    onClick={copyTerminalTranscript}
+                    disabled={terminalHistory.length === 0}
+                    title="Copy terminal transcript"
+                  >Copy</button>
+                  <button
+                    className="ide-terminal-mini-btn"
+                    onClick={clearTerminalHistory}
+                    disabled={isTerminalRunning}
+                    title="Clear terminal transcript"
+                  >Clear</button>
+                  <button
+                    className="ide-terminal-mini-btn danger"
+                    onClick={stopTerminalCommand}
+                    disabled={terminalRunningSessionId !== activeTerminalSessionId}
+                    title="Stop the command running in this terminal session"
+                  >Stop</button>
+                  <button
+                    className="ide-terminal-mini-btn"
+                    onClick={restartTerminalCommand}
+                    disabled={isTerminalRunning || !lastTerminalCommands[activeTerminalSessionId]}
+                    title="Restart the last command from this terminal session"
+                  >Restart</button>
+                </>
+              )}
+            </div>
             <div className="ide-terminal-tabs">
               <button
                 className={`ide-terminal-tab${terminalTab === 'terminal' ? ' active' : ''}`}
                 onClick={() => { setTerminalTab('terminal'); if (!terminalOpen) setTerminalOpen(true); }}
               >⬛ {t('idews.terminal', 'TERMINAL')}</button>
+              {terminalTab === 'terminal' && terminalSessions.map(session => (
+                <button
+                  key={session.id}
+                  className={`ide-terminal-tab ide-terminal-tab--session${activeTerminalSessionId === session.id ? ' active' : ''}`}
+                  onClick={() => setActiveTerminalSessionId(session.id)}
+                  title={session.name}
+                >
+                  {session.name}
+                  {terminalSessions.length > 1 && (
+                    <span
+                      className="ide-terminal-tab-close"
+                      onClick={e => {
+                        e.stopPropagation();
+                        closeTerminalSession(session.id);
+                      }}
+                    >
+                      x
+                    </span>
+                  )}
+                </button>
+              ))}
+              {terminalTab === 'terminal' && (
+                <button
+                  className="ide-terminal-tab ide-terminal-tab--new"
+                  onClick={createTerminalSession}
+                  disabled={terminalSessions.length >= 6}
+                  title="New terminal session"
+                >
+                  +
+                </button>
+              )}
               <button
                 className={`ide-terminal-tab${terminalTab === 'inbox' ? ' active' : ''}`}
                 onClick={() => { setTerminalTab('inbox'); if (!terminalOpen) setTerminalOpen(true); }}
@@ -6577,9 +8940,14 @@ Rules:
           {terminalOpen && terminalTab === 'terminal' && (
             <>
               <div className="ide-terminal-log" ref={terminalOutputRef}>
-                {terminalHistory.map((entry, i) => (
+                {visibleTerminalHistory.map((entry, i) => (
                   <div key={i} className={`ide-terminal-line ide-terminal-${entry.type}`}>
                     {entry.text}
+                    {entry.durationMs != null && (
+                      <span className={`ide-terminal-line-meta ide-terminal-line-meta--${entry.status || 'ok'}`}>
+                        {entry.status || 'ok'} - {formatDuration(entry.durationMs)}
+                      </span>
+                    )}
                   </div>
                 ))}
                 {isTerminalRunning && (
@@ -6602,7 +8970,7 @@ Rules:
                 />
                 <button
                   className="ide-terminal-run-btn"
-                  onClick={handleTerminalRun}
+                  onClick={() => handleTerminalRun()}
                   disabled={isTerminalRunning || !terminalInput.trim()}
                   title={t('idews.runEnter', 'Run (Enter)')}
                 >
@@ -6684,6 +9052,83 @@ Rules:
                 {activeFile.name}
                 <button className="ide-tab-close" onClick={(e) => { e.stopPropagation(); setActiveFile(null); setFileContent(''); setImagePreviewUrl(null); setIsDirty(false); setSelectedText(''); setMonacoDiagnostics([]); }} title={t('idews.closeFile', 'Close File')}>✕</button>
               </div>
+              <div className="ide-editor-breadcrumbs" title={activeFileRelativePath || activeFile.path}>
+                {activeFileBreadcrumbParts.length > 0
+                  ? activeFileBreadcrumbParts.map((part, index) => (
+                    <React.Fragment key={`${part}:${index}`}>
+                      {index > 0 && <span className="ide-editor-breadcrumb-sep">/</span>}
+                      <span>{part}</span>
+                    </React.Fragment>
+                  ))
+                  : <span>{activeFile.name}</span>}
+              </div>
+              <button
+                className="ide-editor-mini-toggle"
+                onClick={() => window.dispatchEvent(new Event('moreai-ide-open-find'))}
+                title="Find in current file"
+              >
+                Find
+              </button>
+              <button
+                className="ide-editor-mini-toggle"
+                onClick={() => window.dispatchEvent(new Event('moreai-ide-open-replace'))}
+                title="Replace in current file"
+              >
+                Replace
+              </button>
+              <button
+                className="ide-editor-mini-toggle"
+                onClick={() => window.dispatchEvent(new Event('moreai-ide-peek-definition'))}
+                title="Peek definition for the active symbol"
+              >
+                Def
+              </button>
+              <button
+                className="ide-editor-mini-toggle"
+                onClick={() => window.dispatchEvent(new Event('moreai-ide-peek-references'))}
+                title="Find references for the active symbol"
+              >
+                Refs
+              </button>
+              <button
+                className="ide-editor-mini-toggle"
+                onClick={() => window.dispatchEvent(new Event('moreai-ide-quick-fix'))}
+                title="Show Monaco quick fixes"
+              >
+                Fix
+              </button>
+              <button
+                className={`ide-editor-mini-toggle${minimapEnabled ? ' active' : ''}`}
+                onClick={() => setMinimapEnabled(v => !v)}
+                title="Toggle Monaco minimap"
+              >
+                Minimap
+              </button>
+              <button
+                className={`ide-editor-mini-toggle${inlineAutocompleteEnabled ? ' active' : ''}`}
+                onClick={() => setInlineAutocompleteEnabled(v => !v)}
+                title="Toggle opt-in Monaco inline autocomplete ghost text"
+              >
+                Inline
+              </button>
+              {activeFileIsMarkdown && (
+                <button
+                  className={`ide-editor-mini-toggle${markdownPreviewOpen ? ' active' : ''}`}
+                  onClick={() => setMarkdownPreviewOpen(v => !v)}
+                  title="Toggle Markdown preview"
+                >
+                  Preview
+                </button>
+              )}
+              {activeFileRunCommand && (
+                <button
+                  className="ide-editor-mini-toggle"
+                  onClick={loadActiveFileRunCommand}
+                  title={`Load terminal command: ${activeFileRunCommand}`}
+                >
+                  Run File
+                </button>
+              )}
               {isDirty && (
                 <button className="ide-save-btn" onClick={handleSaveFile} title={t('idews.saveFileTitle', 'Save file (Ctrl+S)')}>
                   💾 {t('idews.save', 'Save')}
@@ -6731,16 +9176,31 @@ Rules:
                   <p>{fileError}</p>
                 </div>
               ) : (
-                <IdeEditor
-                  filename={activeFile.name}
-                  value={fileContent}
-                  onChange={handleEditorChange}
-                  onChangeRaw={p2pConnected && p2pSandboxPath ? handleEditorChangeRaw : undefined}
-                  onSave={handleSaveFile}
-                  onCursorChange={(l, c) => { setCursorLine(l); setCursorCol(c); }}
-                  onSelectionChange={setSelectedText}
-                  onDiagnosticsChange={setMonacoDiagnostics}
-                />
+                <div className={`ide-editor-split${activeFileIsMarkdown && markdownPreviewOpen ? ' ide-editor-split--preview' : ''}`}>
+                  <div className="ide-editor-monaco-pane">
+                    <IdeEditor
+                      filename={activeFile.name}
+                      value={fileContent}
+                      minimapEnabled={minimapEnabled}
+                      inlineCompletionsEnabled={inlineAutocompleteEnabled}
+                      inlineCompletionContextLabel={activeIdeModels[0]?.display_name || 'selected IDE model'}
+                      onChange={handleEditorChange}
+                      onChangeRaw={p2pConnected && p2pSandboxPath ? handleEditorChangeRaw : undefined}
+                      onSave={handleSaveFile}
+                      onCursorChange={(l, c) => { setCursorLine(l); setCursorCol(c); }}
+                      onSelectionChange={setSelectedText}
+                      onDiagnosticsChange={setMonacoDiagnostics}
+                    />
+                  </div>
+                  {activeFileIsMarkdown && markdownPreviewOpen && (
+                    <aside className="ide-markdown-preview" aria-label="Markdown preview">
+                      <div className="ide-markdown-preview-title">Preview</div>
+                      <div className="ide-markdown-preview-body">
+                        {fileContent.split('\n').map(renderMarkdownPreviewLine)}
+                      </div>
+                    </aside>
+                  )}
+                </div>
               )}
             </div>
 
@@ -6825,6 +9285,14 @@ Rules:
             title="Manual mode — pick models directly, they all respond"
           >
             🤖 Manual
+          </button>
+          <button
+            className={`ide-mode-btn${debatePhase !== 'idle' ? ' ide-mode-btn--active' : ''}`}
+            onClick={handleStartDebate}
+            disabled={!workspacePath || activeIdeModels.length < 2 || agentMessages.length === 0 || agentRunning || debatePhase !== 'idle'}
+            title="Debate Review - run a sandboxed challenger/defender pass on the latest agent answer"
+          >
+            Debate
           </button>
           <button
             title="How do Conductor, Orchestrate, and Manual differ?"
@@ -7442,6 +9910,25 @@ Rules:
                     <div className="ide-debate-col-empty">No response from Agent B</div>
                   )}
                 </div>
+              </div>
+            </div>
+
+            <div className="ide-debate-synthesis">
+              <div>
+                <strong>Agreed Changes</strong>
+                <ul>
+                  {debateSynthesis.agreed.map((item, index) => (
+                    <li key={`agree-${index}`}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+              <div>
+                <strong>Disputed Risks</strong>
+                <ul>
+                  {debateSynthesis.disputed.map((item, index) => (
+                    <li key={`dispute-${index}`}>{item}</li>
+                  ))}
+                </ul>
               </div>
             </div>
 
