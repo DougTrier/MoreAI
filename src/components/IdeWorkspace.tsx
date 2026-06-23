@@ -282,8 +282,126 @@ interface AgentMessage {
   toolCalls?: AgentToolCall[];
 }
 
+type CenterView = 'editor' | 'agent' | 'tools' | 'plugins';
+
+interface AgentRunTraceItem {
+  id: string;
+  sessionId: string;
+  kind: 'run_start' | 'tool_call' | 'tool_result' | 'turn_stats' | 'done' | 'error';
+  at: string;
+  elapsedMs: number;
+  label: string;
+  detail?: string;
+}
+
+interface SessionToolSummary {
+  name: string;
+  description: string;
+  script: string;
+  session_id: string;
+  source?: string;
+  approved_at?: string;
+}
+
+interface WorkspaceHealthItem {
+  id: string;
+  label: string;
+  status: 'ok' | 'warn' | 'error';
+  detail: string;
+}
+
+interface IdeCommandPaletteCommand {
+  id: string;
+  label: string;
+  hint: string;
+  run: () => void;
+}
+
+const IDE_TOOL_INSPECTOR_SESSION = 'IDE_TOOL_INSPECTOR_SESSION';
+
+const GOVERNED_IDE_TOOL_CATALOG = [
+  { group: 'Workspace', tools: 'read_file / write_file / list_dir', detail: 'Scoped file read, write, create, and tree inspection.' },
+  { group: 'Search', tools: 'grep / search_index / search_concepts', detail: 'Fast code and concept search across the selected workspace.' },
+  { group: 'Diagnostics', tools: 'get_diagnostics / find_definition / get_hover', detail: 'Monaco and LSP-backed code intelligence where available.' },
+  { group: 'Terminal', tools: 'run_command', detail: 'Governed commands with policy, timeout, cancellation, audit, and approval flow.' },
+  { group: 'Browser', tools: 'webview2_navigate / screenshot / extract_text', detail: 'COE-aware browsing and UI verification through the app bridge.' },
+  { group: 'Memory', tools: 'agent_note / update_project_memory', detail: 'Durable findings, lessons, and run memory for future project sessions.' },
+] as const;
+
+const LOCAL_TOOL_CALL_CONFORMANCE = [
+  { label: 'Native tool calling', detail: 'Direct APIs such as DeepSeek and OpenAI can call tools natively.' },
+  { label: 'Printed tool recovery', detail: 'Local models without native tool calling are parsed conservatively and limited to core coding tools.' },
+  { label: 'Tool-calling uncertain', detail: 'Models such as qwen2.5-coder:14b may need the fallback path instead of native tool calls.' },
+] as const;
+
+const IDE_AUTOPILOT_TOOLING_GUIDANCE = [
+  'call the IDE tools directly',
+  'Prefer native tool calls',
+  'output exactly one real JSON object for one available file, search, diagnostic, browser, or run action with all required arguments',
+  'handoff notes, memory probes, tool-authoring requests',
+  'no markdown fence, no examples, no placeholders',
+  'scaffolding is not completion',
+  'Hello World must be followed by real requested behavior',
+  'No project folder is open. Open a folder in the Explorer before running the IDE agent.',
+] as const;
+
 /** B5-1: Return the filename component of a path (last segment). */
 function basename(p: string): string { return p.split(/[/\\]/).pop() ?? p; }
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read dropped file.'));
+    reader.onload = () => {
+      const result = String(reader.result ?? '');
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function getModelToolCallingWarning(modelName: string): string | null {
+  const n = modelName.toLowerCase();
+  if (n.includes('qwen2.5-coder') || n.includes('qwen2.5 coder') || n.includes('qwen-2.5-coder')) {
+    return 'Tool-calling uncertain: this local model may print tool JSON instead of calling tools natively. DeepSeek/OpenAI-class API models are better for autopilot.';
+  }
+  return null;
+}
+
+function modelHasUncertainIdeToolCalling(modelName: string): boolean {
+  return getModelToolCallingWarning(modelName) !== null;
+}
+
+function formatAgentMessageForCopy(msg: AgentMessage): string {
+  const name = msg.role === 'user' ? 'You' : 'Agent';
+  const toolSummary = (msg.toolCalls ?? []).length > 0
+    ? `\n\nTool calls: ${(msg.toolCalls ?? []).map(tc => tc.tool_name).join(', ')}`
+    : '';
+  return `${name}:\n${msg.text || '(no text)'}${toolSummary}`;
+}
+
+function looksLikeNoisyPrintedToolDump(text: string): boolean {
+  const printedToolNameCount = (text.match(/"name"\s*:\s*"[^"]+"/g) ?? []).length;
+  return printedToolNameCount >= 4;
+}
+
+function isExplicitAgentContinuationPrompt(text: string): boolean {
+  const n = text.toLowerCase();
+  const buildWords = ['make', 'build', 'program', 'develop'];
+  return (
+    /\bcontinue\b/.test(n) ||
+    /\bkeep going\b/.test(n) ||
+    /\bfinish\b/.test(n) ||
+    /\buntil complete\b/.test(n) ||
+    buildWords.some(word => n.includes(word))
+  );
+}
+
+function shortTraceDetail(detail?: string): string {
+  if (!detail) return '';
+  return detail.length > 220 ? `${detail.slice(0, 220)}...` : detail;
+}
 
 /** B5-1: Convert a tool call into a plain-English description of what's happening now. */
 function toolCallToAction(tool: string, inputJson: string): string {
@@ -333,6 +451,13 @@ interface CapBadge { label: string; cls: string; title: string; }
  */
 function modelCapabilityBadge(modelName: string): CapBadge | null {
   const n = modelName.toLowerCase();
+  if (modelHasUncertainIdeToolCalling(modelName)) {
+    return {
+      label: 'Tool-calling uncertain',
+      cls: 'cap-badge--tool-uncertain',
+      title: getModelToolCallingWarning(modelName) ?? 'This model may need the printed-tool fallback path in IDE Agent mode.',
+    };
+  }
   // Reasoning: extended-thinking models (check first — o3-mini is fast but still reasoning)
   if (/\bo[13]\b|deepseek-r1|qwq|-thinking/.test(n)) {
     return { label: '🧠 Reasoning', cls: 'cap-badge--reasoning', title: 'Extended reasoning model — excellent for complex analysis' };
@@ -538,13 +663,15 @@ function AuditReportCard({ sections, rawText }: { sections: AuditSection[]; rawT
 }
 
 function FileTreeNode({
-  entry, workspacePath, depth, activeFilePath, peerPresence, onFileSelect, onContextMenu
+  entry, workspacePath, depth, activeFilePath, peerPresence, onFileSelect, onContextMenu, onDropFiles, onDropStateChange
 }: {
   entry: FileEntry; workspacePath: string; depth: number;
   activeFilePath: string | null;
   peerPresence: Record<string, { peer_id: string; peer_abbrev: string; color: string }[]>;
   onFileSelect: (entry: FileEntry) => void;
   onContextMenu: (e: React.MouseEvent, entry: FileEntry) => void;
+  onDropFiles?: (files: File[], target: FileEntry) => void;
+  onDropStateChange?: (active: boolean) => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [children, setChildren] = useState<FileEntry[] | null>(null);
@@ -573,6 +700,31 @@ function FileTreeNode({
         style={{ paddingLeft: `${depth * 1 + 0.5}rem` }}
         onClick={handleClick}
         onContextMenu={e => { e.preventDefault(); onContextMenu(e, entry); }}
+        onDragEnter={e => {
+          if (!onDropFiles) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onDropStateChange?.(true);
+        }}
+        onDragOver={e => {
+          if (!onDropFiles) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'copy';
+        }}
+        onDragLeave={e => {
+          if (!onDropFiles) return;
+          e.stopPropagation();
+          onDropStateChange?.(false);
+        }}
+        onDrop={e => {
+          if (!onDropFiles) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onDropStateChange?.(false);
+          const files = Array.from(e.dataTransfer.files ?? []);
+          if (files.length > 0) onDropFiles(files, entry);
+        }}
         title={error || entry.path}
       >
         {entry.is_dir ? (
@@ -607,6 +759,8 @@ function FileTreeNode({
               depth={depth + 1} activeFilePath={activeFilePath}
               peerPresence={peerPresence}
               onFileSelect={onFileSelect} onContextMenu={onContextMenu}
+              onDropFiles={onDropFiles}
+              onDropStateChange={onDropStateChange}
             />
           ))}
         </div>
@@ -1330,6 +1484,22 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [terminalHeight, setTerminalHeight] = useState(() => Number(localStorage.getItem('ide_terminal_height')) || 200);
   const [orchestraWidth, setOrchestraWidth] = useState(() => Number(localStorage.getItem('ide_orchestra_width')) || 320);
   const [orchestraSlotCount, setOrchestraSlotCount] = useState(() => Number(localStorage.getItem('ide_orchestra_slot_count')) || 6);
+  const [modelBandCollapsed, setModelBandCollapsed] = useState(() => localStorage.getItem('ide_model_band_collapsed') === 'true');
+  const [centerView, setCenterView] = useState<CenterView>(() => {
+    const stored = localStorage.getItem('ide_center_view');
+    return stored === 'agent' || stored === 'tools' || stored === 'plugins' ? stored : 'editor';
+  });
+  const [toolInspectorOpen, setToolInspectorOpen] = useState(() => localStorage.getItem('ide_tool_inspector_open') !== 'false');
+  const [workspaceHealthOpen, setWorkspaceHealthOpen] = useState(() => localStorage.getItem('ide_workspace_health_open') !== 'false');
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [workspaceDropActive, setWorkspaceDropActive] = useState(false);
+  const [workspaceDropNotice, setWorkspaceDropNotice] = useState<string | null>(null);
+  const [sessionTools, setSessionTools] = useState<SessionToolSummary[]>([]);
+  const [sessionToolsLoading, setSessionToolsLoading] = useState(false);
+  const [sessionToolStatus, setSessionToolStatus] = useState<string | null>(null);
+  const [lastAgentSessionId, setLastAgentSessionId] = useState<string>('');
+  const [agentRunTrace, setAgentRunTrace] = useState<AgentRunTraceItem[]>([]);
+  const agentRunTraceRef = useRef<AgentRunTraceItem[]>([]);
   const [orchestraLiveAssignments, setOrchestraLiveAssignments] = useState<OrchestraLiveAssignment[]>(() => {
     try {
       const parsed = JSON.parse(localStorage.getItem('ide_orchestra_live_assignments') ?? '[]');
@@ -1545,6 +1715,11 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
+
+  useEffect(() => { localStorage.setItem('ide_model_band_collapsed', String(modelBandCollapsed)); }, [modelBandCollapsed]);
+  useEffect(() => { localStorage.setItem('ide_center_view', centerView); }, [centerView]);
+  useEffect(() => { localStorage.setItem('ide_tool_inspector_open', String(toolInspectorOpen)); }, [toolInspectorOpen]);
+  useEffect(() => { localStorage.setItem('ide_workspace_health_open', String(workspaceHealthOpen)); }, [workspaceHealthOpen]);
 
   const toggleToolCallExpanded = (msgId: string, callId: string) => {
     setAgentMessages(prev => prev.map(m =>
@@ -1941,6 +2116,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const ideScrollRef = useRef<HTMLDivElement>(null);
   const [boundaryEval, setBoundaryEval] = useState<BoundaryEvaluation | null>(null);
   const [ideCopied, setIdeCopied] = useState(false);
+  const [agentCopied, setAgentCopied] = useState(false);
 
   // ── Context Scope Controls (Phase 2 — ROADMAP) ──
   const [contextScope, setContextScope] = useState<ContextScope>(
@@ -1949,6 +2125,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [isLoadingProject, setIsLoadingProject] = useState(false);
   const [projectFileCount, setProjectFileCount] = useState(0);
   const [ideSaved, setIdeSaved] = useState(false);
+  const [agentSaved, setAgentSaved] = useState(false);
 
   // Persistent conversation ID — links all turns in swarm_messages DB (survives restarts)
   const [ideConversationId, setIdeConversationId] = useState<string>(() => {
@@ -2012,6 +2189,176 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       setRootEntries(entries);
     } catch (e) {
       console.warn(`[IDE] Workspace tree refresh failed after ${reason}:`, e);
+    }
+  }, []);
+
+  const workspaceRelativePath = useCallback((targetPath: string): string => {
+    const wp = workspacePathRef.current?.replace(/\\/g, '/').replace(/\/$/, '') ?? '';
+    const normalized = targetPath.replace(/\\/g, '/');
+    if (wp && normalized.toLowerCase().startsWith(wp.toLowerCase() + '/')) {
+      return normalized.slice(wp.length + 1);
+    }
+    return normalized;
+  }, []);
+
+  const dropTargetRelativeDir = useCallback((target?: FileEntry | null): string => {
+    if (!target) return '';
+    const rel = workspaceRelativePath(target.path);
+    if (target.is_dir) return rel === workspacePathRef.current ? '' : rel;
+    const slash = rel.lastIndexOf('/');
+    return slash >= 0 ? rel.slice(0, slash) : '';
+  }, [workspaceRelativePath]);
+
+  const importDroppedFiles = useCallback(async (files: File[], target?: FileEntry | null) => {
+    const wp = workspacePathRef.current;
+    if (!wp || files.length === 0) return;
+    const targetRelativeDir = dropTargetRelativeDir(target);
+    setWorkspaceDropNotice(`Importing ${files.length} file${files.length === 1 ? '' : 's'}...`);
+    let imported = 0;
+    let failed = 0;
+    for (const file of files) {
+      try {
+        const sourcePath = (file as File & { path?: string }).path;
+        if (sourcePath) {
+          await invoke<string>('import_workspace_file_from_path', {
+            workspacePath: wp,
+            sourcePath,
+            targetRelativeDir,
+          });
+        } else {
+          const relativePath = [targetRelativeDir, file.name].filter(Boolean).join('/');
+          const dataBase64 = await fileToBase64(file);
+          await invoke('import_workspace_file_base64', {
+            workspacePath: wp,
+            relativePath,
+            dataBase64,
+          });
+        }
+        imported += 1;
+      } catch (error) {
+        failed += 1;
+        console.warn('[IDE] dropped file import failed:', error);
+      }
+    }
+    await refreshWorkspaceTree('drag-and-drop import');
+    setWorkspaceDropNotice(
+      failed > 0
+        ? `Imported ${imported}; ${failed} failed.`
+        : `Imported ${imported} file${imported === 1 ? '' : 's'}.`
+    );
+    window.setTimeout(() => setWorkspaceDropNotice(null), 3500);
+  }, [dropTargetRelativeDir, refreshWorkspaceTree]);
+
+  const appendAgentRunTrace = useCallback((item: Omit<AgentRunTraceItem, 'id' | 'at'>) => {
+    const nextItem: AgentRunTraceItem = {
+      ...item,
+      id: crypto.randomUUID(),
+      at: new Date().toISOString(),
+    };
+    agentRunTraceRef.current = [...agentRunTraceRef.current, nextItem].slice(-300);
+    setAgentRunTrace(agentRunTraceRef.current);
+  }, []);
+
+  const persistAgentRunTrace = useCallback(async (sessionId: string) => {
+    const wp = workspacePathRef.current;
+    if (!wp || !sessionId || agentRunTraceRef.current.length === 0) return;
+    try {
+      await invoke('write_file_content', {
+        workspacePath: wp,
+        relativePath: `.more_ai/agent-traces/${sessionId}.json`,
+        content: JSON.stringify({
+          sessionId,
+          savedAt: new Date().toISOString(),
+          workspacePath: wp,
+          items: agentRunTraceRef.current,
+        }, null, 2),
+      });
+    } catch (error) {
+      console.warn('[IDE] failed to persist agent run trace:', error);
+    }
+  }, []);
+
+  const getToolInspectorSessionId = useCallback(() => {
+    return agentSessionIdRef.current || lastAgentSessionId || IDE_TOOL_INSPECTOR_SESSION;
+  }, [lastAgentSessionId]);
+
+  const refreshSessionTools = useCallback(async () => {
+    const sessionId = getToolInspectorSessionId();
+    if (!sessionId) return;
+    setSessionToolsLoading(true);
+    try {
+      const tools = await invoke<SessionToolSummary[]>('list_session_tools', { sessionId });
+      setSessionTools(tools);
+      setSessionToolStatus(`${tools.length} tool${tools.length === 1 ? '' : 's'} ready`);
+    } catch (error) {
+      setSessionToolStatus(`Tool inspector unavailable: ${String(error)}`);
+    } finally {
+      setSessionToolsLoading(false);
+    }
+  }, [getToolInspectorSessionId]);
+
+  const revokeSessionTool = useCallback(async (name: string) => {
+    const sessionId = getToolInspectorSessionId();
+    try {
+      await invoke('revoke_session_tool', { sessionId, name });
+      setSessionToolStatus(`Revoked ${name}`);
+      await refreshSessionTools();
+    } catch (error) {
+      setSessionToolStatus(`Revoke failed: ${String(error)}`);
+    }
+  }, [getToolInspectorSessionId, refreshSessionTools]);
+
+  const promoteSessionTool = useCallback(async (tool: SessionToolSummary) => {
+    if (!workspacePathRef.current) return;
+    try {
+      const savedPath = await invoke<string>('promote_session_tool', {
+        workspacePath: workspacePathRef.current,
+        name: tool.name,
+        description: tool.description,
+        script: tool.script,
+      });
+      setSessionToolStatus(`Promoted to ${savedPath}`);
+      await refreshWorkspaceTree('promote session tool');
+    } catch (error) {
+      setSessionToolStatus(`Promote failed: ${String(error)}`);
+    }
+  }, [refreshWorkspaceTree]);
+
+  const importSessionTool = useCallback(async () => {
+    if (!workspacePathRef.current) return;
+    try {
+      const imported = await invoke<SessionToolSummary[]>('import_workspace_tool', {
+        workspacePath: workspacePathRef.current,
+        sessionId: getToolInspectorSessionId(),
+      });
+      setSessionTools(imported);
+      setSessionToolStatus(`Imported ${imported.length} workspace tool${imported.length === 1 ? '' : 's'}`);
+    } catch (error) {
+      setSessionToolStatus(`Import failed: ${String(error)}`);
+    }
+  }, [getToolInspectorSessionId]);
+
+  const exportSessionTool = useCallback(async (tool: SessionToolSummary) => {
+    const filePath = await dialogSave({
+      title: `Export ${tool.name}`,
+      defaultPath: `${tool.name}.tool.json`,
+      filters: [{ name: 'More AI Tool', extensions: ['json'] }],
+    });
+    if (!filePath) return;
+    const payload = JSON.stringify({
+      name: tool.name,
+      description: tool.description,
+      script: tool.script,
+      source: tool.source || 'session',
+      approved_at: tool.approved_at,
+      exported_at: new Date().toISOString(),
+      format: 'more-ai.workspace-tool.v1',
+    }, null, 2);
+    try {
+      await invoke('save_text_file', { path: filePath, content: payload });
+      setSessionToolStatus(`Exported ${tool.name}`);
+    } catch (error) {
+      setSessionToolStatus(`Export failed: ${String(error)}`);
     }
   }, []);
 
@@ -3933,6 +4280,9 @@ Rules:
     // ── New run (or continuation) path ────────────────────────────────────
     const sessionId = 'agent_' + crypto.randomUUID();
     agentSessionIdRef.current = sessionId;
+    setLastAgentSessionId(sessionId);
+    agentRunTraceRef.current = [];
+    setAgentRunTrace([]);
 
     const now = Date.now();
     agentLoopStartRef.current = now;
@@ -3950,7 +4300,15 @@ Rules:
     agentToolNamesByCallIdRef.current.clear();
 
     // Add a visual run-separator if continuing a prior session
-    const isContinuation = agentContinuationRef.current !== null;
+    const shouldUseAgentContinuation = agentContinuationRef.current !== null && isExplicitAgentContinuationPrompt(userText);
+    const isContinuation = shouldUseAgentContinuation || agentContinuationRef.current !== null;
+    appendAgentRunTrace({
+      sessionId,
+      kind: 'run_start',
+      elapsedMs: 0,
+      label: shouldUseAgentContinuation ? 'Fresh IDE jobs continuation' : 'Fresh IDE jobs',
+      detail: userText,
+    });
     const asstMsgId = crypto.randomUUID();
     setAgentMessages(prev => [
       ...prev,
@@ -4008,6 +4366,13 @@ Rules:
         setAgentCurrentPhase(toolNameToPhase(ev.payload.tool_name));
         // B5-1: Update plain-English action description
         setAgentLastAction(toolCallToAction(ev.payload.tool_name, ev.payload.tool_input_json));
+        appendAgentRunTrace({
+          sessionId,
+          kind: 'tool_call',
+          elapsedMs: Date.now() - agentLoopStartRef.current,
+          label: ev.payload.tool_name,
+          detail: ev.payload.tool_input_json,
+        });
         setAgentMessages(prev => prev.map(m =>
           m.id === asstMsgId ? {
             ...m,
@@ -4036,6 +4401,13 @@ Rules:
         if (!ev.payload.is_error && toolName === 'write_file') {
           void refreshWorkspaceTree('agent write_file');
         }
+        appendAgentRunTrace({
+          sessionId,
+          kind: 'tool_result',
+          elapsedMs: Date.now() - agentLoopStartRef.current,
+          label: toolName ?? ev.payload.call_id,
+          detail: ev.payload.result_preview,
+        });
       }),
       listen<{ session_id: string; tool_calls_made: number; turns_made: number; total_input_tokens: number; total_output_tokens: number }>('agent:done', ev => {
         if (ev.payload.session_id !== sessionId) return;
@@ -4098,6 +4470,14 @@ Rules:
           setTooltipStep(0);
           localStorage.setItem('ide_first_agent_complete', 'true');
         }
+        appendAgentRunTrace({
+          sessionId,
+          kind: 'done',
+          elapsedMs: Date.now() - agentLoopStartRef.current,
+          label: `${ev.payload.tool_calls_made} tool calls`,
+          detail: `${ev.payload.turns_made} turns, ${ev.payload.total_input_tokens} in, ${ev.payload.total_output_tokens} out`,
+        });
+        void persistAgentRunTrace(sessionId);
         cleanup();
       }),
       listen<{ session_id: string; message: string }>('agent:error', ev => {
@@ -4110,6 +4490,14 @@ Rules:
         setSendError(ev.payload.message);
         setAgentRunning(false);
         void refreshWorkspaceTree('agent error');
+        appendAgentRunTrace({
+          sessionId,
+          kind: 'error',
+          elapsedMs: Date.now() - agentLoopStartRef.current,
+          label: 'Agent error',
+          detail: ev.payload.message,
+        });
+        void persistAgentRunTrace(sessionId);
         cleanup();
       }),
       listen<{ session_id: string; turn: number; input_tokens: number; output_tokens: number; total_input: number; total_output: number }>('agent:turn_stats', ev => {
@@ -4119,6 +4507,13 @@ Rules:
         setAgentTurnCount(ev.payload.turn);
         setAgentTotalIn(ev.payload.total_input);
         setAgentTotalOut(ev.payload.total_output);
+        appendAgentRunTrace({
+          sessionId,
+          kind: 'turn_stats',
+          elapsedMs: Date.now() - agentLoopStartRef.current,
+          label: `Turn ${ev.payload.turn}`,
+          detail: `${ev.payload.total_input} in, ${ev.payload.total_output} out`,
+        });
       }),
       // Store full message array snapshot so the next run can continue seamlessly
       listen<{ session_id: string; messages_json: string }>('agent:messages_snapshot', ev => {
@@ -4692,6 +5087,59 @@ Rules:
     setTimeout(() => setIdeSaved(false), 2000);
   };
 
+  const buildAgentConversationMd = (): string => {
+    const date = new Date().toISOString().replace('T', ' ').substring(0, 19);
+    const lines: string[] = [
+      '# IDE Agent Conversation',
+      '',
+      `_Exported: ${date}_`,
+      workspacePath ? `_Workspace: ${workspacePath}_` : '',
+      '',
+    ].filter(Boolean);
+    for (const msg of agentMessages) {
+      lines.push(`## ${msg.role === 'user' ? 'You' : 'Agent'}`);
+      lines.push('');
+      lines.push(msg.text || '(no text)');
+      if ((msg.toolCalls ?? []).length > 0) {
+        lines.push('');
+        lines.push(`Tool calls: ${(msg.toolCalls ?? []).map(tc => tc.tool_name).join(', ')}`);
+      }
+      lines.push('');
+      lines.push('---');
+      lines.push('');
+    }
+    return lines.join('\n');
+  };
+
+  const copyAgentMessage = async (msg: AgentMessage) => {
+    await navigator.clipboard.writeText(formatAgentMessageForCopy(msg));
+    setAgentCopied(true);
+    window.setTimeout(() => setAgentCopied(false), 1800);
+  };
+
+  const copyAgentConversation = async () => {
+    await navigator.clipboard.writeText(buildAgentConversationMd());
+    setAgentCopied(true);
+    window.setTimeout(() => setAgentCopied(false), 1800);
+  };
+
+  const saveAgentConversation = async () => {
+    const dateStr = new Date().toISOString().substring(0, 10);
+    const filePath = await dialogSave({
+      title: 'Save Agent Conversation',
+      defaultPath: `ide-agent-conversation-${dateStr}.md`,
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (!filePath) return;
+    try {
+      await invoke('save_text_file', { path: filePath, content: buildAgentConversationMd() });
+      setAgentSaved(true);
+      window.setTimeout(() => setAgentSaved(false), 1800);
+    } catch (e) {
+      console.error('save_text_file failed:', e);
+    }
+  };
+
   // ── Sprint 9: Project Intelligence helpers ───────────────────────────────────
 
   /** Q1-1: Infer dominant programming domain from root-level workspace file extensions. */
@@ -4858,6 +5306,537 @@ Rules:
     } catch (e) { console.error('create_philosophy_template failed:', e); }
   };
 
+  const activeToolCallingWarnings = activeIdeModels
+    .map(model => ({ model, warning: getModelToolCallingWarning(model.model_name) }))
+    .filter((entry): entry is { model: ModelRecord; warning: string } => Boolean(entry.warning));
+
+  const workspaceHealthItems = useMemo<WorkspaceHealthItem[]>(() => {
+    const items: WorkspaceHealthItem[] = [
+      {
+        id: 'workspace',
+        label: 'Workspace',
+        status: workspacePath ? 'ok' : 'warn',
+        detail: workspacePath ? workspacePath : 'Open a project folder before running an agent.',
+      },
+      {
+        id: 'model',
+        label: 'Coding model',
+        status: activeIdeModels.length > 0 ? 'ok' : 'warn',
+        detail: activeIdeModels.length > 0 ? activeIdeModels.map(m => m.display_name).join(', ') : 'Select at least one model.',
+      },
+      {
+        id: 'tools',
+        label: 'Tool calling',
+        status: activeToolCallingWarnings.length > 0 ? 'warn' : 'ok',
+        detail: activeToolCallingWarnings.length > 0
+          ? activeToolCallingWarnings.map(w => w.warning).join(' ')
+          : 'Selected models are not flagged as tool-calling uncertain.',
+      },
+      {
+        id: 'write',
+        label: 'Writes',
+        status: agentAllowWrite ? 'ok' : 'warn',
+        detail: agentAllowWrite ? 'Write files is enabled for Agent mode.' : 'Write files is off; coding agents can plan but cannot save changes.',
+      },
+      {
+        id: 'terminal',
+        label: 'Commands',
+        status: agentAllowTerminal ? 'ok' : 'warn',
+        detail: agentAllowTerminal ? 'Run commands is enabled.' : 'Run commands is off; builds/tests will require enabling it.',
+      },
+      {
+        id: 'browser',
+        label: 'Browser tools',
+        status: 'ok',
+        detail: 'Governed WebView/Playwright-style verification tools are exposed through the agent catalog.',
+      },
+    ];
+    return items;
+  }, [workspacePath, activeIdeModels, activeToolCallingWarnings, agentAllowWrite, agentAllowTerminal]);
+
+  const ideTimelineItems = useMemo(() => agentRunTrace.slice(-40).reverse(), [agentRunTrace]);
+
+  const resetIdeLayout = () => {
+    setModelBandCollapsed(false);
+    setCenterView('editor');
+    setToolInspectorOpen(true);
+    setWorkspaceHealthOpen(true);
+    setSidebarWidth(250);
+    setPromptWidth(350);
+    setOrchestraWidth(420);
+    localStorage.removeItem('ide_model_band_collapsed');
+    localStorage.removeItem('ide_center_view');
+    localStorage.removeItem('ide_tool_inspector_open');
+    localStorage.removeItem('ide_workspace_health_open');
+    localStorage.removeItem('ide_sidebar_width');
+    localStorage.removeItem('ide_prompt_width');
+    localStorage.removeItem('ide_orchestra_width');
+  };
+
+  const ideCommandPaletteCommands = useMemo<IdeCommandPaletteCommand[]>(() => [
+    {
+      id: 'toggle-model-band',
+      label: modelBandCollapsed ? 'Show model band' : 'Hide model band',
+      hint: 'Reclaim vertical space above the editor.',
+      run: () => setModelBandCollapsed(v => !v),
+    },
+    {
+      id: 'switch-editor',
+      label: 'Switch to Editor',
+      hint: 'Show Monaco and the current file.',
+      run: () => setCenterView('editor'),
+    },
+    {
+      id: 'switch-agent',
+      label: 'Switch to Agent Console',
+      hint: 'Show the coding agent conversation in the center.',
+      run: () => setCenterView('agent'),
+    },
+    {
+      id: 'switch-tools',
+      label: 'Switch to Tools',
+      hint: 'Show governed IDE tools and model/tool conformance.',
+      run: () => setCenterView('tools'),
+    },
+    {
+      id: 'switch-plugins',
+      label: 'Switch to Plugins',
+      hint: 'Show workspace tool packages and plugin controls.',
+      run: () => setCenterView('plugins'),
+    },
+    {
+      id: 'toggle-tool-inspector',
+      label: 'Open Tools',
+      hint: 'Manage governed IDE tools, workspace health, and model tool readiness.',
+      run: () => {
+        setToolInspectorOpen(true);
+        setCenterView('tools');
+      },
+    },
+    {
+      id: 'toggle-health',
+      label: workspaceHealthOpen ? 'Hide Workspace Health' : 'Show Workspace Health',
+      hint: 'Show IDE dependency and readiness checks.',
+      run: () => {
+        setWorkspaceHealthOpen(v => !v);
+        setCenterView('tools');
+      },
+    },
+    {
+      id: 'reset-layout',
+      label: 'Reset IDE Layout',
+      hint: 'Restore panel widths and collapsed sections.',
+      run: resetIdeLayout,
+    },
+  ], [modelBandCollapsed, toolInspectorOpen, workspaceHealthOpen]);
+
+  useEffect(() => {
+    const onPaletteKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p') {
+        event.preventDefault();
+        setCommandPaletteOpen(v => !v);
+      }
+    };
+    window.addEventListener('keydown', onPaletteKey);
+    return () => window.removeEventListener('keydown', onPaletteKey);
+  }, []);
+
+  useEffect(() => {
+    if (toolInspectorOpen || centerView === 'tools' || centerView === 'plugins') void refreshSessionTools();
+  }, [centerView, toolInspectorOpen, refreshSessionTools]);
+
+  const agentToolCallTotal = useMemo(
+    () => agentMessages.reduce((total, msg) => total + (msg.toolCalls ?? []).length, 0),
+    [agentMessages],
+  );
+
+  const formatToolInput = (input: string) => {
+    try {
+      return JSON.stringify(JSON.parse(input), null, 2);
+    } catch {
+      return input;
+    }
+  };
+
+  const toolCallLabel = (tc: AgentToolCall) => {
+    try {
+      const input = JSON.parse(tc.input);
+      return input.path || input.command || input.pattern || input.url || tc.tool_name;
+    } catch {
+      return tc.tool_name;
+    }
+  };
+
+  const renderAgentToolCall = (msg: AgentMessage, tc: AgentToolCall, key: string, nested = false) => (
+    <div key={key} className={`agent-tool-call${nested ? ' agent-tool-call--nested' : ''}`}>
+      <button
+        className={`agent-tool-call-header${tc.is_error ? ' agent-tool-call-header--error' : ''}`}
+        onClick={() => toggleToolCallExpanded(msg.id, tc.call_id)}
+      >
+        <span className="agent-tool-call-name">{tc.tool_name}</span>
+        <span className="agent-tool-call-target">{toolCallLabel(tc)}</span>
+        {tc.result !== undefined ? (
+          <span className={`agent-tool-call-status${tc.is_error ? ' agent-tool-call-status--error' : ' agent-tool-call-status--ok'}`}>
+            {tc.is_error ? 'error' : 'done'}
+          </span>
+        ) : (
+          <span className="agent-tool-call-status agent-tool-call-status--running">running</span>
+        )}
+        <span className="agent-tool-call-chevron">{tc.expanded ? 'v' : '>'}</span>
+      </button>
+      {tc.expanded && (
+        <div className="agent-tool-call-body">
+          <div className="agent-tool-call-input">
+            <span className="agent-tool-call-label">Input</span>
+            <pre className="agent-tool-call-pre">{formatToolInput(tc.input)}</pre>
+          </div>
+          {tc.result !== undefined && (
+            <div className={`agent-tool-call-result${tc.is_error ? ' agent-tool-call-result--error' : ''}`}>
+              <span className="agent-tool-call-label">{tc.is_error ? 'Error' : 'Result'}{tc.truncated ? ' (truncated)' : ''}</span>
+              <pre className="agent-tool-call-pre">{tc.result}</pre>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  const renderAgentToolItem = (msg: AgentMessage, item: ToolCallItem, index: number) => {
+    if (item.kind === 'single') {
+      return renderAgentToolCall(msg, item.tc, `${msg.id}-${item.tc.call_id}-${index}`);
+    }
+    const isExpanded = expandedGroups[item.groupKey] ?? false;
+    const doneCount = item.calls.filter(call => call.result !== undefined).length;
+    const errorCount = item.calls.filter(call => call.is_error).length;
+    return (
+      <div key={item.groupKey} className="agent-tool-group">
+        <button
+          className={`agent-tool-group-header${errorCount > 0 ? ' agent-tool-group-header--error' : ''}`}
+          onClick={() => setExpandedGroups(prev => ({ ...prev, [item.groupKey]: !isExpanded }))}
+        >
+          <span className="agent-tool-call-name">{item.toolName}</span>
+          <span className="agent-tool-group-count">x {item.calls.length}</span>
+          {errorCount > 0 ? (
+            <span className="agent-tool-call-status agent-tool-call-status--error">{errorCount} error</span>
+          ) : doneCount === item.calls.length ? (
+            <span className="agent-tool-call-status agent-tool-call-status--ok">done</span>
+          ) : (
+            <span className="agent-tool-call-status agent-tool-call-status--running">running</span>
+          )}
+          <span className="agent-tool-call-chevron">{isExpanded ? 'v' : '>'}</span>
+        </button>
+        {isExpanded && item.calls.map((tc, callIndex) =>
+          renderAgentToolCall(msg, tc, `${item.groupKey}-${tc.call_id}-${callIndex}`, true),
+        )}
+      </div>
+    );
+  };
+
+  const renderAgentConsole = (compact = false) => (
+    <section className={`ide-agent-console${compact ? ' ide-agent-console--compact' : ''}`}>
+      <div className="ide-agent-console-header">
+        <div>
+          <h3>Agent Console</h3>
+          <p>{workspacePath || 'Open a workspace folder to run an agent.'}</p>
+        </div>
+        <div className="ide-agent-console-actions">
+          <button className="ide-chat-export-btn" onClick={copyAgentConversation} disabled={agentMessages.length === 0}>
+            {agentCopied ? 'Copied!' : 'Copy'}
+          </button>
+          <button className="ide-chat-export-btn ide-chat-export-btn--save" onClick={saveAgentConversation} disabled={agentMessages.length === 0}>
+            {agentSaved ? 'Saved!' : 'Save MD'}
+          </button>
+          <button className={`ide-agent-mode-chip${agentAllowWrite ? ' on' : ''}`}>Write</button>
+          <button className={`ide-agent-mode-chip${agentAllowTerminal ? ' on' : ''}`}>Run</button>
+          <button className={`ide-agent-mode-chip${autoContinue ? ' on orange' : ''}`}>Autopilot</button>
+        </div>
+      </div>
+
+      {activeToolCallingWarnings.length > 0 && (
+        <div className="ide-tooling-warning">
+          <strong>Tool-calling uncertain model requested.</strong>
+          {activeToolCallingWarnings.map(({ model, warning }) => (
+            <span key={model.id}>{model.display_name}: {warning}</span>
+          ))}
+          <small>{IDE_AUTOPILOT_TOOLING_GUIDANCE.slice(0, 3).join(' · ')}</small>
+        </div>
+      )}
+
+      <div className="ide-agent-split">
+        <div className="ide-agent-pane ide-agent-pane--conversation">
+          <div className="ide-agent-pane-header">
+            <span>Agent Conversation</span>
+            <small>{agentMessages.length} messages</small>
+          </div>
+          <div className="ide-agent-message-list ide-agent-message-list--conversation">
+            {agentMessages.length === 0 ? (
+              <div className="ide-agent-console-empty">Ask the agent to work on this project. Selected project folder stays the tool root.</div>
+            ) : (
+              agentMessages.map(msg => {
+                const noisyToolDump = msg.role === 'assistant' && looksLikeNoisyPrintedToolDump(msg.text);
+                return (
+                  <article key={msg.id} className={`ide-agent-console-message ${msg.role}`}>
+                    <div className="ide-agent-console-message-head">
+                      <span>{msg.role === 'user' ? 'YOU' : 'AGENT'}</span>
+                      <div className="ide-agent-message-head-actions">
+                        {(msg.toolCalls ?? []).length > 0 && <span>{(msg.toolCalls ?? []).length} tool calls below</span>}
+                        <button className="ide-agent-message-copy" onClick={() => copyAgentMessage(msg)}>Copy</button>
+                      </div>
+                    </div>
+                    {noisyToolDump && (
+                      <div className="ide-tooling-warning ide-tooling-warning--inline">
+                        Autopilot detected a noisy local-model tool dump. Use a native tool-calling model such as DeepSeek V4 Flash, or let the guarded fallback retry with core tools only.
+                      </div>
+                    )}
+                    <div className="ide-agent-console-text">{msg.text || (agentRunning && msg.role === 'assistant' ? 'Working...' : '(no text)')}</div>
+                  </article>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        <div className="ide-agent-pane ide-agent-pane--tools">
+          <div className="ide-agent-pane-header">
+            <span>Tool Calls</span>
+            <small>{agentToolCallTotal} calls - {lastAgentSessionId || agentSessionIdRef.current || 'No active run'}</small>
+          </div>
+          <div className="ide-agent-tool-list">
+            {agentToolCallTotal === 0 ? (
+              ideTimelineItems.length === 0 ? (
+                <p className="ide-world-empty">No tool calls yet. Tool details will appear here during agent runs.</p>
+              ) : (
+                ideTimelineItems.map(item => (
+                  <div key={item.id} className="ide-agent-timeline-row">
+                    <span>{item.kind}</span>
+                    <strong>{item.label}</strong>
+                    <small>{Math.round(item.elapsedMs / 1000)}s {shortTraceDetail(item.detail)}</small>
+                  </div>
+                ))
+              )
+            ) : (
+              agentMessages.map(msg => (
+                (msg.toolCalls ?? []).length === 0 ? null : (
+                  <div key={`tools-${msg.id}`} className="ide-agent-tool-message-group">
+                    <div className="ide-agent-tool-message-label">{msg.role === 'user' ? 'User turn' : 'Agent turn'}</div>
+                    {groupToolCalls(msg.toolCalls ?? [], msg.id).map((item, index) => renderAgentToolItem(msg, item, index))}
+                  </div>
+                )
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      {!compact && (
+        <div className="ide-agent-console-input">
+          <textarea
+            value={promptText}
+            onChange={e => setPromptText(e.target.value)}
+            placeholder="Ask the agent to work on this project..."
+            rows={3}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                handleSendAgentLoop();
+              }
+            }}
+          />
+          <div className="ide-agent-console-run-row">
+            <button
+              className="ide-btn-hard-stop"
+              onClick={handleHardStopAgents}
+              disabled={hardStopBusy || !hasHardStopTarget}
+            >
+              {hardStopBusy ? 'Stopping...' : 'Hard Stop All'}
+            </button>
+            <button
+              className="ide-btn-primary"
+              onClick={() => handleSendAgentLoop()}
+              disabled={!promptText.trim() || !workspacePath}
+            >
+              {agentRunning ? 'Inject' : 'Run Agent'}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+
+  const renderToolsPage = () => (
+    <section className="ide-tools-page">
+      <div className="ide-tools-page-header">
+        <div>
+          <h3>Tools</h3>
+          <p>{workspacePath || 'Open a workspace folder to manage IDE tools.'}</p>
+        </div>
+        <div className="ide-agent-console-actions">
+          <button className="ide-chat-export-btn" onClick={refreshSessionTools} disabled={sessionToolsLoading}>
+            {sessionToolsLoading ? 'Refreshing...' : 'Refresh'}
+          </button>
+          <button className="ide-chat-export-btn" onClick={importSessionTool} disabled={!workspacePath}>
+            Import
+          </button>
+        </div>
+      </div>
+
+      <div className="ide-tooling-summary-row">
+        {activeIdeModels.length === 0 ? (
+          <div className="ide-tooling-summary-card muted">No coding model selected</div>
+        ) : (
+          activeIdeModels.map(model => {
+            const warning = getModelToolCallingWarning(model.model_name);
+            return (
+              <div key={model.id} className={`ide-tooling-summary-card${warning ? ' warn' : ' ok'}`}>
+                <strong>{model.display_name}</strong>
+                <span>{warning ? 'Chat-action fallback' : 'Native tool calling'}</span>
+                {warning && <small>{warning}</small>}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      <div className="ide-world-panel-stack ide-world-panel-stack--center">
+        <section className="ide-world-panel">
+          <div className="ide-world-panel-header">
+            <span>Agent Tools</span>
+            <small>{sessionToolStatus ?? `${sessionTools.length} ready`}</small>
+          </div>
+          {sessionTools.length === 0 ? (
+            <p className="ide-world-empty">No approved workspace/session tools yet.</p>
+          ) : (
+            <div className="ide-governed-tool-grid">
+              {sessionTools.map(tool => (
+                <div key={`${tool.session_id}:${tool.name}`} className="ide-tool-catalog-row">
+                  <div>
+                    <strong>{tool.name}</strong>
+                    <span>{tool.description || 'Session-authored tool'}</span>
+                    <small>{tool.source || 'session'} · approved {tool.approved_at || 'unknown'}</small>
+                  </div>
+                  <div className="ide-tool-row-actions">
+                    <button onClick={() => promoteSessionTool(tool)}>Promote</button>
+                    <button onClick={() => exportSessionTool(tool)}>Export</button>
+                    <button onClick={() => revokeSessionTool(tool.name)}>Revoke</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="ide-world-panel">
+          <div className="ide-world-panel-header">
+            <span>Governed Catalog</span>
+            <small>{GOVERNED_IDE_TOOL_CATALOG.length} groups</small>
+          </div>
+          <div className="ide-governed-tool-grid">
+            {GOVERNED_IDE_TOOL_CATALOG.map(row => (
+              <div key={row.group} className="ide-tool-catalog-row">
+                <div>
+                  <strong>{row.group}</strong>
+                  <span>{row.tools}</span>
+                  <small>{row.detail}</small>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="ide-world-panel">
+          <div className="ide-world-panel-header">
+            <span>Workspace Health</span>
+            <small>{workspaceHealthItems.filter(item => item.status === 'ok').length}/{workspaceHealthItems.length} OK</small>
+          </div>
+          <div className="ide-health-grid">
+            {workspaceHealthItems.map(item => (
+              <div key={item.id} className={`ide-health-item ide-health-item--${item.status}`}>
+                <strong>{item.label}</strong>
+                <span>{item.detail}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="ide-world-panel">
+          <div className="ide-world-panel-header">
+            <span>Tool Conformance</span>
+            <small>{activeToolCallingWarnings.length > 0 ? 'Fallback active' : 'Native path ready'}</small>
+          </div>
+          <div className="ide-conformance-matrix">
+            {LOCAL_TOOL_CALL_CONFORMANCE.map(item => (
+              <div key={item.label}>
+                <strong>{item.label}</strong>
+                <span>{item.detail}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+    </section>
+  );
+
+  const renderPluginsPage = () => (
+    <section className="ide-tools-page ide-plugins-page">
+      <div className="ide-tools-page-header">
+        <div>
+          <h3>Plugins</h3>
+          <p>{workspacePath ? '.more_ai/tools/*.tool.json' : 'Open a workspace folder to manage plugin packages.'}</p>
+        </div>
+        <div className="ide-agent-console-actions">
+          <button className="ide-chat-export-btn" onClick={importSessionTool} disabled={!workspacePath}>
+            Import Workspace
+          </button>
+          <button className="ide-chat-export-btn" onClick={() => setCommandPaletteOpen(true)}>
+            Command Palette
+          </button>
+        </div>
+      </div>
+
+      <div className="ide-plugin-grid">
+        <section className="ide-world-panel">
+          <div className="ide-world-panel-header">
+            <span>Workspace Packages</span>
+            <small>{sessionTools.length}</small>
+          </div>
+          {sessionTools.length === 0 ? (
+            <p className="ide-world-empty">No workspace tool packages loaded.</p>
+          ) : (
+            <div className="ide-governed-tool-grid">
+              {sessionTools.map(tool => (
+                <div key={`plugin-${tool.session_id}:${tool.name}`} className="ide-tool-catalog-row">
+                  <div>
+                    <strong>{tool.name}</strong>
+                    <span>{tool.description || 'Workspace tool package'}</span>
+                    <small>{tool.source || 'session'} · {tool.approved_at || 'not stamped'}</small>
+                  </div>
+                  <div className="ide-tool-row-actions">
+                    <button onClick={() => promoteSessionTool(tool)}>Promote</button>
+                    <button onClick={() => exportSessionTool(tool)}>Export</button>
+                    <button onClick={() => revokeSessionTool(tool.name)}>Revoke</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="ide-world-panel">
+          <div className="ide-world-panel-header">
+            <span>Trust</span>
+            <small>Local first</small>
+          </div>
+          <div className="ide-conformance-matrix">
+            <div><strong>Local</strong><span>Saved under the open workspace.</span></div>
+            <div><strong>Imported</strong><span>Loaded into the current session for review.</span></div>
+            <div><strong>Revoked</strong><span>Removed from active session tools.</span></div>
+            <div><strong>Promoted</strong><span>Persisted as a workspace package.</span></div>
+          </div>
+        </section>
+      </div>
+    </section>
+  );
+
   return (
     <div className="ide-container" data-testid="ide-workspace">
       {govValid === false && (
@@ -4874,6 +5853,27 @@ Rules:
       )}
 
       {/* ── IDE Model Bar ── */}
+      <div className={`ide-model-band-shell${modelBandCollapsed ? ' ide-model-band-shell--collapsed' : ''}`}>
+        <div className="ide-model-band-header">
+          <button
+            className="ide-model-band-toggle"
+            onClick={() => setModelBandCollapsed(v => !v)}
+            title={modelBandCollapsed ? 'Show LLM model selector' : 'Hide LLM model selector'}
+          >
+            {modelBandCollapsed ? '>' : 'v'}
+          </button>
+          <span className="ide-model-band-title">LLM Coding Model</span>
+          <span className="ide-model-band-summary">
+            {activeIdeModels.length > 0
+              ? `${activeIdeModels.length} selected: ${activeIdeModels.map(m => m.display_name).join(', ')}`
+              : 'No coding model selected'}
+          </span>
+          <button className="ide-model-band-command-btn" onClick={() => setCommandPaletteOpen(true)} title="Command palette (Ctrl+Shift+P)">
+            Ctrl+Shift+P
+          </button>
+        </div>
+        {!modelBandCollapsed && (
+          <>
       <div className="ide-model-bar" ref={ideBarRef}>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginRight: '12px' }}
           onMouseEnter={handleBeeEnter} onMouseLeave={handleBeeLeave} onClick={handleBeeLeave}>
@@ -5379,6 +6379,10 @@ Rules:
         </div>
       )}
 
+          </>
+        )}
+      </div>
+
       {/* ── Create Swarm dialog ── */}
       {swarmCreateOpen && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.7)' }}
@@ -5469,7 +6473,31 @@ Rules:
           </div>
         )}
 
-        <div className="ide-sidebar-content">
+        <div
+          className={`ide-sidebar-content${workspaceDropActive ? ' ide-sidebar-content--drop' : ''}`}
+          onDragEnter={e => {
+            if (!workspacePath) return;
+            e.preventDefault();
+            setWorkspaceDropActive(true);
+          }}
+          onDragOver={e => {
+            if (!workspacePath) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+          }}
+          onDragLeave={e => {
+            if (e.currentTarget === e.target) setWorkspaceDropActive(false);
+          }}
+          onDrop={e => {
+            if (!workspacePath) return;
+            e.preventDefault();
+            setWorkspaceDropActive(false);
+            const files = Array.from(e.dataTransfer.files ?? []);
+            void importDroppedFiles(files, null);
+          }}
+        >
+          {workspaceDropActive && <div className="ide-drop-overlay">Drop files to import into this workspace</div>}
+          {workspaceDropNotice && <div className="ide-drop-notice">{workspaceDropNotice}</div>}
           {!workspacePath ? (
             <div style={{ padding: '2rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
               <div style={{ fontSize: '2.5rem', marginBottom: '1rem', opacity: 0.4 }}>📂</div>
@@ -5500,6 +6528,8 @@ Rules:
                   peerPresence={peerPresence}
                   onFileSelect={handleFileSelect}
                   onContextMenu={(e, ent) => setContextMenu({ x: e.clientX, y: e.clientY, entry: ent })}
+                  onDropFiles={importDroppedFiles}
+                  onDropStateChange={setWorkspaceDropActive}
                 />
               ))}
             </div>
@@ -5618,9 +6648,34 @@ Rules:
         title={t('idews.dragToResize', 'Drag to resize')}
       />
 
-      {/* ── Center Editor Area ── */}
-      <main className="ide-editor">
-        {activeFile ? (
+      {/* ── Center Editor / Agent Area ── */}
+      <main className={`ide-editor ide-center-view--${centerView}`}>
+        <div className="ide-center-view-header">
+          <div className="ide-center-view-tabs">
+            <button className={`ide-center-view-tab${centerView === 'editor' ? ' active' : ''}`} onClick={() => setCenterView('editor')}>
+              Editor
+            </button>
+            <button className={`ide-center-view-tab${centerView === 'agent' ? ' active' : ''}`} onClick={() => setCenterView('agent')}>
+              Agent
+            </button>
+            <button className={`ide-center-view-tab${centerView === 'tools' ? ' active' : ''}`} onClick={() => setCenterView('tools')}>
+              Tools
+            </button>
+            <button className={`ide-center-view-tab${centerView === 'plugins' ? ' active' : ''}`} onClick={() => setCenterView('plugins')}>
+              Plugins
+            </button>
+          </div>
+          <div className="ide-center-view-meta">
+            {centerView === 'editor'
+              ? (activeFile ? activeFile.name : 'No file active')
+              : centerView === 'agent'
+                ? (workspacePath || 'No workspace open')
+                : centerView === 'tools'
+                  ? `${sessionTools.length} session/workspace tool${sessionTools.length === 1 ? '' : 's'}`
+                  : '.more_ai/tools'}
+          </div>
+        </div>
+        {centerView === 'agent' ? renderAgentConsole() : centerView === 'tools' ? renderToolsPage() : centerView === 'plugins' ? renderPluginsPage() : activeFile ? (
           <>
             <div className="ide-editor-tabs">
               <div className="ide-editor-tab active">
@@ -7175,7 +8230,17 @@ Rules:
         {rightTab === 'ai' && <div className="ide-prompt-history" ref={ideScrollRef}>
 
           {/* ── Agent mode history ── */}
-          {ideMode === 'manual' && agentSubMode === 'agent' ? (
+          {ideMode === 'manual' && agentSubMode === 'agent' && centerView === 'agent' ? (
+            <div className="ide-agent-empty-state ide-agent-empty-state--compact">
+              <div className="ide-agent-empty-header">
+                <span className="ide-agent-empty-icon">A</span>
+                <span className="ide-agent-empty-title">Agent Console is open in the center panel.</span>
+              </div>
+              <p className="ide-agent-empty-subtitle">
+                Use this rail for permissions, context, tool inspector, and workspace health.
+              </p>
+            </div>
+          ) : ideMode === 'manual' && agentSubMode === 'agent' ? (
             agentMessages.length === 0 ? (
               <div className="ide-agent-empty-state">
                 <div className="ide-agent-empty-header">
@@ -7550,7 +8615,7 @@ Rules:
           )} {/* end agent/chat branch */}
         </div>} {/* end ide-prompt-history / rightTab=ai */}
 
-        {rightTab === 'ai' && <div className="ide-prompt-input-area" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+        {rightTab === 'ai' && centerView === 'editor' && <div className="ide-prompt-input-area" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
 
           {/* ── Context Scope Controls (Phase 2 — ROADMAP) ── */}
           <div className="ide-context-scope-bar">
@@ -7827,6 +8892,30 @@ Rules:
         </div>} {/* end ide-prompt-input-area / rightTab=ai */}
       </aside>
       </div> {/* end ide-main-content */}
+
+      {commandPaletteOpen && (
+        <div className="ide-command-palette-overlay" onMouseDown={() => setCommandPaletteOpen(false)}>
+          <div className="ide-command-palette" onMouseDown={e => e.stopPropagation()}>
+            <div className="ide-command-palette-header">
+              <strong>IDE Command Palette</strong>
+              <button onClick={() => setCommandPaletteOpen(false)} aria-label="Close command palette">x</button>
+            </div>
+            {ideCommandPaletteCommands.map(command => (
+              <button
+                key={command.id}
+                className="ide-command-palette-row"
+                onClick={() => {
+                  command.run();
+                  setCommandPaletteOpen(false);
+                }}
+              >
+                <span>{command.label}</span>
+                <small>{command.hint}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* ── File Tree Context Menu ── */}
       {contextMenu && (

@@ -1,5 +1,5 @@
 // Intentionally retained: dormant component pending future phase.
-// Copyright � 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright (c) 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';

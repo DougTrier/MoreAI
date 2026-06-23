@@ -3,11 +3,28 @@ export const COE_VOICE_BARGE_IN_UNAVAILABLE_EVENT = 'coe:voice-barge-in-unavaila
 
 export type CoeVoiceConversationState =
   | 'idle'
+  | 'wake-detected'
   | 'listening'
   | 'thinking'
   | 'speaking'
+  | 'waiting-for-answer'
+  | 'executing'
+  | 'completed'
+  | 'blocked'
   | 'responding'
   | 'coding';
+
+export const DUGBEE_VOICE_STATES: CoeVoiceConversationState[] = [
+  'idle',
+  'wake-detected',
+  'listening',
+  'thinking',
+  'speaking',
+  'waiting-for-answer',
+  'executing',
+  'completed',
+  'blocked',
+];
 
 export type CoeVoiceConversationEvent =
   | 'mic_started'
@@ -16,10 +33,21 @@ export type CoeVoiceConversationEvent =
   | 'first_text'
   | 'tts_started'
   | 'tts_finished'
+  | 'waiting_for_answer'
+  | 'execution_started'
+  | 'completed'
+  | 'blocked'
   | 'user_speech_detected'
   | 'user_interrupt'
   | 'stop_all'
   | 'error';
+
+export interface DugBeePendingVoiceAction {
+  prompt: string;
+  action: string;
+  expectedAnswerType: 'provider_choice' | 'confirmation' | 'free_text';
+  expiresAt: number;
+}
 
 export interface CoeVoiceBargeInDetail {
   source: 'vad' | 'push_to_interrupt' | 'keyboard' | 'manual';
@@ -59,11 +87,31 @@ export function nextVoiceBargeInState(
   if (event === 'first_text') return 'responding';
   if (event === 'tts_started') return 'speaking';
   if (event === 'tts_finished') return 'idle';
+  if (event === 'waiting_for_answer') return 'waiting-for-answer';
+  if (event === 'execution_started') return 'executing';
+  if (event === 'completed') return 'completed';
+  if (event === 'blocked') return 'blocked';
   if (event === 'user_speech_detected') return 'listening';
   if (event === 'user_interrupt') {
     return current === 'coding' ? 'listening' : 'listening';
   }
   return current;
+}
+
+export function buildDugBeePendingVoiceAction(input: {
+  prompt: string;
+  action?: string;
+  expectedAnswerType?: DugBeePendingVoiceAction['expectedAnswerType'];
+  ttlMs?: number;
+  nowMs?: number;
+}): DugBeePendingVoiceAction {
+  const nowMs = input.nowMs ?? Date.now();
+  return {
+    prompt: input.prompt,
+    action: input.action ?? 'provider_handoff',
+    expectedAnswerType: input.expectedAnswerType ?? 'provider_choice',
+    expiresAt: nowMs + (input.ttlMs ?? 120_000),
+  };
 }
 
 export function shouldStartVoiceBargeInMonitor(input: {

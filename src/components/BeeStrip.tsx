@@ -39,6 +39,13 @@ import {
   type DugBeePersonalityIntent,
   type DugBeeVisualAction,
 } from '../lib/dugbeePersonality';
+import {
+  canonicalizeDugBeeWakeText,
+  hasDugBeeWakePhrase as hasSharedDugBeeWakePhrase,
+  isDugBeeContinuationReply,
+  isDugBeeWakeOnly as isSharedDugBeeWakeOnly,
+  stripDugBeeAddressFromText,
+} from '../lib/dugbeeWake';
 import type { CoeCapabilityDecisionSummary } from '../lib/coeCapabilityRegistry';
 import { beeTtsAuthHeaders, beeTtsJsonHeaders } from '../lib/beeTtsAuth';
 import beeVoiceContract from '../lib/beeVoiceContract.json';
@@ -122,10 +129,12 @@ import {
   COE_VOICE_BARGE_IN_EVENT,
   COE_VOICE_BARGE_IN_UNAVAILABLE_EVENT,
   DEFAULT_COE_VOICE_BARGE_IN_MONITOR,
+  buildDugBeePendingVoiceAction,
   buildVoiceBargeInCorrectionPrompt,
   createVoiceBargeInDetail,
   nextVoiceBargeInState,
   shouldStartVoiceBargeInMonitor,
+  type DugBeePendingVoiceAction,
   type CoeVoiceBargeInDetail,
   type CoeVoiceConversationState,
 } from '../lib/coeVoiceBargeInContract';
@@ -223,6 +232,7 @@ interface VoiceExchange {
   brainName: string;
   brainIcon: string;
   ts: number;
+  kind?: 'exchange' | 'pending' | 'reply' | 'system';
 }
 
 type BeeReminderKind = 'timer' | 'alarm';
@@ -446,16 +456,8 @@ function brainArgForWakeWordId(id: string): Record<string, unknown> | null {
   }
 }
 
-const DUGBEE_INTERFACE_NAME_PATTERN = String.raw`(?:dug\s*bee|dugbee|dugbe|dub\s*bee|dubbee|dubbe|doug\s*bee|dougbee|dougbe|duck\s*bee|duckbee|coe|c\s*o\s*e|cognitive\s+operating\s+environment|the\s+bee|bee)`;
-
 function stripDugBeeAddress(text: string): string {
-  const interfaceName = DUGBEE_INTERFACE_NAME_PATTERN;
-  const cleaned = text
-    .trim()
-    .replace(new RegExp(`^(?:hey|hi|hello|ok|okay)[\\s,;:.-]+${interfaceName}[\\s,;:.-]+`, 'i'), '')
-    .replace(new RegExp(`^${interfaceName}[\\s,;:.-]+`, 'i'), '')
-    .trim();
-  return cleaned || text.trim();
+  return stripDugBeeAddressFromText(text);
 }
 
 function parseChatResponseReadbackRequest(input: string): { index: number } | null {
@@ -491,9 +493,7 @@ function parseChatResponseReadbackRequest(input: string): { index: number } | nu
 }
 
 function isDugBeeWakeOnly(text: string): boolean {
-  const interfaceName = DUGBEE_INTERFACE_NAME_PATTERN;
-  return new RegExp(`^(?:(?:hey|hi|hello|ok|okay)[\\s,;:.-]+)?${interfaceName}[\\s,;:.-]*$`, 'i')
-    .test(text.trim());
+  return isSharedDugBeeWakeOnly(text);
 }
 
 function getDugBeeAppIdentityResponse(input: string): string | null {
@@ -1974,9 +1974,9 @@ function isLikelyMisheardWorkspaceNav(input: string): boolean {
 }
 
 function normalizeDugBeeVoiceTranscript(text: string): string {
-  return text
-    .replace(/[’‘]/g, "'")
-    .replace(/\b(?:dug\s*bee|doug\s*bee|duck\s*bee|dog\s*bee|dogbee|bug\s*bee|dub\s*bee|dugby|dougby)\b/gi, 'DugBee')
+  const cleaned = text
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/\b(?:dug\s*bee|dug\s*be|dugg\s*bee|doug\s*bee|doug\s*be|duck\s*bee|dog\s*bee|dogbee|bug\s*bee|dub\s*bee|duff\s*bee|duffbee|duffy\s*bee|dugby|dougby)\b/gi, 'DugBee')
     .replace(/\b(?:more\s+(?:a\s*i|ai|eye)|moreai)\b/gi, 'More AI')
     .replace(/\b(?:c\s*o\s*e|co\s*e)\b/gi, 'COE')
     .replace(/\btalk\s+(?:two|too|2)\b/gi, 'Talk To')
@@ -1987,6 +1987,7 @@ function normalizeDugBeeVoiceTranscript(text: string): string {
     .replace(/\b(?:a\s*i|ai)\s+columns?\b/gi, 'AI Colosseum')
     .replace(/\s+/g, ' ')
     .trim();
+  return canonicalizeDugBeeWakeText(cleaned);
 }
 
 function normalizeAssistantDirectedVoiceText(text: string): string {
@@ -1998,8 +1999,7 @@ function normalizeAssistantDirectedVoiceText(text: string): string {
 }
 
 function hasDugBeeWakePhrase(text: string): boolean {
-  const normalized = normalizeAssistantDirectedVoiceText(text);
-  return /^(?:(?:hey|ok|okay|hi|hello)\s+)?(?:dugbee|more ai|coe)\b/.test(normalized);
+  return hasSharedDugBeeWakePhrase(text);
 }
 
 function hasModelWakePhrase(text: string): boolean {
@@ -2509,6 +2509,66 @@ export default function BeeStrip() {
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const isListeningRef = useRef(false);
   const localBrainOfflineNoticeLastSeenAtRef = useRef(0);
+  const pendingDugBeeReplyUntilRef = useRef(0);
+  const pendingDugBeeActionRef = useRef<DugBeePendingVoiceAction | null>(null);
+  const [pendingDugBeeReplyLabel, setPendingDugBeeReplyLabel] = useState('');
+  const [voiceLog, setVoiceLog] = useState<VoiceExchange[]>([]);
+  const [showVoiceLog, setShowVoiceLog] = useState(false);
+
+  const appendVoiceLogEntry = useCallback((entry: Omit<VoiceExchange, 'id' | 'ts'>) => {
+    const exchange: VoiceExchange = {
+      id: crypto.randomUUID(),
+      ts: Date.now(),
+      ...entry,
+    };
+    setVoiceLog(prev => [...prev.slice(-99), exchange]);
+    setShowVoiceLog(true);
+  }, []);
+
+  const clearPendingDugBeeReply = useCallback(() => {
+    pendingDugBeeReplyUntilRef.current = 0;
+    pendingDugBeeActionRef.current = null;
+    setPendingDugBeeReplyLabel('');
+  }, []);
+
+  const markPendingDugBeeReply = useCallback((label: string, ttlMs = 120_000, prompt = label) => {
+    const action = buildDugBeePendingVoiceAction({
+      prompt,
+      action: 'provider_handoff',
+      expectedAnswerType: 'provider_choice',
+      ttlMs,
+    });
+    pendingDugBeeActionRef.current = action;
+    pendingDugBeeReplyUntilRef.current = action.expiresAt;
+    setPendingDugBeeReplyLabel(label);
+    voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'waiting_for_answer');
+  }, []);
+
+  const hasActivePendingDugBeeReply = useCallback(() => {
+    const expiresAt = pendingDugBeeActionRef.current?.expiresAt ?? pendingDugBeeReplyUntilRef.current;
+    if (Date.now() <= expiresAt) return true;
+    if (pendingDugBeeReplyUntilRef.current) clearPendingDugBeeReply();
+    return false;
+  }, [clearPendingDugBeeReply]);
+
+  const syncPendingDugBeeReplyFromResponse = useCallback((response: string) => {
+    const normalized = response.toLowerCase();
+    if (
+      /\bwhich\s+(?:available\s+)?api\s+provider\b/.test(normalized) ||
+      /\breply\s+with\b[\s\S]{0,160}\b(?:chatgpt|chat gpt|claude|deepseek|deep seek|gemini|openrouter|open router|mistral)\b/.test(normalized)
+    ) {
+      markPendingDugBeeReply('Waiting for provider choice', 120_000, response);
+      appendVoiceLogEntry({
+        userText: 'DugBee asked a follow-up',
+        answer: response,
+        brainName: 'DugBee',
+        brainIcon: 'DB',
+        kind: 'pending',
+      });
+      return;
+    }
+    clearPendingDugBeeReply();
+  }, [appendVoiceLogEntry, clearPendingDugBeeReply, markPendingDugBeeReply]);
 
   // Persist conversation mode preference and keep ref in sync
   useEffect(() => {
@@ -2525,10 +2585,6 @@ export default function BeeStrip() {
 
   // ── Voice chat log — running Q&A with the selected brain ─────────────────────
   // Shown in the expandable panel below the bee-brain-row indicator.
-  const [voiceLog, setVoiceLog]         = useState<VoiceExchange[]>([]);
-  const [showVoiceLog, setShowVoiceLog] = useState(false);
-
-
   // ── Active brain routing indicator — syncs with TalkToSelector via localStorage ──
   const [activeBrainId, setActiveBrainId] = useState<string>(() => {
     try { return localStorage.getItem('bee_talk_to_active') ?? 'dugbee_local'; } catch { return 'dugbee_local'; }
@@ -4601,6 +4657,22 @@ export default function BeeStrip() {
     const requestId = options.requestId ?? generateSessionId();
     const isCurrentBeeRequest = () => beeRequestSeqRef.current === requestSeq;
     const cleanedTrimmed = stripDugBeeAddress(trimmed);
+    const isPotentialHandoffReply =
+      isDugBeeContinuationReply(cleanedTrimmed) || isLikelyHandoffProviderReply(cleanedTrimmed);
+    const isReplyToPendingDugBee =
+      hasActivePendingDugBeeReply() &&
+      isPotentialHandoffReply;
+    if (isReplyToPendingDugBee) {
+      voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'execution_started');
+      appendVoiceLogEntry({
+        userText: stripDugBeeAddress(trimmed),
+        answer: pendingDugBeeReplyLabel || 'Accepted pending DugBee reply',
+        brainName: 'You',
+        brainIcon: 'YOU',
+        kind: 'reply',
+      });
+    }
+    if (!isReplyToPendingDugBee) clearPendingDugBeeReply();
     if (isMoreAiSafeModeEnabled()) {
       const selectedBrainId = (() => {
         try { return localStorage.getItem('bee_talk_to_active') ?? 'dugbee_local'; } catch { return 'dugbee_local'; }
@@ -4766,7 +4838,11 @@ export default function BeeStrip() {
     }
 
     const pendingHandoff = await invoke<unknown>('dugbee_brain_get_handoff_proposal').catch(() => null);
-    if (pendingHandoff) {
+    if (pendingHandoff && !isPotentialHandoffReply) {
+      await invoke('dugbee_brain_decline_handoff').catch(() => null);
+      logBeeEvent('handoff.declined', 'new_local_request');
+    }
+    if (pendingHandoff && isPotentialHandoffReply) {
       setBeeState('thinking');
       setResponseText('');
       setIntentLabel('handoff');
@@ -4782,6 +4858,8 @@ export default function BeeStrip() {
         const displayResponse = applyDugBeeSessionResponseRules(res, res.response);
         setBeeState('speaking');
         setResponseText(displayResponse);
+        syncPendingDugBeeReplyFromResponse(displayResponse);
+        voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'completed');
         setIntentLabel(res.intent ?? 'handoff_reply');
         markCoeFirstText();
         logBeeEvent('skill.completed', res.source, JSON.stringify({ intent: res.intent ?? 'handoff_reply' }));
@@ -4806,6 +4884,8 @@ export default function BeeStrip() {
         const response = `I could not complete that handoff: ${safeError || 'unknown error'}. I stayed on local DugBee.`;
         setBeeState('alert');
         setResponseText(response);
+        clearPendingDugBeeReply();
+        voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'blocked');
         setIntentLabel('handoff:error');
         markCoeFirstText();
         logBeeEvent('skill.failed', 'brain_handoff_reply', safeError);
@@ -5228,7 +5308,7 @@ export default function BeeStrip() {
               logBeeEvent('network.failed', 'weather_open_meteo', JSON.stringify({ tool: liveContextIntent.tool }));
               answer = {
                 response,
-                speechText: '',
+                speechText: response,
                 source: 'weather_open_meteo',
                 status: 'error',
                 intent: liveContextIntent,
@@ -5315,6 +5395,8 @@ export default function BeeStrip() {
 
       setBeeState(answer.status === 'ok' ? 'speaking' : 'alert');
       setResponseText(answer.response);
+      if (answer.intent.topic === 'weather') clearPendingDugBeeReply();
+      else syncPendingDugBeeReplyFromResponse(answer.response);
       markCoeFirstText();
       setIntentLabel(answer.intent.tool);
       invoke('bee_log_turn', {
@@ -6006,16 +6088,13 @@ export default function BeeStrip() {
           return { icon: '🤖', name: lbl || id };
         })();
         if (curBrainLabel) {
-          const exchange: VoiceExchange = {
-            id: crypto.randomUUID(),
+          appendVoiceLogEntry({
             userText: stripDugBeeAddress(activeText),
             answer: displayResponse,
             brainName: curBrainLabel.name,
             brainIcon: curBrainLabel.icon,
-            ts: Date.now(),
-          };
-          setVoiceLog(prev => [...prev, exchange]);
-          setShowVoiceLog(true); // auto-open log when first exchange arrives
+            kind: 'exchange',
+          });
         }
 
       }
@@ -6063,7 +6142,7 @@ export default function BeeStrip() {
       finishCoeLatencyTurn('failed');
       setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 3000);
     }
-  }, [applyDugBeeVisualAction, beeReminders, beeState, finishCoeLatencyTurn, isMuted, markCoeFirstText, markTtsStartupStatus, speak]);
+  }, [appendVoiceLogEntry, applyDugBeeVisualAction, beeReminders, beeState, clearPendingDugBeeReply, finishCoeLatencyTurn, hasActivePendingDugBeeReply, isMuted, markCoeFirstText, markTtsStartupStatus, pendingDugBeeReplyLabel, speak, syncPendingDugBeeReplyFromResponse]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') { handleSubmit(inputValue); setInputValue(''); }
@@ -6536,7 +6615,8 @@ export default function BeeStrip() {
         stopListening();
         return;
       }
-      if (!manual && conversationModeRef.current && !shouldAcceptAutomaticVoiceTranscript(text)) {
+      const acceptsPendingContinuation = hasActivePendingDugBeeReply() && isDugBeeContinuationReply(text);
+      if (!manual && conversationModeRef.current && !acceptsPendingContinuation && !shouldAcceptAutomaticVoiceTranscript(text)) {
         setIntentLabel('voice:ambient ignored');
         silenceStartRef.current = Date.now();
         noSpeechRestart = true;
@@ -6626,14 +6706,18 @@ export default function BeeStrip() {
           && noSpeechRestart
           && !manual
           && conversationModeRef.current
-          && shouldAcceptAutomaticVoiceTranscript(latestInterimText),
+          && (
+            shouldAcceptAutomaticVoiceTranscript(latestInterimText) ||
+            (hasActivePendingDugBeeReply() && isDugBeeContinuationReply(latestInterimText))
+          ),
       );
       if (!handledFinalResult && latestInterimText && (!noSpeechRestart || acceptedAutomaticFallback)) {
         const fallbackText = normalizeDugBeeVoiceTranscript(latestInterimText);
         latestInterimText = '';
         setInputValue('');
         if (fallbackText && !isLikelyDugBeeEcho(fallbackText, currentSpokenTextRef.current)) {
-          if (!manual && conversationModeRef.current && !shouldAcceptAutomaticVoiceTranscript(fallbackText)) {
+          const acceptsPendingFallback = hasActivePendingDugBeeReply() && isDugBeeContinuationReply(fallbackText);
+          if (!manual && conversationModeRef.current && !acceptsPendingFallback && !shouldAcceptAutomaticVoiceTranscript(fallbackText)) {
             setIntentLabel('voice:ambient ignored');
             silenceStartRef.current = Date.now();
             noSpeechRestart = true;
@@ -6680,7 +6764,7 @@ export default function BeeStrip() {
       setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 5000);
       stopListening();
     }
-  }, [isMuted, stopListening, handleSubmit, t]);
+  }, [isMuted, stopListening, handleSubmit, hasActivePendingDugBeeReply, t]);
 
   // Keep ref current so the conv-mode auto-reopen can always call latest startPTT
   startPTTRef.current = startPTT;
@@ -7148,6 +7232,16 @@ export default function BeeStrip() {
             aria-pressed={isListening}
             style={{ flexShrink: 0 }}
           >{isListening ? '🎙️' : '🎤'}</button>
+
+          {pendingDugBeeReplyLabel && (
+            <span
+              className="bee-pending-reply"
+              title="DugBee is waiting for your answer. You can say yes, go ahead, continue, or name an available provider."
+              aria-live="polite"
+            >
+              {pendingDugBeeReplyLabel}
+            </span>
+          )}
 
           {voiceInputStatusVisible && (
             <span

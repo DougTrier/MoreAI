@@ -41,6 +41,7 @@
     "test:bee-tts-piper-offline": "node scripts/test_bee_tts_real_sidecar.cjs --force-piper-offline",
     "test:bee-tts-browser-audio": "node scripts/test_bee_tts_real_browser_audio.cjs",
     "test:dugbee-nav": "node scripts/test_dugbee_navigation_contract.cjs",
+    "test:dugbee-ide-final": "node scripts/test_dugbee_wake_ide_contract.cjs",
     "test:dugbee-personality": "node scripts/test_dugbee_personality_contract.cjs",
     "test:dugbee-request-fallback": "node scripts/test_dugbee_request_fallback_contract.cjs",
     "test:add-model-enterprise": "node scripts/test_add_model_enterprise_contract.cjs",
@@ -72,6 +73,7 @@
     "e2e:first-run-onboarding": "playwright test e2e/first-run-onboarding.spec.ts",
     "e2e:model-selection": "playwright test e2e/model-selection-matrix.spec.ts",
     "e2e:ide-release-blockers": "playwright test e2e/ide-release-blockers.spec.ts",
+    "e2e:ide-world-class": "playwright test e2e/ide-world-class-layout.spec.ts",
     "e2e:smoke": "playwright test e2e/smoke.spec.ts",
     "e2e:coe-phase15": "playwright test e2e/coe-phase15.spec.ts",
     "report:phase15": "node scripts/generate_phase15_playwright_report.cjs",
@@ -112,5 +114,5 @@
     "typescript": "~5.8.3",
     "vite": "^7.0.4"
   },
-  "description": "A governed AI execution platform — local-first, multi-model parallel execution, staged Conductor orchestration, and self-auditing IDE"
+  "description": "A governed AI execution platform - local-first, multi-model parallel execution, staged Conductor orchestration, and self-auditing IDE"
 }

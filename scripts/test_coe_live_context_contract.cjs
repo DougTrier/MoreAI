@@ -10,6 +10,7 @@ const sourcePath = path.join(libRoot, 'coeLiveContextContract.ts');
 const beeStripSource = fs.readFileSync(path.join(root, 'src', 'components', 'BeeStrip.tsx'), 'utf8');
 const beeCssSource = fs.readFileSync(path.join(root, 'src', 'components', 'BeeStrip.css'), 'utf8');
 const beeSource = fs.readFileSync(path.join(root, 'src-tauri', 'src', 'commands', 'bee.rs'), 'utf8');
+const dugBeeBrainSource = fs.readFileSync(path.join(root, 'src-tauri', 'src', 'commands', 'dugbee_brain.rs'), 'utf8');
 const rustSource = fs.readFileSync(path.join(root, 'src-tauri', 'src', 'commands', 'live_context.rs'), 'utf8');
 const rustGeocodeSource = fs.readFileSync(path.join(root, 'src-tauri', 'src', 'commands', 'location_geocode.rs'), 'utf8');
 const rustModSource = fs.readFileSync(path.join(root, 'src-tauri', 'src', 'commands', 'mod.rs'), 'utf8');
@@ -92,6 +93,9 @@ assert.equal(classifyLiveContextRequest("What's the weather tomorrow?").tool, 'w
 assert.equal(classifyLiveContextRequest("What's the 10 day outlook?").forecastDays, 10);
 assert.equal(classifyLiveContextRequest('Is it going to rain?').tool, 'weather.precipitation_risk');
 assert.equal(classifyLiveContextRequest('Is it going to rain?').weatherPhenomenon, 'rain');
+assert.equal(classifyLiveContextRequest('Will it rain tonight?').tool, 'weather.precipitation_risk');
+assert.equal(classifyLiveContextRequest('Will it rain tonight?').dayOffset, 0);
+assert.equal(classifyLiveContextRequest('Will it rain tonight?').weatherPhenomenon, 'rain');
 assert.equal(classifyLiveContextRequest('Is it going to snow?').weatherPhenomenon, 'snow');
 assert.equal(classifyLiveContextRequest('Any hail tonight?').weatherPhenomenon, 'hail');
 assert.equal(classifyLiveContextRequest('Will there be lightning?').weatherPhenomenon, 'lightning');
@@ -240,6 +244,8 @@ assert.ok(tomorrowAnswer.response.includes('Precipitation chance is 65%'));
 const rainAnswer = composeWeatherLiveContextAnswer(classifyLiveContextRequest('Is it going to rain?'), weatherResult, savedLocation);
 assert.ok(rainAnswer.response.includes('peak chance'));
 assert.ok(!rainAnswer.response.includes('Open-Meteo'));
+const rainTonightAnswer = composeWeatherLiveContextAnswer(classifyLiveContextRequest('Will it rain tonight?'), weatherResult, savedLocation);
+assert.equal(rainTonightAnswer.speechText, rainTonightAnswer.response, 'Rain tonight should stay a speakable local weather answer');
 
 const snowAnswer = composeWeatherLiveContextAnswer(classifyLiveContextRequest('Is it going to snow?'), weatherResult, savedLocation);
 assert.ok(snowAnswer.response.includes('I do not see snow'), 'Rainy forecast must not be answered as snow');
@@ -366,8 +372,9 @@ assert.ok(sportsDebugAnswer.response.includes('Source: ESPN'));
 
 const newsAnswer = composeNewsEventsProviderUnavailable(classifyLiveContextRequest('What are the important news topics for today?'), savedLocation);
 assert.equal(newsAnswer.status, 'needs_provider');
-assert.ok(newsAnswer.response.includes('do not have a live news or events provider configured yet'));
-assert.ok(newsAnswer.response.includes('publisher, timestamp, URL'));
+assert.ok(newsAnswer.response.includes('could not reach the built-in live news source'));
+assert.ok(newsAnswer.response.includes('lowest-cost capable model'));
+assert.ok(newsAnswer.response.includes('return to local DugBee'));
 assert.equal(applyCoeSpeechPolicy(newsAnswer.response).blocked, false);
 
 assert.ok(beeStripSource.includes('classifyLiveContextRequest'), 'BeeStrip must intercept weather/news/events/sports requests');
@@ -390,8 +397,14 @@ assert.ok(beeCssSource.includes('@media (max-width: 560px)'), 'Weather alert pop
 assert.ok(beeCssSource.includes('pointer-events: auto'), 'Weather alert card/actions must remain clickable above the overlay');
 assert.ok(beeStripSource.includes('get_location_profile'), 'Weather alerts must use the saved app location profile');
 assert.ok(beeStripSource.includes('toRecentLiveIntents(recentIntentsRef.current)'), 'BeeStrip must route live context through the Phase 14D session intent trail');
+assert.ok(beeStripSource.includes('pendingHandoff && !isPotentialHandoffReply'), 'Fresh local requests must not be swallowed by stale API handoff prompts');
+assert.ok(beeStripSource.includes("await invoke('dugbee_brain_decline_handoff').catch(() => null);"), 'Fresh local requests must cancel stale pending handoffs before continuing');
+assert.ok(beeStripSource.includes("if (answer.intent.topic === 'weather') clearPendingDugBeeReply();"), 'Weather answers must not leave DugBee waiting for an API provider choice');
+assert.ok(beeStripSource.includes('speechText: response,'), 'Weather provider fallback failures must still be speakable locally');
 assert.ok(beeSource.includes('lookup_weather_alerts_live_context'), 'Legacy DugBee weather alert branch must route through the live-context NWS alert source of truth');
 assert.ok(!beeSource.includes('dugbee_skills::get_weather_alerts(ul.lat, ul.lon)'), 'Legacy DugBee weather alert branch must not call the old direct NWS helper');
+assert.ok(dugBeeBrainSource.includes('Instant::now().duration_since(*started).as_secs() <= proposal.expires_in_secs'), 'Rust handoff proposals must honor their expiry window');
+assert.ok(dugBeeBrainSource.includes('let _ = dugbee_brain_decline_handoff();\n    None'), 'Unrelated input must cancel a pending handoff and continue through normal local routing');
 
 assert.ok(rustSource.includes('https://api.open-meteo.com/v1/forecast'), 'Rust weather command must use Open-Meteo forecast API');
 assert.ok(rustSource.includes('https://api.weather.gov/alerts/active?point={lat},{lon}'), 'Rust weather alert command must use National Weather Service active alerts by point');

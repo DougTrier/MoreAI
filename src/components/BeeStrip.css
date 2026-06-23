@@ -1315,6 +1315,24 @@
   color: #fde68a;
 }
 
+.bee-pending-reply {
+  flex: 0 1 auto;
+  max-width: 150px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 999px;
+  border: 1px solid rgba(96,165,250,0.45);
+  background: rgba(30,64,175,0.26);
+  color: #bfdbfe;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  padding: 5px 7px;
+}
+
 /* ── Conversation mode button ── */
 .bee-conv-btn {
   display: flex;

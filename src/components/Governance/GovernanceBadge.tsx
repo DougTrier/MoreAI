@@ -1,11 +1,11 @@
 // Intentionally retained: dormant component pending future phase.
-// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright (c) 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
- * GovernanceBadge.tsx — Universal Trier OS Governance Pack
+ * GovernanceBadge.tsx - Universal Trier OS Governance Pack
  * =========================================================
  * Small color-coded shield in the app header indicating trust posture.
- * Click ? opens Settings ? Governance.
+ * Click opens Settings > Governance.
  */
 
 import { useEffect, useState } from 'react';

@@ -1,8 +1,8 @@
 // Intentionally retained: dormant component pending future phase.
-// Copyright � 2026 Doug Trier / Trier OS. All Rights Reserved.
+// Copyright (c) 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
- * ProviderMatrix.tsx � Shared model picker for music studio.
+ * ProviderMatrix.tsx - Shared model picker for music studio.
  * ============================================================
  * See PLAN_PROVIDER_MATRIX.md. Currently used by Music Studio.
  * 3D / Game / Avatar studios are permanently removed.
@@ -52,23 +52,23 @@ interface Props {
   onModelSelect: (modelId: string, provider: string) => void;
   selectedModelId?: string;
   capabilities?: string[];
-  /** Phase 19D � when set, filter rows to models in this vertical bucket only.
+  /** Phase 19D - when set, filter rows to models in this vertical bucket only.
    *  Overrides the default capability lookup from studio_capabilities. */
   verticalBucket?: 'chat' | 'pictures' | 'audio' | 'video';
   intentPrompt?: string;
 }
 
 const HEALTH_BADGE: Record<HealthStatus, { icon: string; label: string; cls: string }> = {
-  verified:       { icon: '?', label: 'Verified',        cls: 'pm-h-ok' },
-  untested:       { icon: '??', label: 'Untested',        cls: 'pm-h-warn' },
-  access_denied:  { icon: '??', label: 'Access denied',   cls: 'pm-h-bad' },
-  tier_required:  { icon: '??', label: 'Tier required',   cls: 'pm-h-warn' },
-  region_blocked: { icon: '??', label: 'Region blocked',  cls: 'pm-h-bad' },
-  deprecated:     { icon: '??', label: 'Deprecated',      cls: 'pm-h-bad' },
-  errored:        { icon: '?', label: 'Errored',         cls: 'pm-h-bad' },
+  verified:       { icon: 'OK', label: 'Verified',        cls: 'pm-h-ok' },
+  untested:       { icon: 'NEW', label: 'Untested',        cls: 'pm-h-warn' },
+  access_denied:  { icon: 'DENY', label: 'Access denied',   cls: 'pm-h-bad' },
+  tier_required:  { icon: 'TIER', label: 'Tier required',   cls: 'pm-h-warn' },
+  region_blocked: { icon: 'REG', label: 'Region blocked',  cls: 'pm-h-bad' },
+  deprecated:     { icon: 'OLD', label: 'Deprecated',      cls: 'pm-h-bad' },
+  errored:        { icon: 'ERR', label: 'Errored',         cls: 'pm-h-bad' },
 };
 
-// Phase 19D � vertical bucket ? capability list mapping (mirrors backend
+// Phase 19D - vertical bucket to capability list mapping (mirrors backend
 // capability_map.json). Used to filter Provider Matrix rows when verticalBucket
 // is set on the component.
 const BUCKET_CAPS: Record<string, string[]> = {
@@ -118,7 +118,7 @@ export default function ProviderMatrix({
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  // Phase 19D � listen for catalog updates to auto-refresh when new models appear or
+  // Phase 19D - listen for catalog updates to auto-refresh when new models appear or
   // existing ones are deprecated server-side.
   // Uses a mountedRef so the unlisten is captured even if the component unmounts
   // in the brief window before the async import + listen promises resolve.
@@ -126,7 +126,7 @@ export default function ProviderMatrix({
   useEffect(() => {
     let cancelled = false;
     import('../../lib/tauriEvents').then(({ listen }) => {
-      if (cancelled) return; // component already unmounted � skip registration
+      if (cancelled) return; // component already unmounted; skip registration
       listen<unknown>('catalog:updated', () => { void refresh(); }).then(unl => {
         if (cancelled) { unl(); return; } // unmounted between listen() and .then()
         catalogUnlistenRef.current = unl;
@@ -142,7 +142,7 @@ export default function ProviderMatrix({
   const [recommendation, setRecommendation] = useState<{model: string, provider: string, conf: number, reason: string} | null>(null);
   
   useEffect(() => {
-    // Recommendation engine � music studio only (3D/Game/Avatar permanently removed)
+    // Recommendation engine - music studio only (3D/Game/Avatar permanently removed)
     setRecommendation(null);
   }, [intentPrompt, studioId]);
 
@@ -189,7 +189,7 @@ export default function ProviderMatrix({
             {t('pm.showAll', 'Show all (incl. denied / deprecated)')}
           </label>
           <button className="pm-btn pm-btn-rescan" onClick={refresh} disabled={loading}>
-            {loading ? t('common.loading', 'Loading�') : t('common.refresh', 'Refresh')}
+            {loading ? t('common.loading', 'Loading...') : t('common.refresh', 'Refresh')}
           </button>
         </div>
       </div>
@@ -212,11 +212,11 @@ export default function ProviderMatrix({
       )}
 
       {loading && rows.length === 0 ? (
-        <div className="pm-empty">{t('common.loading', 'Loading�')}</div>
+        <div className="pm-empty">{t('common.loading', 'Loading...')}</div>
       ) : Object.keys(grouped).length === 0 ? (
         <div className="pm-empty">
           <p>{t('pm.noProviders', 'No providers configured for this studio yet.')}</p>
-          <p className="pm-empty-sub">{t('pm.noProvidersHint', 'Click')} <strong>{t('pm.setupProvider', 'Set up provider')}</strong> {t('pm.noProvidersSettings', 'in Settings ? Services to add one.')}</p>
+          <p className="pm-empty-sub">{t('pm.noProvidersHint', 'Click')} <strong>{t('pm.setupProvider', 'Set up provider')}</strong> {t('pm.noProvidersSettings', 'in Settings > Services to add one.')}</p>
         </div>
       ) : (
         <div className="pm-groups">
@@ -251,7 +251,7 @@ export default function ProviderMatrix({
                         <td className="pm-provider">{r.provider}</td>
                         <td className="pm-backend">{r.backend}</td>
                         <td className="pm-quality" title={r.quality_strengths ?? ''}>
-                          {r.quality_strengths ?? '�'}
+                          {r.quality_strengths ?? '-'}
                         </td>
                         <td className="pm-cost">{formatPricing(r.pricing)}</td>
                         <td className="pm-actions">

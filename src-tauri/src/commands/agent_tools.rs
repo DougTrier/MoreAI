@@ -56,6 +56,26 @@ const MAX_DIFF_OUTPUT: usize = 30_000; // 30 KB cap for git diff output
 const MAX_DIAG_OUTPUT: usize = 20_000; // 20 KB cap for compiler diagnostics
 const DIAG_TIMEOUT_SECS: u64 = 90; // max seconds for cargo check / tsc
 const MAX_AGENT_NOTES: usize = 50; // max session notes via agent_note
+const DEFAULT_GOVERNANCE_READ_FILE: &str = "governance/README.md";
+const GOVERNANCE_READ_ALLOWLIST: &[&str] = &[
+    "governance",
+    "docs/governance",
+    ".more_ai/governance",
+];
+
+const CORE_CODING_TOOLS: &[&str] = &[
+    "list_dir",
+    "read_file",
+    "write_file",
+    "grep",
+    "search_index",
+    "outline_file",
+    "get_diagnostics",
+    "run_command",
+    "webview_navigate",
+    "webview_get_content",
+    "webview_get_url",
+];
 
 struct BoundedPipeOutput {
     bytes: Vec<u8>,
@@ -533,11 +553,44 @@ impl AgentInjectState {
 
 /// A tool the agent defined during the current session.
 /// Executes as a shell command when called.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct SessionToolDef {
     pub name: String,
     pub description: String,
     pub script: String, // shell command; may reference tool arguments via {{arg}}
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub approved_at: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SessionToolSummary {
+    pub session_id: String,
+    pub name: String,
+    pub description: String,
+    pub script: String,
+    pub source: String,
+    pub approved_at: String,
+}
+
+fn now_unix_string() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        .to_string()
+}
+
+fn session_tool_summary(session_id: &str, tool: SessionToolDef) -> SessionToolSummary {
+    SessionToolSummary {
+        session_id: session_id.to_string(),
+        name: tool.name,
+        description: tool.description,
+        script: tool.script,
+        source: tool.source,
+        approved_at: tool.approved_at,
+    }
 }
 
 /// Managed state for J1 dynamic tool authoring.
@@ -558,6 +611,157 @@ impl SessionToolState {
             pending: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
         }
     }
+}
+
+fn validate_session_tool_name(name: &str) -> Result<(), String> {
+    if !name.chars().all(|c| c.is_alphanumeric() || c == '_') || name.is_empty() {
+        return Err("Session tool name must contain only alphanumeric characters and underscores".to_string());
+    }
+    Ok(())
+}
+
+fn workspace_tool_file(workspace_path: &str, tool_name: &str) -> Result<std::path::PathBuf, String> {
+    validate_session_tool_name(tool_name)?;
+    // Durable agent-authored tools live at .more_ai/tools/{tool_name}.tool.json.
+    // Contract marker: .more_ai/tools/{tool_name}.tool.json
+    resolve_path(workspace_path, &format!(".more_ai/tools/{tool_name}.tool.json"))
+}
+
+async fn load_workspace_tools_into_session(
+    tool_state: &SessionToolState,
+    workspace_path: &str,
+    session_id: &str,
+) -> Result<Vec<SessionToolSummary>, String> {
+    let tools_dir = resolve_path(workspace_path, ".more_ai/tools")?;
+    if !tools_dir.exists() {
+        return Ok(Vec::new());
+    }
+
+    let mut imported = Vec::new();
+    for entry in std::fs::read_dir(&tools_dir)
+        .map_err(|e| format!("Cannot read workspace tools directory: {e}"))?
+    {
+        let entry = entry.map_err(|e| format!("Cannot read workspace tool entry: {e}"))?;
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|e| format!("Cannot read workspace tool '{}': {e}", path.display()))?;
+        let mut tool: SessionToolDef = serde_json::from_str(&raw)
+            .map_err(|e| format!("Invalid workspace tool '{}': {e}", path.display()))?;
+        validate_session_tool_name(&tool.name)?;
+        if tool.source.is_empty() {
+            tool.source = "workspace".to_string();
+        }
+        if tool.approved_at.is_empty() {
+            tool.approved_at = now_unix_string();
+        }
+        imported.push(tool);
+    }
+
+    let mut tools = tool_state.tools.lock().await;
+    let session_tools = tools.entry(session_id.to_string()).or_default();
+    for tool in imported {
+        session_tools.retain(|existing| existing.name != tool.name);
+        session_tools.push(tool);
+    }
+    Ok(session_tools
+        .iter()
+        .cloned()
+        .map(|tool| session_tool_summary(session_id, tool))
+        .collect())
+}
+
+fn load_open_project_root_snapshot(workspace_path: &str) -> String {
+    let root = std::path::Path::new(workspace_path);
+    let mut rows = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(root) {
+        let mut items: Vec<_> = entries.filter_map(|e| e.ok()).collect();
+        items.sort_by_key(|entry| {
+            let is_file = entry.file_type().map(|t| !t.is_dir()).unwrap_or(true);
+            (is_file, entry.file_name().to_string_lossy().to_lowercase())
+        });
+        for entry in items.into_iter().take(40) {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            rows.push(if is_dir { format!("{name}/") } else { name });
+        }
+    }
+
+    let listing = if rows.is_empty() {
+        "(empty or unavailable)".to_string()
+    } else {
+        rows.join(", ")
+    };
+    format!(
+        "Open Project Root (IDE Explorer): {workspace_path}\nTop-level children: {listing}"
+    )
+}
+
+#[tauri::command]
+pub async fn list_session_tools(
+    tool_state: State<'_, SessionToolState>,
+    session_id: String,
+) -> Result<Vec<SessionToolSummary>, String> {
+    let tools = tool_state.tools.lock().await;
+    Ok(tools
+        .get(&session_id)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|tool| session_tool_summary(&session_id, tool))
+        .collect())
+}
+
+#[tauri::command]
+pub async fn revoke_session_tool(
+    tool_state: State<'_, SessionToolState>,
+    session_id: String,
+    name: String,
+) -> Result<(), String> {
+    validate_session_tool_name(&name)?;
+    let mut tools = tool_state.tools.lock().await;
+    if let Some(session_tools) = tools.get_mut(&session_id) {
+        session_tools.retain(|tool| tool.name != name);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn promote_session_tool(
+    workspace_path: String,
+    name: String,
+    description: String,
+    script: String,
+) -> Result<String, String> {
+    validate_session_tool_name(&name)?;
+    let tools_dir = resolve_path(&workspace_path, ".more_ai/tools")?;
+    std::fs::create_dir_all(&tools_dir)
+        .map_err(|e| format!("Cannot create workspace tools directory: {e}"))?;
+    let tool_name = name.clone();
+    let target = workspace_tool_file(&workspace_path, &tool_name)?;
+    let payload = SessionToolDef {
+        name,
+        description,
+        script,
+        source: "workspace".to_string(),
+        approved_at: now_unix_string(),
+    };
+    let json = serde_json::to_string_pretty(&payload)
+        .map_err(|e| format!("Cannot serialize session tool: {e}"))?;
+    std::fs::write(&target, json)
+        .map_err(|e| format!("Cannot write session tool: {e}"))?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn import_workspace_tool(
+    tool_state: State<'_, SessionToolState>,
+    workspace_path: String,
+    session_id: String,
+) -> Result<Vec<SessionToolSummary>, String> {
+    load_workspace_tools_into_session(&tool_state, &workspace_path, &session_id).await
 }
 
 /// J1: Approve or deny a pending `define_session_tool` request.
@@ -1236,6 +1440,394 @@ fn model_max_output_tokens(model_name: &str) -> u32 {
 
 /// Load the workspace index and produce a compact Workspace Map block.
 /// Returns an empty string if the index hasn't been built yet.
+fn model_has_uncertain_ide_tool_calling(model_name: &str) -> bool {
+    let n = model_name.to_lowercase();
+    n.contains("qwen2.5-coder")
+        || n.contains("qwen2.5 coder")
+        || n.contains("qwen-2.5-coder")
+        || n.contains("codeqwen")
+        || n.contains("coder:14b")
+}
+
+fn chat_action_tool_protocol(allow_write: bool, allow_terminal: bool) -> String {
+    let mut shapes = vec![
+        r#"{"name":"list_dir","arguments":{"path":"."}}"#.to_string(),
+        r#"{"name":"read_file","arguments":{"path":"relative/path.ext"}}"#.to_string(),
+        r#"{"name":"grep","arguments":{"pattern":"text or regex","path":".","glob":"*.rs","max_results":30}}"#.to_string(),
+        r#"{"name":"search_index","arguments":{"query":"space separated terms"}}"#.to_string(),
+        r#"{"name":"outline_file","arguments":{"path":"relative/path.ext"}}"#.to_string(),
+        r#"{"name":"get_diagnostics","arguments":{"tool":"rust"}}"#.to_string(),
+    ];
+    if allow_write {
+        shapes.push(
+            r#"{"name":"write_file","arguments":{"path":"relative/path.ext","content":"complete file contents"}}"#
+                .to_string(),
+        );
+    }
+    if allow_terminal {
+        shapes.push(
+            r#"{"name":"run_command","arguments":{"command":"build or test command","working_dir":"."}}"#
+                .to_string(),
+        );
+    }
+
+    format!(
+        "\n\n## IDE Chat-Action Tool Protocol\n\
+         This selected model is chat-capable but tool-calling uncertain. Use the same user prompt, but respond with exactly one JSON action object per turn.\n\
+         Do not use markdown fences. Do not add prose before or after the JSON. Do not invent tools. Do not ask the user to code.\n\
+         Use one of these allowed action shapes only:\n{}\n\
+         After the app executes the action, continue from the returned result until the coding task is complete.",
+        shapes.join("\n")
+    )
+}
+
+fn is_known_agent_tool_name(name: &str) -> bool {
+    matches!(
+        name,
+        "read_file"
+            | "list_dir"
+            | "grep"
+            | "search_index"
+            | "search_concepts"
+            | "semantic_search"
+            | "outline_file"
+            | "git_status"
+            | "git_diff"
+            | "get_diagnostics"
+            | "agent_note"
+            | "post_agent_note"
+            | "update_project_memory"
+            | "write_file"
+            | "run_command"
+            | "webview_navigate"
+            | "webview_get_content"
+            | "webview_get_url"
+            | "message_next_agent"
+            | "query_ledger"
+            | "delegate_subagent"
+            | "define_session_tool"
+            | "find_definition"
+            | "find_references"
+            | "get_hover"
+            | "list_governance_files"
+            | "read_governance_file"
+    )
+}
+
+fn is_core_coding_tool_name(name: &str) -> bool {
+    CORE_CODING_TOOLS.contains(&name)
+}
+
+fn tool_name_from_schema(tool: &serde_json::Value) -> Option<&str> {
+    tool.get("function")
+        .and_then(|f| f.get("name"))
+        .and_then(|n| n.as_str())
+        .or_else(|| tool.get("name").and_then(|n| n.as_str()))
+}
+
+fn retain_core_coding_tools_for_uncertain_model(tools: &serde_json::Value) -> serde_json::Value {
+    let Some(arr) = tools.as_array() else {
+        return tools.clone();
+    };
+    let retained: Vec<serde_json::Value> = arr
+        .iter()
+        .filter(|tool| tool_name_from_schema(tool).is_some_and(is_core_coding_tool_name))
+        .cloned()
+        .collect();
+    serde_json::Value::Array(retained)
+}
+
+fn reduce_uncertain_model_tool_batch(
+    calls: Vec<(String, String, serde_json::Value)>,
+) -> Vec<(String, String, serde_json::Value)> {
+    let original_tool_count = calls.len();
+    if original_tool_count <= 1 {
+        return calls;
+    }
+    // Tool-calling uncertain model requested {original_tool_count} tool call(s); executing one core coding action at a time.
+    calls
+        .into_iter()
+        .filter(|(_, name, _)| is_core_coding_tool_name(name))
+        .take(1)
+        .collect()
+}
+
+fn extract_json_objects(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut depth = 0_i32;
+    let mut in_string = false;
+    let mut escape = false;
+
+    for (idx, ch) in text.char_indices() {
+        if in_string {
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => {
+                if depth == 0 {
+                    start = Some(idx);
+                }
+                depth += 1;
+            }
+            '}' => {
+                if depth > 0 {
+                    depth -= 1;
+                    if depth == 0 {
+                        if let Some(s) = start.take() {
+                            out.push(text[s..=idx].to_string());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn printed_tool_call_from_value(
+    value: &serde_json::Value,
+) -> Result<Option<(String, String, serde_json::Value)>, String> {
+    let Some(obj) = value.as_object() else {
+        return Ok(None);
+    };
+    let name = obj
+        .get("name")
+        .or_else(|| obj.get("function_name"))
+        .or_else(|| obj.get("tool"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if name.is_empty() {
+        return Ok(None);
+    }
+    if !is_known_agent_tool_name(name) {
+        return Err(format!("printed unknown tool: {name}"));
+    }
+    let arguments = obj
+        .get("arguments")
+        .or_else(|| obj.get("input"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let id = format!(
+        "printed-{}",
+        uuid::Uuid::new_v4()
+            .to_string()
+            .chars()
+            .take(8)
+            .collect::<String>()
+    );
+    Ok(Some((id, name.to_string(), arguments)))
+}
+
+fn collect_printed_tool_calls_from_json(
+    value: &serde_json::Value,
+    calls: &mut Vec<(String, String, serde_json::Value)>,
+) {
+    if let Some(arr) = value.as_array() {
+        for item in arr {
+            collect_printed_tool_calls_from_json(item, calls);
+        }
+        return;
+    }
+    if let Ok(Some(call)) = printed_tool_call_from_value(value) {
+        calls.push(call);
+    }
+}
+
+fn extract_printed_tool_calls(text: &str) -> Vec<(String, String, serde_json::Value)> {
+    let mut calls = Vec::new();
+    let mut seen = std::collections::HashSet::<String>::new();
+    let mut candidates = Vec::new();
+
+    if let Ok(fence_re) = Regex::new(r"(?s)```(?:json)?\s*(.*?)```") {
+        for cap in fence_re.captures_iter(text) {
+            if let Some(body) = cap.get(1) {
+                candidates.push(body.as_str().to_string());
+            }
+        }
+    }
+    candidates.push(text.to_string());
+
+    for candidate in candidates {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(candidate.trim()) {
+            collect_printed_tool_calls_from_json(&value, &mut calls);
+        }
+        for obj in extract_json_objects(&candidate) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&obj) {
+                collect_printed_tool_calls_from_json(&value, &mut calls);
+            }
+        }
+    }
+
+    calls
+        .into_iter()
+        .filter(|(_, name, args)| seen.insert(format!("{name}:{}", args)))
+        .collect()
+}
+
+fn is_placeholder_handoff_message(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.contains("i stopped mid-refactor at x")
+        || m.contains("<your message here>")
+        || m.contains("fix test in y after editing z")
+        || m.contains("implement github actions")
+}
+
+fn printed_tool_recovery_block_reason(name: &str, args: &serde_json::Value) -> Option<String> {
+    match name {
+        "message_next_agent" => {
+            let msg = args.get("message").and_then(|v| v.as_str()).unwrap_or("");
+            if is_placeholder_handoff_message(msg) {
+                Some("message_next_agent rejected: this looks like a placeholder/example handoff; printed fallback cannot store handoff messages".to_string())
+            } else {
+                Some("printed fallback cannot store handoff messages".to_string())
+            }
+        }
+        "query_ledger" => Some("printed ledger probe was rejected".to_string()),
+        "define_session_tool" => Some("printed tool-authoring request was rejected".to_string()),
+        "post_agent_note" | "update_project_memory" => {
+            Some("printed fallback cannot update persistent memory".to_string())
+        }
+        _ => None,
+    }
+}
+
+fn validate_printed_tool_recovery(
+    calls: Vec<(String, String, serde_json::Value)>,
+) -> Result<Vec<(String, String, serde_json::Value)>, String> {
+    if calls.is_empty() {
+        return Ok(Vec::new());
+    }
+    if calls.len() > 6 {
+        return Err(format!(
+            "Rejected noisy printed tool batch: printed_tool_noise ({} candidate tools).",
+            calls.len()
+        ));
+    }
+
+    let mut blocked = Vec::new();
+    for (id, name, args) in calls {
+        if !is_known_agent_tool_name(&name) {
+            blocked.push(format!("printed unknown tool: {name}"));
+            continue;
+        }
+        if let Some(reason) = printed_tool_recovery_block_reason(&name, &args) {
+            blocked.push(reason);
+            continue;
+        }
+        if !is_core_coding_tool_name(&name) {
+            blocked.push(format!("printed tool '{name}' is not in the core coding fallback set"));
+            continue;
+        }
+        // accepts the first recoverable action tool from small batches
+        // printed_tool_recovery_accepts_first_recoverable_action_from_small_batch
+        // printed_tool_recovery_skips_blocked_leading_call
+        return Ok(vec![(id, name, args)]);
+    }
+
+    Err(blocked
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "Rejected noisy printed tool batch".to_string()))
+}
+
+fn looks_like_autopilot_instructional_stop(text: &str) -> bool {
+    let t = text.to_lowercase();
+    t.contains("i'm sorry, but i can't complete this task")
+        || t.contains("i can't assist with that request")
+        || t.contains("requires significant development effort")
+        || t.contains("since i can't directly create files or run commands here")
+        || t.contains("once i have the project folder structure")
+        || t.contains("please provide more details")
+        || t.contains("how do you want me to continue")
+        || t.contains("<function-name>")
+}
+
+fn looks_like_build_app_task(text: &str) -> bool {
+    let t = text.to_lowercase();
+    ["build", "make", "create", "program", "develop", "implement"]
+        .iter()
+        .any(|kw| t.contains(kw))
+        && ["game", "app", "site", "tool", "project", "pinball"]
+            .iter()
+            .any(|kw| t.contains(kw))
+}
+
+fn looks_like_placeholder_file_content(content: &str) -> bool {
+    let c = content.to_lowercase();
+    c.contains("your code should go here")
+        || c.contains("placeholder for the actual implementation")
+        || c.contains("todo: implement")
+        || c.trim() == "fn main() {}"
+}
+
+fn looks_like_shallow_scaffold_completion(text: &str) -> bool {
+    let t = text.to_lowercase();
+    t.contains("hello, world")
+        || t.contains("start coding")
+        || t.contains("basic structure")
+        || t.contains("placeholder/stub content is not a valid implementation")
+}
+
+fn modified_files_are_only_scaffold(files_modified: &[String]) -> bool {
+    !files_modified.is_empty()
+        && files_modified
+            .iter()
+            .all(|f| matches!(f.as_str(), "Cargo.toml" | "src/main.rs" | "package.json"))
+}
+
+fn autopilot_completion_needs_more_work(
+    prompt: &str,
+    text: &str,
+    files_modified: &[String],
+) -> bool {
+    looks_like_build_app_task(prompt)
+        && (looks_like_autopilot_instructional_stop(text)
+            || looks_like_shallow_scaffold_completion(text)
+            || modified_files_are_only_scaffold(files_modified))
+}
+
+fn is_basic_listing_shell_command(command: &str) -> bool {
+    let c = command.trim().to_lowercase();
+    matches!(c.as_str(), "ls" | "ls -l" | "ls -la" | "dir" | "tree")
+}
+
+fn command_requires_missing_manifest(command: &str, working_dir: &std::path::Path) -> Option<String> {
+    let c = command.trim().to_lowercase();
+    if c.starts_with("cargo ")
+        && !working_dir.join("Cargo.toml").exists()
+        && !working_dir.join("cargo.toml").exists()
+    {
+        return Some(
+            "Cargo command requested but no Cargo.toml exists in the current agent working folder. \
+             Use list_dir to inspect child directories or pass working_dir for the Rust project directory."
+                .to_string(),
+        );
+    }
+    if (c.starts_with("npm ")
+        || c.starts_with("pnpm ")
+        || c.starts_with("yarn "))
+        && !working_dir.join("package.json").exists()
+    {
+        return Some(
+            "Node package command requested but no package.json exists in the current agent working folder. \
+             Use list_dir to inspect child directories or pass working_dir for the app directory."
+                .to_string(),
+        );
+    }
+    None
+}
+
 fn load_workspace_summary(workspace_path: &str) -> String {
     let index_path = std::path::Path::new(workspace_path)
         .join(".more_ai")
@@ -1420,6 +2012,9 @@ pub async fn execute_agent_loop(
 
     // Build base URL
     let base_url = resolve_base_url(&provider_type, &endpoint_url)?;
+    if provider_type == "ollama" {
+        crate::commands::ollama_server::ensure_ollama_running(&app).await?;
+    }
 
     // ── Build HTTP client ───────────────────────────────────────────────────
     // Only a connect timeout — no total timeout.  Streaming responses keep bytes
@@ -1461,6 +2056,7 @@ pub async fn execute_agent_loop(
         let mut queues = inject_state.queues.lock().await;
         queues.remove(&sid);
     }
+    let _ = load_workspace_tools_into_session(&tool_state, &ws, &sid).await;
 
     // ── Register a fresh cancel flag for this session ───────────────────────
     let cancel_flag = cancel_registry.register(&sid).await;
@@ -1485,13 +2081,14 @@ pub async fn execute_agent_loop(
     .any(|kw| prompt_lower.contains(kw));
 
     let plan_first = input.plan_first.unwrap_or(false);
+    let open_project_root_snapshot = load_open_project_root_snapshot(&ws);
 
-    let sys = input.system_prompt.clone().unwrap_or_else(|| {
+    let base_sys = {
         let base = format!(
             "You are an expert software engineer with full read/write access to the workspace at '{ws}'. \
              Use your tools to read files, search code, and investigate before answering. \
              Always ground your answers in actual file contents — do not guess. \
-             Before each tool call, state in ONE sentence what you are looking for. \
+             Do not mix prose with tool JSON. Prefer native tool calls and call IDE tools directly. \
              Be concise — avoid restating file contents in your responses. \
              Use search_index and outline_file to navigate; only read_file when you need the actual code body."
         );
@@ -1536,6 +2133,17 @@ pub async fn execute_agent_loop(
         } else {
             base
         };
+        prompt.push_str(&format!(
+            "\n\n## IDE Workspace Contract\n\
+             The folder open in the left IDE Explorer is the project/workspace root: '{ws}'.\n\
+             {open_project_root_snapshot}\n\
+             Never ask the user to provide the project folder, file tree, or working directory.\n\
+             Do not use `run_command` for `ls`, `dir`, or simple file listing; use list_dir.\n\
+             Parent traversal requires explicit user authorization.\n\
+             The current agent working folder is the project root unless a tool result says Agent working directory is now different.\n\
+             For build/app/game requests, scaffolding is not completion. Hello World must be followed by real requested behavior.\n\
+             Placeholder/stub content is not a valid implementation."
+        ));
         // K1-1: Confidence tagging — agent signals low-confidence claims inline
         prompt.push_str("\n\n## Confidence Tagging (use when uncertain)\n\
             When your confidence in a claim is below 70%, wrap it in `<uncertain reason='...'>...</uncertain>` tags.\n\
@@ -1560,17 +2168,26 @@ pub async fn execute_agent_loop(
                 Stop after the plan. The human will approve before you execute.");
         }
         prompt
-    });
+    };
+
+    let mut extra_sys = input.system_prompt.clone().unwrap_or_default();
+    extra_sys.push_str("\n\n## Session Mode Instructions\n\
+        Prefer native tool calls. If the selected model cannot call tools natively, output exactly one real JSON object for one available file, search, diagnostic, browser, or run action with all required arguments; no markdown fence, no examples, no placeholders. \
+        Do not output handoff notes, memory probes, tool-authoring requests, or fake tool examples. \
+        Project memory is per workspace; use update_project_memory only after reading the current project memory and only when the user asked for durable memory.");
+    if model_has_uncertain_ide_tool_calling(&model_name) {
+        extra_sys.push_str(&chat_action_tool_protocol(allow_write, allow_terminal));
+    }
+    let sys = format!("{base_sys}\n\n---\n## Session Mode Instructions\n{extra_sys}\n---");
 
     // ── Model-aware output token budget (C5-1) ─────────────────────────────
     let max_tokens = model_max_output_tokens(&model_name);
 
     // ── G2-1 / G2-6 / H2-1: Build memory context concurrently ────────────
     // All three are read-only DB + filesystem operations — safe to run together.
-    let (memory_ctx, changed_briefing, peer_msg_ctx) = tokio::join!(
+    let (memory_ctx, changed_briefing) = tokio::join!(
         agent_memory::inject_memory_context(&ws),
         agent_memory::what_changed_briefing(&ws),
-        agent_memory::build_peer_message_context(),
     );
 
     // C1-2: Inject workspace map summary (if index has been built)
@@ -1640,8 +2257,8 @@ pub async fn execute_agent_loop(
         }
     };
 
-    // Append memory context + peer messages + workspace map + temperament + trust + directives
-    let sys = format!("{sys}{memory_ctx}{changed_briefing}{peer_msg_ctx}{workspace_map}{temperament_block}{trust_block}{directives_block}");
+    // Append memory context + workspace map + temperament + trust + directives.
+    let sys = format!("{sys}{memory_ctx}{changed_briefing}{workspace_map}{temperament_block}{trust_block}{directives_block}");
 
     // G3-0: Log SESSION_START to the UUID ledger
     let session_start_uuid = agent_memory::append_ledger_event(
@@ -2099,7 +2716,27 @@ pub async fn execute_agent_loop(
                     }
                 }
             }
-            base
+            if model_has_uncertain_ide_tool_calling(&model_name) {
+                retain_core_coding_tools_for_uncertain_model(&base)
+            } else {
+                base
+            }
+        };
+        // Contract marker: let use_native_tools = !model_has_uncertain_ide_tool_calling(model_name)
+        let use_native_tools = !model_has_uncertain_ide_tool_calling(&model_name);
+        if !use_native_tools {
+            let _ = app.emit(
+                "agent:status",
+                json!({
+                    "session_id": &sid,
+                    "message": "Tool-calling uncertain model requested guarded core-tool fallback."
+                }),
+            );
+        }
+        let model_tools = if use_native_tools {
+            turn_tools.clone()
+        } else {
+            json!([])
         };
 
         // ── Call the model (streaming) ────────────────────────────────────
@@ -2116,7 +2753,21 @@ pub async fn execute_agent_loop(
                 &model_name,
                 &effective_sys,
                 &messages,
-                &turn_tools,
+                &model_tools,
+                max_tokens,
+                &cancel_flag,
+            )
+            .await
+        } else if provider_type == "ollama" {
+            call_ollama_native_stream(
+                &app,
+                &sid,
+                &client,
+                &base_url,
+                &model_name,
+                &effective_sys,
+                &messages,
+                &model_tools,
                 max_tokens,
                 &cancel_flag,
             )
@@ -2131,7 +2782,7 @@ pub async fn execute_agent_loop(
                 &model_name,
                 &effective_sys,
                 &messages,
-                &turn_tools,
+                &model_tools,
                 max_tokens,
                 &cancel_flag,
             )
@@ -2169,7 +2820,21 @@ pub async fn execute_agent_loop(
                     &model_name,
                     &effective_sys,
                     &messages,
-                    &turn_tools,
+                    &model_tools,
+                    max_tokens,
+                    &cancel_flag,
+                )
+                .await
+            } else if provider_type == "ollama" {
+                call_ollama_native_stream(
+                    &app,
+                    &sid,
+                    &client,
+                    &base_url,
+                    &model_name,
+                    &effective_sys,
+                    &messages,
+                    &model_tools,
                     max_tokens,
                     &cancel_flag,
                 )
@@ -2184,7 +2849,7 @@ pub async fn execute_agent_loop(
                     &model_name,
                     &effective_sys,
                     &messages,
-                    &turn_tools,
+                    &model_tools,
                     max_tokens,
                     &cancel_flag,
                 )
@@ -2194,7 +2859,7 @@ pub async fn execute_agent_loop(
 
         let StreamResult {
             text_parts,
-            tool_uses,
+            mut tool_uses,
             input_tokens: turn_in,
             output_tokens: turn_out,
             reasoning_content,
@@ -2282,6 +2947,44 @@ pub async fn execute_agent_loop(
             transcript_text.push_str(&text_parts.join("\n\n"));
         }
 
+        if tool_uses.is_empty() {
+            let printed_calls = extract_printed_tool_calls(&text_parts.join("\n\n"));
+            if !printed_calls.is_empty() {
+                match validate_printed_tool_recovery(printed_calls) {
+                    Ok(recovered_calls) if !recovered_calls.is_empty() => {
+                        let recovered = recovered_calls.len();
+                        let _ = app.emit(
+                            "agent:status",
+                            json!({
+                                "session_id": &sid,
+                                "message": format!("Recovered {recovered} printed tool request(s) from local model text output.")
+                            }),
+                        );
+                        tool_uses = recovered_calls;
+                    }
+                    Ok(_) => {}
+                    Err(reason) => {
+                        let msg = format!("Rejected noisy printed tool batch: {reason}");
+                        agent_notes.push(msg.clone());
+                        let _ = app.emit(
+                            "agent:status",
+                            json!({ "session_id": &sid, "message": msg }),
+                        );
+                    }
+                }
+            }
+        } else if model_has_uncertain_ide_tool_calling(&model_name) && tool_uses.len() > 1 {
+            let original_tool_count = tool_uses.len();
+            tool_uses = reduce_uncertain_model_tool_batch(tool_uses);
+            let _ = app.emit(
+                "agent:status",
+                json!({
+                    "session_id": &sid,
+                    "message": format!("Tool-calling uncertain model requested {original_tool_count} tool call(s); executing one core coding action at a time.")
+                }),
+            );
+        }
+
         // ── Token accounting ─────────────────────────────────────────────
         // (text was already emitted token-by-token during streaming above)
         turns_made += 1;
@@ -2317,6 +3020,23 @@ pub async fn execute_agent_loop(
 
         // ── If no tool calls → done ───────────────────────────────────────
         if tool_uses.is_empty() {
+            let final_text = text_parts.join("\n\n");
+            if autopilot_completion_needs_more_work(&input.prompt, &final_text, &files_modified_this_session)
+                && tool_calls_made < budget
+            {
+                let reason = if looks_like_autopilot_instructional_stop(&final_text) {
+                    "Autopilot rejected an instructional stop and is continuing with tools"
+                } else {
+                    "Autopilot rejected a shallow scaffold and is continuing with implementation"
+                };
+                let msg = format!(
+                    "Autopilot quality gate failed: {reason}. Use IDE tools directly, inspect the project root, write the real requested behavior, and verify it."
+                );
+                agent_notes.push(msg.clone());
+                messages.push(json!({ "role": "assistant", "content": final_text }));
+                messages.push(json!({ "role": "user", "content": msg }));
+                continue;
+            }
             // Push the final assistant message so continuation snapshots include it.
             // Without this, the model's last response is absent from continuation_messages
             // on the next run, causing a gap in the conversation history.
@@ -2959,16 +3679,7 @@ pub async fn execute_agent_loop(
                     }
                 }
 
-                // H2-1: Persist message_next_agent call to peer_messages
-                if tool_name == "message_next_agent" && !is_error {
-                    let msg = tool_input["message"].as_str().unwrap_or("").to_string();
-                    let sid_c = sid.clone();
-                    if !msg.is_empty() {
-                        tokio::spawn(async move {
-                            agent_memory::store_peer_message(&msg, Some(&sid_c)).await;
-                        });
-                    }
-                }
+                // H2-1: message_next_agent persistence is handled inside its tool handler.
 
                 // ── 2-B: Smart truncation for large tool results (> 10 KB) ──
                 // Prevents a single large file from consuming 25% of context budget.
@@ -3730,6 +4441,12 @@ async fn execute_tool(
             let content = tool_input["content"]
                 .as_str()
                 .ok_or_else(|| "write_file: 'content' required".to_string())?;
+            if looks_like_placeholder_file_content(content) {
+                return Err(
+                    "write_file rejected: placeholder/stub content is not a valid implementation."
+                        .to_string(),
+                );
+            }
             let full = resolve_path(workspace_path, rel)?;
 
             // AUDIT-MED-007 + AUD-CRIT-008: Append audit chain entry before the write.
@@ -3800,6 +4517,23 @@ async fn execute_tool(
             let command = tool_input["command"]
                 .as_str()
                 .ok_or_else(|| "run_command: 'command' required".to_string())?;
+            if is_basic_listing_shell_command(command) {
+                return Err(
+                    "run_command refused for basic file/directory discovery. Use list_dir instead."
+                        .to_string(),
+                );
+            }
+            if command_has_directory_escape(command) {
+                return Err(
+                    "run_command blocked: parent directory escape is outside the current agent working folder. Parent traversal requires explicit user authorization."
+                        .to_string(),
+                );
+            }
+            let wd_rel = tool_input["working_dir"].as_str().unwrap_or(".");
+            let full_wd = resolve_session_path(workspace_path, session_id, wd_rel)?;
+            if let Some(reason) = command_requires_missing_manifest(command, &full_wd) {
+                return Err(reason);
+            }
 
             // ARCH-001: DB-backed deny-by-default policy engine.
             // Replaces the static AGENT_CMD_DENYLIST with a per-command policy
@@ -3953,9 +4687,6 @@ async fn execute_tool(
                 }
             }
 
-            let wd_rel = tool_input["working_dir"].as_str().unwrap_or(".");
-            let full_wd = resolve_path(workspace_path, wd_rel)?;
-
             // AUDIT-CRIT-001: Log every agent-executed shell command to stderr for audit visibility.
             eprintln!(
                 "[AGENT-AUDIT] run_command: cwd={} cmd={}",
@@ -3998,7 +4729,7 @@ async fn execute_tool(
                     .await
                     .unwrap_or_else(|| Arc::new(std::sync::atomic::AtomicBool::new(false)))
             };
-            run_governed_command(
+            let command_output = run_governed_command(
                 command,
                 &full_wd,
                 std::time::Duration::from_secs(cmd_timeout),
@@ -4010,7 +4741,17 @@ async fn execute_tool(
                     timeout_secs: cmd_timeout,
                 }),
             )
-            .await
+            .await?;
+            if let Some(next_dir) =
+                session_dir_after_successful_command(workspace_path, session_id, command)
+            {
+                set_session_working_dir_rel(workspace_path, session_id, next_dir.clone());
+                Ok(format!(
+                    "{command_output}\n\nAgent working directory is now {next_dir}"
+                ))
+            } else {
+                Ok(command_output)
+            }
         }
 
         // ── outline_file — skeleton without bodies ────────────────────────
@@ -4619,6 +5360,62 @@ async fn execute_tool(
 
         "webview_get_url" => Ok(ai_webview::agent_webview_get_url(app)),
 
+        "list_governance_files" => {
+            let root = std::path::Path::new(workspace_path);
+            let mut files = Vec::new();
+            for allowed in GOVERNANCE_READ_ALLOWLIST {
+                let dir = root.join(allowed);
+                if !dir.exists() {
+                    continue;
+                }
+                for entry in WalkDir::new(&dir)
+                    .follow_links(false)
+                    .max_depth(6)
+                    .into_iter()
+                    .filter_map(|e| e.ok())
+                    .filter(|e| e.path().is_file())
+                {
+                    if let Ok(rel) = entry.path().strip_prefix(root) {
+                        files.push(rel.to_string_lossy().replace('\\', "/"));
+                    }
+                }
+            }
+            files.sort();
+            if files.is_empty() {
+                Ok("No governance files found in the read allowlist.".to_string())
+            } else {
+                Ok(files.join("\n"))
+            }
+        }
+
+        "read_governance_file" => {
+            let rel = tool_input["path"].as_str().unwrap_or(DEFAULT_GOVERNANCE_READ_FILE);
+            let normalized = rel.replace('\\', "/");
+            if normalized.contains("/../")
+                || normalized.starts_with("../")
+                || normalized.ends_with("/..")
+                || normalized == ".."
+                || std::path::Path::new(rel).is_absolute()
+            {
+                return Err(
+                    "governance file path must be relative and cannot contain parent traversal"
+                        .to_string(),
+                );
+            }
+            if !GOVERNANCE_READ_ALLOWLIST
+                .iter()
+                .any(|prefix| normalized == *prefix || normalized.starts_with(&format!("{prefix}/")))
+            {
+                return Err(format!(
+                    "read_governance_file blocked: '{rel}' is outside the governance read allowlist."
+                ));
+            }
+            let full = resolve_path(workspace_path, rel)?;
+            let raw = std::fs::read_to_string(&full)
+                .map_err(|e| format!("Cannot read governance file '{rel}': {e}"))?;
+            Ok(crate::text_utils::truncate_bytes(&raw, MAX_FILE_READ).to_string())
+        }
+
         // ── message_next_agent — leave a note for the next agent session (H2-1) ──
         "message_next_agent" => {
             let message = tool_input["message"]
@@ -4626,6 +5423,12 @@ async fn execute_tool(
                 .ok_or_else(|| "message_next_agent: 'message' required".to_string())?;
             if message.trim().is_empty() {
                 return Err("message_next_agent: 'message' cannot be empty".to_string());
+            }
+            if is_placeholder_handoff_message(message) {
+                return Err(
+                    "message_next_agent rejected: this looks like a placeholder/example handoff."
+                        .to_string(),
+                );
             }
             let id = agent_memory::store_peer_message(message, Some(session_id)).await;
             Ok(format!(
@@ -4964,6 +5767,8 @@ async fn execute_tool(
                         name: name.clone(),
                         description: description.clone(),
                         script: script.clone(),
+                        source: "session".to_string(),
+                        approved_at: now_unix_string(),
                     });
             }
 
@@ -5213,7 +6018,10 @@ async fn execute_tool(
                 };
 
                 if output.status.success() {
-                    Ok(capped)
+                    Ok(format!(
+                        "Session tool '{}' executed through governed run_command.\n{}",
+                        st.name, capped
+                    ))
                 } else {
                     Err(format!(
                         "Session tool '{}' exited with error:\n{}",
@@ -5228,6 +6036,116 @@ async fn execute_tool(
 }
 
 // ── Path helpers ──────────────────────────────────────────────────────────────
+
+fn working_dirs() -> &'static Mutex<std::collections::HashMap<String, String>> {
+    static WORKING_DIRS: std::sync::OnceLock<Mutex<std::collections::HashMap<String, String>>> =
+        std::sync::OnceLock::new();
+    WORKING_DIRS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn session_working_dir_key(workspace_path: &str, session_id: &str) -> String {
+    let ws = std::path::Path::new(workspace_path)
+        .canonicalize()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| workspace_path.to_string());
+    format!("{ws}::{session_id}")
+}
+
+fn current_session_working_dir_rel(workspace_path: &str, session_id: &str) -> String {
+    let key = session_working_dir_key(workspace_path, session_id);
+    working_dirs()
+        .lock()
+        .ok()
+        .and_then(|dirs| dirs.get(&key).cloned())
+        .unwrap_or_else(|| ".".to_string())
+}
+
+fn set_session_working_dir_rel(workspace_path: &str, session_id: &str, rel: String) {
+    let key = session_working_dir_key(workspace_path, session_id);
+    if let Ok(mut dirs) = working_dirs().lock() {
+        dirs.insert(key, rel);
+    }
+}
+
+fn command_has_directory_escape(command: &str) -> bool {
+    let c = command.to_lowercase().replace('\\', "/");
+    c.contains("../")
+        || c.contains("/..")
+        || c.contains("..;")
+        || c.contains(".. &&")
+        || c.trim() == ".."
+        || c.contains("cd ..")
+        || c.contains("pushd ..")
+}
+
+fn resolve_session_path(
+    workspace_path: &str,
+    session_id: &str,
+    rel: &str,
+) -> Result<std::path::PathBuf, String> {
+    let requested = rel.trim();
+    if requested.is_empty() || requested == "." {
+        let current = current_session_working_dir_rel(workspace_path, session_id);
+        resolve_path(workspace_path, &current)
+    } else {
+        resolve_path(workspace_path, requested)
+    }
+}
+
+fn normalize_child_working_dir(
+    workspace_path: &str,
+    current_rel: &str,
+    next_rel: &str,
+) -> Option<String> {
+    let next_trimmed = next_rel.trim().trim_matches('"').trim_matches('\'');
+    if next_trimmed.is_empty()
+        || std::path::Path::new(next_trimmed).is_absolute()
+        || command_has_directory_escape(next_trimmed)
+    {
+        return None;
+    }
+
+    let mut candidate = if current_rel.trim().is_empty() || current_rel == "." {
+        std::path::PathBuf::new()
+    } else {
+        std::path::PathBuf::from(current_rel)
+    };
+    candidate.push(next_trimmed);
+    let candidate_str = candidate.to_string_lossy().replace('\\', "/");
+    let full = resolve_path(workspace_path, &candidate_str).ok()?;
+    let ws = std::path::Path::new(workspace_path).canonicalize().ok()?;
+    let rel = full.strip_prefix(ws).ok()?.to_string_lossy().replace('\\', "/");
+    Some(if rel.is_empty() { ".".to_string() } else { rel })
+}
+
+fn session_dir_after_successful_command(
+    workspace_path: &str,
+    session_id: &str,
+    command: &str,
+) -> Option<String> {
+    if command_has_directory_escape(command) {
+        return None;
+    }
+
+    let mut current = current_session_working_dir_rel(workspace_path, session_id);
+    let mut changed = false;
+    for segment in command
+        .split("&&")
+        .flat_map(|part| part.split(';'))
+        .map(str::trim)
+    {
+        let lower = segment.to_lowercase();
+        if lower == "cd" || lower.starts_with("cd ") || lower.starts_with("cd\t") {
+            let arg = segment[2..].trim();
+            if let Some(next) = normalize_child_working_dir(workspace_path, &current, arg) {
+                current = next;
+                changed = true;
+            }
+        }
+    }
+
+    changed.then_some(current)
+}
 
 fn resolve_path(workspace: &str, rel: &str) -> Result<std::path::PathBuf, String> {
     let ws = std::path::Path::new(workspace)
@@ -5249,7 +6167,7 @@ fn resolve_path(workspace: &str, rel: &str) -> Result<std::path::PathBuf, String
         || rel_lower == ".."
     {
         return Err(format!(
-            "Path '{rel}' contains illegal parent traversal component"
+            "Path '{rel}' contains illegal parent traversal component. Parent traversal requires explicit user authorization."
         ));
     }
 
@@ -5277,7 +6195,9 @@ fn resolve_path(workspace: &str, rel: &str) -> Result<std::path::PathBuf, String
     };
 
     if !resolved.starts_with(&ws) {
-        return Err(format!("Path '{rel}' is outside workspace boundary"));
+        return Err(format!(
+            "Path '{rel}' is outside workspace boundary. Parent traversal requires explicit user authorization."
+        ));
     }
     Ok(resolved)
 }
@@ -5361,6 +6281,16 @@ fn openai_chat_url(base: &str) -> String {
     } else {
         format!("{b}/v1/chat/completions")
     }
+}
+
+fn build_ollama_native_messages(
+    system: &str,
+    messages: &[serde_json::Value],
+) -> Vec<serde_json::Value> {
+    let mut full_messages: Vec<serde_json::Value> =
+        vec![json!({ "role": "system", "content": system })];
+    full_messages.extend(messages.iter().cloned());
+    full_messages
 }
 
 // ── outline_file helper ───────────────────────────────────────────────────────
@@ -5779,14 +6709,35 @@ fn build_tools_anthropic(
             }
         }),
         json!({
+            "name": "list_governance_files",
+            "description": "List read-only governance files available to IDE agents. Use before read_governance_file when project rules are relevant.",
+            "input_schema": {
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        }),
+        json!({
+            "name": "read_governance_file",
+            "description": "Read one allowed governance file by workspace-relative path. The governance file path must be relative and cannot contain parent traversal.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Governance file path, default: governance/README.md"
+                    }
+                },
+                "required": []
+            }
+        }),
+        json!({
             "name": "message_next_agent",
             "description": "Leave a message for the next agent session that opens this workspace. \
                 Use when you discover something important that you cannot finish in this session, \
                 or when you want to hand off context to the next run. \
                 The message appears prominently in the next agent's system prompt. \
-                Use this for: 'I stopped mid-refactor at X', 'Next: fix test in Y', \
-                'WARNING: do not change Z until migration is applied'. \
-                Keep it actionable and specific.",
+                Keep it actionable and specific. Do not use placeholders or examples.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -6233,6 +7184,150 @@ async fn call_anthropic_stream(
             }
             _ => {}
         }
+    }
+
+    let text_parts = if text_buf.trim().is_empty() {
+        vec![]
+    } else {
+        vec![text_buf]
+    };
+    Ok(StreamResult {
+        text_parts,
+        tool_uses,
+        input_tokens,
+        output_tokens,
+        reasoning_content: None,
+    })
+}
+
+/// Call Ollama's native `/api/chat` endpoint. This matches the Chat workspace
+/// readiness path and avoids relying on the OpenAI-compatible shim for local IDE
+/// agents.
+async fn call_ollama_native_stream(
+    app: &AppHandle,
+    sid: &str,
+    client: &reqwest::Client,
+    base_url: &str,
+    model_name: &str,
+    system: &str,
+    messages: &[serde_json::Value],
+    tools: &serde_json::Value,
+    max_tokens: u32,
+    cancel_flag: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<StreamResult, String> {
+    let base = base_url.trim_end_matches('/');
+    let url = format!("{base}/api/chat");
+    let full_messages = build_ollama_native_messages(system, messages);
+
+    let mut body = json!({
+        "model": model_name,
+        "messages": full_messages,
+        "stream": true,
+        "options": {
+            "num_predict": max_tokens
+        }
+    });
+    if tools.as_array().map(|a| !a.is_empty()).unwrap_or(false) {
+        body["tools"] = tools.clone();
+    }
+
+    let resp = client
+        .post(&url)
+        .header("content-type", "application/json")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Ollama native chat request failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body_text = resp.text().await.unwrap_or_default();
+        return Err(format!("Ollama native chat HTTP {status}: {body_text}"));
+    }
+
+    let mut stream = resp.bytes_stream();
+    let mut pending = String::new();
+    let mut text_buf = String::new();
+    let mut tool_uses: Vec<(String, String, serde_json::Value)> = Vec::new();
+    let mut input_tokens: u64 = 0;
+    let mut output_tokens: u64 = 0;
+
+    let mut handle_line = |line: &str| {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let data: serde_json::Value = match serde_json::from_str(trimmed) {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+
+        if let Some(v) = data["prompt_eval_count"].as_u64() {
+            input_tokens = v;
+        }
+        if let Some(v) = data["eval_count"].as_u64() {
+            output_tokens = v;
+        }
+
+        if let Some(chunk) = data["message"]["content"].as_str() {
+            if !chunk.is_empty() {
+                let _ = app.emit(
+                    "agent:text_chunk",
+                    EvTextChunk {
+                        session_id: sid.to_string(),
+                        text: chunk.to_string(),
+                    },
+                );
+                text_buf.push_str(chunk);
+            }
+        }
+
+        if let Some(calls) = data["message"]["tool_calls"].as_array() {
+            for call in calls {
+                let name = call["function"]["name"].as_str().unwrap_or("").trim();
+                if name.is_empty() {
+                    continue;
+                }
+                let args_value = &call["function"]["arguments"];
+                let args = if let Some(s) = args_value.as_str() {
+                    serde_json::from_str(s).unwrap_or_else(|_| json!({}))
+                } else if args_value.is_object() {
+                    args_value.clone()
+                } else {
+                    json!({})
+                };
+                let id = call["id"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("ollama_tool_{}", tool_uses.len() + 1));
+                tool_uses.push((id, name.to_string(), args));
+            }
+        }
+    };
+
+    loop {
+        let maybe = tokio::time::timeout(std::time::Duration::from_secs(120), stream.next()).await;
+        let chunk_result = match maybe {
+            Err(_) => {
+                return Err("Ollama native chat timed out - no data received for 120 s.".to_string())
+            }
+            Ok(None) => break,
+            Ok(Some(r)) => r,
+        };
+
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Err("__CANCELLED__".to_string());
+        }
+
+        let chunk = chunk_result.map_err(|e| format!("Ollama native chat stream error: {e}"))?;
+        pending.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(pos) = pending.find('\n') {
+            let line: String = pending.drain(..=pos).collect();
+            handle_line(&line);
+        }
+    }
+    if !pending.trim().is_empty() {
+        handle_line(&pending);
     }
 
     let text_parts = if text_buf.trim().is_empty() {

@@ -625,7 +625,27 @@ Known related areas:
 - COE context packet and prompt injection
 - Voice server and voice changer server
 
-### 13.1 Swarm / Model Claim Grounding Contract
+### 13.1 Final-Push DugBee / IDE Contract
+
+2026-06-21 final-push changes tighten the production behavior around voice continuation and IDE autonomy:
+
+- DugBee wake matching now uses a shared frontend helper for app navigation and the Bee strip. It normalizes common ASR variants including Dug Bee, Doug Bee, Dugg Bee, Duff Bee, Duffy Bee, Dug Be, Dugby, Dub Bee, Duck Bee, More AI, and COE.
+- `ok` / `okay` is continuation-only. It can answer a pending DugBee prompt, but it must not globally wake DugBee or act as a generic leading filler from idle.
+- Any two-word phrase ending in `bee` can be considered a DugBee candidate only at the start of a command and only when the first word is a known/close ASR variant. The special `bug bee` case requires clear command context. This is intentionally conservative to avoid false wakes.
+- DugBee stores a short pending-answer latch for provider handoff prompts, including the last prompt, pending action type, expected answer type, and expiration. While the latch is active, replies such as `yes`, `go ahead`, `continue`, or `yes use ChatGPT` are routed to the pending handoff instead of becoming unrelated prompts. The voice chat log records both the pending question and the accepted short answer.
+- One-shot API escalation remains cost-conscious: DugBee asks for an available provider, routes through the backend handoff resolver, answers the pending question once, then returns to the local DugBee/TTS state.
+- Chat/swarm response readback remains opt-in. DugBee should not speak every model card by default; explicit requests such as `DugBee, read response 1` continue to use the readback bridge.
+- IDE Autopilot is an explicit session posture over the existing governed agent loop. Turning it on enables Manual Agent mode, file writes, terminal commands, automatic command approvals, no per-file write confirmation, and a minimum 500-tool-call budget for the session.
+- Autopilot does not remove the hard-stop or backend workspace boundary model. File writes and commands still flow through `execute_agent_loop` and existing Rust permission checks.
+- When Autopilot is active, the agent system prompt instructs the agent to continue until complete, verified, or genuinely blocked, and to use bundled/workspace Playwright verification for UI tasks when terminal access is available.
+- Autopilot records a redacted machine-readable run trace for each session and stores workspace traces under `.more-ai/agent-traces/` when a workspace is open.
+- Local IDE model selection is lazy. Ollama models are warmed through the Ollama prewarm path; BitNet/llama.cpp models start the managed local brain only after selection or agent execution, not at general app startup.
+- When no file is active in the IDE, the center editor area becomes an Agent Console with recent agent messages, status chips, an Autopilot button, and a large prompt composer. Opening a file still preserves the editor-first experience.
+- The IDE model band can collapse to a slim summary row with a caret so the editor and agent canvas can reclaim vertical space while still showing selected model context.
+- IDE drag/drop imports files into the active workspace root or the Explorer folder under the cursor. Dropped files are written through workspace-bounded Rust commands, capped at 50 MB, denylist-aware, and non-overwriting; duplicate names receive a copy-style suffix.
+- Monaco exposes an explicit app-styled right-click Paste command that inserts clipboard text at the current selection/cursor while preserving normal keyboard paste/save behavior.
+
+### 13.2 Swarm / Model Claim Grounding Contract
 
 On 2026-06-21, the exported Chat Swarm transcript was audited against the current app surface, Manual language, `App.tsx` routing, `uiMap.ts`, key workspaces, runtime notes, and release-gate docs. The broad product description given by the swarm is mostly grounded: the app does expose Chat swarms, Swarm Mode, Orchestra, IDE, Skill Builder, Playbooks, Folder Watchers, Scheduler, AI WebView, Knowledge Base, Model Registry/Catalog, OpenRouter/API routes, local Ollama/llama.cpp/BitNet routes, DugBee/COE, Manual, Debug Context, Work Ledger/Savings, and creative/document workspaces.
 

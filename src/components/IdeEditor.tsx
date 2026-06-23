@@ -177,7 +177,9 @@ function createEditorOptions(readOnly: boolean): monacoEditor.editor.IStandalone
     guides: { bracketPairs: true, indentation: true },
     codeLens: true,
     colorDecorators: true,
-    contextmenu: true,
+    // More AI shows its own compact Paste menu. Monaco's custom menu can
+    // swallow right-click Paste even while Ctrl+V still works in WebView2.
+    contextmenu: false,
     find: { addExtraSpaceOnTop: false, autoFindInSelection: 'multiline' },
     formatOnPaste: true,
     formatOnType: true,
@@ -241,6 +243,7 @@ export default function IdeEditor({
   const applyingExternalValueRef = useRef(false);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
+  const [pasteMenu, setPasteMenu] = useState<{ x: number; y: number } | null>(null);
   const language = detectLanguage(filename);
 
   const onChangeRef = useRef(onChange);
@@ -396,6 +399,70 @@ export default function IdeEditor({
     editorRef.current?.updateOptions({ readOnly });
   }, [readOnly]);
 
+  useEffect(() => {
+    if (!pasteMenu) return undefined;
+    const close = () => setPasteMenu(null);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close();
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [pasteMenu]);
+
+  const handleEditorContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    if (readOnly) return;
+    editorRef.current?.focus();
+    setPasteMenu({ x: event.clientX, y: event.clientY });
+  };
+
+  const pasteClipboardIntoEditor = async () => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model || readOnly) {
+      setPasteMenu(null);
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) {
+        setPasteMenu(null);
+        return;
+      }
+      const position = editor.getPosition() ?? { lineNumber: 1, column: 1 };
+      const selection = editor.getSelection() ?? new monacoEditor.Selection(
+        position.lineNumber,
+        position.column,
+        position.lineNumber,
+        position.column,
+      );
+      editor.pushUndoStop();
+      editor.executeEdits('ide-context-paste', [{
+        range: selection,
+        text,
+        forceMoveMarkers: true,
+      }]);
+      editor.pushUndoStop();
+      editor.focus();
+    } catch (error) {
+      editor.focus();
+      try {
+        if (document.execCommand('paste')) return;
+      } catch {
+        // Fall through to the diagnostic warning below.
+      }
+      console.warn('[IdeEditor] Clipboard paste failed:', error);
+    } finally {
+      setPasteMenu(null);
+    }
+  };
+
   if (editorError) {
     return (
       <div
@@ -441,6 +508,23 @@ export default function IdeEditor({
   }
 
   return (
-    <div ref={containerRef} style={{ height: '100%', width: '100%' }} />
+    <>
+      <div
+        ref={containerRef}
+        onContextMenu={handleEditorContextMenu}
+        style={{ height: '100%', width: '100%' }}
+      />
+      {pasteMenu && (
+        <div
+          className="ide-editor-context-menu"
+          style={{ left: pasteMenu.x, top: pasteMenu.y }}
+          onMouseDown={(event) => event.stopPropagation()}
+        >
+          <button type="button" onClick={pasteClipboardIntoEditor}>
+            Paste
+          </button>
+        </div>
+      )}
+    </>
   );
 }
