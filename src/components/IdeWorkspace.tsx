@@ -88,6 +88,35 @@ type TauriEventPayload<T> = { payload: T };
 type ConductorTier = 'budget' | 'balanced' | 'performance';
 type ConductorRoute = ReturnType<typeof getModelRouteInfo>['route'];
 
+interface IdeToolModelSuggestion {
+  model_id: string | null;
+  label: string;
+  reason: string;
+}
+
+interface IdeModelToolReadiness {
+  model_id: string;
+  display_name: string;
+  model_name: string;
+  provider_type: string;
+  source_class: string;
+  registry_profile_id: string | null;
+  mode_label: string;
+  ide_tool_mode: string;
+  tool_calling_status: string;
+  certification_level: string;
+  can_start_agent: boolean;
+  can_write: boolean;
+  warning_required: boolean;
+  warning_title: string;
+  warning_message: string;
+  evidence_label: string;
+  evidence_notes: string | null;
+  recommended_local_model: IdeToolModelSuggestion | null;
+  recommended_online_model: IdeToolModelSuggestion | null;
+  fallback_action_label: string;
+}
+
 const CONDUCTOR_WORKER_LIMIT = 5;
 const CONDUCTOR_MAX_OPENROUTER_WORKERS = 1;
 const CONDUCTOR_MIN_WORKERS_BY_TIER: Record<ConductorTier, number> = {
@@ -1848,6 +1877,8 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const agentToolNamesByCallIdRef = useRef<Map<string, string>>(new Map());
   const [agentRunning, setAgentRunning] = useState(false);
   const [agentRunNotice, setAgentRunNotice] = useState<{ kind: 'done' | 'error'; text: string } | null>(null);
+  const [ideToolReadinessWarning, setIdeToolReadinessWarning] = useState<IdeModelToolReadiness | null>(null);
+  const ideToolReadinessOverrideRef = useRef<string | null>(null);
   const [agentInterruptCheckpoint, setAgentInterruptCheckpoint] = useState<CoeAgentInterruptCheckpoint | null>(null);
   const agentInterruptCheckpointRef = useRef<CoeAgentInterruptCheckpoint | null>(agentInterruptCheckpoint);
   const agentCleanupRef    = useRef<(() => void) | null>(null);
@@ -5582,10 +5613,16 @@ Rules:
   };
 
   // ── Agent Loop send handler ────────────────────────────────────────────────
+  const buildIdeToolReadinessWarningKey = useCallback((readiness: IdeModelToolReadiness) => {
+    return `${readiness.model_id}:${agentAllowWrite ? 'write' : 'read'}:${readiness.certification_level}`;
+  }, [agentAllowWrite]);
+
   const handleSendAgentLoop = async (skipLargeContextCheck = false) => {
     if (!promptText.trim()) return;
     if (!workspacePath) { setSendError('Open a workspace folder first.'); return; }
     if (activeIdeModelIds.length === 0) { setSendError('Select at least one model in the model bar.'); return; }
+    const modelId = activeIdeModelIds[0];
+    const runModelName = allModels.find(m => m.id === modelId)?.model_name ?? '';
 
     // ── B1-3: Large context confirmation (> 50K estimated tokens) ─────────
     if (!skipLargeContextCheck && !agentRunning) {
@@ -5598,6 +5635,26 @@ Rules:
     }
 
     const userText = promptText.trim();
+    if (!agentRunning) {
+      let readiness: IdeModelToolReadiness;
+      try {
+        readiness = await invoke<IdeModelToolReadiness>('get_ide_model_tool_readiness', { modelId });
+      } catch (e: any) {
+        setSendError(`Could not verify IDE tool readiness for this model: ${String(e)}`);
+        return;
+      }
+      const warningKey = buildIdeToolReadinessWarningKey(readiness);
+      const canContinueWithCurrentMode = readiness.can_start_agent && (!agentAllowWrite || readiness.can_write);
+      const mustStopForReadiness = readiness.warning_required || !readiness.can_start_agent || (agentAllowWrite && !readiness.can_write);
+      if (mustStopForReadiness && (ideToolReadinessOverrideRef.current !== warningKey || !canContinueWithCurrentMode)) {
+        ideToolReadinessOverrideRef.current = null;
+        setIdeToolReadinessWarning(readiness);
+        setSendError(null);
+        return;
+      }
+      ideToolReadinessOverrideRef.current = null;
+      setIdeToolReadinessWarning(null);
+    }
     const interruptCheckpointForRun = agentInterruptCheckpoint?.status === 'checkpointed'
       ? agentInterruptCheckpoint
       : null;
@@ -5697,9 +5754,7 @@ Rules:
       { id: asstMsgId, role: 'assistant' as const, text: '', toolCalls: [] },
     ]);
 
-    const modelId = activeIdeModelIds[0];
     // B1-1: Capture model name for cost calculation
-    const runModelName = allModels.find(m => m.id === modelId)?.model_name ?? '';
     setAgentModelName(runModelName);
     // Parse continuation snapshot if available
     let continuationMessages: any[] | null = null;
@@ -9592,6 +9647,64 @@ Rules:
         )}
 
         {/* ── Agent live stats bar ── */}
+        {ideMode === 'manual' && agentSubMode === 'agent' && ideToolReadinessWarning && (
+          <div className="ide-tool-readiness-banner" data-testid="ide-agent-tool-readiness-warning">
+            <div className="ide-tool-readiness-banner__body">
+              <div className="ide-tool-readiness-banner__title">
+                {ideToolReadinessWarning.warning_title}
+                <span>{ideToolReadinessWarning.mode_label}</span>
+              </div>
+              <p>{ideToolReadinessWarning.warning_message}</p>
+              <p className="ide-tool-readiness-banner__evidence">
+                {ideToolReadinessWarning.evidence_label}
+                {ideToolReadinessWarning.evidence_notes ? ` ${ideToolReadinessWarning.evidence_notes}` : ''}
+              </p>
+              {(ideToolReadinessWarning.recommended_local_model || ideToolReadinessWarning.recommended_online_model) && (
+                <div className="ide-tool-readiness-banner__suggestions">
+                  {ideToolReadinessWarning.recommended_local_model && (
+                    <span>Local: {ideToolReadinessWarning.recommended_local_model.label} - {ideToolReadinessWarning.recommended_local_model.reason}</span>
+                  )}
+                  {ideToolReadinessWarning.recommended_online_model && (
+                    <span>Online: {ideToolReadinessWarning.recommended_online_model.label} - {ideToolReadinessWarning.recommended_online_model.reason}</span>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="ide-tool-readiness-banner__actions">
+              <button
+                type="button"
+                onClick={() => {
+                  setAgentSubMode('chat');
+                  setIdeToolReadinessWarning(null);
+                  promptTextareaRef.current?.focus();
+                }}
+              >
+                {ideToolReadinessWarning.fallback_action_label || 'Switch to Chat Coding'}
+              </button>
+              {agentAllowWrite && !ideToolReadinessWarning.can_write && (
+                <button type="button" onClick={() => setAgentAllowWrite(false)}>
+                  Turn Off Write Files
+                </button>
+              )}
+              {ideToolReadinessWarning.can_start_agent && (!agentAllowWrite || ideToolReadinessWarning.can_write) && (
+                <button
+                  type="button"
+                  className="ide-tool-readiness-banner__continue"
+                  onClick={() => {
+                    ideToolReadinessOverrideRef.current = buildIdeToolReadinessWarningKey(ideToolReadinessWarning);
+                    setIdeToolReadinessWarning(null);
+                    setTimeout(() => handleSendAgentLoop(false), 0);
+                  }}
+                >
+                  {ideToolReadinessWarning.certification_level === 'guarded_tool_fallback'
+                    ? 'Continue With Guarded Fallback'
+                    : 'Continue Read-Only'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {ideMode === 'manual' && agentSubMode === 'agent' && (agentRunning || agentTurnCount > 0) && (
           <div className="ide-agent-stats-bar">
             {agentRunning ? (
@@ -10753,6 +10866,9 @@ Rules:
                     <p className="ide-agent-empty-subtitle">
                       The agent reads your codebase, calls tools autonomously, and shows every step.
                     </p>
+                    <div className="ide-agent-mode-guidance" data-testid="ide-agent-model-mode-guidance">
+                      Coding skill is not the same as reliable tool calling. Chat Coding models can explain and draft code; tool-capable agent models can read, edit, search, and run checks inside the IDE. More AI warns before a selected model starts Agent Mode without exact-route tool certification.
+                    </div>
                     {/* A2-2: Capability warning for active model */}
                     {(() => {
                       const firstActive = [...localModels, ...onlineModels].find(m => activeIdeModelIds.includes(m.id));

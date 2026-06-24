@@ -14,8 +14,10 @@ Before any PowerShell or shell command:
 - Confirm it is syntactically correct, narrowly scoped, and necessary.
 - Confirm quoting and paths are valid for PowerShell on Windows.
 - Do not use encoded PowerShell commands.
-- Do not run malformed commands, encoded PowerShell, `.ps1` scripts, broad npm/test launchers, Playwright/browser automation, dev servers, release/build scripts, process scans/stops, or other process-launching commands unless Doug explicitly approves that exact command.
-- Exception: `npm run tauri -- dev` is allowed when Doug asks to DEV test the local application, after the command has been preflighted for syntax, path, and scope.
+- Do not run malformed commands, encoded PowerShell, destructive commands, install/update commands, release/build packaging scripts, broad process scans/stops, firewall/AV/system changes, external downloads, live paid/API actions, or commands that write outside the workspace unless Doug explicitly approves that exact command.
+- Pre-authorized verification/dev commands are allowed after syntax/path/scope preflight when they are needed for the current task: targeted `node scripts\...` audits/contracts, `npm run` checks already defined in `package.json`, Cargo checks/tests, repo-scoped Playwright/browser automation, and local dev servers bound to `127.0.0.1`/localhost. Prefer the narrowest command that proves the change.
+- Playwright/browser automation is allowed when it is repo-scoped, uses checked-in config/spec files, and launches only local test servers such as Vite on `127.0.0.1`. Do not browse external sites or perform paid/provider actions through Playwright unless Doug explicitly approves that exact action.
+- `npm run tauri -- dev` is allowed when DEV testing the local application, after the command has been preflighted for syntax, path, and scope.
 - If a command fails because it was malformed, do not immediately retry variants. Stop, record the malformed command, correct the reasoning, and only then run a preflighted replacement.
 - Prefer `apply_patch` for surgical edits.
 - Do not use subagents unless they are explicitly given this antivirus/command-safety context.

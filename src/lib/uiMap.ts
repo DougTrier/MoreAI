@@ -384,7 +384,7 @@ export const UI_MAP: Record<string, UITabInfo> = {
     id: 'colosseum',
     label: 'AI Colosseum',
     subtitle: 'Cognitive Arena',
-    description: 'AI models compete in games (Blackjack, Wordle, Battleship, Chess, Monopoly, Connect Four, Scrabble) to earn Role Badges and calibration scores. Supports Agent vs Agent, Human vs Agent, and Human vs Human match types.',
+    description: 'AI models compete in available games (Blackjack, Wordle, Battleship, UNO, Chess, and Monopoly) to earn Role Badges and calibration scores. Fast Battleship quick play supports You vs Computer without a model turn; model-driven matches remain separate.',
     controls: [
       { element: 'Arena sub-tab', action: 'overview of active matches and system health' },
       { element: 'Games sub-tab', action: 'browse and launch available games for calibration matches' },

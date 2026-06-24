@@ -12,14 +12,19 @@ export const COE_STARTUP_RECEPTION_BRAIN_LABEL = 'BitNet Reception Desk';
 export const COE_STARTUP_SEEN_KEY = 'coe_startup_welcome_seen';
 export const COE_STARTUP_DISMISSED_SESSION_KEY = 'coe_startup_welcome_dismissed_session';
 export const COE_STARTUP_QUIET_MODE_KEY = 'coe_startup_welcome_quiet';
+export const DUGBEE_QUIET_STORAGE_KEY = 'dugbee_quiet_until_wake';
+export const DUGBEE_LEGACY_MUTE_STORAGE_KEY = 'bee_muted';
 export const COE_STARTUP_RECENT_TASK_KEY = 'coe_startup_recent_task';
 export const COE_STARTUP_ACTIVE_PROJECTS_KEY = 'coe_startup_active_projects';
 export const COE_STARTUP_UNFINISHED_DOCS_KEY = 'coe_startup_unfinished_docs';
 export const COE_STARTUP_CONFIGURED_CAPABILITIES_KEY = 'coe_startup_configured_capabilities';
 export const COE_STARTUP_UNCONFIGURED_CAPABILITIES_KEY = 'coe_startup_unconfigured_capabilities';
+export const COE_STARTUP_HARDWARE_SUMMARY_KEY = 'coe_startup_hardware_summary';
 
 export type CoeStartupWelcomeChoiceId =
   | 'continue_last_task'
+  | 'play_battleship'
+  | 'compare_ai_models'
   | 'guided_tour'
   | 'build_something'
   | 'set_up_ai'
@@ -39,6 +44,7 @@ export interface CoeStartupWelcomeContext {
   unfinishedDocumentNames?: string[];
   configuredCapabilities?: string[];
   unconfiguredCapabilities?: string[];
+  hardwareSummary?: string;
   recentTaskLabel?: string;
   phraseSeed?: number;
 }
@@ -72,6 +78,8 @@ export interface CoeStartupChoiceAction {
     | 'guided_tour'
     | 'focus_prompt'
     | 'guided_onboarding'
+    | 'play_battleship'
+    | 'compare_ai_models'
     | 'continue_last_task';
   notice: string;
   speechText: string;
@@ -84,6 +92,21 @@ type StorageWriter = (key: string, value: string) => void;
 
 const FIRST_TIME_CHOICES: CoeStartupWelcomeChoice[] = [
   {
+    id: 'play_battleship',
+    label: 'Play Battleship',
+    description: 'Start a fast you-vs-computer game while DugBee can narrate if speech is on.',
+  },
+  {
+    id: 'compare_ai_models',
+    label: 'Compare AI Models',
+    description: 'See how many model answers this computer can realistically compare.',
+  },
+  {
+    id: 'set_up_ai',
+    label: 'Set Up AI',
+    description: 'DugBee opens the guided provider and model onboarding path.',
+  },
+  {
     id: 'guided_tour',
     label: 'Guided Tour',
     description: 'DugBee walks through the app surface by surface without setup.',
@@ -92,11 +115,6 @@ const FIRST_TIME_CHOICES: CoeStartupWelcomeChoice[] = [
     id: 'build_something',
     label: 'Build Something',
     description: 'DugBee asks what you are trying to create and routes from there.',
-  },
-  {
-    id: 'set_up_ai',
-    label: 'Set Up AI',
-    description: 'DugBee opens the guided provider and model onboarding path.',
   },
   {
     id: 'just_explore',
@@ -169,7 +187,9 @@ export function readCoeStartupBrainId(read: StorageReader, write?: StorageWriter
 }
 
 export function readCoeStartupQuietMode(read: StorageReader): boolean {
-  return read(COE_STARTUP_QUIET_MODE_KEY) === 'true';
+  return read(COE_STARTUP_QUIET_MODE_KEY) === 'true'
+    || read(DUGBEE_QUIET_STORAGE_KEY) === 'true'
+    || read(DUGBEE_LEGACY_MUTE_STORAGE_KEY) === 'true';
 }
 
 export function buildCoeStartupContextFromStorage(read: StorageReader): CoeStartupWelcomeContext {
@@ -195,6 +215,7 @@ export function buildCoeStartupContextFromStorage(read: StorageReader): CoeStart
     unfinishedDocumentNames: unfinishedDocs,
     configuredCapabilities: configured,
     unconfiguredCapabilities: safeParseList(read(COE_STARTUP_UNCONFIGURED_CAPABILITIES_KEY)),
+    hardwareSummary: read(COE_STARTUP_HARDWARE_SUMMARY_KEY) ?? '',
     recentTaskLabel: read(COE_STARTUP_RECENT_TASK_KEY) ?? read('coe_recent_task_label') ?? read('coe_last_task_label') ?? '',
   };
 }
@@ -252,8 +273,11 @@ export function buildCoeStartupWelcomeModel(context: CoeStartupWelcomeContext = 
   }
 
   if (firstTime) {
+    const hardwareLine = uniqueClean([context.hardwareSummary], 1)[0]
+      ?? 'I am checking this computer\'s AI setup now so I can keep my promises realistic.';
     const body = [
       "I'm DugBee.",
+      hardwareLine,
       'I can help you set up AI providers, build projects, create documents, generate images, make music, write code, or answer questions about anything you see on screen.',
       'What would you like to do today?',
     ];
@@ -297,6 +321,23 @@ export function choiceToStartupAction(
   choiceId: CoeStartupWelcomeChoiceId,
   model?: CoeStartupWelcomeModel | null,
 ): CoeStartupChoiceAction {
+  if (choiceId === 'play_battleship') {
+    return {
+      choiceId,
+      action: 'play_battleship',
+      notice: 'Opening Battleship quick play. The computer can play instantly; DugBee commentary stays optional and respects quiet mode.',
+      speechText: 'Let us play Battleship. The computer will handle shots instantly, and I can be the voice on the radio if you want commentary.',
+    };
+  }
+  if (choiceId === 'compare_ai_models') {
+    return {
+      choiceId,
+      action: 'compare_ai_models',
+      notice: 'Opening model comparison. DugBee will compare only the models this computer can realistically use.',
+      speechText: 'I will show what model comparison is available on this computer without pretending you have more AI horsepower than you do.',
+      commandText: 'Compare AI models for this computer',
+    };
+  }
   if (choiceId === 'guided_tour') {
     return {
       choiceId,
@@ -344,7 +385,7 @@ export function choiceToStartupAction(
 export function canStartupReceptionDeskAnswer(text: string): boolean {
   const clean = text.trim().toLowerCase();
   if (!clean) return false;
-  return /\b(?:take me to|go to|open|where is|what does|what is this|what can i do here|help|manual|set up ai|provider setup|create a document|image generation|music|voice|video editor|picture editor)\b/.test(clean);
+  return /\b(?:take me to|go to|open|where is|what does|what is this|what can i do here|help|manual|set up ai|provider setup|create a document|image generation|music|voice|video editor|picture editor|play battleship|battle ship|play a game|compare models|compare ai|what can my computer run|what is my hardware good for)\b/.test(clean);
 }
 
 export function requiresStartupSpecialistEscalation(text: string): boolean {

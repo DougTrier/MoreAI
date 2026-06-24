@@ -372,39 +372,59 @@ export function mockTauriIPC() {
       setTimeout(() => emitMockEvent(`stream:done:${sessionId}:${modelId}`, {}), 25);
     }
   };
-  const mockColosseumState = (args: any) => ({
-    match_id: 'mock-colosseum-match',
-    game_type: args?.game ?? 'blackjack',
-    match_type: args?.matchType ?? 'agent_agent',
-    player_a_id: args?.playerAId ?? 'matrix-ollama-exact',
-    player_a_type: args?.playerAType ?? 'agent',
-    player_a_name: 'Matrix Safe Agent',
-    player_b_id: args?.playerBId ?? null,
-    player_b_name: args?.playerBId ? 'Matrix Opponent' : null,
-    outcome: 'in_progress',
-    total_turns: 0,
-    illegal_moves_a: 0,
-    state_json: '{}',
-    player_hand: [{ suit: 'spades', rank: '9', hidden: false }],
-    dealer_hand: [{ suit: 'clubs', rank: 'Q', hidden: false }],
-    player_value: 9,
-    dealer_visible_value: 10,
-    phase: 'complete',
-    legal_actions: [],
-    is_complete: true,
-    is_session_complete: true,
-    recent_turns: [],
-    rounds_total: args?.roundsTotal ?? 1,
-    rounds_played: args?.roundsTotal ?? 1,
-    rounds_won: 0,
-    rounds_lost: 0,
-    rounds_pushed: 1,
-    win_rate: 0,
-    badge_tier: 'none',
-    badge_qualified: false,
-    agent_role: args?.agentRole ?? null,
-    agent_role_id: args?.agentRoleId ?? null,
+  const mockBattleshipState = (afterMove = false) => ({
+    phase: 'shooting',
+    outcome: 'pending',
+    turn_number: afterMove ? 1 : 0,
+    is_player_turn: true,
+    player_fleet: [
+      { name: 'Destroyer', size: 2, positions: ['A1', 'A2'], hits: [], sunk: false },
+    ],
+    house_fleet: [
+      { name: 'Destroyer', size: 2, positions: ['J9', 'J10'], hits: afterMove ? ['J9'] : [], sunk: false },
+    ],
+    player_shots: afterMove ? { J9: 'hit' } : {},
+    house_shots: afterMove ? { B2: 'miss' } : {},
+    house_remaining_targets: ['C3', 'D4', 'E5'],
+    illegal_moves: 0,
   });
+  const mockColosseumState = (args: any) => {
+    const game = args?.game ?? (args?.matchType === 'human_cpu' ? 'battleship' : 'blackjack');
+    const isBattleship = game === 'battleship';
+    return {
+      match_id: 'mock-colosseum-match',
+      game_type: game,
+      match_type: args?.matchType ?? (isBattleship ? 'human_cpu' : 'agent_agent'),
+      player_a_id: args?.playerAId ?? (isBattleship ? 'player' : 'matrix-ollama-exact'),
+      player_a_type: args?.playerAType ?? (isBattleship ? 'human' : 'agent'),
+      player_a_name: isBattleship ? 'You' : 'Matrix Safe Agent',
+      player_b_id: args?.playerBId ?? (isBattleship ? 'cpu' : null),
+      player_b_name: isBattleship ? 'Computer' : (args?.playerBId ? 'Matrix Opponent' : null),
+      outcome: isBattleship ? 'pending' : 'in_progress',
+      total_turns: isBattleship && args?.afterMove ? 1 : 0,
+      illegal_moves_a: 0,
+      state_json: isBattleship ? JSON.stringify(mockBattleshipState(Boolean(args?.afterMove))) : '{}',
+      player_hand: [{ suit: 'spades', rank: '9', hidden: false }],
+      dealer_hand: [{ suit: 'clubs', rank: 'Q', hidden: false }],
+      player_value: 9,
+      dealer_visible_value: 10,
+      phase: isBattleship ? 'shooting' : 'complete',
+      legal_actions: isBattleship ? ['J9', 'J10'] : [],
+      is_complete: isBattleship ? false : true,
+      is_session_complete: isBattleship ? false : true,
+      recent_turns: [],
+      rounds_total: args?.roundsTotal ?? 1,
+      rounds_played: isBattleship ? 0 : (args?.roundsTotal ?? 1),
+      rounds_won: 0,
+      rounds_lost: 0,
+      rounds_pushed: isBattleship ? 0 : 1,
+      win_rate: 0,
+      badge_tier: 'none',
+      badge_qualified: false,
+      agent_role: args?.agentRole ?? null,
+      agent_role_id: args?.agentRoleId ?? null,
+    };
+  };
   const profileForModel = (m: any) => {
     const tags = Array.isArray(m.use_case_tags) ? m.use_case_tags : [];
     const kind = m.source_class === 'local_image' || tags.includes('image_generation')
@@ -1524,6 +1544,7 @@ export function mockTauriIPC() {
         return [];
       case 'list_colosseum_games':
         return [
+          { id: 'battleship', name: 'Battleship', icon: '⚓', tier: 1, primary_cognitive: 'spatial search and memory', drift_signal: 'repeats fired coordinates or abandons hit streaks', match_count: 0, is_builtin: true },
           { id: 'blackjack', name: 'Blackjack', icon: '🂡', tier: 1, primary_cognitive: 'arithmetic, probability, risk calibration', drift_signal: 'strategy drift under repeated hands', match_count: 0, is_builtin: true },
         ];
       case 'get_arena_stats':
@@ -1538,6 +1559,9 @@ export function mockTauriIPC() {
       case 'deal_next_round':
       case 'get_match_display_state':
         return mockColosseumState(args ?? {});
+      case 'submit_human_move':
+        recordInvoke(cmd, args, []);
+        return mockColosseumState({ game: 'battleship', matchType: 'human_cpu', playerAId: 'player', playerAType: 'human', playerBId: 'cpu', afterMove: true });
       case 'start_swarm_run':
         assertNoMoneySafeModels(cmd, args);
         return 'mock-swarm-run';

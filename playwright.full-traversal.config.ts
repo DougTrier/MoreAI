@@ -20,7 +20,7 @@ export default defineConfig({
     ['list'],
     ['html', { open: 'never', outputFolder: 'playwright-report-full-traversal' }],
   ],
-  timeout: 1800000,
+  timeout: 2400000,
   use: {
     baseURL: 'http://localhost:1420',
     trace: 'retain-on-failure',

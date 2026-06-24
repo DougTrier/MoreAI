@@ -519,6 +519,96 @@
   line-height: 1;
 }
 
+.ide-tool-readiness-banner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: start;
+  padding: 12px 14px;
+  background: rgba(245, 158, 11, 0.1);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.32);
+  color: var(--color-text-primary, #e8eaf0);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.ide-tool-readiness-banner__body {
+  min-width: 0;
+}
+
+.ide-tool-readiness-banner__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 5px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.ide-tool-readiness-banner__title span {
+  padding: 2px 7px;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  border-radius: 999px;
+  color: #fbbf24;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.ide-tool-readiness-banner p {
+  margin: 0 0 4px;
+}
+
+.ide-tool-readiness-banner__evidence {
+  color: var(--color-text-secondary, #a7b1c2);
+}
+
+.ide-tool-readiness-banner__suggestions {
+  display: grid;
+  gap: 3px;
+  margin-top: 7px;
+  color: var(--color-text-secondary, #a7b1c2);
+}
+
+.ide-tool-readiness-banner__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.ide-tool-readiness-banner__actions button {
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--color-text-primary, #e8eaf0);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ide-tool-readiness-banner__actions button:hover {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.ide-tool-readiness-banner__actions .ide-tool-readiness-banner__continue {
+  border-color: rgba(139, 92, 246, 0.55);
+  background: rgba(139, 92, 246, 0.24);
+}
+
+@media (max-width: 860px) {
+  .ide-tool-readiness-banner {
+    grid-template-columns: 1fr;
+  }
+
+  .ide-tool-readiness-banner__actions {
+    justify-content: flex-start;
+  }
+}
+
 .ide-agent-budget-select {
   background: rgba(0, 0, 0, 0.4);
   border: 1px solid rgba(34, 211, 238, 0.25);
@@ -2416,6 +2506,35 @@
   margin: 3px 0;
 }
 
+.ide-editor-context-menu {
+  position: fixed;
+  z-index: 9999;
+  min-width: 140px;
+  padding: 5px;
+  border: 1px solid rgba(125, 140, 255, 0.28);
+  border-radius: 6px;
+  background: rgba(13, 18, 32, 0.96);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.34);
+}
+
+.ide-editor-context-menu button {
+  width: 100%;
+  min-height: 30px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-primary, #f4f7ff);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  padding: 6px 9px;
+}
+
+.ide-editor-context-menu button:hover {
+  background: rgba(91, 110, 245, 0.18);
+}
+
 /* ── Modal overlays (New File / Rename) ── */
 .ide-overlay {
   position: fixed;
@@ -2527,6 +2646,16 @@
   color: var(--color-text-dim, #9ca3af);
   margin: 0;
   line-height: 1.5;
+}
+
+.ide-agent-mode-guidance {
+  padding: 10px 12px;
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  border-radius: 7px;
+  background: rgba(251, 191, 36, 0.08);
+  color: var(--color-text-secondary, #a7b1c2);
+  font-size: 0.82rem;
+  line-height: 1.45;
 }
 
 .ide-agent-empty-examples {

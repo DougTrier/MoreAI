@@ -32,6 +32,17 @@ import {
   COE_ACTIVE_STORAGE_KEY,
   COE_STARTUP_QUIET_MODE_KEY,
 } from '../lib/coeStartupWelcomeContract';
+import {
+  readDugBeeQuietState,
+  writeDugBeeQuietState,
+} from '../lib/dugbeeQuietContract';
+import {
+  BEGINNER_HIDDEN_MODEL_TERMS,
+  IDE_MODEL_MODE_LABELS,
+  MODEL_CAPABILITY_LABELS,
+  modelCapabilityBeginnerLabel,
+  modelCapabilitySurfaces,
+} from '../lib/modelCapabilityTaxonomy';
 import type { ModelRecord } from '../types/models';
 
 const OLLAMA_EXTERNAL_DOWNLOAD_CONFIRM =
@@ -124,6 +135,60 @@ interface CatalogueCapabilityEvidence {
   notes: string | null;
 }
 
+interface LocalModelRegistryRefreshRun {
+  run_id: string;
+  source_name: string;
+  source_url: string | null;
+  status: string;
+  models_seen: number;
+  facts_changed: number;
+  warnings_json: string | null;
+  started_at: string;
+  completed_at: string | null;
+}
+
+interface CatalogueSourceVerificationResult {
+  model_id: string;
+  source_url: string | null;
+  status: string;
+  status_label: string;
+  checked_at: string;
+  license_status: string;
+  checksum_status: string;
+  stale_reasons: string[];
+  can_install: boolean;
+  warnings: string[];
+}
+
+interface RegistryRefreshJobsResult {
+  started_at: string;
+  completed_at: string;
+  sources: Array<{
+    source_name: string;
+    status: string;
+    models_seen: number;
+    facts_changed: number;
+    warnings: string[];
+  }>;
+}
+
+interface LocalModelCertificationProbe {
+  capability_key: string;
+  result: string;
+  evidence_label: string;
+  latency_ms: number;
+}
+
+interface LocalModelCertificationResult {
+  profile_id: string;
+  model_id: string;
+  model_name: string;
+  route_runtime: string;
+  runtime_version: string | null;
+  prompt_set_version: string;
+  probes: LocalModelCertificationProbe[];
+}
+
 const CATEGORY_ORDER = [
   'Chat Models',
   'Image Generation',
@@ -150,6 +215,9 @@ type ModelSetupIntent =
   | 'video'
   | 'voice'
   | 'document'
+  | 'research'
+  | 'business'
+  | 'general'
   | 'ide'
   | 'swarm';
 
@@ -163,6 +231,9 @@ const MODEL_SETUP_INTENTS: Array<{ id: ModelSetupIntent; label: string; summary:
   { id: 'video', label: 'Video', summary: 'Video generation and media sidecars.' },
   { id: 'voice', label: 'Voice', summary: 'DugBee speech, wake/speak responses, and voice tools.' },
   { id: 'document', label: 'Document', summary: 'Drafting, extraction, and document creation.' },
+  { id: 'research', label: 'Research', summary: 'Reading, summarizing, comparing, and citation prep.' },
+  { id: 'business', label: 'Business', summary: 'Email, reports, analysis, planning, and operational writing.' },
+  { id: 'general', label: 'General AI', summary: 'Best balanced assistant for this computer.' },
   { id: 'ide', label: 'IDE', summary: 'Conductor, agent loop, and code editor models.' },
   { id: 'swarm', label: 'Swarm', summary: 'Multi-model teams with local or keyed hosted routes.' },
 ];
@@ -175,6 +246,9 @@ const SETUP_INTENT_CATEGORIES: Record<ModelSetupIntent, string[]> = {
   video: ['Video Generation'],
   voice: ['Chat Models'],
   document: ['Document Creation', 'Chat Models'],
+  research: ['Document Creation', 'Chat Models'],
+  business: ['Document Creation', 'Chat Models'],
+  general: ['Chat Models', 'Document Creation'],
   ide: ['Code Creation', 'Chat Models'],
   swarm: ['Chat Models', 'Code Creation'],
 };
@@ -187,11 +261,14 @@ const SETUP_INTENT_DEPENDENCIES: Record<ModelSetupIntent, string[]> = {
   video: ['embedded_python', 'python_wheels', 'ffmpeg_media_tools', 'comfyui_image_runner'],
   voice: ['dugbee_voice_assets', 'web_speech_fallback'],
   document: ['ollama_runtime', 'llama_cpp_bitnet_runtime', 'embedded_python', 'python_wheels'],
+  research: ['ollama_runtime', 'llama_cpp_bitnet_runtime', 'embedded_python', 'python_wheels'],
+  business: ['ollama_runtime', 'llama_cpp_bitnet_runtime'],
+  general: ['ollama_runtime', 'llama_cpp_bitnet_runtime'],
   ide: ['ollama_runtime', 'llama_cpp_bitnet_runtime'],
   swarm: ['ollama_runtime', 'llama_cpp_bitnet_runtime'],
 };
 
-const HOSTED_API_SETUP_INTENTS = new Set<ModelSetupIntent>(['chat', 'code', 'image', 'document', 'ide', 'swarm']);
+const HOSTED_API_SETUP_INTENTS = new Set<ModelSetupIntent>(['chat', 'code', 'image', 'document', 'research', 'business', 'general', 'ide', 'swarm']);
 
 const CATEGORY_NOTES: Record<string, string> = {
   'Image Generation': 'Requires ComfyUI or Automatic1111 with an OpenAI-compatible API — point Settings → Local Server at your backend.',
@@ -461,6 +538,21 @@ const formatOfflineBytes = (bytes: number) => {
   return `${Math.ceil(bytes / 1024)} KB`;
 };
 
+const estimateDownloadTime = (entry: CatalogueModel): string => {
+  const bytes = entry.download_size_bytes ?? 0;
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return entry.size_label ? `${entry.size_label}; download time depends on connection speed` : 'Download time depends on connection speed';
+  }
+  const mb = bytes / 1024 / 1024;
+  const conservativeMinutes = Math.max(1, Math.ceil(mb / 180));
+  if (conservativeMinutes < 60) return `about ${conservativeMinutes} min on a typical broadband connection`;
+  const hours = Math.floor(conservativeMinutes / 60);
+  const minutes = conservativeMinutes % 60;
+  return minutes > 0
+    ? `about ${hours} hr ${minutes} min on a typical broadband connection`
+    : `about ${hours} hr on a typical broadband connection`;
+};
+
 const runtimeStatusStyle = (status?: string): CSSProperties => {
   const normalized = (status ?? '').toLowerCase();
   if (normalized === 'running') return { color: 'var(--color-success)', borderColor: 'rgba(52,211,153,0.35)', background: 'rgba(52,211,153,0.10)' };
@@ -600,20 +692,7 @@ const CAPABILITY_MODE_ORDER = [
 ];
 
 const capabilityModeLabel = (key: string): string => {
-  switch (key) {
-    case 'chat': return 'Chat';
-    case 'code_chat': return 'Code chat';
-    case 'document_chat': return 'Documents';
-    case 'native_tool_calling': return 'Tool calls';
-    case 'printed_tool_fallback': return 'Tool fallback';
-    case 'vision': return 'Vision';
-    case 'image_generation': return 'Image';
-    case 'video_generation': return 'Video';
-    case 'music_generation': return 'Music';
-    case 'voice': return 'Voice';
-    case 'embedding': return 'Embeddings';
-    default: return key.replace(/_/g, ' ');
-  }
+  return MODEL_CAPABILITY_LABELS[key] ?? key.replace(/_/g, ' ');
 };
 
 const capabilityStatusStyle = (status?: string): CSSProperties => {
@@ -648,10 +727,73 @@ const orderedCapabilityEntries = (entry: CatalogueModel): Array<[string, Catalog
   });
 };
 
+const ideToolModeLabel = (mode?: string): string =>
+  IDE_MODEL_MODE_LABELS[mode ?? 'unknown'] ?? (mode ?? 'unknown').replace(/_/g, ' ');
+
+const ideToolReadinessLabelForEntry = (entry: CatalogueModel): string => {
+  if (
+    entry.ide_tool_mode === 'native_tool_calling'
+    && entry.tool_calling_status !== 'more_ai_tested'
+    && entry.capability_matrix?.native_tool_calling?.confidence !== 'more_ai_tested'
+  ) {
+    return 'Unverified tool claim';
+  }
+  return ideToolModeLabel(entry.ide_tool_mode);
+};
+
+const certificationStatusLabel = (entry: CatalogueModel): string => {
+  const native = entry.capability_matrix?.native_tool_calling;
+  const fallback = entry.capability_matrix?.printed_tool_fallback;
+  if (entry.tool_calling_status === 'more_ai_tested' || native?.confidence === 'more_ai_tested') {
+    return 'More AI tested';
+  }
+  if (entry.ide_tool_mode === 'printed_tool_fallback' || fallback?.status === 'fallback') {
+    return 'Guarded fallback';
+  }
+  if ((entry.tool_calling_status ?? '').includes('source_reported') || native?.status === 'source_reported') {
+    return 'Source reported, not certified';
+  }
+  if (entry.ide_tool_mode === 'chat_only') return 'Chat coding only';
+  if (entry.tool_calling_status === 'unsupported') return 'Not applicable';
+  return 'Unknown until tested';
+};
+
+const modelProfileBeginnerSummary = (entry: CatalogueModel): string => {
+  const best = (entry.best_for ?? []).filter(Boolean).slice(0, 3).join(', ');
+  const purpose = best || entry.category.toLowerCase();
+  const localStatus = entry.source === 'ollama' || entry.source === 'huggingface'
+    ? 'runs locally after download'
+    : 'uses a configured provider';
+  const fit = entry.cpu_supported ? 'CPU capable' : 'GPU recommended';
+  return `${entry.label} is for ${purpose}. It ${localStatus}; ${fit}.`;
+};
+
+const modelProfileNotGoodFor = (entry: CatalogueModel): string[] => {
+  const unsupported = orderedCapabilityEntries(entry)
+    .filter(([, evidence]) => (evidence.status ?? '').toLowerCase() === 'unsupported')
+    .map(([key]) => capabilityModeLabel(key))
+    .slice(0, 5);
+  if (unsupported.length > 0) return unsupported;
+  if (entry.requires_gpu && !entry.cpu_supported) return ['CPU-only machines'];
+  if (entry.ide_tool_mode === 'chat_only') return ['automated IDE tool use'];
+  return ['unknown or untested tasks'];
+};
+
+const sourceVerificationStatus = (entry: CatalogueModel, live?: CatalogueSourceVerificationResult | null): string => {
+  if (live) {
+    const checked = live.checked_at ? new Date(live.checked_at).toLocaleString() : 'just now';
+    const warnings = live.warnings.length > 0 ? ` ${live.warnings.join(' ')}` : '';
+    return `${live.status_label} Checked ${checked}. License: ${live.license_status}; checksum: ${live.checksum_status}.${warnings}`;
+  }
+  if (entry.source_url && entry.last_verified_at) return `Source recorded and last checked ${new Date(entry.last_verified_at).toLocaleDateString()}.`;
+  if (entry.source_url) return 'Source recorded; live stale-link verification has not run yet.';
+  return 'No source URL recorded yet.';
+};
+
 const setupAssetMatchesIntent = (asset: LocalInventoryAsset, intent: ModelSetupIntent) => {
   const capability = (asset.capability || '').toLowerCase();
   const state = (asset.state || '').toLowerCase();
-  if (['chat', 'code', 'document', 'ide', 'swarm', 'voice'].includes(intent)) {
+  if (['chat', 'code', 'document', 'research', 'business', 'general', 'ide', 'swarm', 'voice'].includes(intent)) {
     return state === 'ready_chat' || state === 'ready_gguf' || capability.includes('chat') || capability.includes('code');
   }
   if (intent === 'image') return state === 'ready_image' || capability.includes('image');
@@ -667,19 +809,34 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
   const [catalogueLoading, setCatalogueLoading] = useState(true);
   const [refreshingCat, setRefreshingCat] = useState<string | null>(null);
   const [refreshResult, setRefreshResult] = useState<Record<string, string>>({});
+  const [localModelUxMode, setLocalModelUxMode] = useState<'beginner' | 'advanced'>(() =>
+    (localStorage.getItem('local_model_ux_mode') as 'beginner' | 'advanced' | null) ?? 'beginner',
+  );
+  const [profileEntry, setProfileEntry] = useState<CatalogueModel | null>(null);
+  const [profileTab, setProfileTab] = useState<'summary' | 'advanced'>('summary');
+  const [profileCertificationBusy, setProfileCertificationBusy] = useState(false);
+  const [profileCertificationResult, setProfileCertificationResult] = useState<LocalModelCertificationResult | null>(null);
+  const [profileCertificationError, setProfileCertificationError] = useState('');
+  const [registryRefreshRuns, setRegistryRefreshRuns] = useState<LocalModelRegistryRefreshRun[]>([]);
 
   const categories = CATEGORY_ORDER.filter(c => catalogue[c]?.length > 0);
+
+  useEffect(() => {
+    localStorage.setItem('local_model_ux_mode', localModelUxMode);
+  }, [localModelUxMode]);
 
   const loadCatalogue = useCallback(async () => {
     setCatalogueLoading(true);
     try {
       const all = await invoke<CatalogueModel[]>('list_catalogue_models');
+      const refreshRuns = await invoke<LocalModelRegistryRefreshRun[]>('list_local_model_registry_refresh_runs').catch(() => []);
       const grouped: Record<string, CatalogueModel[]> = {};
       for (const m of all) {
         if (!grouped[m.category]) grouped[m.category] = [];
         grouped[m.category].push(m);
       }
       setCatalogue(grouped);
+      setRegistryRefreshRuns(refreshRuns);
       // Initialise per-category state for any new categories
       setStates(prev => {
         const next = { ...prev };
@@ -750,6 +907,8 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
   const [setupCenterStatus, setSetupCenterStatus] = useState('');
   const [setupActionBusy, setSetupActionBusy] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine);
+  const [sourceVerificationById, setSourceVerificationById] = useState<Record<string, CatalogueSourceVerificationResult>>({});
+  const registryRefreshStartedRef = useRef(false);
 
   // Maps modelId → category that initiated the pull, so duplicate model IDs across
   // categories always update the correct card (not just the first match).
@@ -1244,6 +1403,25 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     };
   }, []);
 
+  useEffect(() => {
+    if (!isOnline || registryRefreshStartedRef.current) return;
+    registryRefreshStartedRef.current = true;
+    setSetupCenterStatus('Refreshing model registry sources in the background.');
+    invoke<RegistryRefreshJobsResult>('run_model_registry_refresh_jobs')
+      .then(result => {
+        const changed = result.sources.reduce((sum, source) => sum + source.facts_changed, 0);
+        setSetupCenterStatus(
+          changed > 0
+            ? `Registry refresh finished. ${changed} source fact${changed !== 1 ? 's' : ''} synced.`
+            : 'Registry refresh finished. No source facts changed.',
+        );
+        return loadCatalogue();
+      })
+      .catch(error => {
+        setSetupCenterStatus(`Registry refresh deferred: ${String(error)}`);
+      });
+  }, [isOnline, loadCatalogue]);
+
   const handleApplyPath = async () => {
     setPathStatus('saving');
     setPathError('');
@@ -1425,12 +1603,141 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     }
   };
 
+  const verifyModelSourceBeforeInstall = async (category: string, entry: CatalogueModel): Promise<CatalogueSourceVerificationResult | null> => {
+    const displayLabel = localModelUxMode === 'beginner'
+      ? `${category.replace(' Models', '').replace(' Generation', '')} recommendation`
+      : entry.label;
+    setSetupCenterStatus(`Verifying source, license, stale-link status, and download metadata for ${displayLabel}.`);
+    try {
+      const verification = await invoke<CatalogueSourceVerificationResult>('verify_catalogue_model_source', {
+        modelId: entry.id,
+      });
+      setSourceVerificationById(prev => ({ ...prev, [entry.id]: verification }));
+      if (!verification.can_install) {
+        setSetupCenterStatus(`${displayLabel} is blocked before install: ${verification.status_label}`);
+        window.alert(
+          [
+            `Install blocked for ${displayLabel}.`,
+            '',
+            verification.status_label,
+            verification.stale_reasons.length > 0 ? `Stale reasons: ${verification.stale_reasons.join(', ')}` : '',
+            'Refresh the registry or choose a different model.',
+          ].filter(Boolean).join('\n'),
+        );
+        return null;
+      }
+      setSetupCenterStatus(`${displayLabel} source verified for ${category.toLowerCase()}.`);
+      return verification;
+    } catch (error) {
+      setSetupCenterStatus(`Source verification failed for ${displayLabel}: ${String(error)}`);
+      return null;
+    }
+  };
+
+  const modelCanRegisterAfterInstall = (category: string, entry: CatalogueModel): boolean => {
+    if (['deprecated', 'sunset'].includes((entry.deprecation_status ?? '').toLowerCase())) return false;
+    const fit = hardwareFitByKey[catalogueFitKey(category, entry)];
+    if (fit?.fit === 'unsupported') return false;
+    const capability = CATEGORY_CAPABILITY[category] ?? 'chat';
+    const evidence = entry.capability_matrix?.[capability]
+      ?? entry.capability_matrix?.chat
+      ?? entry.capability_matrix?.code_chat
+      ?? entry.capability_matrix?.image_generation
+      ?? entry.capability_matrix?.audio_generation
+      ?? entry.capability_matrix?.video_generation;
+    if (!evidence) return true;
+    return !['unsupported', 'unknown'].includes((evidence.status ?? '').toLowerCase());
+  };
+
+  const runPostInstallRegistryActions = async (category: string, entry: CatalogueModel) => {
+    await refreshInstalled();
+    await refreshRegistered();
+    if (entry.source === 'ollama' && ['Chat Models', 'Code Creation', 'Document Creation'].includes(category)) {
+      setSetupCenterStatus(`Running certification probes for ${entry.label}.`);
+      try {
+        await invoke<LocalModelCertificationResult>('run_local_model_certification', {
+          modelId: entry.id,
+        });
+      } catch (error) {
+        setSetupCenterStatus(`Installed ${entry.label}; certification needs attention: ${String(error)}`);
+      }
+    }
+    await loadCatalogue();
+  };
+
+  const confirmModelInstallApproval = (category: string, entry: CatalogueModel, verification?: CatalogueSourceVerificationResult | null): boolean => {
+    const sourceStatus = sourceVerificationStatus(entry, verification);
+    const displayLabel = localModelUxMode === 'beginner'
+      ? `${category.replace(' Models', '').replace(' Generation', '')} recommendation`
+      : entry.label;
+    const downloadSize = entry.download_size_bytes ? formatOfflineBytes(entry.download_size_bytes) : 'unknown';
+    const diskUse = entry.installed_size_bytes
+      ? formatOfflineBytes(entry.installed_size_bytes)
+      : entry.minimum_disk_gb
+        ? `${entry.minimum_disk_gb} GB+`
+        : 'unknown';
+    const runtime = entry.runtime_target ? entry.runtime_target.replace(/_/g, ' ') : (entry.source === 'ollama' ? 'Ollama' : 'local runtime');
+    const performance = estimateDownloadTime(entry);
+    const source = entry.source_url ?? entry.hf_repo ?? entry.ollama_name ?? entry.id;
+    const certification = certificationStatusLabel(entry);
+    return window.confirm(
+      [
+        `Install ${displayLabel}?`,
+        '',
+        `Purpose: ${category}`,
+        `Source: ${source}`,
+        `Source check: ${sourceStatus}`,
+        `Download size: ${downloadSize}`,
+        `Final disk use: ${diskUse}`,
+        `Runtime required: ${runtime}`,
+        `Expected performance: ${performance}`,
+        `Privacy/cost: local after download; no API token or per-token cost for this model path.`,
+        `Certification status: ${certification}. After install, More AI will run safe local probes when this route supports them and store the results for DugBee and IDE.`,
+        '',
+        'No download, import, or certification starts unless you approve this prompt.',
+      ].join('\n'),
+    );
+  };
+
+  const handleRunProfileCertification = async (entry: CatalogueModel) => {
+    const modelName = entry.ollama_name ?? entry.id;
+    const approved = window.confirm(
+      [
+        `Run local certification for ${entry.label}?`,
+        '',
+        `Runtime: ${entry.runtime_target || entry.source}`,
+        `Model route: ${modelName}`,
+        '',
+        'More AI will send small local prompts to test chat, structured JSON, and native tool calling, then save pass/fail evidence in the Local Model Intelligence registry.',
+        'No model download or paid API call starts from this action.',
+      ].join('\n'),
+    );
+    if (!approved) return;
+    setProfileCertificationBusy(true);
+    setProfileCertificationError('');
+    setProfileCertificationResult(null);
+    try {
+      const result = await invoke<LocalModelCertificationResult>('run_local_model_certification', {
+        modelId: entry.id,
+      });
+      setProfileCertificationResult(result);
+      await loadCatalogue();
+    } catch (error) {
+      setProfileCertificationError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setProfileCertificationBusy(false);
+    }
+  };
+
   const handleDownload = async (category: string) => {
     const models = catalogue[category] ?? [];
     const modelId = states[category]?.selectedModel;
     const entry = models.find(m => m.id === modelId);
     if (!entry) return;
     if (!(await confirmHardwareFit(category, entry))) return;
+    const sourceVerification = await verifyModelSourceBeforeInstall(category, entry);
+    if (!sourceVerification) return;
+    if (!confirmModelInstallApproval(category, entry, sourceVerification)) return;
 
     // VRAM check for music models — warn before a multi-GB download that won't run
     if (category === 'Music Generation' && modelId && gpuVram.length > 0) {
@@ -1463,25 +1770,29 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
         if (sourceClass) {
           let registered = false;
           try {
-            const existing = await invoke<any[]>('list_models');
-            if (!existing.some((m: any) => m.model_name === modelId)) {
-              await invoke('create_model', {
-                input: {
-                  display_name: entry.label,
-                  provider_type: 'local_diffusion',
-                  endpoint_url: 'http://localhost',
-                  source_class: sourceClass,
-                  api_key: null,
-                  model_name: modelId,
-                  enabled: true,
-                  supports_streaming: false,
-                  cert_fingerprint: null,
-                  cost_tier: 'free',
-                  shareable: false,
-                },
-              });
+            if (modelCanRegisterAfterInstall(category, entry)) {
+              const existing = await invoke<any[]>('list_models');
+              if (!existing.some((m: any) => m.model_name === modelId)) {
+                await invoke('create_model', {
+                  input: {
+                    display_name: entry.label,
+                    provider_type: 'local_diffusion',
+                    endpoint_url: 'http://localhost',
+                    source_class: sourceClass,
+                    api_key: null,
+                    model_name: modelId,
+                    enabled: true,
+                    supports_streaming: false,
+                    cert_fingerprint: null,
+                    cost_tier: 'free',
+                    shareable: false,
+                  },
+                });
+              }
+              registered = true;
+            } else {
+              setSetupCenterStatus(`${entry.label} downloaded, but More AI did not register it because hardware fit or capability evidence is not safe for ${category}.`);
             }
-            registered = true;
           } catch (regErr) {
             console.warn('HF model auto-register failed:', regErr);
           }
@@ -1490,6 +1801,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
             [category]: { ...prev[category], hfRegistered: registered },
           }));
         }
+        await runPostInstallRegistryActions(category, entry);
       } catch (e: unknown) {
         setStates(prev => ({
           ...prev,
@@ -1511,30 +1823,35 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
       await invoke('pull_ollama_model', { modelName: ollamaName });
       refreshInstalled();
       try {
-        const existing = await invoke<any[]>('list_models');
-        const alreadyRegistered = existing.some(
-          m => m.model_name === ollamaName && m.endpoint_url === OLLAMA_BASE_URL
-        );
-        if (!alreadyRegistered) {
-          await invoke('create_model', {
-            input: {
-              display_name: entry.label,
-              provider_type: 'ollama',
-              endpoint_url: OLLAMA_BASE_URL,
-              source_class: 'local_llm',
-              api_key: null,
-              model_name: ollamaName,
-              enabled: true,
-              supports_streaming: true,
-              cert_fingerprint: null,
-              cost_tier: 'free',
-              shareable: false,
-            },
-          });
+        if (modelCanRegisterAfterInstall(category, entry)) {
+          const existing = await invoke<any[]>('list_models');
+          const alreadyRegistered = existing.some(
+            m => m.model_name === ollamaName && m.endpoint_url === OLLAMA_BASE_URL
+          );
+          if (!alreadyRegistered) {
+            await invoke('create_model', {
+              input: {
+                display_name: entry.label,
+                provider_type: 'ollama',
+                endpoint_url: OLLAMA_BASE_URL,
+                source_class: 'local_llm',
+                api_key: null,
+                model_name: ollamaName,
+                enabled: true,
+                supports_streaming: true,
+                cert_fingerprint: null,
+                cost_tier: 'free',
+                shareable: false,
+              },
+            });
+          }
+        } else {
+          setSetupCenterStatus(`${entry.label} downloaded, but More AI did not register it because hardware fit or capability evidence is not safe for this surface.`);
         }
       } catch (regErr) {
         console.warn('Auto-register failed:', regErr);
       }
+      await runPostInstallRegistryActions(category, entry);
     } catch (e: unknown) {
       delete activePullCategory.current[ollamaName];
       setStates(prev => ({
@@ -1598,7 +1915,10 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     const entry = models.find(m => m.id === modelId) ?? models[0];
     if (!entry) return;
     if (entry.source === 'huggingface') {
-      setSetupCenterStatus('This Hugging Face downloader does not expose a safe pause/cancel control yet. Retry is available if the transfer fails.');
+      setSetupCenterStatus(`Canceling ${entry.label} Hugging Face download...`);
+      await invoke('cancel_hf_model_download', { modelId: entry.id }).catch(e => {
+        setSetupCenterStatus(`Cancel request failed: ${String(e)}`);
+      });
       return;
     }
     const ollamaName = entry.ollama_name ?? entry.id;
@@ -1667,6 +1987,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     && !['ollama', 'llama_cpp', 'local_diffusion', 'bridge', 'test_adapter'].includes(model.provider_type)
   ));
   const hasHostedApiPath = HOSTED_API_SETUP_INTENTS.has(setupIntent);
+  const beginnerHiddenTermsText = BEGINNER_HIDDEN_MODEL_TERMS.join(', ');
 
   return (
     <>
@@ -1675,6 +1996,27 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
         <p className="settings-description">
           {t('settings.downloadModelsDesc', 'Start here: check runtime health, import existing GGUF files, download curated models, or connect hosted providers. Ready models appear in Chat, DugBee, and the IDE.')}
         </p>
+        <div className="local-model-mode-toggle" data-testid="local-model-detail-mode">
+          <button
+            type="button"
+            className={localModelUxMode === 'beginner' ? 'active' : ''}
+            onClick={() => setLocalModelUxMode('beginner')}
+          >
+            Beginner
+          </button>
+          <button
+            type="button"
+            className={localModelUxMode === 'advanced' ? 'active' : ''}
+            onClick={() => setLocalModelUxMode('advanced')}
+          >
+            Advanced
+          </button>
+          <span>
+            {localModelUxMode === 'beginner'
+              ? 'Shows purpose, local/offline status, download size, fit, and one clear action.'
+              : `Shows ${beginnerHiddenTermsText}, source details, capability evidence, and certification caveats.`}
+          </span>
+        </div>
       </div>
 
       {/* ── Get models 3 ways ── */}
@@ -1747,6 +2089,21 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
             </div>
           </div>
 
+          {registryRefreshRuns.length > 0 && (
+            <div className="local-registry-refresh-status" data-testid="local-model-registry-refresh-status">
+              <div>
+                <strong>Registry refresh:</strong> {registryRefreshRuns[0].source_name} - {registryRefreshRuns[0].status}
+              </div>
+              <div>
+                {registryRefreshRuns[0].models_seen} models checked, {registryRefreshRuns[0].facts_changed} facts synced.
+                {registryRefreshRuns[0].warnings_json && registryRefreshRuns[0].warnings_json !== '[]' ? ` Warnings: ${registryRefreshRuns[0].warnings_json}` : ' No warnings recorded.'}
+              </div>
+              <div>
+                Rollback path: bundled fallback manifest remains available offline if a trusted refresh fails.
+              </div>
+            </div>
+          )}
+
           <div data-testid="model-setup-intents" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             {MODEL_SETUP_INTENTS.map(intent => (
               <button
@@ -1766,6 +2123,18 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
           <div data-testid="model-setup-current-intent" style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
             <strong style={{ color: 'var(--color-text-primary)' }}>{setupIntentConfig.label}:</strong> {setupIntentConfig.summary}
           </div>
+
+          {localModelUxMode === 'beginner' && (
+            <div
+              data-testid="model-setup-beginner-conversation"
+              style={{ border: '1px solid rgba(var(--color-accent-rgb),0.22)', borderRadius: 8, padding: 12, background: 'rgba(var(--color-accent-rgb),0.08)', color: 'var(--color-text-secondary)', fontSize: 12, lineHeight: 1.5 }}
+            >
+              <strong style={{ color: 'var(--color-text-primary)' }}>What would you like help with?</strong>
+              <div>
+                Choose one of the buttons above, then press the setup button on the recommended card. More AI verifies the source, asks for approval, downloads the model, registers it only for safe surfaces, and runs local checks when the route supports them.
+              </div>
+            </div>
+          )}
 
           {!isOnline && (
             <div
@@ -1803,7 +2172,10 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
               const busyKey = `catalog:${category}`;
               const isBusy = setupActionBusy === busyKey || !!st?.isPulling;
               const progress = entry.source === 'huggingface' ? st?.hfProgress?.percent : st?.progress?.percent;
-              const canCancel = !!st?.isPulling && entry.source !== 'huggingface';
+              const canCancel = !!st?.isPulling;
+              const setupDisplayLabel = localModelUxMode === 'beginner'
+                ? `${category.replace(' Models', '').replace(' Generation', '')} recommendation`
+                : entry.label;
               return (
                 <div key={category} data-testid="model-setup-recommendation" data-setup-category={category} style={starterTrackStyle}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', marginBottom: 6 }}>
@@ -1812,11 +2184,11 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                       {hardwareFit?.fit ?? 'checking'}
                     </span>
                   </div>
-                  <div style={{ fontSize: 14, color: 'var(--color-text-primary)', fontWeight: 800 }}>{entry.label}</div>
+                  <div style={{ fontSize: 14, color: 'var(--color-text-primary)', fontWeight: 800 }}>{setupDisplayLabel}</div>
                   <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45, marginTop: 7 }}>
                     {entry.description || `Recommended ${setupIntentConfig.label.toLowerCase()} option from the curated setup manifest.`}
                   </div>
-                  {entry.registry_summary && (
+                  {localModelUxMode === 'advanced' && entry.registry_summary && (
                     <div className="local-registry-summary">{entry.registry_summary}</div>
                   )}
                   {orderedCapabilityEntries(entry).length > 0 && (
@@ -3215,6 +3587,22 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                       ))}
                     </select>
 
+                    {entry && (
+                      <button
+                        className="btn-secondary"
+                        type="button"
+                        data-testid="local-model-profile-open"
+                        onClick={() => {
+                          setProfileEntry(entry);
+                          setProfileTab('summary');
+                          setProfileCertificationResult(null);
+                          setProfileCertificationError('');
+                        }}
+                      >
+                        Profile
+                      </button>
+                    )}
+
                     <button
                       className="btn-download"
                       disabled={st.isPulling || (!isHF && ollamaStatus !== 'running')}
@@ -3251,11 +3639,18 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                         </div>
                       )}
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(var(--color-accent-rgb),0.12)', color: 'var(--color-accent)' }}>
-                          Runtime: {(entry.runtime_target ?? 'local runtime').replace(/_/g, ' ')}
-                        </span>
-                        <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(255,255,255,0.06)', color: 'var(--color-text-secondary)' }}>
-                          Tier: {entry.quality_tier || 'balanced'}
+                        {localModelUxMode === 'advanced' && (
+                          <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(var(--color-accent-rgb),0.12)', color: 'var(--color-accent)' }}>
+                            Runtime: {(entry.runtime_target ?? 'local runtime').replace(/_/g, ' ')}
+                          </span>
+                        )}
+                        {localModelUxMode === 'advanced' && (
+                          <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(255,255,255,0.06)', color: 'var(--color-text-secondary)' }}>
+                            Tier: {entry.quality_tier || 'balanced'}
+                          </span>
+                        )}
+                        <span data-testid="catalogue-certification-status" style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(251,191,36,0.10)', color: 'var(--color-warning)' }}>
+                          IDE: {ideToolReadinessLabelForEntry(entry)} - {certificationStatusLabel(entry)}
                         </span>
                         <span
                           data-testid="catalogue-hardware-fit"
@@ -3264,7 +3659,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                         >
                           Fit: {hardwareFit?.fit ?? 'checking'}
                         </span>
-                        {((entry.input_modalities ?? []).length > 0 || (entry.output_modalities ?? []).length > 0) && (
+                        {localModelUxMode === 'advanced' && ((entry.input_modalities ?? []).length > 0 || (entry.output_modalities ?? []).length > 0) && (
                           <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(255,255,255,0.06)' }}>
                             {((entry.input_modalities ?? [])[0] || 'text')} to {((entry.output_modalities ?? [])[0] || 'text')}
                           </span>
@@ -3279,12 +3674,12 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                             Installed: {formatOfflineBytes(entry.installed_size_bytes)}
                           </span>
                         )}
-                        {entry.recommended_ram_mb != null && entry.recommended_ram_mb > 0 && (
+                        {localModelUxMode === 'advanced' && entry.recommended_ram_mb != null && entry.recommended_ram_mb > 0 && (
                           <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(255,255,255,0.06)' }}>
                             RAM: {(entry.recommended_ram_mb / 1024).toFixed(0)} GB recommended
                           </span>
                         )}
-                        {entry.recommended_vram_mb != null && entry.recommended_vram_mb > 0 ? (
+                        {localModelUxMode === 'advanced' && entry.recommended_vram_mb != null && entry.recommended_vram_mb > 0 ? (
                           <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(255,255,255,0.06)' }}>
                             VRAM: {(entry.recommended_vram_mb / 1024).toFixed(0)} GB recommended
                           </span>
@@ -3323,7 +3718,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                           IDE tools: {entry.tool_calling_notes}
                         </div>
                       )}
-                      {entry.training_notes && (
+                      {localModelUxMode === 'advanced' && entry.training_notes && (
                         <div style={{ lineHeight: 1.45 }}>
                           Training: {entry.training_notes}
                         </div>
@@ -3338,6 +3733,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                         </div>
                       )}
 
+                      {localModelUxMode === 'advanced' && (
                       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                         {entry.source_url && (
                           <a
@@ -3356,6 +3752,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                           </span>
                         )}
                       </div>
+                      )}
 
                       {(entry.deprecation_status ?? 'current') !== 'current' && (
                         <div style={{ color: 'var(--color-warning)' }}>
@@ -3466,6 +3863,150 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
       )}
 
       {/* ── Discover More Ollama Models ── */}
+      {profileEntry && (
+        <div className="local-model-profile-overlay" data-testid="local-model-profile-modal" role="dialog" aria-modal="true">
+          <div className="local-model-profile-modal">
+            <div className="local-model-profile-header">
+              <div>
+                <div className="local-model-profile-kicker">{profileEntry.category}</div>
+                <h3>{profileEntry.label}</h3>
+                <p>{modelProfileBeginnerSummary(profileEntry)}</p>
+              </div>
+              <button
+                type="button"
+                className="local-model-profile-close"
+                onClick={() => {
+                  setProfileEntry(null);
+                  setProfileCertificationResult(null);
+                  setProfileCertificationError('');
+                }}
+                aria-label="Close model profile"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="local-model-profile-tabs" data-testid="local-model-profile-tabs">
+              <button type="button" className={profileTab === 'summary' ? 'active' : ''} onClick={() => setProfileTab('summary')}>
+                Beginner Summary
+              </button>
+              <button type="button" className={profileTab === 'advanced' ? 'active' : ''} onClick={() => setProfileTab('advanced')}>
+                Advanced Evidence
+              </button>
+            </div>
+
+            {profileTab === 'summary' ? (
+              <div className="local-model-profile-body" data-testid="local-model-profile-summary">
+                <section>
+                  <h4>Best For</h4>
+                  <p>{(profileEntry.best_for ?? []).filter(Boolean).slice(0, 6).join(', ') || 'General local AI use.'}</p>
+                </section>
+                <section>
+                  <h4>Not Good For</h4>
+                  <p>{modelProfileNotGoodFor(profileEntry).join(', ')}</p>
+                </section>
+                <section>
+                  <h4>Can It Use Tools?</h4>
+                  <p>
+                    {ideToolReadinessLabelForEntry(profileEntry)}. {certificationStatusLabel(profileEntry)}.
+                    {profileEntry.tool_calling_notes ? ` ${profileEntry.tool_calling_notes}` : ' Exact tool behavior is unknown until a certification probe runs.'}
+                  </p>
+                </section>
+                <section>
+                  <h4>Download And Fit</h4>
+                  <div className="local-model-profile-facts">
+                    <span>{profileEntry.download_size_bytes ? `Download ${formatOfflineBytes(profileEntry.download_size_bytes)}` : 'Download size unknown'}</span>
+                    <span>{profileEntry.minimum_disk_gb ? `Disk ${profileEntry.minimum_disk_gb} GB+` : 'Disk use unknown'}</span>
+                    <span>{profileEntry.cpu_supported ? 'CPU supported' : 'GPU recommended'}</span>
+                    <span>{sourceVerificationStatus(profileEntry, sourceVerificationById[profileEntry.id])}</span>
+                  </div>
+                </section>
+              </div>
+            ) : (
+              <div className="local-model-profile-body" data-testid="local-model-profile-advanced">
+                <section>
+                  <h4>Identity</h4>
+                  <div className="local-model-profile-grid">
+                    <span>Creator: {profileEntry.creator || 'unknown'}</span>
+                    <span>Family: {profileEntry.model_family || 'unknown'}</span>
+                    <span>Release date: {profileEntry.release_date || 'unknown'}</span>
+                    <span>Runtime: {profileEntry.runtime_target || 'unknown'}</span>
+                    <span>Source: {profileEntry.source_url || 'unknown'}</span>
+                    <span>Manifest: {profileEntry.manifest_source || 'unknown'}</span>
+                  </div>
+                </section>
+                <section>
+                  <h4>Capability Evidence</h4>
+                  <div className="local-model-profile-capabilities">
+                    {orderedCapabilityEntries(profileEntry).map(([key, evidence]) => (
+                      <div key={key} className="local-model-profile-capability">
+                        <strong>{capabilityModeLabel(key)}</strong>
+                        <span>{modelCapabilityBeginnerLabel(key)}</span>
+                        <span>Status: {capabilityStatusLabel(evidence.status)}; confidence: {evidence.confidence || 'unknown'}</span>
+                        <span>Surfaces: {modelCapabilitySurfaces(key).join(', ') || 'not mapped'}</span>
+                        <span>{evidence.notes || 'No note recorded.'}</span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+                <section>
+                  <h4>Hardware And License</h4>
+                  <div className="local-model-profile-grid">
+                    <span>Minimum RAM: {profileEntry.minimum_ram_mb ? `${(profileEntry.minimum_ram_mb / 1024).toFixed(0)} GB` : 'unknown'}</span>
+                    <span>Recommended RAM: {profileEntry.recommended_ram_mb ? `${(profileEntry.recommended_ram_mb / 1024).toFixed(0)} GB` : 'unknown'}</span>
+                    <span>Minimum VRAM: {profileEntry.minimum_vram_mb ? `${(profileEntry.minimum_vram_mb / 1024).toFixed(0)} GB` : 'none recorded'}</span>
+                    <span>Recommended VRAM: {profileEntry.recommended_vram_mb ? `${(profileEntry.recommended_vram_mb / 1024).toFixed(0)} GB` : 'none recorded'}</span>
+                    <span>License: {profileEntry.license_notes || 'unknown'}</span>
+                    <span>Deprecation: {profileEntry.deprecation_status || 'current'}</span>
+                  </div>
+                </section>
+                <section>
+                  <h4>Certification History</h4>
+                  <p>
+                    {certificationStatusLabel(profileEntry)}. Exact runtime certification rows are stored in the Local Model Intelligence registry when probes run.
+                    Unknown facts stay unknown; this profile does not guess missing capabilities.
+                  </p>
+                  <div className="local-model-certification-runner" data-testid="local-model-certification-runner">
+                    <button
+                      type="button"
+                      className="btn-download"
+                      disabled={profileCertificationBusy}
+                      onClick={() => handleRunProfileCertification(profileEntry)}
+                    >
+                      {profileCertificationBusy ? 'Running Certification...' : 'Run Certification'}
+                    </button>
+                    {profileCertificationError && (
+                      <div className="local-model-certification-error" role="alert">
+                        {profileCertificationError}
+                      </div>
+                    )}
+                    {profileCertificationResult && (
+                      <div className="local-model-certification-result">
+                        <strong>{profileCertificationResult.model_name} - {profileCertificationResult.route_runtime}</strong>
+                        <span>{profileCertificationResult.runtime_version ? `Runtime ${profileCertificationResult.runtime_version}` : 'Runtime version unknown'}</span>
+                        <div className="local-model-certification-probes">
+                          {profileCertificationResult.probes.map(probe => (
+                            <span key={probe.capability_key} className={`local-model-certification-probe local-model-certification-probe--${probe.result}`}>
+                              {capabilityModeLabel(probe.capability_key)}: {probe.result} ({probe.latency_ms} ms)
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </section>
+                {profileEntry.training_notes && (
+                  <section>
+                    <h4>Training Notes</h4>
+                    <p>{profileEntry.training_notes}</p>
+                  </section>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="gov-card" style={{ maxWidth: 680, marginTop: 24 }}>
         <div className="gov-card-header">
           <h3>{t('settings.discoverTitle', '🔍 Discover More Ollama Models')}</h3>
@@ -5661,7 +6202,7 @@ function LocationProfilePanel() {
 
 function DugBeeStartupPanel() {
   const [quietMode, setQuietMode] = useState<boolean>(() => {
-    try { return localStorage.getItem(COE_STARTUP_QUIET_MODE_KEY) === 'true'; } catch { return false; }
+    try { return readDugBeeQuietState() || localStorage.getItem(COE_STARTUP_QUIET_MODE_KEY) === 'true'; } catch { return false; }
   });
   const [coeActive, setCoeActive] = useState<boolean>(() => {
     try { return localStorage.getItem(COE_ACTIVE_STORAGE_KEY) !== 'false'; } catch { return true; }
@@ -5673,6 +6214,7 @@ function DugBeeStartupPanel() {
   const updateQuietMode = (enabled: boolean) => {
     setQuietMode(enabled);
     try { localStorage.setItem(COE_STARTUP_QUIET_MODE_KEY, String(enabled)); } catch {}
+    writeDugBeeQuietState(enabled, 'settings-dugbee-quiet-toggle');
   };
 
   const updateCoeActive = (enabled: boolean) => {
@@ -5693,8 +6235,8 @@ function DugBeeStartupPanel() {
       <div className="settings-header">
         <h2>DugBee</h2>
         <p>
-          Control how DugBee and COE behave when More AI opens. Quiet startup hides the welcome,
-          but COE can still stay active in the command bar for screen-aware help.
+          Control how DugBee and COE behave when More AI opens. Quiet mode keeps DugBee silent
+          until you explicitly call DugBee again, while COE can still stay active for typed guidance.
         </p>
       </div>
 
@@ -5712,8 +6254,8 @@ function DugBeeStartupPanel() {
               style={{ marginTop: 3 }}
             />
             <span>
-              Quiet startup: do not show or speak the DugBee welcome when the app opens.
-              COE remains available unless you turn it off below.
+              DugBee quiet mode: do not speak, banter, narrate, or show proactive DugBee chatter until I call DugBee again.
+              COE remains available for typed requests unless you turn it off below.
             </span>
           </label>
 

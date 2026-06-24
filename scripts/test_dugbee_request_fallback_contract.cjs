@@ -33,7 +33,7 @@ const checks = [
   ['Chat bridge preserves DugBee request IDs', chatWorkspace.includes('requestId?: string') && chatWorkspace.includes('requestId: detail.requestId') && chatWorkspace.includes('requestId: beeTurnMeta?.requestId')],
   ['App launch path gates high-risk categories only', app.includes('requiresDugBeeLaunchConfirmation') && app.includes('endpoint security software')],
   ['Direct DugBee launch passes request ID', app.includes("requestId: latencyTurnId")],
-  ['DugBee direct model recommendation fast path exists', app.includes('resolveDugBeeModelRecommendationQuestion') && app.includes("invoke<string>('dugbee_recommend_models_for_system'")],
+  ['DugBee direct model recommendation fast path exists', app.includes('resolveDugBeeModelRecommendationQuestion') && app.includes("invoke<DugBeeModelRecommendationResponse>('dugbee_recommend_model_cards_for_system'")],
   ['Bee Rust accepts request ID and migration stores it', beeRs.includes('request_id: Option<String>') && requestIdMigration.includes('ALTER TABLE bee_conversations ADD COLUMN request_id TEXT') && requestIdMigration.includes('ALTER TABLE bee_event_log ADD COLUMN request_id TEXT')],
   ['Bee Rust routes best-model questions through registry advice', beeRs.includes('build_dugbee_model_recommendation') && beeRs.includes('model_recommendation') && beeRs.includes('best') && beeRs.includes('agent')],
   ['DugBee model advice command is registered', libRs.includes('commands::catalogue::dugbee_recommend_models_for_system')],

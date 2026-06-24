@@ -11,6 +11,16 @@ import type { ModelRecord } from '../types/models';
 import { filterSelectableModels, modelMatchesUseCase } from '../lib/modelUtils';
 import { registerCoeSurfaceAdapter } from '../lib/coeSurfaceContract';
 import type { CoeCapabilityDecisionSummary } from '../lib/coeCapabilityRegistry';
+import { readDugBeeQuietState } from '../lib/dugbeeQuietContract';
+import {
+  DUGBEE_BATTLESHIP_COMMENTARY_STORAGE_KEY,
+  DUGBEE_BATTLESHIP_QUICKPLAY_EVENT,
+  DUGBEE_BATTLESHIP_QUICKPLAY_SESSION_KEY,
+  buildDugBeeBattleshipPublicAnswer,
+  selectDugBeeBattleshipCommentary,
+  type DugBeeBattleshipCommentaryEvent,
+  type DugBeeBattleshipCommentaryLevel,
+} from '../lib/dugbeeFirstExperienceContract';
 import {
   buildCoePlayModeSafeSummary,
   buildCoePlayModeSnapshot,
@@ -24,6 +34,21 @@ import {
   type CoePlayRole,
 } from '../lib/coePlayModeContract';
 import './ColosseumWorkspace.css';
+
+const BATTLESHIP_COMMENTARY_LEVELS: Array<{ id: DugBeeBattleshipCommentaryLevel; label: string }> = [
+  { id: 'quiet', label: 'Quiet' },
+  { id: 'minimal', label: 'Minimal' },
+  { id: 'normal', label: 'Normal' },
+  { id: 'talkative', label: 'Talkative' },
+];
+
+function readStoredBattleshipCommentaryLevel(): DugBeeBattleshipCommentaryLevel {
+  try {
+    const saved = localStorage.getItem(DUGBEE_BATTLESHIP_COMMENTARY_STORAGE_KEY);
+    if (saved === 'quiet' || saved === 'minimal' || saved === 'normal' || saved === 'talkative') return saved;
+  } catch {}
+  return 'normal';
+}
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -214,6 +239,7 @@ const COLOSSEUM_UNKNOWN_ONLINE_TURN_DELAY_MS = 750;
 const COLOSSEUM_OPENROUTER_TURN_DELAY_MS = 1_200;
 const COLOSSEUM_OPENROUTER_FREE_TURN_DELAY_MS = 3_400;
 const COLOSSEUM_RATE_LIMIT_RETRY_DELAYS_MS = [65_000, 90_000, 120_000];
+const COLOSSEUM_MODEL_TURN_TIMEOUT_MS = 30_000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -228,6 +254,22 @@ async function sleepWithCancel(ms: number, shouldContinue: () => boolean): Promi
     elapsed += stepMs;
   }
   return shouldContinue();
+}
+
+async function withModelTurnTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(new Error(`Model turn timed out after ${Math.round(timeoutMs / 1000)}s. You can abort this model mode or switch to instant You vs Computer.`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
 }
 
 function errorMessage(e: unknown): string {
@@ -292,7 +334,10 @@ async function runNextTurnWithPacing(
 
   for (let attempt = 0; attempt <= COLOSSEUM_RATE_LIMIT_RETRY_DELAYS_MS.length; attempt++) {
     try {
-      const state = await invoke<MatchDisplayState>('run_next_turn', { matchId: match.match_id });
+      const state = await withModelTurnTimeout(
+        invoke<MatchDisplayState>('run_next_turn', { matchId: match.match_id }),
+        COLOSSEUM_MODEL_TURN_TIMEOUT_MS,
+      );
       options.onRecovered();
       return state;
     } catch (e: unknown) {
@@ -357,6 +402,41 @@ interface BattleshipState {
   player_fleet: BsShip[]; house_fleet: BsShip[];
   player_shots: Record<string, string>; house_shots: Record<string, string>;
   illegal_moves: number;
+}
+
+function parseBattleshipState(raw: string): BattleshipState | null {
+  try { return JSON.parse(raw) as BattleshipState; } catch { return null; }
+}
+
+function addedBattleshipShotEvent(
+  before: Record<string, string>,
+  after: Record<string, string>,
+  hitEvent: DugBeeBattleshipCommentaryEvent,
+  missEvent: DugBeeBattleshipCommentaryEvent,
+): DugBeeBattleshipCommentaryEvent | null {
+  const added = Object.keys(after).find(coord => before[coord] === undefined);
+  if (!added) return null;
+  return after[added] === 'hit' ? hitEvent : missEvent;
+}
+
+function detectBattleshipCommentaryEvents(
+  beforeRaw: string,
+  afterRaw: string,
+): DugBeeBattleshipCommentaryEvent[] {
+  const before = parseBattleshipState(beforeRaw);
+  const after = parseBattleshipState(afterRaw);
+  if (!before || !after) return [];
+  const events: DugBeeBattleshipCommentaryEvent[] = [];
+  const playerShot = addedBattleshipShotEvent(before.player_shots, after.player_shots, 'player_hit', 'player_miss');
+  if (playerShot) events.push(playerShot);
+  const beforeSunk = before.house_fleet.filter(ship => ship.sunk).length;
+  const afterSunk = after.house_fleet.filter(ship => ship.sunk).length;
+  if (afterSunk > beforeSunk) events.push('ship_sunk');
+  const computerShot = addedBattleshipShotEvent(before.house_shots, after.house_shots, 'computer_hit', 'computer_miss');
+  if (computerShot) events.push(computerShot);
+  if (after.outcome === 'player_win' && before.outcome !== after.outcome) events.push('player_win', 'replay_prompt');
+  if (after.outcome === 'house_win' && before.outcome !== after.outcome) events.push('computer_win', 'replay_prompt');
+  return events;
 }
 
 interface UnoCard { color: string; value: string }
@@ -1520,6 +1600,10 @@ interface ViewerProps {
   onNextRound: () => void;
   onAbort: () => void;
   onClose: () => void;
+  onPlayAgain: () => void;
+  onAskDugBee: (question?: string) => void;
+  onTryAiCaptain: () => void;
+  aiCaptainAvailable: boolean;
   running: boolean;
   error: string | null;
 }
@@ -2136,7 +2220,21 @@ function BsRadar({ accent }: { accent: 'cyan' | 'gold' }) {
   );
 }
 
-function BattleshipMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHumanMove, onNextRound, onAbort, onClose, running, error }: ViewerProps) {
+function BattleshipMatchViewer({
+  matchState,
+  onRunTurn,
+  onRunToCompletion,
+  onHumanMove,
+  onNextRound,
+  onAbort,
+  onClose,
+  onPlayAgain,
+  onAskDugBee,
+  onTryAiCaptain,
+  aiCaptainAvailable,
+  running,
+  error,
+}: ViewerProps) {
   const gs = useMemo<BattleshipState | null>(() => { try { return JSON.parse(matchState.state_json); } catch { return null; } }, [matchState.state_json]);
   const isAgent = matchState.player_a_type === 'agent';
   const isDone  = matchState.is_complete;
@@ -2214,6 +2312,9 @@ function BattleshipMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHum
         <div className="col-bs2-error-banner">
           ⚠ {error.slice(0, 120)}
           <button className="col-btn-secondary col-btn-secondary--sm" onClick={onRunToCompletion} disabled={running}>↩ Retry</button>
+          <button className="col-btn-secondary col-btn-secondary--sm" onClick={onPlayAgain} disabled={running}>
+            Switch to instant computer
+          </button>
         </div>
       )}
 
@@ -2395,8 +2496,30 @@ function BattleshipMatchViewer({ matchState, onRunTurn, onRunToCompletion, onHum
               </button>
             </>
           ) : (
-            <div className={`col-bs2-outcome-banner col-bs2-outcome-banner--${gs.outcome === 'player_win' ? 'win' : 'loss'}`}>
-              {gs.outcome === 'player_win' ? '🎉 ALL SHIPS SUNK — VICTORY' : '💀 FLEET DESTROYED — DEFEAT'}
+            <div className="col-bs2-outcome-stack">
+              <div className={`col-bs2-outcome-banner col-bs2-outcome-banner--${gs.outcome === 'player_win' ? 'win' : 'loss'}`}>
+                {gs.outcome === 'player_win' ? '🎉 ALL SHIPS SUNK — VICTORY' : '💀 FLEET DESTROYED — DEFEAT'}
+              </div>
+              <div className="col-bs2-outcome-actions" data-testid="battleship-outcome-actions">
+                <button className="col-btn-primary col-btn-secondary--sm" onClick={onPlayAgain} disabled={running}>
+                  Play Again
+                </button>
+                {!readDugBeeQuietState() && (
+                  <button className="col-btn-secondary col-btn-secondary--sm" onClick={() => onAskDugBee('What happened?')} disabled={running}>
+                    Ask DugBee what happened
+                  </button>
+                )}
+                <button
+                  className="col-btn-secondary col-btn-secondary--sm"
+                  onClick={onTryAiCaptain}
+                  disabled={running || !aiCaptainAvailable}
+                  title={aiCaptainAvailable
+                    ? 'Open optional model-driven Battleship. Model turns can be slower.'
+                    : 'AI Captain Mode needs at least one selectable model.'}
+                >
+                  Try AI Captain Mode
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -4623,7 +4746,7 @@ Return ONLY valid JSON with those 8 keys. No prose outside the JSON.`;
           <div className="col-build-game__input-row">
             <input
               className="col-modal__input"
-              placeholder="e.g. Catan, Chess, Poker, Scrabble…"
+              placeholder="e.g. Catan, Checkers, Poker, Go..."
               value={gameName}
               onChange={e => setGameName(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && handleBuild()}
@@ -6067,18 +6190,22 @@ function NewMatchModal({
   games,
   initialGame,
   initialModelId,
+  initialMatchType,
   onClose,
   onMatchStarted,
 }: {
   games: GameInfo[];
   initialGame?: string;
   initialModelId?: string;
+  initialMatchType?: 'agent_agent' | 'human_agent' | 'human_human' | 'agent_cpu' | 'human_cpu';
   onClose: () => void;
   onMatchStarted: (state: MatchDisplayState) => void;
 }) {
   const [selectedGame, setSelectedGame] = useState(initialGame ?? 'blackjack');
-  const [matchType, setMatchType] = useState<'agent_agent' | 'human_agent' | 'human_human' | 'agent_cpu' | 'human_cpu'>('agent_agent');
-  const CPU_GAMES = ['monopoly', 'chess'];
+  const [matchType, setMatchType] = useState<'agent_agent' | 'human_agent' | 'human_human' | 'agent_cpu' | 'human_cpu'>(
+    initialMatchType ?? (initialGame === 'battleship' ? 'human_cpu' : 'agent_agent'),
+  );
+  const CPU_GAMES = ['monopoly', 'chess', 'battleship'];
   const [models, setModels] = useState<ModelOption[]>([]);
   const [playerAId, setPlayerAId] = useState('');
   const [playerAName, setPlayerAName] = useState('Player 1');
@@ -6104,6 +6231,10 @@ function NewMatchModal({
     const cfg = GAME_SESSION_CONFIG[selectedGame];
     if (cfg) {
       setRoundsTotal(matchType === 'human_agent' || matchType === 'human_cpu' ? cfg.humanDefault : cfg.agentDefault);
+    }
+    if (selectedGame === 'battleship' && matchType === 'human_agent') {
+      setMatchType('human_cpu');
+      return;
     }
     if (!CPU_GAMES.includes(selectedGame) && (matchType === 'agent_cpu' || matchType === 'human_cpu')) {
       setMatchType('agent_agent');
@@ -6243,13 +6374,19 @@ function NewMatchModal({
             {([
               { id: 'agent_agent' as const, icon: '🤖', label: 'Watch Agent Play',
                 desc: 'AI model plays against the opponent — observe strategy, earn badges' },
-              { id: 'human_agent' as const, icon: '👤', label: 'Play Yourself vs Agent',
-                desc: 'You play while an AI model plays as the opponent — results tracked' },
+              ...(selectedGame === 'battleship' ? [] : [
+                { id: 'human_agent' as const, icon: '👤', label: 'Play Yourself vs Agent',
+                  desc: 'You play while an AI model plays as the opponent — results tracked' },
+              ]),
               ...(CPU_GAMES.includes(selectedGame) ? [
-                { id: 'agent_cpu' as const, icon: '♟️', label: 'Agent vs CPU',
-                  desc: 'AI model plays against the built-in minimax CPU opponent' },
-                { id: 'human_cpu' as const, icon: '🕹️', label: 'You vs CPU',
-                  desc: 'Play against the built-in minimax CPU — no model needed' },
+                { id: 'agent_cpu' as const, icon: '♟️', label: selectedGame === 'battleship' ? 'AI Captain vs Computer' : 'Agent vs CPU',
+                  desc: selectedGame === 'battleship'
+                    ? 'Optional model-driven Battleship - model turns can be slower'
+                    : 'AI model plays against the built-in minimax CPU opponent' },
+                { id: 'human_cpu' as const, icon: '🕹️', label: selectedGame === 'battleship' ? 'You vs Computer' : 'You vs CPU',
+                  desc: selectedGame === 'battleship'
+                    ? 'Fast Battleship against the built-in computer - no model needed'
+                    : 'Play against the built-in minimax CPU — no model needed' },
               ] : []),
               { id: 'human_human' as const, icon: '👥', label: 'Human vs Human',
                 desc: 'Two players take turns on the same device' },
@@ -6318,7 +6455,9 @@ function NewMatchModal({
                 })}
               </select>
               <div className="col-modal__hint">
-                {matchType === 'agent_cpu'
+                {matchType === 'agent_cpu' && selectedGame === 'battleship'
+                  ? 'AI Captain Mode lets the selected model choose shots against the built-in computer. It can take seconds per turn; switch to You vs Computer for instant play.'
+                  : matchType === 'agent_cpu'
                   ? 'This model plays against the built-in minimax CPU. You observe.'
                   : 'This model plays every round against the opponent. You observe.'}
               </div>
@@ -6335,7 +6474,9 @@ function NewMatchModal({
         {matchType === 'human_cpu' && (
           <div className="col-modal__field">
             <div className="col-modal__note col-modal__note--info">
-              🕹️ You play against the built-in minimax CPU opponent. No model needed.
+              🕹️ {selectedGame === 'battleship'
+                ? 'You play fast Battleship against the built-in computer. No model needed.'
+                : 'You play against the built-in minimax CPU opponent. No model needed.'}
             </div>
           </div>
         )}
@@ -6878,6 +7019,9 @@ export default function ColosseumWorkspace() {
   const [newMatchInitialGame, setNewMatchInitialGame] = useState<string | undefined>(undefined);
   /** When set, the New Match modal opens pre-selecting this model. */
   const [newMatchInitialModelId, setNewMatchInitialModelId] = useState<string | undefined>(undefined);
+  /** When set, the New Match modal opens pre-selecting this match type. */
+  const [newMatchInitialMatchType, setNewMatchInitialMatchType] =
+    useState<'agent_agent' | 'human_agent' | 'human_human' | 'agent_cpu' | 'human_cpu' | undefined>(undefined);
   /** id → display_name lookup for resolving model UUIDs in match lists */
   const [modelNameMap, setModelNameMap] = useState<Record<string, string>>({});
   const [modelPacingMap, setModelPacingMap] = useState<Record<string, ColosseumPacingModel>>({});
@@ -6896,6 +7040,7 @@ export default function ColosseumWorkspace() {
   const autoRunIdRef = useRef(0);
   // Guards against double-click on Abort while an abort is already in flight.
   const abortingRef = useRef(false);
+  const battleshipCommentaryCountRef = useRef(0);
   // Synchronous guard against rapid double-click on "Next Hand" / "Next Round".
   // React state (matchRunning) lags one render; this ref is checked instantly.
   const nextRoundInFlightRef = useRef(false);
@@ -6907,6 +7052,8 @@ export default function ColosseumWorkspace() {
   const [coePlayActive, setCoePlayActive] = useState(false);
   const [coePlayRole, setCoePlayRole] = useState<CoePlayRole>('coach');
   const [coePlayNotice, setCoePlayNotice] = useState<string | null>(null);
+  const [battleshipCommentaryLevel, setBattleshipCommentaryLevel] =
+    useState<DugBeeBattleshipCommentaryLevel>(readStoredBattleshipCommentaryLevel);
 
   // ── Behavior Learning: record session + adaptive memory + compatibility ────
   // Fires when a match reaches is_session_complete.  Runs all three writes
@@ -7045,6 +7192,114 @@ export default function ColosseumWorkspace() {
       .catch(e => console.error('[Colosseum] get_due_gauntlet_schedules:', e));
   }, [loadAll]);
 
+  const readBattleshipCommentaryLevel = useCallback((): DugBeeBattleshipCommentaryLevel => {
+    return battleshipCommentaryLevel;
+  }, [battleshipCommentaryLevel]);
+
+  const speakBattleshipCommentary = useCallback((event: DugBeeBattleshipCommentaryEvent) => {
+    if (readDugBeeQuietState()) return;
+    const eventCount = battleshipCommentaryCountRef.current++;
+    const line = selectDugBeeBattleshipCommentary(event, {
+      level: readBattleshipCommentaryLevel(),
+      eventCount,
+      seed: eventCount,
+    });
+    if (!line) return;
+    setCoePlayNotice(line);
+    window.dispatchEvent(new CustomEvent('coe:speak-text', {
+      detail: {
+        text: line,
+        mode: 'normal',
+        source: 'dugbee-battleship-commentary',
+        requestId: `battleship-${Date.now().toString(36)}-${eventCount}`,
+      },
+    }));
+  }, [readBattleshipCommentaryLevel]);
+
+  const startBattleshipQuickPlay = useCallback(async (source = 'colosseum') => {
+    setTab('games');
+    setShowNewMatch(false);
+    setNewMatchInitialGame(undefined);
+    setNewMatchInitialModelId(undefined);
+    setNewMatchInitialMatchType(undefined);
+    setMatchRunning(true);
+    setMatchError(null);
+    battleshipCommentaryCountRef.current = 0;
+    try {
+      try { sessionStorage.removeItem(DUGBEE_BATTLESHIP_QUICKPLAY_SESSION_KEY); } catch {}
+      const state = await invoke<MatchDisplayState>('start_colosseum_match', {
+        game: 'battleship',
+        matchType: 'human_cpu',
+        playerAId: 'player',
+        playerAType: 'human',
+        playerBId: 'cpu',
+        roundsTotal: 1,
+        agentRole: null,
+        agentRoleId: null,
+      });
+      setActiveMatch(state);
+      setCoePlayNotice(source === 'startup-welcome'
+        ? 'Battleship quick play is ready. You are playing the built-in computer; no model is thinking between shots.'
+        : 'Battleship quick play started against the built-in computer.');
+      speakBattleshipCommentary('game_start');
+      void loadAll();
+    } catch (error) {
+      setMatchError(error instanceof Error ? error.message : String(error));
+      setShowNewMatch(true);
+      setNewMatchInitialGame('battleship');
+      setNewMatchInitialMatchType('human_cpu');
+    } finally {
+      setMatchRunning(false);
+    }
+  }, [loadAll, speakBattleshipCommentary]);
+
+  const handleBattleshipPlayAgain = useCallback(() => {
+    void startBattleshipQuickPlay('play-again');
+  }, [startBattleshipQuickPlay]);
+
+  const handleAskBattleshipDugBee = useCallback((question = 'What happened?') => {
+    if (!activeMatch || activeMatch.game_type !== 'battleship') return;
+    const answer = buildDugBeeBattleshipPublicAnswer(activeMatch.state_json, question);
+    setCoePlayNotice(answer);
+    if (readDugBeeQuietState()) return;
+    window.dispatchEvent(new CustomEvent('coe:speak-text', {
+      detail: {
+        text: answer,
+        mode: 'normal',
+        source: 'dugbee-battleship-public-answer',
+        requestId: `battleship-answer-${Date.now().toString(36)}`,
+      },
+    }));
+  }, [activeMatch]);
+
+  const handleTryBattleshipAiCaptain = useCallback(() => {
+    const selectableModelIds = Object.keys(modelPacingMap);
+    if (selectableModelIds.length === 0) {
+      setCoePlayNotice('AI Captain Mode needs at least one selectable model. You can keep using instant You vs Computer right now.');
+      return;
+    }
+    setTab('games');
+    setNewMatchInitialGame('battleship');
+    setNewMatchInitialMatchType('agent_cpu');
+    setNewMatchInitialModelId(selectableModelIds[0]);
+    setShowNewMatch(true);
+    setCoePlayNotice('AI Captain Mode is optional and model-driven. Turns may take longer than instant You vs Computer.');
+  }, [modelPacingMap]);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ source?: string }>).detail;
+      void startBattleshipQuickPlay(detail?.source ?? 'dugbee-event');
+    };
+    window.addEventListener(DUGBEE_BATTLESHIP_QUICKPLAY_EVENT, handler);
+    try {
+      if (sessionStorage.getItem(DUGBEE_BATTLESHIP_QUICKPLAY_SESSION_KEY) === 'true') {
+        window.setTimeout(() => { void startBattleshipQuickPlay('startup-welcome'); }, 0);
+      }
+    } catch {}
+    return () => window.removeEventListener(DUGBEE_BATTLESHIP_QUICKPLAY_EVENT, handler);
+  }, [startBattleshipQuickPlay]);
+
   // ── Auto-run loop (Agent vs Agent) ────────────────────────────────────────
   // Runs a match to completion without any user interaction.
   // Uses a run-ID ref so that closing the viewer (incrementing the ID) safely
@@ -7160,6 +7415,11 @@ export default function ColosseumWorkspace() {
     setShowNewMatch(false);
     // Immediately refresh the sidebar list so the new match appears there.
     void loadAll();
+    if (state.game_type === 'battleship' && state.match_type === 'human_cpu') {
+      battleshipCommentaryCountRef.current = 0;
+      setCoePlayNotice('Battleship quick play is ready. You are playing the built-in computer; no model is thinking between shots.');
+      speakBattleshipCommentary('game_start');
+    }
     // Agent vs Agent: kick off autonomous play immediately — no clicks needed.
     if (state.match_type === 'agent_agent' && !state.is_session_complete) {
       void runMatchToCompletion(state);
@@ -7219,6 +7479,10 @@ export default function ColosseumWorkspace() {
         matchId: activeMatch.match_id,
         action,
       });
+      if (activeMatch.game_type === 'battleship' && activeMatch.match_type === 'human_cpu') {
+        detectBattleshipCommentaryEvents(activeMatch.state_json, updated.state_json)
+          .forEach(event => speakBattleshipCommentary(event));
+      }
       setActiveMatch(updated);
       if (updated.is_complete) loadAll();
     } catch (e: unknown) {
@@ -7226,7 +7490,7 @@ export default function ColosseumWorkspace() {
     } finally {
       setMatchRunning(false);
     }
-  }, [activeMatch, loadAll, matchRunning]);
+  }, [activeMatch, loadAll, matchRunning, speakBattleshipCommentary]);
 
   // Phase I: Ask the advisor model for a move suggestion.
   const handleAskAdvisor = useCallback(async (requestingPlayer: 'player_a' | 'player_b') => {
@@ -7284,6 +7548,7 @@ export default function ColosseumWorkspace() {
   const handleRunCalibration = useCallback((modelId: string) => {
     setNewMatchInitialModelId(modelId);
     setNewMatchInitialGame(undefined); // let the user pick the game
+    setNewMatchInitialMatchType(undefined);
     setShowNewMatch(true);
     setTab('arena');
   }, []);
@@ -7594,6 +7859,26 @@ export default function ColosseumWorkspace() {
               <option key={role.id} value={role.id}>{role.label}</option>
             ))}
           </select>
+          <label className="col-coe-play-dock__label" htmlFor="battleship-commentary-level-select">DugBee</label>
+          <select
+            id="battleship-commentary-level-select"
+            className="col-coe-play-dock__select"
+            data-testid="battleship-commentary-level"
+            value={battleshipCommentaryLevel}
+            onChange={event => {
+              const nextLevel = event.target.value as DugBeeBattleshipCommentaryLevel;
+              setBattleshipCommentaryLevel(nextLevel);
+              try {
+                localStorage.setItem(DUGBEE_BATTLESHIP_COMMENTARY_STORAGE_KEY, nextLevel);
+              } catch {}
+              setCoePlayNotice(`DugBee Battleship commentary set to ${nextLevel}.`);
+            }}
+            title="Choose how often DugBee speaks during Battleship"
+          >
+            {BATTLESHIP_COMMENTARY_LEVELS.map(level => (
+              <option key={level.id} value={level.id}>{level.label}</option>
+            ))}
+          </select>
           <button
             className="col-coe-play-dock__button"
             onClick={() => {
@@ -7652,7 +7937,13 @@ export default function ColosseumWorkspace() {
           games={games}
           initialGame={newMatchInitialGame}
           initialModelId={newMatchInitialModelId}
-          onClose={() => { setShowNewMatch(false); setNewMatchInitialGame(undefined); setNewMatchInitialModelId(undefined); }}
+          initialMatchType={newMatchInitialMatchType}
+          onClose={() => {
+            setShowNewMatch(false);
+            setNewMatchInitialGame(undefined);
+            setNewMatchInitialModelId(undefined);
+            setNewMatchInitialMatchType(undefined);
+          }}
           onMatchStarted={handleMatchStarted}
         />,
         document.body
@@ -7680,6 +7971,10 @@ export default function ColosseumWorkspace() {
             onNextRound={handleNextRound}
             onAbort={handleAbort}
             onClose={handleCloseViewer}
+            onPlayAgain={handleBattleshipPlayAgain}
+            onAskDugBee={handleAskBattleshipDugBee}
+            onTryAiCaptain={handleTryBattleshipAiCaptain}
+            aiCaptainAvailable={Object.keys(modelPacingMap).length > 0}
             running={matchRunning}
             error={matchError}
           />

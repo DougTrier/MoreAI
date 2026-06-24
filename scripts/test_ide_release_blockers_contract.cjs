@@ -185,6 +185,14 @@ if (!agentTools.includes('wait_for_agent_cancel(write_cancel)')
   fail('Per-file write confirmation waits must be released by Hard Stop cancellation.');
 }
 
+if (!agentTools.includes('fn resolve_path(workspace: &str, rel: &str)')
+  || !agentTools.includes('if !resolved.starts_with(&ws)')
+  || !agentTools.includes('Parent traversal requires explicit user authorization')
+  || !agentTools.includes('command_has_directory_escape(command)')
+  || !agentTools.includes('run_command blocked: parent directory escape is outside the current agent working folder')) {
+  fail('IDE agent file and command tools must stay inside the workspace boundary unless explicit authorization is required.');
+}
+
 if (!conductor.includes('ensure_conductor_not_cancelled')
   || !conductor.includes('conductor_cancel_session_id')
   || !conductor.includes('get_or_register(&conductor_cancel_session_id)')) {

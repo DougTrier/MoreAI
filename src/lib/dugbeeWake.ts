@@ -18,15 +18,22 @@ export const DUGBEE_WAKE_ALIASES = [
   'doug bee',
   'dougbe',
   'doug be',
+  'doug b',
+  'dougie bee',
   'dugby',
   'dougby',
+  'duggy bee',
+  'duggie bee',
+  'dug b',
   'dubbee',
   'dub bee',
   'dubbe',
+  'duck b',
   'duckbee',
   'duck bee',
   'dogbee',
   'dog bee',
+  'doggy bee',
   'duffbee',
   'duff bee',
   'duffy bee',
@@ -41,6 +48,8 @@ export const DUGBEE_WAKE_POSITIVE_EXAMPLES = [
   'DugBee open chat',
   'Dug Bee what is the news',
   'Doug Bee go to IDE',
+  'Doug B open settings',
+  'Doggy Bee what page am I on',
   'dugg bee continue',
   'Duff Bee use ChatGPT',
   'DugBee use DeepSeek',
@@ -58,7 +67,7 @@ export const DUGBEE_WAKE_NEGATIVE_EXAMPLES = [
   'okay use deepseek',
 ];
 
-const WAKE_COMMAND_RE = /^(?:open|launch|start|run|close|stop|mute|unmute|pull up|go to|take me to|bring me to|send me to|switch to|navigate to|show|show me|set|add|create|make|remind me|wake me|find|search|search for|read|speak|say|use|try|ask|tell|what|whats|what's|check|continue)\b/;
+const WAKE_COMMAND_RE = /^(?:open|launch|start|run|close|stop|mute|unmute|pull up|go to|take me to|bring me to|send me to|switch to|navigate to|show|show me|set|add|create|make|remind me|wake me|find|search|search for|read|speak|say|use|try|ask|tell|what|whats|what's|check|continue|can you|could you|would you|please)\b/;
 
 export function normalizeDugBeeText(text: string): string {
   return text
@@ -110,7 +119,7 @@ function levenshteinDistance(a: string, b: string): number {
 
 function isCloseDugBeeFirstWord(word: string, rest: string): boolean {
   if (!word) return false;
-  if (['dug', 'dugg', 'doug', 'dog', 'duck', 'dub', 'duff', 'duffy'].includes(word)) return true;
+  if (['dug', 'dugg', 'doug', 'dog', 'doggy', 'duck', 'dub', 'duff', 'duffy', 'dougie', 'duggy', 'duggie'].includes(word)) return true;
   if (/^du[a-z]{1,4}$/.test(word)) return true;
   if (levenshteinDistance(word, 'dug') <= 1) return true;
   if (levenshteinDistance(word, 'doug') <= 1) return true;
@@ -190,11 +199,16 @@ export function isDugBeeContinuationReply(text: string): boolean {
     'yep',
     'sure',
     'do it',
+    'do that',
     'go ahead',
     'continue',
     'use that',
+    'use it',
     'try it',
     'give it a try',
+    'that one',
+    'sounds good',
+    'yes please',
     'please',
   ].includes(normalized)) {
     return true;

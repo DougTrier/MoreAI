@@ -36,6 +36,7 @@ import {
   type CoeSurfaceContext,
 } from './lib/coeSurfaceContract';
 import { normalizeDugBeeText, stripDugBeeAddressFromText } from './lib/dugbeeWake';
+import { resolveDugBeeModelIntentRequirements, type DugBeeModelIntentRequirements } from './lib/dugbeeModelIntentResolver';
 import {
   buildCoeActionConfirmationPrompt,
   COE_PERMISSION_AUDIT_EVENT,
@@ -71,6 +72,7 @@ import {
   COE_BRAIN_ID_STORAGE_KEY,
   COE_BRAIN_MODE_STORAGE_KEY,
   COE_STARTUP_DISMISSED_SESSION_KEY,
+  COE_STARTUP_HARDWARE_SUMMARY_KEY,
   COE_STARTUP_QUIET_MODE_KEY,
   COE_STARTUP_RECEPTION_BRAIN_ID,
   COE_STARTUP_RECEPTION_BRAIN_LABEL,
@@ -84,6 +86,19 @@ import {
   type CoeStartupWelcomeChoiceId,
   type CoeStartupWelcomeModel,
 } from './lib/coeStartupWelcomeContract';
+import { shouldSuppressDugBeeProactiveOutput } from './lib/dugbeeQuietContract';
+import {
+  buildDugBeeCapabilitySummary,
+  buildDugBeeModelComparisonPlan,
+  DUGBEE_BATTLESHIP_QUICKPLAY_EVENT,
+  DUGBEE_BATTLESHIP_QUICKPLAY_SESSION_KEY,
+  DUGBEE_MODEL_COMPARISON_EVENT,
+  DUGBEE_MODEL_COMPARISON_NOTICE_KEY,
+  DUGBEE_MODEL_COMPARISON_PROMPT_KEY,
+  DUGBEE_MODEL_COMPARISON_SESSION_KEY,
+  resolveDugBeeFirstExperienceIntent,
+  type DugBeeFirstExperienceIntent,
+} from './lib/dugbeeFirstExperienceContract';
 import NegotiationOverlay from './components/NegotiationPanel';
 import TokenNegotiationModal from './components/TokenNegotiationModal';
 import { useGuidedMode } from './lib/guidedMode';
@@ -93,6 +108,7 @@ import LiveTokenMeters from './components/LiveTokenMeters';
 import TalkToSelector from './components/TalkToSelector';
 import type { RoutingMode, TaskIntent, TaskPriority } from './types/workflow';
 import { useTranslation } from './i18n';
+import type { ModelRecord } from './types/models';
 // WorkflowCoachPanel import preserved — hidden pending future implementation (see workflow_coach.rs)
 // import WorkflowCoachPanel from './components/WorkflowCoachPanel';
 import VramGuardToasts from './components/VramGuardToasts';
@@ -192,10 +208,45 @@ interface BeeResponse {
   navigate_to?: string | null;
 }
 
+interface DugBeeModelRecommendationCard {
+  id: string;
+  option_kind: 'local' | 'online' | string;
+  category: string;
+  title: string;
+  model_id?: string | null;
+  model_label: string;
+  badge: string;
+  fit: string;
+  tool_status: string;
+  rationale: string;
+  primary_action: string;
+  details: string[];
+}
+
+interface DugBeeModelRecommendationResponse {
+  summary: string;
+  hardware_summary: string;
+  local_option?: DugBeeModelRecommendationCard | null;
+  online_option?: DugBeeModelRecommendationCard | null;
+  category_winners: DugBeeModelRecommendationCard[];
+  guidance: string[];
+}
+
 interface FirstRunBootstrapStatus {
   completed: boolean;
   starter_required: boolean;
   notice: string;
+  local_model_count?: number;
+  hardware?: {
+    ram_total_mb: number;
+    cpu_cores: number;
+    disk_free_gb: number;
+    has_gpu: boolean;
+    gpu_name?: string | null;
+    vram_total_mb: number;
+    vram_available_mb: number;
+    hardware_note: string;
+  };
   inventory?: {
     huggingface_cache_model_count: number;
     more_ai_hf_model_count: number;
@@ -211,6 +262,48 @@ interface FirstRunBootstrapStatus {
   warnings?: string[];
   starter_pack?: {
     next_action?: string;
+  };
+}
+
+function buildDugBeeCapabilitySummaryFromBootstrap(
+  status: FirstRunBootstrapStatus,
+  models: ModelRecord[] = [],
+): string {
+  return buildDugBeeCapabilitySummary({
+    hardware: status.hardware,
+    localModelCount: status.local_model_count,
+    models,
+  }).summary;
+}
+
+function updateStartupWelcomeHardwareLine(
+  model: CoeStartupWelcomeModel | null,
+  hardwareSummary: string,
+): CoeStartupWelcomeModel | null {
+  if (!model?.firstTime || !hardwareSummary.trim()) return model;
+  let replaced = false;
+  const body = model.body.map((line) => {
+    const lower = line.toLowerCase();
+    if (
+      lower.includes('checking this computer')
+      || lower.includes('usable local chat model')
+      || lower.includes('lightweight local ai')
+      || lower.includes('gpu-ready local ai')
+      || lower.includes('online/api ai')
+      || lower.includes('small local ai path')
+    ) {
+      replaced = true;
+      return hardwareSummary;
+    }
+    return line;
+  });
+  if (!replaced) {
+    body.splice(Math.min(1, body.length), 0, hardwareSummary);
+  }
+  return {
+    ...model,
+    body,
+    speechText: `${model.title} ${body.join(' ')}`,
   };
 }
 
@@ -332,7 +425,7 @@ type DugBeeLaunchRiskCategory =
 type DugBeeDirectAction =
   | { kind: 'surface_answer'; message: string }
   | { kind: 'model_status'; message: string }
-  | { kind: 'model_recommendation' }
+  | { kind: 'model_recommendation'; requirements: DugBeeModelIntentRequirements }
   | { kind: 'navigate'; tab: TabId; label: string; message: string; settingsSection?: SettingsSection }
   | { kind: 'launch_app'; label: string; targetText: string; riskCategory: DugBeeLaunchRiskCategory; riskNote?: string };
 
@@ -413,7 +506,7 @@ const DUGBEE_LAUNCH_TARGETS: DugBeeLaunchTarget[] = [
 ];
 
 function parseDugBeeActionTarget(text: string): { target: string; hasActionPrefix: boolean } {
-  let normalized = normalizeDugBeeText(stripDugBeeAddressFromText(text));
+  const normalized = normalizeDugBeeText(stripDugBeeAddressFromText(text));
   const withoutPrefix = normalized.replace(
     /^(?:please\s+)?(?:(?:take|bring|send)\s+me\s+to|go\s+to|open|launch|start|run|switch\s+to|navigate\s+to|show\s+me|show|pull\s+up|jump\s+to)\s+/,
     '',
@@ -581,13 +674,30 @@ function resolveDugBeeSurfaceQuestion(text: string, activeTab: TabId): DugBeeDir
   };
 }
 
+function normalizeDugBeeModelIntentText(text: string): string {
+  let normalized = normalizeDugBeeText(stripDugBeeAddressFromText(text));
+  const replacements: Array<[RegExp, string]> = [
+    [/\b(?:queen|quinn|q win|queue win|cue win|queue in|cue in|kwen)\b/g, 'qwen'],
+    [/\b(?:oh llama|o llama|oh lama|o lama|olama|ollama)\b/g, 'ollama'],
+    [/\b(?:cloud|clawed|claud|clod)\b/g, 'claude'],
+    [/\b(?:deep seek|deep seat|deep sick|deep six)\b/g, 'deepseek'],
+    [/\b(?:hugging face|huggin face|hug and face)\b/g, 'huggingface'],
+    [/\b(?:l m studio|lmstudio|elm studio)\b/g, 'lm studio'],
+    [/\b(?:open router|open route|openrouter)\b/g, 'openrouter'],
+    [/\b(?:chat gpt|chat gp t|g p t)\b/g, 'gpt'],
+  ];
+  for (const [pattern, replacement] of replacements) {
+    normalized = normalized.replace(pattern, replacement);
+  }
+  return normalized.replace(/\s+/g, ' ').trim();
+}
+
 function resolveDugBeeModelRecommendationQuestion(text: string): DugBeeDirectAction | null {
-  const normalized = normalizeDugBeeText(stripDugBeeAddressFromText(text));
-  const asksRecommendation = /\b(?:best|recommend|recommendation|which|what|should i use|should i download|can i run)\b/.test(normalized);
-  const mentionsModel = /\b(?:ai|agent|agents|model|models|llm|llms|local llm|local model|online llm|chat|tool|tools|vision|code|coding|audio|music|video|image)\b/.test(normalized);
-  const mentionsSystem = /\b(?:computer|system|machine|hardware|pc|download|run locally|fit|for me)\b/.test(normalized);
-  if (!asksRecommendation || !mentionsModel || !mentionsSystem) return null;
-  return { kind: 'model_recommendation' };
+  const requirements = resolveDugBeeModelIntentRequirements(text);
+  const normalized = normalizeDugBeeModelIntentText(text);
+  const legacyOutcome = /\b(?:best agent for my computer|best ai for my computer|best local llm|best llm for my system)\b/.test(normalized);
+  if (!requirements.isModelSelectionRequest && !legacyOutcome) return null;
+  return { kind: 'model_recommendation', requirements };
 }
 
 function resolveDugBeeModelQuestion(
@@ -778,6 +888,8 @@ function AppInner() {
   });
   const [coeCommandText, setCoeCommandText] = useState('');
   const [coeCommandNotice, setCoeCommandNotice] = useState('');
+  const [dugBeeModelRecommendation, setDugBeeModelRecommendation] =
+    useState<DugBeeModelRecommendationResponse | null>(null);
   const [firstRunBootstrapNotice, setFirstRunBootstrapNotice] = useState('');
   const [firstRunBootstrapStatus, setFirstRunBootstrapStatus] = useState<FirstRunBootstrapStatus | null>(null);
   const [keyStoreHealth, setKeyStoreHealth] = useState<KeyStoreHealthStatus | null>(null);
@@ -1192,6 +1304,7 @@ function AppInner() {
     const timer = window.setTimeout(() => {
       void waitForDugBeeTtsReady().then(() => {
         if (cancelled || !coeSpeakReplies) return;
+        if (shouldSuppressDugBeeProactiveOutput(readAppStorage)) return;
         window.dispatchEvent(new CustomEvent('coe:speak-text', {
           detail: { text: model.speechText, mode: 'normal', source: 'coe-startup-welcome', requestId: `startup-${Date.now().toString(36)}` },
         }));
@@ -1288,6 +1401,74 @@ function AppInner() {
     }));
   };
 
+  const openDugBeeBattleshipQuickPlay = (source = 'dugbee') => {
+    try {
+      sessionStorage.setItem(DUGBEE_BATTLESHIP_QUICKPLAY_SESSION_KEY, 'true');
+    } catch {}
+    setDugBeeModelRecommendation(null);
+    setCoeCommandText('');
+    setActiveTab('colosseum');
+    setCoeCommandNotice('Opening Battleship quick play. This is you versus the built-in computer, so normal turns do not wait on a model.');
+    window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent(DUGBEE_BATTLESHIP_QUICKPLAY_EVENT, {
+        detail: { source },
+      }));
+    }, 160);
+  };
+
+  const openDugBeeModelComparison = async (source = 'dugbee') => {
+    setDugBeeModelRecommendation(null);
+    let models: ModelRecord[] = [];
+    try {
+      models = await invoke<ModelRecord[]>('list_models');
+    } catch {}
+    const plan = buildDugBeeModelComparisonPlan(models, { allowOnlinePreselect: false });
+    try {
+      sessionStorage.setItem(DUGBEE_MODEL_COMPARISON_SESSION_KEY, JSON.stringify(plan));
+      sessionStorage.setItem(DUGBEE_MODEL_COMPARISON_PROMPT_KEY, plan.prompt);
+      sessionStorage.setItem(DUGBEE_MODEL_COMPARISON_NOTICE_KEY, plan.summary);
+      localStorage.setItem('chat_local_model_ids', JSON.stringify(plan.selectedLocalModelIds));
+      localStorage.setItem('chat_online_model_ids', JSON.stringify(plan.selectedOnlineModelIds));
+    } catch {}
+    setCoeCommandText('');
+    setActiveTab('chat');
+    setCoeCommandNotice(plan.summary);
+    window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent(DUGBEE_MODEL_COMPARISON_EVENT, {
+        detail: { source, plan },
+      }));
+    }, 160);
+  };
+
+  const runDugBeeFirstExperienceIntent = async (
+    intent: DugBeeFirstExperienceIntent,
+    latencyTurnId: string,
+  ): Promise<boolean> => {
+    if (intent === 'play_battleship') {
+      openDugBeeBattleshipQuickPlay('coe-command');
+      speakDugBeeDirectMessage('Opening fast Battleship. The computer plays instantly; I only narrate if speech is on.', latencyTurnId);
+      return true;
+    }
+
+    if (intent === 'compare_ai_models') {
+      await openDugBeeModelComparison('coe-command');
+      speakDugBeeDirectMessage('Opening model comparison. I will only use the models this computer can realistically run or the provider routes you explicitly choose.', latencyTurnId);
+      return true;
+    }
+
+    if (intent === 'hardware_capability') {
+      const storedSummary = readAppStorage(COE_STARTUP_HARDWARE_SUMMARY_KEY);
+      const message = storedSummary || 'I am still checking this computer. Open Settings > Local LLM to see the full hardware and model setup scan.';
+      setDugBeeModelRecommendation(null);
+      setCoeCommandText('');
+      setCoeCommandNotice(message);
+      speakDugBeeDirectMessage(message, latencyTurnId);
+      return true;
+    }
+
+    return false;
+  };
+
   const finishDugBeeDirectAction = (
     action: DugBeeDirectAction,
     message: string,
@@ -1318,6 +1499,7 @@ function AppInner() {
     latencyTurnId: string,
   ): Promise<boolean> => {
     if (action.kind === 'navigate') {
+      setDugBeeModelRecommendation(null);
       setActiveTab(action.tab);
       if (action.settingsSection) setSettingsSection(action.settingsSection);
       setCoeCommandText('');
@@ -1326,6 +1508,7 @@ function AppInner() {
     }
 
     if (action.kind === 'surface_answer' || action.kind === 'model_status') {
+      setDugBeeModelRecommendation(null);
       setCoeCommandText('');
       finishDugBeeDirectAction(action, action.message, latencyTurnId);
       return true;
@@ -1333,10 +1516,15 @@ function AppInner() {
 
     if (action.kind === 'model_recommendation') {
       try {
-        const message = await invoke<string>('dugbee_recommend_models_for_system');
+        const recommendation = await invoke<DugBeeModelRecommendationResponse>('dugbee_recommend_model_cards_for_system', {
+          request: action.requirements,
+        });
+        const message = recommendation.summary;
+        setDugBeeModelRecommendation(recommendation);
         setCoeCommandText('');
         finishDugBeeDirectAction(action, message, latencyTurnId);
       } catch (error) {
+        setDugBeeModelRecommendation(null);
         const message = error instanceof Error ? error.message : String(error);
         finishDugBeeDirectAction(
           action,
@@ -1348,6 +1536,7 @@ function AppInner() {
     }
 
     if (action.kind === 'launch_app') {
+      setDugBeeModelRecommendation(null);
       if (isMoreAiSafeModeEnabled()) {
         setCoeCommandText('');
         finishDugBeeDirectAction(
@@ -1397,8 +1586,23 @@ function AppInner() {
       return;
     }
     if (!text) return;
+    setDugBeeModelRecommendation(null);
     const latencyTurnId = makeCoeLatencyTurnId();
     const startedAtMs = performanceNow();
+    const firstExperienceIntent = resolveDugBeeFirstExperienceIntent(text);
+    if (firstExperienceIntent !== 'none' && await runDugBeeFirstExperienceIntent(firstExperienceIntent, latencyTurnId)) {
+      recordCoeLatencyMetric({
+        turnId: latencyTurnId,
+        name: 'time_to_first_text',
+        valueMs: Math.max(0, performanceNow() - startedAtMs),
+        at: Date.now(),
+        brainId: coeBrainState.brainId,
+        brainLabel: coeBrainState.brainLabel,
+        source: `dugbee-first-experience:${firstExperienceIntent}`,
+        status: 'ok',
+      });
+      return;
+    }
     const directAction =
       resolveDugBeeSurfaceQuestion(text, activeTab) ||
       resolveDugBeeModelRecommendationQuestion(text) ||
@@ -1490,6 +1694,7 @@ function AppInner() {
   };
   const speakStartupText = (text: string) => {
     if (!text.trim() || !coeSpeakReplies) return;
+    if (shouldSuppressDugBeeProactiveOutput(readAppStorage)) return;
     window.dispatchEvent(new CustomEvent('coe:speak-text', {
       detail: { text, mode: 'normal', source: 'coe-startup-welcome', requestId: `startup-${Date.now().toString(36)}` },
     }));
@@ -1527,6 +1732,22 @@ function AppInner() {
     dismissCoeStartupWelcome(`choice:${choiceId}`);
     setCoeCommandNotice(action.notice);
     speakStartupText(action.speechText);
+
+    if (action.action === 'play_battleship') {
+      openDugBeeBattleshipQuickPlay('startup-welcome');
+      return;
+    }
+
+    if (action.action === 'compare_ai_models') {
+      void openDugBeeModelComparison('startup-welcome');
+      return;
+    }
+
+    if (choiceId === 'set_up_ai') {
+      setSettingsSection('models');
+      setActiveTab('settings');
+      return;
+    }
 
     if (action.action === 'guided_onboarding' && action.submitText) {
       submitStartupText(action.submitText);
@@ -1710,6 +1931,20 @@ function AppInner() {
     setActiveTab('settings');
   };
 
+  const openLocalModelSetupFromDugBee = () => {
+    setDugBeeModelRecommendation(null);
+    goToSettings('models');
+  };
+
+  const openOnlineModelSetupFromDugBee = () => {
+    setDugBeeModelRecommendation(null);
+    setActiveTab('openrouter');
+  };
+
+  const compareModelOptionsFromDugBee = () => {
+    void openDugBeeModelComparison('recommendation-card');
+  };
+
   const showWorkflowPrefs = SHOW_WORKFLOW_PREFS.includes(uiContext);
   const isTabMounted = (tab: TabId) => activeTab === tab || mountedTabs.has(tab);
 
@@ -1777,6 +2012,17 @@ function AppInner() {
           .then(status => {
             if (cancelled) return;
             setFirstRunBootstrapStatus(status);
+            const firstPassHardwareSummary = buildDugBeeCapabilitySummaryFromBootstrap(status);
+            writeAppStorage(COE_STARTUP_HARDWARE_SUMMARY_KEY, firstPassHardwareSummary);
+            setCoeStartupWelcome(prev => updateStartupWelcomeHardwareLine(prev, firstPassHardwareSummary));
+            invoke<ModelRecord[]>('list_models')
+              .then(models => {
+                if (cancelled) return;
+                const modelAwareSummary = buildDugBeeCapabilitySummaryFromBootstrap(status, models);
+                writeAppStorage(COE_STARTUP_HARDWARE_SUMMARY_KEY, modelAwareSummary);
+                setCoeStartupWelcome(prev => updateStartupWelcomeHardwareLine(prev, modelAwareSummary));
+              })
+              .catch(() => {});
             const scanned = status.inventory?.scanned_paths?.length ?? 0;
             markStartupPhase('runtime_inventory', 'done', `Scanned ${scanned} local/runtime path(s).`);
             markStartupPhase('first_run_bootstrap', 'done', status.starter_required
@@ -1799,8 +2045,8 @@ function AppInner() {
             }
             invoke<boolean>('is_onboarding_completed').then(done => {
               if (!cancelled && !done) {
-                setSettingsSection('models');
-                setActiveTab('settings');
+                // A usable local AI path should land on DugBee's first experience,
+                // not force the user into legacy setup after they click a welcome action.
                 invoke('set_onboarding_completed').catch(() => {});
               }
             }).catch(() => {});
@@ -1868,6 +2114,36 @@ function AppInner() {
     } finally {
       setOllamaRestarting(false);
     }
+  };
+
+  const renderDugBeeRecommendationCard = (card: DugBeeModelRecommendationCard, featured = false) => {
+    const openPrimary = card.option_kind === 'online'
+      ? openOnlineModelSetupFromDugBee
+      : openLocalModelSetupFromDugBee;
+    return (
+      <article
+        key={card.id}
+        className={`dugbee-model-card${featured ? ' dugbee-model-card--featured' : ''}`}
+        data-testid="dugbee-model-recommendation-card"
+      >
+        <div className="dugbee-model-card__topline">
+          <span>{card.category}</span>
+          <strong>{card.badge}</strong>
+        </div>
+        <h3>{card.title}</h3>
+        <p className="dugbee-model-card__model">{card.model_label}</p>
+        <p>{card.rationale}</p>
+        <div className="dugbee-model-card__facts">
+          <span>{card.fit}</span>
+          <span>{card.tool_status}</span>
+        </div>
+        {featured && (
+          <button type="button" onClick={openPrimary}>
+            {card.primary_action}
+          </button>
+        )}
+      </article>
+    );
   };
 
   return (
@@ -2196,6 +2472,50 @@ function AppInner() {
                   Last Do audit: {lastCoeAuditEntry.actionLabel} - {lastCoeAuditEntry.status}
                 </div>
               )}
+            </div>
+          )}
+          {dugBeeModelRecommendation && (
+            <div
+              className="dugbee-model-recommendations"
+              data-testid="dugbee-model-recommendation-cards"
+              role="region"
+              aria-label="DugBee model recommendations"
+            >
+              <div className="dugbee-model-recommendations__header">
+                <div>
+                  <strong>Best AI For This Computer</strong>
+                  <span>{dugBeeModelRecommendation.hardware_summary}</span>
+                </div>
+                <button type="button" onClick={() => setDugBeeModelRecommendation(null)} aria-label="Dismiss DugBee model recommendations">
+                  No
+                </button>
+              </div>
+              <div className="dugbee-model-recommendations__primary">
+                {dugBeeModelRecommendation.local_option &&
+                  renderDugBeeRecommendationCard(dugBeeModelRecommendation.local_option, true)}
+                {dugBeeModelRecommendation.online_option &&
+                  renderDugBeeRecommendationCard(dugBeeModelRecommendation.online_option, true)}
+              </div>
+              <div className="dugbee-model-recommendations__actions" aria-label="DugBee recommendation actions">
+                <button type="button" onClick={openLocalModelSetupFromDugBee}>Yes / Install</button>
+                <button type="button" onClick={() => setDugBeeModelRecommendation(null)}>No</button>
+                <button type="button" onClick={openLocalModelSetupFromDugBee}>Show Details</button>
+                <button type="button" onClick={compareModelOptionsFromDugBee}>Compare Options</button>
+                <button type="button" onClick={openOnlineModelSetupFromDugBee}>Use Online Instead</button>
+                <button type="button" onClick={openLocalModelSetupFromDugBee}>Use Local Instead</button>
+              </div>
+              {dugBeeModelRecommendation.category_winners.length > 0 && (
+                <div className="dugbee-model-recommendations__winners" data-testid="dugbee-model-category-winners">
+                  {dugBeeModelRecommendation.category_winners.slice(0, 6).map(card =>
+                    renderDugBeeRecommendationCard(card)
+                  )}
+                </div>
+              )}
+              <div className="dugbee-model-recommendations__guidance">
+                {dugBeeModelRecommendation.guidance.map(item => (
+                  <span key={item}>{item}</span>
+                ))}
+              </div>
             </div>
           )}
           {coeHistoryOpen && (

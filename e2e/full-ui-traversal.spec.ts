@@ -4,6 +4,10 @@ import { goToAgentsHubCard, setupApp } from './helpers';
 const CRITICAL_TEXT = /Trier OS\s*[-\u2014]\s*Critical UI Fault|ReferenceError:|ERR_CONNECTION_REFUSED|Failed to fetch dynamically imported module|localhost refused to connect/i;
 const CRITICAL_CONSOLE = /Critical UI Fault|ReferenceError|ERR_CONNECTION_REFUSED|Failed to fetch dynamically imported module|Uncaught \(in promise\)|Cannot read properties of undefined/i;
 const DANGEROUS_CLICK_TEXT = /delete|remove|clear|reset|stop|start|run|send|save|export|download|install|generate|approve|revoke|launch|open folder|buy|sponsor|github|coffee|record|go live|hard stop|turn coe/i;
+const REMOVED_FEATURE_TEXT = /\b(?:3D Studio|Game Asset Studio|Avatar Studio)\b/i;
+const CONTROL_SELECTOR = 'button, [role="button"], input, textarea, select, [role="combobox"], [aria-haspopup]';
+const SAFE_DISCLOSURE_HINT = /menu|dropdown|drop down|select|selector|filter|sort|options|more options|more menu|kebab|ellipsis|chooser|picker|listbox|combobox/i;
+const MAX_SAFE_DISCLOSURES_PER_SURFACE = 80;
 
 interface ControlRecord {
   surface: string;
@@ -13,20 +17,28 @@ interface ControlRecord {
   label: string;
   id: string;
   testId: string | null;
+  className: string;
+  type: string | null;
+  ariaHasPopup: string | null;
+  ariaExpanded: string | null;
   disabled: boolean;
   visible: boolean;
   hitTarget: boolean;
   scrollableAncestorCanReveal: boolean;
+  optionCount: number;
   rect: { x: number; y: number; width: number; height: number };
 }
 
 interface SurfaceRecord {
   surface: string;
+  totalControls: number;
   visibleControls: number;
+  safeDisclosureControls: number;
   skippedClickLikeControls: number;
   unlabeledControls: string[];
   overflowX: number;
   screenshot: string;
+  disclosureScreenshots: string[];
 }
 
 const controlReport: SurfaceRecord[] = [];
@@ -77,12 +89,13 @@ async function setupTraversal(page: Page) {
 }
 
 async function collectControls(page: Page, surface: string): Promise<ControlRecord[]> {
-  return page.evaluate((surfaceName) => {
-    const elements = Array.from(document.querySelectorAll('button, [role="button"], input, textarea, select'));
+  return page.evaluate(({ surfaceName, controlSelector }) => {
+    const elements = Array.from(document.querySelectorAll(controlSelector));
     return elements.map((element, index) => {
       const el = element as HTMLElement;
       const rect = el.getBoundingClientRect();
       const style = window.getComputedStyle(el);
+      const select = el instanceof HTMLSelectElement ? el : null;
       const label =
         (el.getAttribute('aria-label') || '').trim() ||
         (el.getAttribute('title') || '').trim() ||
@@ -106,7 +119,7 @@ async function collectControls(page: Page, surface: string): Promise<ControlReco
       const centerX = rect.x + rect.width / 2;
       const centerY = rect.y + rect.height / 2;
       const top = visible ? document.elementFromPoint(centerX, centerY) : null;
-      const topControl = top?.closest?.('button, [role="button"], input, textarea, select') ?? null;
+      const topControl = top?.closest?.(controlSelector) ?? null;
       const hitTarget = topControl === el || el.contains(top);
       let scrollableAncestorCanReveal = false;
       let ancestor = el.parentElement;
@@ -143,45 +156,106 @@ async function collectControls(page: Page, surface: string): Promise<ControlReco
         label,
         id: el.id,
         testId: el.getAttribute('data-testid'),
+        className: typeof el.className === 'string' ? el.className : '',
+        type: (el as HTMLInputElement).type || null,
+        ariaHasPopup: el.getAttribute('aria-haspopup'),
+        ariaExpanded: el.getAttribute('aria-expanded'),
         disabled,
         visible,
         hitTarget,
         scrollableAncestorCanReveal,
+        optionCount: select ? select.options.length : 0,
         rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
       };
     });
-  }, surface);
+  }, { surfaceName: surface, controlSelector: CONTROL_SELECTOR });
 }
 
-async function hoverAndFocusRepresentativeControls(page: Page, surface: string, controls: ControlRecord[]) {
-  const seen = new Set<string>();
-  const representativeIndexes: number[] = [];
-  for (const control of controls) {
-    const key = `${control.tag}:${control.role || ''}:${control.label || control.id || control.testId || control.index}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    representativeIndexes.push(control.index);
-  }
+async function hoverAndFocusVisibleControls(page: Page, surface: string, controls: ControlRecord[]) {
+  const focusFailures = await page.evaluate(({ surfaceName, controlSelector, indexes }) => {
+    const elements = Array.from(document.querySelectorAll(controlSelector)) as HTMLElement[];
+    const failures: string[] = [];
+    for (const index of indexes) {
+      const element = elements[index];
+      if (!element) continue;
+      try {
+        element.focus({ preventScroll: true });
+      } catch (error) {
+        failures.push(`${surfaceName}: control ${index} focus failed: ${String(error)}`);
+      }
+    }
+    return failures;
+  }, {
+    surfaceName: surface,
+    controlSelector: CONTROL_SELECTOR,
+    indexes: controls.map(control => control.index),
+  });
+  interactionFailures.push(...focusFailures);
+}
 
-  const count = await page.locator('button, [role="button"], input, textarea, select').count();
-  for (const i of representativeIndexes) {
-    if (i >= count) continue;
-    const locator = page.locator('button, [role="button"], input, textarea, select').nth(i);
+function isSafeDisclosureControl(control: ControlRecord): boolean {
+  if (!control.visible || !control.hitTarget || control.disabled) return false;
+  if (DANGEROUS_CLICK_TEXT.test(control.label)) return false;
+  if (control.tag === 'select') return true;
+  if (control.type && ['checkbox', 'radio', 'submit', 'file'].includes(control.type)) return false;
+  const hint = [
+    control.label,
+    control.id,
+    control.testId ?? '',
+    control.className,
+    control.role ?? '',
+    control.ariaHasPopup ?? '',
+  ].join(' ');
+  return Boolean(control.ariaHasPopup && control.ariaHasPopup !== 'false') || SAFE_DISCLOSURE_HINT.test(hint);
+}
+
+async function exerciseSafeDisclosureControls(
+  page: Page,
+  surface: string,
+  controls: ControlRecord[],
+  testInfo: TestInfo,
+): Promise<string[]> {
+  const disclosureScreenshots: string[] = [];
+  const candidates = controls.filter(isSafeDisclosureControl);
+  expect(candidates.length, `${surface} safe disclosure audit should stay bounded`).toBeLessThanOrEqual(MAX_SAFE_DISCLOSURES_PER_SURFACE);
+
+  const count = await page.locator(CONTROL_SELECTOR).count();
+  for (const control of candidates) {
+    if (control.index >= count) continue;
+    const locator = page.locator(CONTROL_SELECTOR).nth(control.index);
     if (!(await locator.isVisible().catch(() => false))) continue;
     await locator.scrollIntoViewIfNeeded().catch((err) => {
-      interactionFailures.push(`${surface}: control ${i} scroll failed: ${String(err)}`);
-    });
-    await locator.hover({ trial: true }).catch((err) => {
-      interactionFailures.push(`${surface}: control ${i} hover failed: ${String(err)}`);
+      interactionFailures.push(`${surface}: disclosure ${control.index} scroll failed: ${String(err)}`);
     });
     await locator.focus().catch((err) => {
-      interactionFailures.push(`${surface}: control ${i} focus failed: ${String(err)}`);
+      interactionFailures.push(`${surface}: disclosure ${control.index} focus failed: ${String(err)}`);
     });
+
+    if (control.tag === 'select') continue;
+
+    await locator.click({ timeout: 2500 }).catch((err) => {
+      interactionFailures.push(`${surface}: disclosure ${control.index} open failed: ${String(err)}`);
+    });
+    await page.waitForTimeout(150);
+    const screenshotName = `full-ui-${safeName(surface)}-disclosure-${control.index}-${safeName(control.label || control.id || control.testId || 'control')}.png`;
+    await page.screenshot({
+      path: testInfo.outputPath(screenshotName),
+      fullPage: false,
+      animations: 'disabled',
+      caret: 'hide',
+    });
+    disclosureScreenshots.push(screenshotName);
+    await page.keyboard.press('Escape').catch(() => {});
+    await page.mouse.click(4, 4).catch(() => {});
+    await page.waitForTimeout(100);
   }
+
+  return disclosureScreenshots;
 }
 
 async function assertSurfaceHealthy(page: Page, surface: string, testInfo: TestInfo) {
   await expect(page.locator('body')).not.toContainText(CRITICAL_TEXT, { timeout: 5000 });
+  await expect(page.locator('body')).not.toContainText(REMOVED_FEATURE_TEXT, { timeout: 5000 });
   const bodyText = (await page.locator('body').innerText({ timeout: 5000 })).trim();
   expect(bodyText.length, `${surface} should not be blank`).toBeGreaterThan(20);
 
@@ -193,15 +267,17 @@ async function assertSurfaceHealthy(page: Page, surface: string, testInfo: TestI
   const overflowX = Math.max(0, layout.scrollWidth - layout.innerWidth);
   expect(overflowX, `${surface} horizontal overflow`).toBeLessThanOrEqual(96);
 
-  const visibleControls = (await collectControls(page, surface)).filter((control) => control.visible);
+  const allControls = await collectControls(page, surface);
+  const visibleControls = allControls.filter((control) => control.visible);
   expect(visibleControls.length, `${surface} should expose interactive controls`).toBeGreaterThan(0);
 
   const unlabeledControls = visibleControls
-    .filter((control) => (control.tag === 'button' || control.role === 'button') && !control.label)
+    .filter((control) => (control.tag === 'button' || control.role === 'button' || control.ariaHasPopup) && !control.label)
     .map((control) => `${control.tag}#${control.index}`);
   const skippedClickLikeControls = visibleControls
     .filter((control) => DANGEROUS_CLICK_TEXT.test(control.label))
     .length;
+  const safeDisclosureControls = visibleControls.filter(isSafeDisclosureControl);
 
   const outOfBoundsControls = visibleControls
     .filter((control) => control.hitTarget)
@@ -215,7 +291,8 @@ async function assertSurfaceHealthy(page: Page, surface: string, testInfo: TestI
     .map((control) => `${control.tag}#${control.index}:${control.label || control.id || control.testId || 'unlabeled'}`);
   expect(outOfBoundsControls, `${surface} visible controls should fit inside the viewport`).toEqual([]);
 
-  await hoverAndFocusRepresentativeControls(page, surface, visibleControls.filter((control) => control.hitTarget));
+  await hoverAndFocusVisibleControls(page, surface, visibleControls.filter((control) => control.hitTarget));
+  const disclosureScreenshots = await exerciseSafeDisclosureControls(page, surface, visibleControls, testInfo);
 
   const screenshotName = `full-ui-${safeName(surface)}.png`;
   await page.screenshot({
@@ -227,11 +304,14 @@ async function assertSurfaceHealthy(page: Page, surface: string, testInfo: TestI
 
   controlReport.push({
     surface,
+    totalControls: allControls.length,
     visibleControls: visibleControls.length,
+    safeDisclosureControls: safeDisclosureControls.length,
     skippedClickLikeControls,
     unlabeledControls,
     overflowX,
     screenshot: screenshotName,
+    disclosureScreenshots,
   });
 }
 
