@@ -7,6 +7,7 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const SRC = path.join(ROOT, 'src');
 const STRICT = process.argv.includes('--strict');
+const SUMMARY = process.argv.includes('--summary');
 const MAX = Number(process.argv.find(arg => arg.startsWith('--max='))?.split('=')[1] ?? 250);
 
 const FILE_ALLOWLIST = new Set([
@@ -68,6 +69,26 @@ for (const file of walk(SRC)) {
 }
 
 console.log(`Potential unwrapped JSX literals: ${findings.length}`);
+
+if (SUMMARY) {
+  const byKind = new Map();
+  const byFile = new Map();
+  for (const finding of findings) {
+    byKind.set(finding.kind, (byKind.get(finding.kind) ?? 0) + 1);
+    byFile.set(finding.file, (byFile.get(finding.file) ?? 0) + 1);
+  }
+
+  console.log('By kind:');
+  for (const [kind, count] of [...byKind.entries()].sort((a, b) => b[1] - a[1])) {
+    console.log(`  ${kind}: ${count}`);
+  }
+
+  console.log('Top files:');
+  for (const [file, count] of [...byFile.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25)) {
+    console.log(`  ${file}: ${count}`);
+  }
+}
+
 for (const finding of findings.slice(0, MAX)) {
   console.log(`${finding.file}:${finding.line} [${finding.kind}] ${finding.text}`);
 }

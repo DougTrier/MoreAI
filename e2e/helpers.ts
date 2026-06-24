@@ -17,8 +17,11 @@ interface SetupAppOptions {
   waitForWorkspace?: boolean;
   initialTab?: TabId;
   expectStartupShellWithinMs?: number;
+  appShellTimeoutMs?: number;
   beeTtsReadyAfterMs?: number;
   beeTtsAudioDurationSeconds?: number;
+  showStartupWelcome?: boolean;
+  navigationWaitUntil?: 'load' | 'domcontentloaded' | 'networkidle' | 'commit';
 }
 
 type TabId =
@@ -161,7 +164,7 @@ export async function setupApp(page: Page, options: SetupAppOptions = {}) {
     });
   });
   await page.addInitScript(mockTauriIPC);
-  await page.addInitScript(({ firstRunProfile, forceOffline, initialTab }) => {
+  await page.addInitScript(({ firstRunProfile, forceOffline, initialTab, showStartupWelcome }) => {
     if (firstRunProfile) {
       (window as any).__MORE_AI_E2E_FIRST_RUN_PROFILE__ = firstRunProfile;
     }
@@ -220,9 +223,17 @@ export async function setupApp(page: Page, options: SetupAppOptions = {}) {
     localStorage.setItem('ide_agent_submode', 'chat');
     localStorage.setItem('coe_active', 'true');
     localStorage.setItem('coe_speak_replies', 'false');
-    localStorage.setItem('coe_startup_welcome_quiet', 'true');
-    localStorage.setItem('coe_startup_welcome_seen', 'true');
-    sessionStorage.setItem('coe_startup_welcome_dismissed_session', 'e2e');
+    if (showStartupWelcome) {
+      localStorage.removeItem('coe_startup_welcome_quiet');
+      localStorage.removeItem('dugbee_quiet_until_wake');
+      localStorage.removeItem('bee_muted');
+      localStorage.removeItem('coe_startup_welcome_seen');
+      sessionStorage.removeItem('coe_startup_welcome_dismissed_session');
+    } else {
+      localStorage.setItem('coe_startup_welcome_quiet', 'true');
+      localStorage.setItem('coe_startup_welcome_seen', 'true');
+      sessionStorage.setItem('coe_startup_welcome_dismissed_session', 'e2e');
+    }
     if (firstRunProfile) {
       localStorage.removeItem('chat_local_model_ids');
       localStorage.removeItem('chat_online_model_ids');
@@ -241,6 +252,7 @@ export async function setupApp(page: Page, options: SetupAppOptions = {}) {
     firstRunProfile: options.firstRunProfile ?? null,
     forceOffline: options.forceOffline ?? false,
     initialTab: options.initialTab ?? null,
+    showStartupWelcome: options.showStartupWelcome ?? false,
   });
   // The app is a Vite-powered SPA; the browser `load` event can lag behind the
   // actual usable shell while large lazy chunks/assets finish compiling. The
@@ -248,12 +260,13 @@ export async function setupApp(page: Page, options: SetupAppOptions = {}) {
   // initial Chat workspace resolves, so the setup contract is: shell visible,
   // primary navigation available, and no workspace still hidden behind the
   // fallback. That mirrors when a human can safely start changing tabs.
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await page.goto('/', { waitUntil: options.navigationWaitUntil ?? 'domcontentloaded' });
   if (options.expectStartupShellWithinMs) {
     await expect(page.getByTestId('first-run-progress-shell')).toBeVisible({ timeout: options.expectStartupShellWithinMs });
   }
-  await expect(page.locator('.app-shell')).toBeVisible({ timeout: 10000 });
-  await expect(page.locator('#btn-manual')).toBeVisible({ timeout: 10000 });
+  const appShellTimeoutMs = options.appShellTimeoutMs ?? 10000;
+  await expect(page.locator('.app-shell')).toBeVisible({ timeout: appShellTimeoutMs });
+  await expect(page.locator('#btn-manual')).toBeVisible({ timeout: appShellTimeoutMs });
   if (options.waitForWorkspace !== false) {
     await expect(page.locator('.workspace-loading')).toBeHidden({ timeout: 20000 });
   }

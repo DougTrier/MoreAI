@@ -45,6 +45,7 @@ const {
   COE_BRAIN_ID_STORAGE_KEY,
   COE_BRAIN_MODE_STORAGE_KEY,
   COE_STARTUP_DISMISSED_SESSION_KEY,
+  COE_STARTUP_HARDWARE_SUMMARY_KEY,
   COE_STARTUP_QUIET_MODE_KEY,
   COE_STARTUP_RECEPTION_BRAIN_ID,
   COE_STARTUP_RECEPTION_BRAIN_LABEL,
@@ -75,11 +76,14 @@ assert.equal(fresh.shouldShow, true);
 assert.equal(fresh.firstTime, true);
 assert.equal(fresh.title, 'Welcome to More AI.');
 assert.ok(fresh.speechText.includes("I'm DugBee"));
+assert.ok(fresh.speechText.includes("checking this computer's AI setup"));
 assert.ok(fresh.speechText.includes('What would you like to do today?'));
 assert.equal(JSON.stringify(fresh.choices.map((choice) => choice.id)), JSON.stringify([
+  'play_battleship',
+  'compare_ai_models',
+  'set_up_ai',
   'guided_tour',
   'build_something',
-  'set_up_ai',
   'just_explore',
 ]));
 assert.equal(JSON.stringify(fresh.receptionBrain), JSON.stringify({
@@ -118,6 +122,10 @@ assert.equal(quiet.shouldShow, false);
 assert.equal(quiet.speechText, '');
 
 assert.equal(choiceToStartupAction('guided_tour').action, 'guided_tour');
+assert.equal(choiceToStartupAction('play_battleship').action, 'play_battleship');
+assert.ok(choiceToStartupAction('play_battleship').notice.includes('Battleship quick play'));
+assert.equal(choiceToStartupAction('compare_ai_models').action, 'compare_ai_models');
+assert.ok(choiceToStartupAction('compare_ai_models').notice.includes('only the models this computer can realistically use'));
 assert.equal(choiceToStartupAction('build_something').action, 'focus_prompt');
 assert.equal(choiceToStartupAction('set_up_ai').action, 'guided_onboarding');
 assert.equal(choiceToStartupAction('set_up_ai').submitText, 'I want to set up AI providers and models');
@@ -143,17 +151,23 @@ store.set('more_ai_user_name', 'Doug');
 store.set('project_active_name', 'More AI');
 store.set('doc_creator_recent_document', 'Speech notes');
 store.set('bee_talk_to_label', 'Claude');
+store.set(COE_STARTUP_HARDWARE_SUMMARY_KEY, 'This computer is set up for lightweight local AI.');
 store.set('coe_startup_recent_task', 'Phase 14H');
 const context = buildCoeStartupContextFromStorage(read);
 assert.equal(context.userName, 'Doug');
 assert.ok(context.activeProjectNames.includes('More AI'));
 assert.ok(context.unfinishedDocumentNames.includes('Speech notes'));
 assert.ok(context.configuredCapabilities.includes('Claude ready'));
+assert.equal(context.hardwareSummary, 'This computer is set up for lightweight local AI.');
 assert.equal(context.recentTaskLabel, 'Phase 14H');
 
 assert.ok(redactStartupWelcomeText('token=secret123').includes('[REDACTED_SECRET]'));
 assert.ok(!redactStartupWelcomeText('sk-proj-abcdefghijklmnopqrstuvwxyz123456').includes('sk-proj-'));
+assert.equal(buildCoeStartupWelcomeModel({ phraseSeed: 0, hardwareSummary: 'Local AI is ready.' }).body[1], 'Local AI is ready.');
 assert.equal(canStartupReceptionDeskAnswer('Take me to image generation'), true);
+assert.equal(canStartupReceptionDeskAnswer('play battle ship'), true);
+assert.equal(canStartupReceptionDeskAnswer('compare models'), true);
+assert.equal(canStartupReceptionDeskAnswer('what can my computer run'), true);
 assert.equal(canStartupReceptionDeskAnswer('What does this button do?'), true);
 assert.equal(requiresStartupSpecialistEscalation('Review this code architecture'), true);
 assert.equal(requiresStartupSpecialistEscalation('Take me to music'), false);

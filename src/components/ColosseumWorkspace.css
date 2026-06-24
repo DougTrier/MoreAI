@@ -163,6 +163,11 @@
   gap: 8px;
 }
 
+.col-coe-play-dock__controls {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .col-coe-play-dock__pill,
 .col-coe-play-dock__state {
   display: inline-flex;
@@ -224,6 +229,7 @@
 
 .col-coe-play-dock__select {
   padding: 5px 8px;
+  max-width: 180px;
 }
 
 .col-coe-play-dock__button {
@@ -7731,8 +7737,16 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  width: 140px;
+  width: 220px;
   flex-shrink: 0;
+}
+
+.col-bs2-outcome-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
 }
 
 .col-bs2-outcome-banner {
@@ -7745,6 +7759,20 @@
 }
 .col-bs2-outcome-banner--win  { background: rgba(34,197,94,0.12); color: #86efac; border: 1px solid rgba(34,197,94,0.25); }
 .col-bs2-outcome-banner--loss { background: rgba(239,68,68,0.1); color: #fca5a5; border: 1px solid rgba(239,68,68,0.2); }
+
+.col-bs2-outcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+}
+
+.col-bs2-outcome-actions .col-btn-primary,
+.col-bs2-outcome-actions .col-btn-secondary {
+  min-height: 28px;
+  white-space: normal;
+  line-height: 1.1;
+}
 
 /* GAME STATS */
 .col-bs2-gamestats {

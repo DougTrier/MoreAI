@@ -48,6 +48,13 @@ import { parseQuant, quantClass, isBitNet } from '../utils/quantUtils';
 import { listen } from '../lib/tauriEvents';
 import { save as dialogSave } from '@tauri-apps/plugin-dialog';
 import { useBrain } from '../lib/brainContext';
+import {
+  DUGBEE_MODEL_COMPARISON_EVENT,
+  DUGBEE_MODEL_COMPARISON_NOTICE_KEY,
+  DUGBEE_MODEL_COMPARISON_PROMPT_KEY,
+  DUGBEE_MODEL_COMPARISON_SESSION_KEY,
+  type DugBeeModelComparisonPlan,
+} from '../lib/dugbeeFirstExperienceContract';
 
 const closingAudioContexts = new WeakSet<AudioContext>();
 
@@ -574,6 +581,9 @@ export default function ChatWorkspace({
   spokespersonModelIdRef.current = spokespersonModelId;
 
   const [localConflictMsg, setLocalConflictMsg] = useState<string | null>(null);
+  const [dugBeeComparisonNotice, setDugBeeComparisonNotice] = useState<string | null>(() => {
+    try { return sessionStorage.getItem(DUGBEE_MODEL_COMPARISON_NOTICE_KEY); } catch { return null; }
+  });
 
   // Sessions used for currentSession checks and sidebar
   const [sessions, setSessions] = useState<SessionStateRow[]>([]);
@@ -1622,6 +1632,39 @@ export default function ChatWorkspace({
     window.addEventListener('bee:prefill-chat', handler);
     return () => window.removeEventListener('bee:prefill-chat', handler);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const applyComparisonPlan = (plan: DugBeeModelComparisonPlan) => {
+      setSelectedLocalIds(new Set(plan.selectedLocalModelIds));
+      setSelectedOnlineIds(new Set(plan.selectedOnlineModelIds));
+      setSelectedPeerId(null);
+      setPrompt(plan.prompt);
+      setDugBeeComparisonNotice(plan.summary);
+      try {
+        localStorage.setItem('chat_local_model_ids', JSON.stringify(plan.selectedLocalModelIds));
+        localStorage.setItem('chat_online_model_ids', JSON.stringify(plan.selectedOnlineModelIds));
+        localStorage.removeItem('chat_peer_model_id');
+        sessionStorage.setItem(DUGBEE_MODEL_COMPARISON_PROMPT_KEY, plan.prompt);
+        sessionStorage.setItem(DUGBEE_MODEL_COMPARISON_NOTICE_KEY, plan.summary);
+      } catch {}
+      setTimeout(() => promptInputRef.current?.focus(), 80);
+    };
+
+    try {
+      const pending = sessionStorage.getItem(DUGBEE_MODEL_COMPARISON_SESSION_KEY);
+      if (pending) {
+        applyComparisonPlan(JSON.parse(pending) as DugBeeModelComparisonPlan);
+        sessionStorage.removeItem(DUGBEE_MODEL_COMPARISON_SESSION_KEY);
+      }
+    } catch {}
+
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ plan?: DugBeeModelComparisonPlan }>).detail;
+      if (detail?.plan) applyComparisonPlan(detail.plan);
+    };
+    window.addEventListener(DUGBEE_MODEL_COMPARISON_EVENT, handler);
+    return () => window.removeEventListener(DUGBEE_MODEL_COMPARISON_EVENT, handler);
+  }, []);
 
   // ── DugBee Voice-to-Chat Bridge ───────────────────────────────────────────
   // When the user speaks to DugBee with a TALK TO model selected, BeeStrip
@@ -3417,6 +3460,25 @@ export default function ChatWorkspace({
         )}
 
         {/* ── Model Bar ── */}
+        {dugBeeComparisonNotice && (
+          <div className="local-conflict-banner" role="status" data-testid="dugbee-model-comparison-notice">
+            <span>{dugBeeComparisonNotice}</span>
+            <button
+              className="local-conflict-dismiss"
+              onClick={() => {
+                setDugBeeComparisonNotice(null);
+                try {
+                  sessionStorage.removeItem(DUGBEE_MODEL_COMPARISON_NOTICE_KEY);
+                  sessionStorage.removeItem(DUGBEE_MODEL_COMPARISON_PROMPT_KEY);
+                } catch {}
+              }}
+              aria-label="Dismiss DugBee model comparison notice"
+            >
+              x
+            </button>
+          </div>
+        )}
+
         <div className="chat-model-bar" ref={barRef}>
           <div className="model-bar-left" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
             onMouseEnter={handleBeeEnter} onMouseLeave={handleBeeLeave} onClick={handleBeeLeave}>

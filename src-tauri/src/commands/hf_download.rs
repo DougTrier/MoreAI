@@ -33,6 +33,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 lazy_static::lazy_static! {
     static ref BITNET_GGUF_CANCEL_REQUESTS: tokio::sync::Mutex<HashSet<String>> =
         tokio::sync::Mutex::new(HashSet::new());
+    static ref HF_MODEL_CANCEL_REQUESTS: tokio::sync::Mutex<HashSet<String>> =
+        tokio::sync::Mutex::new(HashSet::new());
 }
 
 // ── Event payload ─────────────────────────────────────────────────────────────
@@ -429,6 +431,7 @@ pub async fn download_hf_model(
     repo_id: String,  // e.g. "black-forest-labs/FLUX.1-schnell"
     model_id: String, // catalogue ID — used as the event key
 ) -> Result<(), String> {
+    clear_hf_model_cancel(&model_id).await;
     let raw = crate::key_store::retrieve_key("__hf_token__")
         .await
         .unwrap_or_default();
@@ -496,6 +499,11 @@ pub async fn download_hf_model(
 
     // ── 3. Download each file ────────────────────────────────────────────────
     for (idx, file) in files.iter().enumerate() {
+        if take_hf_model_cancel(&model_id).await {
+            let msg = "Download canceled by user.".to_string();
+            emit_error(&app, &model_id, msg.clone());
+            return Err(msg);
+        }
         let dest = model_dir.join(&file.rfilename);
 
         // Create sub-directory if needed (e.g. scheduler/)
@@ -572,6 +580,12 @@ pub async fn download_hf_model(
         let mut last_emit = std::time::Instant::now();
 
         while let Some(chunk_res) = stream.next().await {
+            if take_hf_model_cancel(&model_id).await {
+                let _ = tokio::fs::remove_file(&dest).await;
+                let msg = "Download canceled by user.".to_string();
+                emit_error(&app, &model_id, msg.clone());
+                return Err(msg);
+            }
             let chunk =
                 chunk_res.map_err(|e| format!("Stream error on '{}': {}", file.rfilename, e))?;
             out.write_all(&chunk)
@@ -637,4 +651,18 @@ pub async fn download_hf_model(
     let _ = app.emit("models:updated", ());
 
     Ok(())
+}
+
+#[tauri::command]
+pub async fn cancel_hf_model_download(model_id: String) -> Result<(), String> {
+    HF_MODEL_CANCEL_REQUESTS.lock().await.insert(model_id);
+    Ok(())
+}
+
+async fn clear_hf_model_cancel(model_id: &str) {
+    HF_MODEL_CANCEL_REQUESTS.lock().await.remove(model_id);
+}
+
+async fn take_hf_model_cancel(model_id: &str) -> bool {
+    HF_MODEL_CANCEL_REQUESTS.lock().await.remove(model_id)
 }
