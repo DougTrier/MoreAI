@@ -1,7 +1,7 @@
 # Engineering Specification - More AI by Trier OS
 
 **Version:** 1.0.8  
-**Date:** 2026-06-21
+**Date:** 2026-06-24
 **Author:** Doug Trier / Trier OS  
 **Classification:** Internal - Current Application State
 
@@ -424,6 +424,31 @@ Manifest freshness gates:
 - Bundled offline manifests and refreshed online manifests must validate against the same schema.
 - Deprecated models must not be silently recommended; they should name a replacement when one exists.
 
+### 8.2.1 DugBee Model Intelligence Contract
+
+DugBee is the user-facing model advisor. Users should be able to ask outcome-first questions such as "what is the best AI for my computer," "best agent for my system," or "best local LLM for coding" without knowing model names, quantization formats, runtime names, or tool-calling vocabulary.
+
+Current 2026-06-24 implementation state:
+
+- `dugbee_recommend_models_for_system` builds a direct DugBee answer from the enriched local catalog, latest hardware profile or live hardware detection, and configured online catalog rows.
+- The answer includes local and online LLM options where available and ranks local models by capability evidence plus hardware fit.
+- Recommendation categories currently include local chat, local agent/tools, local coding, local documents, local vision, local image, local audio/music, local video, and online chat/tools/code/documents/vision.
+- `App.tsx` and `bee.rs` both fast-path model-recommendation language so DugBee can answer without an unnecessary model turn when the question is about the best model/agent/LLM/AI for the user's computer or system.
+- The curated model manifest includes per-model registry metadata: creator, model family, release date, registry summary, training notes, runtime target, source URL, license notes, hardware guidance, deprecation state, IDE tool mode, tool-calling status, and `capability_matrix` evidence.
+- Qwen2.5-Coder and DeepSeek-Coder-V2 are intentionally distinguished. Coding skill in chat is not treated as proof of native IDE tool calling. Qwen remains source-reported/unverified for native tools and should use guarded fallback until exact-route probes pass; DeepSeek is treated as code-chat plus guarded printed-tool fallback unless certification proves more.
+
+Required next-state contract:
+
+- The model registry must store facts, not guesses. Missing evidence is `unknown`, not "probably works."
+- Local model entries must distinguish chat-only, code-chat, guarded printed-tool fallback, native tool calling, and certified native tool calling.
+- IDE Agent Mode must not silently accept a selected model that cannot tool call. If a user combines Agent Mode with a chat-only or unverified-tool model, the UI must warn before execution, recommend the best tool-capable/certified alternative for the detected hardware, and offer Chat Coding mode as a safe fallback.
+- Write-capable IDE Agent Mode should require either exact-route native-tool certification or an explicitly supported guarded-fallback route. Models with neither path should be blocked from write-capable Agent Mode until certified.
+- DugBee speech/model normalization must eventually map common ASR variants to canonical model/provider names, including Qwen, Ollama, Claude, DeepSeek, Llama, Mistral, Gemini, OpenRouter, Hugging Face, and LM Studio.
+- One-click model installation must be explicit-approval only: verify runtime, verify source, download/import, validate, register, run certification, save results, and update future recommendations.
+- Beginner mode should describe purpose, privacy/cost, local/online status, download size, expected performance, and one clear next action; advanced details should expose runtime, quantization, context, source, license, checksums, and certification evidence.
+
+The active task list for this contract is `01 06232026 DugBee Task.md`.
+
 ### 8.3 Clean-Machine Acceptance Gates
 
 Release candidates should be judged against these measurable first-run gates:
@@ -644,6 +669,12 @@ Known related areas:
 - The IDE model band can collapse to a slim summary row with a caret so the editor and agent canvas can reclaim vertical space while still showing selected model context.
 - IDE drag/drop imports files into the active workspace root or the Explorer folder under the cursor. Dropped files are written through workspace-bounded Rust commands, capped at 50 MB, denylist-aware, and non-overwriting; duplicate names receive a copy-style suffix.
 - Monaco exposes an explicit app-styled right-click Paste command that inserts clipboard text at the current selection/cursor while preserving normal keyboard paste/save behavior.
+
+2026-06-24 DugBee/model-intelligence update:
+
+- DugBee can answer hardware-aware model recommendation questions from the registry path without making a normal model call.
+- The Local LLM setup surface now presents per-model capability evidence and Advanced details for creator, family, release date, training notes, runtime, source, and IDE tool mode.
+- The immediate IDE follow-up is to make Agent Mode warn when a selected model is chat-only or tool-call unverified, then recommend the best tool-capable route or let the user continue in Chat Coding mode.
 
 ### 13.2 Swarm / Model Claim Grounding Contract
 
@@ -930,6 +961,8 @@ Future audits should pay special attention to:
 
 - Model dropdown routing and fallback correctness.
 - DugBee persona/model/TTS separation.
+- DugBee model-intelligence routing, including local/online recommendation honesty, capability evidence, and model-name speech normalization.
+- IDE Agent Mode model/tool mismatch warnings, especially chat-code models that cannot reliably use tools.
 - Local Ollama and llama.cpp availability guards.
 - Sidecar startup and stale-port recovery.
 - P2P WAN/NAT behavior and user consent boundaries.
@@ -940,5 +973,5 @@ Future audits should pay special attention to:
 
 ---
 
-*More AI by Trier OS v1.0.8 - Engineering Specification - Updated 2026-06-15*
+*More AI by Trier OS v1.0.8 - Engineering Specification - Updated 2026-06-24*
 *Copyright 2026 Doug Trier / Trier OS. All Rights Reserved.*

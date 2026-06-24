@@ -123,10 +123,21 @@ fn infer_vision(model_name: &str) -> bool {
 /// Infer tool support from model name.
 fn infer_tools(model_name: &str) -> bool {
     let m = model_name.to_lowercase();
+    if m.contains("qwen2.5-coder") || m.contains("deepseek-coder-v2") {
+        return false;
+    }
+    if m.contains("llama3.1")
+        || m.contains("llama-3.1")
+        || m.contains("mistral-nemo")
+        || m.contains("firefunction")
+        || m.contains("command-r")
+    {
+        return true;
+    }
     m.contains("gpt-4")
         || m.contains("claude")
         || m.contains("gemini")
-        || m.contains("mistral") && !m.contains("7b")
+        || m.contains("mistral-large")
 }
 
 /// Infer context window size in K tokens.

@@ -1550,7 +1550,7 @@ async fn dispatch_skill(user_text: &str, app: Option<&tauri::AppHandle>) -> Opti
             intent: Some("local_model_recommendation".to_string()),
             confidence: 0.9,
             template_id: Some("local_model_advisor".to_string()),
-            emoji: Some("🧠".to_string()),
+            emoji: Some("AI".to_string()),
             navigate_to: Some("chat".to_string()),
         });
     }
@@ -3054,6 +3054,24 @@ fn is_local_model_recommendation_query(input: &str) -> bool {
             "fit on my system",
         ],
     );
+    let mentions_system_context = contains_any(
+        input,
+        &[
+            "my computer",
+            "this computer",
+            "my system",
+            "this system",
+            "my machine",
+            "this machine",
+            "my hardware",
+            "this hardware",
+            "for my pc",
+            "for this pc",
+            "for me",
+            "download",
+            "downloading",
+        ],
+    );
     let asks_for_recommendation = contains_any(
         input,
         &[
@@ -3072,12 +3090,38 @@ fn is_local_model_recommendation_query(input: &str) -> bool {
     let mentions_model = contains_any(
         input,
         &[
-            "model", "models", "llm", "llama", "ollama", "mistral", "qwen", "deepseek", "gemma",
+            "ai",
+            "agent",
+            "agents",
+            "model",
+            "models",
+            "llm",
+            "llms",
+            "local llm",
+            "online llm",
+            "chat",
+            "tool",
+            "tools",
+            "vision",
+            "code",
+            "coding",
+            "audio",
+            "music",
+            "video",
+            "image",
+            "llama",
+            "ollama",
+            "mistral",
+            "qwen",
+            "deepseek",
+            "gemma",
             "phi",
         ],
     );
 
-    mentions_local_model && asks_for_recommendation && mentions_model
+    asks_for_recommendation
+        && mentions_model
+        && (mentions_local_model || mentions_system_context)
 }
 
 fn is_document_generation_query(input: &str) -> bool {
@@ -3350,6 +3394,7 @@ pub async fn bee_get_response(
     user_text: String,
     request_id: Option<String>,
     app: tauri::AppHandle,
+    state: State<'_, AppState>,
 ) -> Result<BeeResponse, String> {
     let _request_id = request_id.filter(|id| !id.trim().is_empty());
     if user_text.trim().is_empty() {
@@ -3361,6 +3406,26 @@ pub async fn bee_get_response(
             template_id: Some("empty_input".to_string()),
             emoji: Some("🐝".to_string()),
             navigate_to: None,
+        });
+    }
+    let lower = user_text.to_lowercase();
+    if is_local_model_recommendation_query(&lower) {
+        let response =
+            crate::commands::catalogue::build_dugbee_model_recommendation(&app, &state.pool)
+                .await
+                .unwrap_or_else(|e| {
+                    format!(
+                        "I could not read the Local Model Registry just now: {e}. Open Platform > Settings > Local LLM, run Refresh Setup Scan, then ask me again."
+                    )
+                });
+        return Ok(BeeResponse {
+            response,
+            source: "model_advisor".to_string(),
+            intent: Some("model_recommendation".to_string()),
+            confidence: 1.0,
+            template_id: Some("dugbee_model_registry_advisor".to_string()),
+            emoji: Some("🧠".to_string()),
+            navigate_to: Some("settings".to_string()),
         });
     }
     // Phase D1: try live skills first, fall through to templates

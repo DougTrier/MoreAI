@@ -332,6 +332,7 @@ type DugBeeLaunchRiskCategory =
 type DugBeeDirectAction =
   | { kind: 'surface_answer'; message: string }
   | { kind: 'model_status'; message: string }
+  | { kind: 'model_recommendation' }
   | { kind: 'navigate'; tab: TabId; label: string; message: string; settingsSection?: SettingsSection }
   | { kind: 'launch_app'; label: string; targetText: string; riskCategory: DugBeeLaunchRiskCategory; riskNote?: string };
 
@@ -578,6 +579,15 @@ function resolveDugBeeSurfaceQuestion(text: string, activeTab: TabId): DugBeeDir
     kind: 'surface_answer',
     message: `You are on ${context.surfaceLabel}. ${context.surfaceDescription} ${formatDugBeeActions(context, 5)}`,
   };
+}
+
+function resolveDugBeeModelRecommendationQuestion(text: string): DugBeeDirectAction | null {
+  const normalized = normalizeDugBeeText(stripDugBeeAddressFromText(text));
+  const asksRecommendation = /\b(?:best|recommend|recommendation|which|what|should i use|should i download|can i run)\b/.test(normalized);
+  const mentionsModel = /\b(?:ai|agent|agents|model|models|llm|llms|local llm|local model|online llm|chat|tool|tools|vision|code|coding|audio|music|video|image)\b/.test(normalized);
+  const mentionsSystem = /\b(?:computer|system|machine|hardware|pc|download|run locally|fit|for me)\b/.test(normalized);
+  if (!asksRecommendation || !mentionsModel || !mentionsSystem) return null;
+  return { kind: 'model_recommendation' };
 }
 
 function resolveDugBeeModelQuestion(
@@ -1285,7 +1295,7 @@ function AppInner() {
   ) => {
     const fastPathNotice: CoeFastPathDecision | null = action.kind === 'navigate'
       ? { route: 'navigation', reason: 'DugBee handled this More AI navigation command directly.' }
-      : action.kind === 'surface_answer' || action.kind === 'model_status'
+      : action.kind === 'surface_answer' || action.kind === 'model_status' || action.kind === 'model_recommendation'
         ? { route: 'surface_awareness', reason: 'DugBee answered from the current app context without a model turn.' }
         : null;
     setCoeFastPathNotice(fastPathNotice);
@@ -1318,6 +1328,22 @@ function AppInner() {
     if (action.kind === 'surface_answer' || action.kind === 'model_status') {
       setCoeCommandText('');
       finishDugBeeDirectAction(action, action.message, latencyTurnId);
+      return true;
+    }
+
+    if (action.kind === 'model_recommendation') {
+      try {
+        const message = await invoke<string>('dugbee_recommend_models_for_system');
+        setCoeCommandText('');
+        finishDugBeeDirectAction(action, message, latencyTurnId);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        finishDugBeeDirectAction(
+          action,
+          `I could not read the Local Model Registry just now: ${message}. Open Platform > Settings > Local LLM, run Refresh Setup Scan, then ask me again.`,
+          latencyTurnId,
+        );
+      }
       return true;
     }
 
@@ -1375,6 +1401,7 @@ function AppInner() {
     const startedAtMs = performanceNow();
     const directAction =
       resolveDugBeeSurfaceQuestion(text, activeTab) ||
+      resolveDugBeeModelRecommendationQuestion(text) ||
       resolveDugBeeModelQuestion(text, coeBrainState, coeTalkToEntries) ||
       resolveDugBeeLaunchCommand(text) ||
       resolveDugBeeInstalledAppLaunchCommand(text) ||

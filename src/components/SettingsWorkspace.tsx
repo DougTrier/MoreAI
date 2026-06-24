@@ -99,10 +99,29 @@ interface CatalogueModel {
   source_url: string | null;
   license_notes: string | null;
   last_verified_at: string | null;
+  creator: string | null;
+  model_family: string | null;
+  release_date: string | null;
+  registry_summary: string | null;
+  training_notes: string | null;
+  ide_tool_mode: string;
+  tool_calling_status: string;
+  tool_calling_notes: string | null;
+  capability_source_url: string | null;
+  capability_verified_at: string | null;
+  capability_matrix: Record<string, CatalogueCapabilityEvidence>;
   deprecation_status: string;
   recommended_replacement: string | null;
   refresh_source_url: string | null;
   manifest_source: string;
+}
+
+interface CatalogueCapabilityEvidence {
+  status: string;
+  confidence: string;
+  source_url: string | null;
+  verified_at: string | null;
+  notes: string | null;
 }
 
 const CATEGORY_ORDER = [
@@ -564,6 +583,69 @@ const setupFirstRunEstimate = (entry: CatalogueModel, fit?: ModelHardwareFitResu
   if (downloadBytes < 2 * 1024 ** 3) return 'Usually a few minutes on a normal broadband connection.';
   if (downloadBytes < 8 * 1024 ** 3) return 'Often 10-30 minutes, plus first runtime warm-up.';
   return 'Large download; expect 30+ minutes on slower connections.';
+};
+
+const CAPABILITY_MODE_ORDER = [
+  'chat',
+  'code_chat',
+  'document_chat',
+  'native_tool_calling',
+  'printed_tool_fallback',
+  'vision',
+  'image_generation',
+  'video_generation',
+  'music_generation',
+  'voice',
+  'embedding',
+];
+
+const capabilityModeLabel = (key: string): string => {
+  switch (key) {
+    case 'chat': return 'Chat';
+    case 'code_chat': return 'Code chat';
+    case 'document_chat': return 'Documents';
+    case 'native_tool_calling': return 'Tool calls';
+    case 'printed_tool_fallback': return 'Tool fallback';
+    case 'vision': return 'Vision';
+    case 'image_generation': return 'Image';
+    case 'video_generation': return 'Video';
+    case 'music_generation': return 'Music';
+    case 'voice': return 'Voice';
+    case 'embedding': return 'Embeddings';
+    default: return key.replace(/_/g, ' ');
+  }
+};
+
+const capabilityStatusStyle = (status?: string): CSSProperties => {
+  const normalized = (status ?? '').toLowerCase();
+  if (normalized === 'supported' || normalized === 'verified') {
+    return { background: 'rgba(52,211,153,0.10)', borderColor: 'rgba(52,211,153,0.35)', color: 'var(--color-success)' };
+  }
+  if (normalized === 'fallback' || normalized === 'source_reported' || normalized === 'limited') {
+    return { background: 'rgba(251,191,36,0.12)', borderColor: 'rgba(251,191,36,0.35)', color: 'var(--color-warning)' };
+  }
+  if (normalized === 'unsupported') {
+    return { background: 'rgba(248,113,113,0.10)', borderColor: 'rgba(248,113,113,0.35)', color: 'var(--color-error)' };
+  }
+  return { background: 'rgba(148,163,184,0.09)', borderColor: 'rgba(148,163,184,0.25)', color: 'var(--color-text-secondary)' };
+};
+
+const capabilityStatusLabel = (status?: string): string => {
+  const normalized = (status ?? 'unknown').toLowerCase();
+  if (normalized === 'source_reported') return 'reported';
+  return normalized.replace(/_/g, ' ');
+};
+
+const orderedCapabilityEntries = (entry: CatalogueModel): Array<[string, CatalogueCapabilityEvidence]> => {
+  const matrix = entry.capability_matrix ?? {};
+  return Object.entries(matrix).sort(([a], [b]) => {
+    const ai = CAPABILITY_MODE_ORDER.indexOf(a);
+    const bi = CAPABILITY_MODE_ORDER.indexOf(b);
+    if (ai === -1 && bi === -1) return a.localeCompare(b);
+    if (ai === -1) return 1;
+    if (bi === -1) return -1;
+    return ai - bi;
+  });
 };
 
 const setupAssetMatchesIntent = (asset: LocalInventoryAsset, intent: ModelSetupIntent) => {
@@ -1589,9 +1671,9 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
   return (
     <>
       <div className="settings-header">
-        <h2>{t('settings.downloadModels', 'Download Models')}</h2>
+        <h2>{t('settings.downloadModels', 'Local AI Setup')}</h2>
         <p className="settings-description">
-          {t('settings.downloadModelsDesc', 'Pull curated local models directly into your environment — no terminal required. Downloaded models are automatically registered and appear in Chat and IDE dropdowns.')}
+          {t('settings.downloadModelsDesc', 'Start here: check runtime health, import existing GGUF files, download curated models, or connect hosted providers. Ready models appear in Chat, DugBee, and the IDE.')}
         </p>
       </div>
 
@@ -1734,11 +1816,42 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                   <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45, marginTop: 7 }}>
                     {entry.description || `Recommended ${setupIntentConfig.label.toLowerCase()} option from the curated setup manifest.`}
                   </div>
+                  {entry.registry_summary && (
+                    <div className="local-registry-summary">{entry.registry_summary}</div>
+                  )}
+                  {orderedCapabilityEntries(entry).length > 0 && (
+                    <div className="local-capability-row" data-testid="local-model-capability-matrix">
+                      {orderedCapabilityEntries(entry).slice(0, 8).map(([key, evidence]) => (
+                        <span
+                          key={key}
+                          className="local-capability-pill"
+                          style={capabilityStatusStyle(evidence.status)}
+                          title={[
+                            `${capabilityModeLabel(key)}: ${capabilityStatusLabel(evidence.status)}`,
+                            evidence.confidence ? `confidence: ${evidence.confidence}` : '',
+                            evidence.notes ?? '',
+                          ].filter(Boolean).join(' - ')}
+                        >
+                          {capabilityModeLabel(key)}: {capabilityStatusLabel(evidence.status)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {entry.tool_calling_notes && (
+                    <div className="local-capability-note">
+                      IDE tools: {entry.tool_calling_notes}
+                    </div>
+                  )}
                   <details data-testid="model-setup-advanced-details" style={{ marginTop: 10, fontSize: 11, color: 'var(--color-text-secondary)' }}>
                     <summary style={{ cursor: 'pointer', color: 'var(--color-accent)', fontWeight: 700 }}>Advanced details</summary>
                     <div style={{ display: 'grid', gap: 5, marginTop: 8 }}>
+                      {entry.creator && <div><strong>Creator:</strong> {entry.creator}</div>}
+                      {entry.model_family && <div><strong>Family:</strong> {entry.model_family}</div>}
+                      {entry.release_date && <div><strong>Released:</strong> {entry.release_date}</div>}
                       <div><strong>Runtime:</strong> {(entry.runtime_target || 'local runtime').replace(/_/g, ' ')}</div>
                       <div><strong>Source:</strong> {setupCatalogueSourceLabel(entry)}</div>
+                      <div><strong>IDE tool mode:</strong> {(entry.ide_tool_mode || 'unknown').replace(/_/g, ' ')}</div>
+                      {entry.training_notes && <div><strong>Training:</strong> {entry.training_notes}</div>}
                       <div><strong>Download:</strong> {formatOfflineBytes(entry.download_size_bytes ?? 0)}</div>
                       <div><strong>Installed:</strong> {formatOfflineBytes(entry.installed_size_bytes ?? 0)}</div>
                       <div><strong>Hardware fit:</strong> {hardwareFit?.fit ?? 'checking'}{hardwareFit?.reason ? ` - ${hardwareFit.reason}` : ''}</div>
@@ -2219,9 +2332,121 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
         </div>
       )}
 
+      <div className="ollama-status-note" style={{ marginBottom: ollamaStatus !== 'running' && ollamaStatus !== 'checking' ? 8 : 16, maxWidth: 680 }}>
+        <span className={`ollama-status-dot ${ollamaStatus === 'running' ? 'online' : 'offline'}`} />
+        {ollamaStatus === 'checking'
+          ? t('settings.ollamaChecking', 'Checking Ollama connection...')
+          : ollamaStatus === 'running'
+            ? t('settings.ollamaRunning', 'Ollama is running - ready to download models.')
+            : ollamaStatus === 'installed_not_running'
+              ? t('settings.ollamaInstalledNotRunning', 'Ollama is installed but not running.')
+              : t('settings.ollamaNotDetected', 'Ollama is not installed.')
+        }
+      </div>
+
+      {/* Ollama installed but not running */}
+      {ollamaStatus === 'installed_not_running' && (
+        <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20, borderColor: 'rgba(240,160,60,0.3)' }}>
+          <div className="gov-card-header" style={{ background: 'rgba(240,160,60,0.08)' }}>
+            <h3 style={{ color: 'var(--color-warning)' }}>! {t('settings.ollamaInstalledNotRunningTitle', 'Ollama Not Running')}</h3>
+          </div>
+          <div style={{ padding: '16px 20px' }}>
+            <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.6, marginBottom: 16 }}>
+              {t('settings.ollamaInstalledNotRunningDesc', 'Ollama is installed on this machine but the service is not currently running. Click Launch to start it - no reinstall needed.')}
+            </p>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                className="btn-download"
+                style={{ padding: '9px 20px', fontSize: 13, background: 'var(--color-accent)', color: '#fff', border: 'none' }}
+                onClick={async () => {
+                  try {
+                    await invoke('launch_ollama');
+                    setTimeout(() => {
+                      invoke<string>('check_ollama_status')
+                        .then(s => setOllamaStatus(s as 'running' | 'installed_not_running' | 'not_installed'))
+                        .catch(() => {});
+                    }, 2500);
+                  } catch { /* launch returned an error - Re-check will surface it */ }
+                }}
+              >
+                {t('settings.launchOllama', 'Launch Ollama')}
+              </button>
+              <button
+                className="btn-secondary"
+                style={{ padding: '9px 18px', fontSize: 13 }}
+                onClick={() => invoke<string>('check_ollama_status')
+                  .then(s => setOllamaStatus(s as 'running' | 'installed_not_running' | 'not_installed'))
+                  .catch(() => setOllamaStatus('not_installed'))}
+              >
+                {t('settings.reCheck', 'Re-check')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Ollama not installed: in-app silent install card */}
+      {ollamaStatus === 'not_installed' && (
+        <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20, borderColor: 'rgba(240,160,60,0.3)' }}>
+          <div className="gov-card-header" style={{ background: 'rgba(240,160,60,0.08)' }}>
+            <h3 style={{ color: 'var(--color-warning)' }}>! {t('settings.ollamaNotDetectedTitle', 'Ollama Not Installed')}</h3>
+          </div>
+          <div style={{ padding: '16px 20px' }}>
+            <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.6, marginBottom: 16 }}>
+              {t('settings.ollamaNotInstalledDesc', 'Ollama is the local AI runtime that runs models on your machine - free, private, and fully offline after first download. Click Install Ollama and it will install automatically inside the app. No browser, no terminal.')}
+            </p>
+            {ollamaInstalling ? (
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 6 }}>{ollamaInstallStage}</div>
+                <div style={{ background: 'var(--color-bg-input)', borderRadius: 4, height: 6, overflow: 'hidden' }}>
+                  <div style={{ background: 'var(--color-accent)', height: '100%', width: `${ollamaInstallPct}%`, transition: 'width 0.3s ease' }} />
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', marginTop: 4 }}>{ollamaInstallPct}%</div>
+              </div>
+            ) : null}
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                className="btn-download"
+                style={{ padding: '9px 20px', fontSize: 13, background: 'var(--color-accent)', color: '#fff', border: 'none', opacity: ollamaInstalling ? 0.6 : 1 }}
+                disabled={ollamaInstalling}
+                onClick={async () => {
+                  if (!confirmOllamaExternalDownload()) {
+                    setOllamaInstallStage('Ollama install canceled before external download.');
+                    return;
+                  }
+                  setOllamaInstalling(true);
+                  setOllamaInstallStage('Starting download...');
+                  setOllamaInstallPct(0);
+                  try {
+                    await invoke('download_and_install_ollama', { confirmedExternalDownload: true });
+                  } catch (e) {
+                    setOllamaInstalling(false);
+                    setOllamaInstallStage(`Error: ${String(e)}`);
+                  }
+                }}
+              >
+                {ollamaInstalling ? t('settings.installing', 'Installing...') : t('settings.installOllama', 'Install Ollama')}
+              </button>
+              <button
+                className="btn-secondary"
+                style={{ padding: '9px 18px', fontSize: 13 }}
+                onClick={() => invoke<string>('check_ollama_status')
+                  .then(s => setOllamaStatus(s as 'running' | 'installed_not_running' | 'not_installed'))
+                  .catch(() => setOllamaStatus('not_installed'))}
+              >
+                {t('settings.reCheck', 'Re-check')}
+              </button>
+            </div>
+            <p style={{ fontSize: 11, color: 'var(--color-text-dim)', marginTop: 12, lineHeight: 1.5 }}>
+              {t('settings.ollamaAfterInstallNote', 'After installing, Ollama runs as a background service on port 11434. No terminal needed. Click "Re-check" once it\'s running.')}
+            </p>
+          </div>
+        </div>
+      )}
+
       <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20 }}>
         <div className="gov-card-header">
-          <h3>{t('settings.getModels3Ways', 'Get Models — 3 Ways')}</h3>
+          <h3>{t('settings.getModels3Ways', 'Get Models - 3 Ways')}</h3>
         </div>
         <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
           {/* Option 1: Local Ollama (this page) */}
@@ -2254,7 +2479,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                 style={{ whiteSpace: 'nowrap', padding: '7px 14px', fontSize: 12 }}
                 onClick={() => onNavigate('ai')}
               >
-                {t('settings.openRegistry', 'Open Registry →')}
+                {t('settings.openRegistry', 'Open Registry ->')}
               </button>
             )}
           </div>
@@ -2276,7 +2501,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                 style={{ whiteSpace: 'nowrap', padding: '7px 14px', fontSize: 12 }}
                 onClick={() => onNavigate('openrouter')}
               >
-                {t('settings.openCatalog', 'Open Catalog →')}
+                {t('settings.openCatalog', 'Open Catalog ->')}
               </button>
             )}
           </div>
@@ -2752,119 +2977,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
         </div>
       </div>
 
-      <div className="ollama-status-note" style={{ marginBottom: ollamaStatus !== 'running' && ollamaStatus !== 'checking' ? 8 : 16, maxWidth: 680 }}>
-        <span className={`ollama-status-dot ${ollamaStatus === 'running' ? 'online' : 'offline'}`} />
-        {ollamaStatus === 'checking'
-          ? t('settings.ollamaChecking', 'Checking Ollama connection…')
-          : ollamaStatus === 'running'
-            ? t('settings.ollamaRunning', 'Ollama is running — ready to download models.')
-            : ollamaStatus === 'installed_not_running'
-              ? t('settings.ollamaInstalledNotRunning', 'Ollama is installed but not running.')
-              : t('settings.ollamaNotDetected', 'Ollama is not installed.')
-        }
-      </div>
-
-      {/* ── Ollama installed but not running ── */}
-      {ollamaStatus === 'installed_not_running' && (
-        <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20, borderColor: 'rgba(240,160,60,0.3)' }}>
-          <div className="gov-card-header" style={{ background: 'rgba(240,160,60,0.08)' }}>
-            <h3 style={{ color: 'var(--color-warning)' }}>⚠ {t('settings.ollamaInstalledNotRunningTitle', 'Ollama Not Running')}</h3>
-          </div>
-          <div style={{ padding: '16px 20px' }}>
-            <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.6, marginBottom: 16 }}>
-              {t('settings.ollamaInstalledNotRunningDesc', 'Ollama is installed on this machine but the service is not currently running. Click Launch to start it — no reinstall needed.')}
-            </p>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <button
-                className="btn-download"
-                style={{ padding: '9px 20px', fontSize: 13, background: 'var(--color-accent)', color: '#fff', border: 'none' }}
-                onClick={async () => {
-                  try {
-                    await invoke('launch_ollama');
-                    setTimeout(() => {
-                      invoke<string>('check_ollama_status')
-                        .then(s => setOllamaStatus(s as 'running' | 'installed_not_running' | 'not_installed'))
-                        .catch(() => {});
-                    }, 2500);
-                  } catch { /* launch returned an error — Re-check will surface it */ }
-                }}
-              >
-                ▶ {t('settings.launchOllama', 'Launch Ollama')}
-              </button>
-              <button
-                className="btn-secondary"
-                style={{ padding: '9px 18px', fontSize: 13 }}
-                onClick={() => invoke<string>('check_ollama_status')
-                  .then(s => setOllamaStatus(s as 'running' | 'installed_not_running' | 'not_installed'))
-                  .catch(() => setOllamaStatus('not_installed'))}
-              >
-                ↺ {t('settings.reCheck', 'Re-check')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── Ollama not installed: in-app silent install card ── */}
-      {ollamaStatus === 'not_installed' && (
-        <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20, borderColor: 'rgba(240,160,60,0.3)' }}>
-          <div className="gov-card-header" style={{ background: 'rgba(240,160,60,0.08)' }}>
-            <h3 style={{ color: 'var(--color-warning)' }}>⚠ {t('settings.ollamaNotDetectedTitle', 'Ollama Not Installed')}</h3>
-          </div>
-          <div style={{ padding: '16px 20px' }}>
-            <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.6, marginBottom: 16 }}>
-              {t('settings.ollamaNotInstalledDesc', 'Ollama is the local AI runtime that runs models on your machine — free, private, and fully offline after first download. Click Install Ollama and it will install automatically inside the app. No browser, no terminal.')}
-            </p>
-            {ollamaInstalling ? (
-              <div style={{ marginBottom: 12 }}>
-                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 6 }}>{ollamaInstallStage}</div>
-                <div style={{ background: 'var(--color-bg-input)', borderRadius: 4, height: 6, overflow: 'hidden' }}>
-                  <div style={{ background: 'var(--color-accent)', height: '100%', width: `${ollamaInstallPct}%`, transition: 'width 0.3s ease' }} />
-                </div>
-                <div style={{ fontSize: 11, color: 'var(--color-text-dim)', marginTop: 4 }}>{ollamaInstallPct}%</div>
-              </div>
-            ) : null}
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <button
-                className="btn-download"
-                style={{ padding: '9px 20px', fontSize: 13, background: 'var(--color-accent)', color: '#fff', border: 'none', opacity: ollamaInstalling ? 0.6 : 1 }}
-                disabled={ollamaInstalling}
-                onClick={async () => {
-                  if (!confirmOllamaExternalDownload()) {
-                    setOllamaInstallStage('Ollama install canceled before external download.');
-                    return;
-                  }
-                  setOllamaInstalling(true);
-                  setOllamaInstallStage('Starting download…');
-                  setOllamaInstallPct(0);
-                  try {
-                    await invoke('download_and_install_ollama', { confirmedExternalDownload: true });
-                  } catch (e) {
-                    setOllamaInstalling(false);
-                    setOllamaInstallStage(`Error: ${String(e)}`);
-                  }
-                }}
-              >
-                {ollamaInstalling ? t('settings.installing', 'Installing…') : t('settings.installOllama', '⬇ Install Ollama')}
-              </button>
-              <button
-                className="btn-secondary"
-                style={{ padding: '9px 18px', fontSize: 13 }}
-                onClick={() => invoke<string>('check_ollama_status')
-                  .then(s => setOllamaStatus(s as 'running' | 'installed_not_running' | 'not_installed'))
-                  .catch(() => setOllamaStatus('not_installed'))}
-              >
-                ↺ {t('settings.reCheck', 'Re-check')}
-              </button>
-            </div>
-            <p style={{ fontSize: 11, color: 'var(--color-text-dim)', marginTop: 12, lineHeight: 1.5 }}>
-              {t('settings.ollamaAfterInstallNote', 'After installing, Ollama runs as a background service on port 11434. No terminal needed. Click "Re-check" once it\'s running.')}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* ── Download Location ── */}
+      {/* Download Location */}
       <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20 }}>
         <div className="gov-card-header">
           <h3>{t('settings.downloadLocation', 'Download Location')}</h3>
@@ -3114,6 +3227,9 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                   {entry?.description && (
                     <div className="model-description">{entry.description}</div>
                   )}
+                  {entry?.registry_summary && (
+                    <div className="local-registry-summary">{entry.registry_summary}</div>
+                  )}
 
                   {entry && (
                     <div
@@ -3127,6 +3243,13 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                         color: 'var(--color-text-secondary)',
                       }}
                     >
+                      {(entry.creator || entry.model_family || entry.release_date) && (
+                        <div className="local-registry-facts">
+                          {entry.creator && <span>Creator: {entry.creator}</span>}
+                          {entry.model_family && <span>Family: {entry.model_family}</span>}
+                          {entry.release_date && <span>Released: {entry.release_date}</span>}
+                        </div>
+                      )}
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                         <span style={{ padding: '2px 7px', borderRadius: 5, background: 'rgba(var(--color-accent-rgb),0.12)', color: 'var(--color-accent)' }}>
                           Runtime: {(entry.runtime_target ?? 'local runtime').replace(/_/g, ' ')}
@@ -3176,6 +3299,35 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                           </span>
                         )}
                       </div>
+
+                      {orderedCapabilityEntries(entry).length > 0 && (
+                        <div className="local-capability-row" data-testid="local-model-capability-matrix">
+                          {orderedCapabilityEntries(entry).map(([key, evidence]) => (
+                            <span
+                              key={key}
+                              className="local-capability-pill"
+                              style={capabilityStatusStyle(evidence.status)}
+                              title={[
+                                `${capabilityModeLabel(key)}: ${capabilityStatusLabel(evidence.status)}`,
+                                evidence.confidence ? `confidence: ${evidence.confidence}` : '',
+                                evidence.notes ?? '',
+                              ].filter(Boolean).join(' - ')}
+                            >
+                              {capabilityModeLabel(key)}: {capabilityStatusLabel(evidence.status)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {entry.tool_calling_notes && (
+                        <div className="local-capability-note">
+                          IDE tools: {entry.tool_calling_notes}
+                        </div>
+                      )}
+                      {entry.training_notes && (
+                        <div style={{ lineHeight: 1.45 }}>
+                          Training: {entry.training_notes}
+                        </div>
+                      )}
 
                       {((entry.best_for ?? []).length > 0 || (entry.capability_tags ?? []).length > 0) && (
                         <div>
