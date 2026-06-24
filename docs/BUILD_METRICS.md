@@ -1,7 +1,7 @@
 # Build Metrics - More AI by Trier OS
 
 **Version:** 1.0.8  
-**Updated:** 2026-06-21
+**Updated:** 2026-06-24
 **Project started:** 2026-05-12 (first commit: `c21a131`)  
 **Platform:** Tauri 2 (Rust + WebView2) + React 19 + TypeScript + SQLite  
 **Maintained by:** Doug Trier / Trier OS
@@ -255,6 +255,44 @@ Update date: 2026-06-21.
 This source pass added shared DugBee wake normalization, continuation-only `ok` handling, a visible pending-answer state for provider handoffs, voice-chat pending/reply logging, and a center IDE Agent Console for the no-file-active state. IDE Autopilot is now a visible session posture over the governed agent loop: it enables Manual Agent mode, file writes, terminal commands, auto-approved command prompts, no per-file write confirmation, and a minimum 500-tool-call budget. Autopilot also injects explicit continuation and Playwright/browser verification guidance into the agent system prompt when active, records redacted run traces, lazy-starts selected local IDE models, and keeps hard-stop/workspace boundaries intact. The IDE now also supports workspace-bounded drag/drop file import to the open project root or targeted Explorer folder, an explicit Monaco right-click Paste command, and a collapsible model band for reclaiming vertical editor space.
 
 Final-push lightweight validation run after these edits: `node scripts\test_dugbee_wake_ide_contract.cjs`, `node scripts\test_runtime_dependency_contract.cjs`, `node scripts\test_ide_release_blockers_contract.cjs`, full `src/i18n/*.json` parse validation, package JSON parse validation, and targeted dormant-header mojibake scan. No new production asset sizes, browser Playwright runs, npm build, cargo build, release packaging, or clean-machine validation were executed for this final-push note. The measured counts above remain the last build-metrics snapshot until the release validation commands are run again.
+
+---
+
+## DugBee Model Intelligence Checkpoint
+
+Update date: 2026-06-24.
+
+This source pass extends DugBee and Settings > Local LLM toward the outcome-first model guidance described in `01 06232026 DugBee Task.md`.
+
+Implemented in this checkpoint:
+
+- DugBee now has a direct hardware-aware model recommendation path for questions such as "best AI for my computer," "best agent for my computer," "best local LLM for my system," and "best LLM for my system."
+- The recommendation answer is built from the enriched local model catalog, hardware-fit scoring, and configured online catalog rows. It returns local picks and online LLM options across chat, tools/agents, coding, documents, vision, image, audio/music, and video categories.
+- The curated local model manifest now carries first-class registry metadata: creator, model family, release date, registry summary, training notes, runtime target, hardware guidance, license notes, source/provenance URLs, deprecation fields, IDE tool mode, and a per-capability evidence matrix.
+- The manifest differentiates coding-in-chat from IDE tool use. Qwen2.5-Coder is treated as code-chat capable but native-tool unverified for exact local IDE routes, while DeepSeek-Coder-V2 is treated as code-chat plus guarded printed-tool fallback unless certification proves native tools.
+- Settings > Local LLM now exposes visible capability pills and Advanced details so normal users can see what a local model can do without immediately reading GGUF/runtime/vendor details.
+- The Local LLM layout was widened for the 1920x1080 Settings view, with two-column/tile improvements and button styling scoped to avoid the old white default-button look.
+- The `Tell it what you want` control text was repaired in the unified agent bar path, including the visible shortcut label.
+- `01 06232026 DugBee Task.md` was created from the DugBee design specification audit and now tracks the remaining first-class registry, certification, speech-normalization, one-click install, and IDE Agent Mode guardrail work.
+
+Known remaining gaps after this checkpoint:
+
+- DugBee recommendations are still text responses, not structured install/compare cards.
+- The "Local Models" registry is still a manifest/enriched-catalog foundation, not a complete persistent model-intelligence database with source ingestion and certification history for every model.
+- Capability facts are mostly curated, source-reported, inferred, or operator-observed. Exact-route certification and tool-call probes are still future work.
+- IDE Agent Mode still needs a proactive warning when the user selects a chat-only or unverified-tool model and should recommend a certified tool-calling model or switch to Chat Coding mode.
+- Speech/model-name normalization such as Queen/Quinn/Q Win -> Qwen and Oh Llama/Olama -> Ollama remains unimplemented.
+
+Validation for this checkpoint:
+
+- `node scripts\test_dugbee_request_fallback_contract.cjs`: passed 25 checks.
+- `node scripts\test_curated_model_manifest_contract.cjs`: passed.
+- `npm run typecheck`: passed.
+- `cargo check --lib`: passed.
+- Full `src/i18n/*.json` parse validation: passed after the English string update.
+- `git diff --check`: passed after the code changes, with only existing line-ending/file-mode warnings from Git.
+
+No fresh production `npm run build`, Playwright run, release packaging run, installer rebuild, asset-size measurement, or clean-machine validation was executed for this checkpoint. The source/asset counts above remain the last measured snapshot until the next full metrics refresh.
 
 ---
 
@@ -538,4 +576,4 @@ npm run e2e:smoke
 
 ---
 
-*More AI by Trier OS v1.0.8 - Build Metrics - Updated 2026-06-15*
+*More AI by Trier OS v1.0.8 - Build Metrics - Updated 2026-06-24*

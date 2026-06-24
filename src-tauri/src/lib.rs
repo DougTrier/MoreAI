@@ -1122,6 +1122,7 @@ pub fn run() {
             commands::p2p::recording::youtube_oauth_start,
             commands::p2p::recording::upload_to_youtube,
             commands::catalogue::list_catalogue_models,
+            commands::catalogue::dugbee_recommend_models_for_system,
             commands::catalogue::refresh_catalogue_category,
             commands::catalogue::refresh_curated_model_manifest,
             commands::catalogue::search_ollama_library,

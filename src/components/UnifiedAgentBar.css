@@ -4,27 +4,50 @@
 
 /* ── Trigger button ── */
 .intent-trigger {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 14px;
+  justify-content: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 12px;
   background: linear-gradient(135deg, #1e1b3a, #2d1b4e);
   border: 1px solid #7c3aed55;
-  border-radius: 20px;
-  color: #c4b5fd;
-  font-size: 0.78rem;
+  border-radius: 999px;
+  color: #ddd6fe;
+  font-size: 13px;
   font-weight: 600;
+  line-height: 1.2;
   cursor: pointer;
   transition: all 0.15s;
   white-space: nowrap;
 }
 .intent-trigger:hover { border-color: #7c3aed; background: #2d1b4e; }
+.intent-trigger__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(124, 58, 237, 0.28);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+.intent-trigger__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .intent-trigger__kbd {
-  font-size: 0.68rem;
-  color: #6d28d9;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace);
+  font-size: 11px;
+  color: #c4b5fd;
   background: #0f0a1a;
-  padding: 1px 4px;
-  border-radius: 3px;
+  padding: 2px 6px;
+  border-radius: 5px;
   border: 1px solid #4c1d95;
 }
 

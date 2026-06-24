@@ -31,6 +31,15 @@ use tauri::{AppHandle, Manager, State};
 // ── Public model record returned to the frontend ─────────────────────────────
 
 #[derive(Serialize, Clone)]
+pub struct CapabilityEvidence {
+    pub status: String,
+    pub confidence: String,
+    pub source_url: Option<String>,
+    pub verified_at: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
 pub struct CatalogueModel {
     pub id: String,
     pub category: String,
@@ -61,10 +70,39 @@ pub struct CatalogueModel {
     pub source_url: Option<String>,
     pub license_notes: Option<String>,
     pub last_verified_at: Option<String>,
+    pub creator: Option<String>,
+    pub model_family: Option<String>,
+    pub release_date: Option<String>,
+    pub registry_summary: Option<String>,
+    pub training_notes: Option<String>,
+    pub ide_tool_mode: String,
+    pub tool_calling_status: String,
+    pub tool_calling_notes: Option<String>,
+    pub capability_source_url: Option<String>,
+    pub capability_verified_at: Option<String>,
+    pub capability_matrix: HashMap<String, CapabilityEvidence>,
     pub deprecation_status: String,
     pub recommended_replacement: Option<String>,
     pub refresh_source_url: Option<String>,
     pub manifest_source: String,
+}
+
+struct LocalRecommendation {
+    label: &'static str,
+    model_label: String,
+    fit: String,
+    status: String,
+    mode: String,
+    hardware: String,
+    download_size: Option<i64>,
+}
+
+struct OnlineRecommendation {
+    label: &'static str,
+    display_name: String,
+    provider_type: String,
+    cost_tier: String,
+    configured: bool,
 }
 
 #[derive(sqlx::FromRow, Clone)]
@@ -82,6 +120,15 @@ struct CatalogueDbRow {
     pub pinned: i64,
     pub deprecation_status: Option<String>,
     pub replacement_model_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct ManifestCapabilityEvidence {
+    status: String,
+    confidence: Option<String>,
+    source_url: Option<String>,
+    verified_at: Option<String>,
+    notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -104,6 +151,17 @@ struct ManifestModelMeta {
     source_url: Option<String>,
     license_notes: Option<String>,
     last_verified_at: Option<String>,
+    creator: Option<String>,
+    model_family: Option<String>,
+    release_date: Option<String>,
+    registry_summary: Option<String>,
+    training_notes: Option<String>,
+    ide_tool_mode: Option<String>,
+    tool_calling_status: Option<String>,
+    tool_calling_notes: Option<String>,
+    capability_source_url: Option<String>,
+    capability_verified_at: Option<String>,
+    capability_matrix: Option<HashMap<String, ManifestCapabilityEvidence>>,
     deprecation_status: Option<String>,
     recommended_replacement: Option<String>,
 }
@@ -383,6 +441,17 @@ fn merge_meta(
         overlay_field!(source_url);
         overlay_field!(license_notes);
         overlay_field!(last_verified_at);
+        overlay_field!(creator);
+        overlay_field!(model_family);
+        overlay_field!(release_date);
+        overlay_field!(registry_summary);
+        overlay_field!(training_notes);
+        overlay_field!(ide_tool_mode);
+        overlay_field!(tool_calling_status);
+        overlay_field!(tool_calling_notes);
+        overlay_field!(capability_source_url);
+        overlay_field!(capability_verified_at);
+        overlay_field!(capability_matrix);
         overlay_field!(deprecation_status);
         overlay_field!(recommended_replacement);
     }
@@ -436,6 +505,92 @@ fn normalize_deprecation_status(status: Option<String>) -> String {
     }
 }
 
+fn default_capability_matrix(
+    row: &CatalogueDbRow,
+    meta: &ManifestModelMeta,
+    manifest: &CuratedModelManifest,
+) -> HashMap<String, CapabilityEvidence> {
+    let mut matrix = HashMap::new();
+    let source_url = meta
+        .capability_source_url
+        .clone()
+        .or_else(|| meta.source_url.clone())
+        .or_else(|| default_source_url(row));
+    let verified_at = meta
+        .capability_verified_at
+        .clone()
+        .or_else(|| meta.last_verified_at.clone())
+        .or_else(|| manifest.last_updated.clone());
+    let confidence = meta
+        .tool_calling_status
+        .clone()
+        .unwrap_or_else(|| "inferred".to_string());
+
+    for tag in meta.capability_tags.clone().unwrap_or_default() {
+        matrix.insert(
+            tag,
+            CapabilityEvidence {
+                status: "supported".to_string(),
+                confidence: confidence.clone(),
+                source_url: source_url.clone(),
+                verified_at: verified_at.clone(),
+                notes: None,
+            },
+        );
+    }
+
+    if matrix.is_empty() {
+        matrix.insert(
+            "chat".to_string(),
+            CapabilityEvidence {
+                status: "unknown".to_string(),
+                confidence,
+                source_url,
+                verified_at,
+                notes: Some("No per-mode capability evidence has been curated yet.".to_string()),
+            },
+        );
+    }
+
+    matrix
+}
+
+fn merge_capability_matrix(
+    row: &CatalogueDbRow,
+    meta: &ManifestModelMeta,
+    manifest: &CuratedModelManifest,
+) -> HashMap<String, CapabilityEvidence> {
+    let mut matrix = default_capability_matrix(row, meta, manifest);
+    if let Some(curated) = &meta.capability_matrix {
+        for (key, evidence) in curated {
+            matrix.insert(
+                key.clone(),
+                CapabilityEvidence {
+                    status: evidence.status.clone(),
+                    confidence: evidence
+                        .confidence
+                        .clone()
+                        .unwrap_or_else(|| "curated".to_string()),
+                    source_url: evidence
+                        .source_url
+                        .clone()
+                        .or_else(|| meta.capability_source_url.clone())
+                        .or_else(|| meta.source_url.clone())
+                        .or_else(|| default_source_url(row)),
+                    verified_at: evidence
+                        .verified_at
+                        .clone()
+                        .or_else(|| meta.capability_verified_at.clone())
+                        .or_else(|| meta.last_verified_at.clone())
+                        .or_else(|| manifest.last_updated.clone()),
+                    notes: evidence.notes.clone(),
+                },
+            );
+        }
+    }
+    matrix
+}
+
 fn enrich_catalogue_row(
     row: CatalogueDbRow,
     manifest: &CuratedModelManifest,
@@ -451,15 +606,30 @@ fn enrich_catalogue_row(
     let meta = merge_meta(category_default, specific);
     let parsed_size = parse_size_label_bytes(&row.size_label);
     let download_size = meta.download_size_bytes.or(parsed_size);
-    let source_url = meta.source_url.or_else(|| default_source_url(&row));
-    let deprecation_status =
-        normalize_deprecation_status(row.deprecation_status.clone().or(meta.deprecation_status));
+    let source_url = meta.source_url.clone().or_else(|| default_source_url(&row));
+    let deprecation_status = normalize_deprecation_status(
+        row.deprecation_status
+            .clone()
+            .or(meta.deprecation_status.clone()),
+    );
     let requires_gpu = meta.requires_gpu.unwrap_or_else(|| {
         matches!(
             row.category.as_str(),
             "Image Generation" | "Video Generation" | "Music Generation"
         )
     });
+    let capability_source_url = meta.capability_source_url.clone().or_else(|| {
+        meta.source_url
+            .clone()
+            .or_else(|| default_source_url(&row))
+            .filter(|url| !url.trim().is_empty())
+    });
+    let capability_verified_at = meta
+        .capability_verified_at
+        .clone()
+        .or_else(|| meta.last_verified_at.clone())
+        .or_else(|| manifest.last_updated.clone());
+    let capability_matrix = merge_capability_matrix(&row, &meta, manifest);
 
     CatalogueModel {
         id: row.id,
@@ -498,12 +668,491 @@ fn enrich_catalogue_row(
         license_notes: meta.license_notes,
         last_verified_at: meta
             .last_verified_at
+            .clone()
             .or_else(|| manifest.last_updated.clone()),
+        creator: meta.creator,
+        model_family: meta.model_family,
+        release_date: meta.release_date,
+        registry_summary: meta.registry_summary,
+        training_notes: meta.training_notes,
+        ide_tool_mode: meta.ide_tool_mode.unwrap_or_else(|| "unknown".to_string()),
+        tool_calling_status: meta
+            .tool_calling_status
+            .unwrap_or_else(|| "unknown".to_string()),
+        tool_calling_notes: meta.tool_calling_notes,
+        capability_source_url,
+        capability_verified_at,
+        capability_matrix,
         deprecation_status,
         recommended_replacement: row.replacement_model_id.or(meta.recommended_replacement),
         refresh_source_url: manifest.refresh_source_url.clone(),
         manifest_source: manifest_source.to_string(),
     }
+}
+
+async fn load_enriched_catalogue_models(
+    app: &AppHandle,
+    pool: &SqlitePool,
+) -> Result<Vec<CatalogueModel>, String> {
+    let (manifest, manifest_source) = load_curated_model_manifest(app);
+    let by_key = manifest_by_key(&manifest);
+    let rows = sqlx::query_as::<_, CatalogueDbRow>(
+        "SELECT id, category, label, description, size_label, source,
+                hf_repo, ollama_name, downloads, last_refreshed, pinned,
+                deprecation_status, replacement_model_id
+         FROM model_catalogue
+         WHERE COALESCE(deprecation_status, 'active') NOT IN ('deprecated', 'sunset')
+         ORDER BY category,
+                  pinned DESC,
+                  CASE WHEN label LIKE '% Â· Q%' THEN 1 ELSE 0 END,
+                  downloads DESC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| enrich_catalogue_row(row, &manifest, &by_key, &manifest_source))
+        .filter(|model| !matches!(model.deprecation_status.as_str(), "deprecated" | "sunset"))
+        .collect())
+}
+
+fn fit_rank(fit: &str) -> i32 {
+    match fit {
+        "good" => 40,
+        "acceptable" => 28,
+        "risky" => 8,
+        _ => -80,
+    }
+}
+
+fn capability_rank(status: &str) -> i32 {
+    match status {
+        "supported" | "verified" => 50,
+        "source_reported" => 36,
+        "fallback" => 30,
+        "limited" => 18,
+        "unknown" => 2,
+        _ => -80,
+    }
+}
+
+fn quality_rank(tier: &str) -> i32 {
+    match tier {
+        "advanced" => 12,
+        "balanced" => 8,
+        "starter" => 4,
+        _ => 0,
+    }
+}
+
+fn source_class_for_catalogue_model(model: &CatalogueModel) -> &'static str {
+    match model.category.as_str() {
+        "Image Generation" => "local_image",
+        "Video Generation" => "local_video",
+        "Music Generation" => "local_audio",
+        _ => "local_llm",
+    }
+}
+
+fn capability_for_model(model: &CatalogueModel, keys: &[&str]) -> Option<(String, i32)> {
+    keys.iter()
+        .filter_map(|key| {
+            model.capability_matrix.get(*key).map(|evidence| {
+                (
+                    evidence.status.clone(),
+                    capability_rank(evidence.status.as_str()),
+                )
+            })
+        })
+        .max_by_key(|(_, rank)| *rank)
+}
+
+fn fit_request_for_catalogue_model(
+    model: &CatalogueModel,
+) -> crate::commands::hardware_scan::ModelHardwareFitRequest {
+    crate::commands::hardware_scan::ModelHardwareFitRequest {
+        model_name: model
+            .ollama_name
+            .clone()
+            .or_else(|| model.hf_repo.clone())
+            .unwrap_or_else(|| model.label.clone()),
+        provider_type: Some(model.source.clone()),
+        source_class: Some(source_class_for_catalogue_model(model).to_string()),
+        capability: Some(model.category.clone()),
+        required_ram_mb: model
+            .recommended_ram_mb
+            .or(model.minimum_ram_mb)
+            .and_then(|v| u32::try_from(v.max(0)).ok()),
+        required_vram_mb: model
+            .recommended_vram_mb
+            .or(model.minimum_vram_mb)
+            .and_then(|v| u32::try_from(v.max(0)).ok()),
+        required_disk_gb: model
+            .minimum_disk_gb
+            .and_then(|v| u32::try_from(v.max(0)).ok()),
+    }
+}
+
+fn select_local_recommendation(
+    models: &[CatalogueModel],
+    profile: &crate::commands::hardware_scan::SystemProfile,
+    label: &'static str,
+    keys: &[&str],
+    min_capability_rank: i32,
+) -> Option<LocalRecommendation> {
+    models
+        .iter()
+        .filter_map(|model| {
+            let (status, cap_score) = capability_for_model(model, keys)?;
+            if cap_score < min_capability_rank {
+                return None;
+            }
+            let fit = crate::commands::hardware_scan::score_model_hardware_fit_for_profile(
+                fit_request_for_catalogue_model(model),
+                profile.clone(),
+            );
+            if fit.fit == "unsupported" {
+                return None;
+            }
+            let mode_bonus = match model.ide_tool_mode.as_str() {
+                "native_tool_calling" => 10,
+                "printed_tool_fallback" => 6,
+                "chat_only" => 1,
+                _ => 0,
+            };
+            let score = cap_score
+                + fit_rank(fit.fit.as_str())
+                + quality_rank(model.quality_tier.as_str())
+                + mode_bonus
+                + if model.pinned != 0 { 4 } else { 0 };
+            Some((
+                score,
+                LocalRecommendation {
+                    label,
+                    model_label: model.label.clone(),
+                    fit: fit.fit,
+                    status,
+                    mode: model.ide_tool_mode.replace('_', " "),
+                    hardware: fit.hardware_note,
+                    download_size: model.download_size_bytes,
+                },
+            ))
+        })
+        .max_by_key(|(score, _)| *score)
+        .map(|(_, rec)| rec)
+}
+
+#[derive(Debug)]
+struct ApiRecommendationRow {
+    provider_type: String,
+    display_name: String,
+    performance_rank: i64,
+    cost_tier: String,
+    supports_vision: bool,
+    supports_reasoning: bool,
+    task_strengths: Vec<String>,
+    configured: bool,
+}
+
+fn parse_task_strengths(raw: Option<String>) -> Vec<String> {
+    raw.and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|value| value.to_ascii_lowercase())
+        .collect()
+}
+
+fn online_cost_rank(cost_tier: &str) -> i32 {
+    match cost_tier {
+        "free" => 10,
+        "cheap" => 8,
+        "mid" => 5,
+        "premium" => 1,
+        _ => 3,
+    }
+}
+
+fn online_strength_score(row: &ApiRecommendationRow, target: &str) -> i32 {
+    let has = |needle: &str| row.task_strengths.iter().any(|s| s == needle);
+    match target {
+        "chat" => {
+            if has("factual") || has("creative") || has("reasoning") {
+                35
+            } else {
+                12
+            }
+        }
+        "tools" => {
+            let mut score = 0;
+            if row.supports_reasoning {
+                score += 16;
+            }
+            if has("code") {
+                score += 12;
+            }
+            if has("reasoning") {
+                score += 12;
+            }
+            score.max(10)
+        }
+        "vision" => {
+            if row.supports_vision {
+                45
+            } else {
+                -80
+            }
+        }
+        "code" => {
+            if has("code") {
+                45
+            } else if has("reasoning") {
+                22
+            } else {
+                -20
+            }
+        }
+        "documents" => {
+            if has("summarization") || has("factual") || has("creative") {
+                40
+            } else {
+                10
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn select_online_recommendation(
+    rows: &[ApiRecommendationRow],
+    label: &'static str,
+    target: &str,
+) -> Option<OnlineRecommendation> {
+    rows.iter()
+        .filter_map(|row| {
+            let strength = online_strength_score(row, target);
+            if strength < 0 {
+                return None;
+            }
+            let provider_bonus = match row.provider_type.as_str() {
+                "anthropic" | "openai" => 8,
+                "google" => 6,
+                "deepseek" => 4,
+                _ => 0,
+            };
+            let score = strength
+                + if row.configured { 20 } else { 0 }
+                + provider_bonus
+                + online_cost_rank(row.cost_tier.as_str())
+                + (100 - row.performance_rank.min(99) as i32);
+            Some((
+                score,
+                OnlineRecommendation {
+                    label,
+                    display_name: row.display_name.clone(),
+                    provider_type: row.provider_type.clone(),
+                    cost_tier: row.cost_tier.clone(),
+                    configured: row.configured,
+                },
+            ))
+        })
+        .max_by_key(|(score, _)| *score)
+        .map(|(_, rec)| rec)
+}
+
+async fn load_online_recommendation_rows(
+    pool: &SqlitePool,
+) -> Result<Vec<ApiRecommendationRow>, String> {
+    let rows = sqlx::query(
+        "SELECT ac.provider_type, ac.model_name, ac.display_name, ac.performance_rank,
+                ac.cost_tier, ac.supports_vision, ac.supports_reasoning, ac.task_strengths,
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM models m
+                  WHERE m.enabled = 1
+                    AND COALESCE(m.user_deleted, 0) = 0
+                    AND m.source_class = 'online_api'
+                    AND m.provider_type = ac.provider_type
+                    AND (m.model_name = ac.model_name OR m.display_name = ac.display_name)
+                ) THEN 1 ELSE 0 END AS configured
+         FROM api_catalog ac
+         WHERE ac.active = 1
+         ORDER BY ac.performance_rank ASC, ac.cost_tier ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("DB error reading API catalog: {e}"))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            use sqlx::Row;
+            ApiRecommendationRow {
+                provider_type: row.try_get("provider_type").unwrap_or_default(),
+                display_name: row.try_get("display_name").unwrap_or_default(),
+                performance_rank: row.try_get("performance_rank").unwrap_or(99),
+                cost_tier: row.try_get("cost_tier").unwrap_or_else(|_| "mid".to_string()),
+                supports_vision: row.try_get::<i64, _>("supports_vision").unwrap_or(0) != 0,
+                supports_reasoning: row.try_get::<i64, _>("supports_reasoning").unwrap_or(0) != 0,
+                task_strengths: parse_task_strengths(
+                    row.try_get::<Option<String>, _>("task_strengths")
+                        .ok()
+                        .flatten(),
+                ),
+                configured: row.try_get::<i64, _>("configured").unwrap_or(0) != 0,
+            }
+        })
+        .collect())
+}
+
+fn format_bytes_gb(bytes: Option<i64>) -> String {
+    match bytes {
+        Some(value) if value > 0 => format!("~{:.1} GB download", value as f64 / 1_073_741_824.0),
+        _ => "download size unknown".to_string(),
+    }
+}
+
+fn format_local_recommendation(rec: Option<&LocalRecommendation>, fallback_label: &str) -> String {
+    if let Some(rec) = rec {
+        format!(
+            "{}: {} ({}, {}, {}; {}).",
+            rec.label,
+            rec.model_label,
+            rec.fit,
+            rec.status.replace('_', " "),
+            rec.mode,
+            format_bytes_gb(rec.download_size)
+        )
+    } else {
+        format!("{fallback_label}: no good local fit is registered yet.")
+    }
+}
+
+fn format_online_recommendation(
+    rec: Option<&OnlineRecommendation>,
+    fallback_label: &str,
+) -> String {
+    if let Some(rec) = rec {
+        format!(
+            "{}: {} via {} ({}, {}).",
+            rec.label,
+            rec.display_name,
+            rec.provider_type,
+            rec.cost_tier,
+            if rec.configured {
+                "configured"
+            } else {
+                "setup required"
+            }
+        )
+    } else {
+        format!("{fallback_label}: no online catalog option is registered yet.")
+    }
+}
+
+pub(crate) async fn build_dugbee_model_recommendation(
+    app: &AppHandle,
+    pool: &SqlitePool,
+) -> Result<String, String> {
+    let models = load_enriched_catalogue_models(app, pool).await?;
+    let profile = crate::commands::hardware_scan::latest_or_detect_system_profile(pool).await?;
+    let online_rows = load_online_recommendation_rows(pool).await.unwrap_or_default();
+
+    let local_chat = select_local_recommendation(&models, &profile, "Local chat", &["chat"], 30);
+    let local_tools = select_local_recommendation(
+        &models,
+        &profile,
+        "Local agent/tools",
+        &["native_tool_calling", "printed_tool_fallback"],
+        25,
+    );
+    let local_code =
+        select_local_recommendation(&models, &profile, "Local coding", &["code_chat"], 30);
+    let local_docs = select_local_recommendation(
+        &models,
+        &profile,
+        "Local documents",
+        &["document_chat"],
+        25,
+    );
+    let local_vision =
+        select_local_recommendation(&models, &profile, "Local vision", &["vision"], 30);
+    let local_image = select_local_recommendation(
+        &models,
+        &profile,
+        "Local image",
+        &["image_generation"],
+        30,
+    );
+    let local_audio = select_local_recommendation(
+        &models,
+        &profile,
+        "Local audio/music",
+        &["music_generation"],
+        30,
+    );
+    let local_video = select_local_recommendation(
+        &models,
+        &profile,
+        "Local video",
+        &["video_generation"],
+        30,
+    );
+
+    let online_chat = select_online_recommendation(&online_rows, "Online chat", "chat");
+    let online_tools = select_online_recommendation(&online_rows, "Online agent/tools", "tools");
+    let online_code = select_online_recommendation(&online_rows, "Online coding", "code");
+    let online_docs = select_online_recommendation(&online_rows, "Online documents", "documents");
+    let online_vision = select_online_recommendation(&online_rows, "Online vision", "vision");
+
+    let hardware_note = local_chat
+        .as_ref()
+        .or(local_code.as_ref())
+        .or(local_tools.as_ref())
+        .map(|rec| rec.hardware.clone())
+        .unwrap_or_else(|| {
+            if profile.has_gpu {
+                format!(
+                    "{} GB RAM, {} GB VRAM",
+                    profile.ram_total_mb / 1024,
+                    profile.vram_total_mb / 1024
+                )
+            } else {
+                format!(
+                    "{} GB RAM, CPU-only or no discrete GPU detected",
+                    profile.ram_total_mb / 1024
+                )
+            }
+        });
+
+    let vision_note = if local_vision.is_none() {
+        "Local vision: no general local vision LLM is registered as a good fit; use the online vision option for visual Q&A, or add a curated VLM."
+            .to_string()
+    } else {
+        format_local_recommendation(local_vision.as_ref(), "Local vision")
+    };
+    let media_online_note =
+        "Online media: the current online catalog is LLM-focused; use configured hosted media providers when added, otherwise prefer the local image/audio/video models above.";
+
+    Ok(format!(
+        "I checked your Local Model Registry against this hardware: {hardware_note}. \
+Best local picks: {} {} {} {} {} {} {} {} \
+Best online LLM options: {} {} {} {} {} {media_online_note} \
+For downloads, start with the good-fit local chat/code/tool model first, then add image/audio/video only if the fit is good or acceptable.",
+        format_local_recommendation(local_chat.as_ref(), "Local chat"),
+        format_local_recommendation(local_tools.as_ref(), "Local agent/tools"),
+        format_local_recommendation(local_code.as_ref(), "Local coding"),
+        format_local_recommendation(local_docs.as_ref(), "Local documents"),
+        vision_note,
+        format_local_recommendation(local_image.as_ref(), "Local image"),
+        format_local_recommendation(local_audio.as_ref(), "Local audio/music"),
+        format_local_recommendation(local_video.as_ref(), "Local video"),
+        format_online_recommendation(online_chat.as_ref(), "Online chat"),
+        format_online_recommendation(online_tools.as_ref(), "Online agent/tools"),
+        format_online_recommendation(online_code.as_ref(), "Online coding"),
+        format_online_recommendation(online_docs.as_ref(), "Online documents"),
+        format_online_recommendation(online_vision.as_ref(), "Online vision"),
+    ))
 }
 
 async fn refresh_curated_model_manifest_impl(app: &AppHandle) -> Result<String, String> {
@@ -569,6 +1218,14 @@ pub async fn list_catalogue_models(
         .map(|row| enrich_catalogue_row(row, &manifest, &by_key, &manifest_source))
         .filter(|model| !matches!(model.deprecation_status.as_str(), "deprecated" | "sunset"))
         .collect())
+}
+
+#[tauri::command]
+pub async fn dugbee_recommend_models_for_system(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    build_dugbee_model_recommendation(&app, &state.pool).await
 }
 
 /// Refresh the trusted curated model manifest into app data. The bundled fallback

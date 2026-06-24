@@ -483,6 +483,56 @@ fn score_fit(req: ModelHardwareFitRequest, profile: SystemProfile) -> ModelHardw
     }
 }
 
+pub(crate) async fn latest_or_detect_system_profile(
+    pool: &sqlx::SqlitePool,
+) -> Result<SystemProfile, String> {
+    let existing = sqlx::query(
+        r#"
+        SELECT id, vram_total_mb, vram_available_mb, ram_total_mb,
+               cpu_cores, disk_free_gb, has_gpu, gpu_name, scanned_at
+        FROM system_profiles
+        ORDER BY id DESC
+        LIMIT 1
+        "#,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("Failed to read hardware profile: {e}"))?;
+
+    if let Some(row) = existing {
+        return Ok(latest_hardware_profile_from_row(row));
+    }
+
+    let (ram_total_mb, cpu_cores) = tokio::task::spawn_blocking(read_system_info)
+        .await
+        .unwrap_or((0, 0));
+    let disk_free_gb = tokio::task::spawn_blocking(read_disk_free_gb)
+        .await
+        .unwrap_or(0);
+    let (vram_total_mb, vram_available_mb, has_gpu, gpu_name) =
+        tokio::task::spawn_blocking(read_gpu_info)
+            .await
+            .unwrap_or((0, 0, false, None));
+    Ok(SystemProfile {
+        id: None,
+        vram_total_mb,
+        vram_available_mb,
+        ram_total_mb,
+        cpu_cores,
+        disk_free_gb,
+        has_gpu,
+        gpu_name,
+        scanned_at: chrono::Utc::now().to_rfc3339(),
+    })
+}
+
+pub(crate) fn score_model_hardware_fit_for_profile(
+    request: ModelHardwareFitRequest,
+    profile: SystemProfile,
+) -> ModelHardwareFitResult {
+    score_fit(request, profile)
+}
+
 /// Read GPU VRAM via nvidia-smi (primary) or WMI powershell fallback.
 /// Returns (vram_total_mb, vram_available_mb, has_gpu, gpu_name).
 /// Never panics: returns (0, 0, false, None) when no GPU is found.
@@ -643,44 +693,7 @@ pub async fn score_model_hardware_fit(
     request: ModelHardwareFitRequest,
     state: tauri::State<'_, AppState>,
 ) -> Result<ModelHardwareFitResult, String> {
-    let existing = sqlx::query(
-        r#"
-        SELECT id, vram_total_mb, vram_available_mb, ram_total_mb,
-               cpu_cores, disk_free_gb, has_gpu, gpu_name, scanned_at
-        FROM system_profiles
-        ORDER BY id DESC
-        LIMIT 1
-        "#,
-    )
-    .fetch_optional(&*state.pool)
-    .await
-    .map_err(|e| format!("Failed to read hardware profile: {e}"))?;
-
-    let profile = if let Some(row) = existing {
-        latest_hardware_profile_from_row(row)
-    } else {
-        let (ram_total_mb, cpu_cores) = tokio::task::spawn_blocking(read_system_info)
-            .await
-            .unwrap_or((0, 0));
-        let disk_free_gb = tokio::task::spawn_blocking(read_disk_free_gb)
-            .await
-            .unwrap_or(0);
-        let (vram_total_mb, vram_available_mb, has_gpu, gpu_name) =
-            tokio::task::spawn_blocking(read_gpu_info)
-                .await
-                .unwrap_or((0, 0, false, None));
-        SystemProfile {
-            id: None,
-            vram_total_mb,
-            vram_available_mb,
-            ram_total_mb,
-            cpu_cores,
-            disk_free_gb,
-            has_gpu,
-            gpu_name,
-            scanned_at: chrono::Utc::now().to_rfc3339(),
-        }
-    };
+    let profile = latest_or_detect_system_profile(&state.pool).await?;
 
     Ok(score_fit(request, profile))
 }

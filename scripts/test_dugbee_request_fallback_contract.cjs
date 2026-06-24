@@ -10,6 +10,9 @@ const beeStrip = read('src/components/BeeStrip.tsx');
 const chatWorkspace = read('src/components/ChatWorkspace.tsx');
 const app = read('src/App.tsx');
 const beeRs = read('src-tauri/src/commands/bee.rs');
+const catalogueRs = read('src-tauri/src/commands/catalogue.rs');
+const hardwareScanRs = read('src-tauri/src/commands/hardware_scan.rs');
+const libRs = read('src-tauri/src/lib.rs');
 const requestIdMigration = read('src-tauri/migrations/0313_bee_request_ids.sql');
 const stateMachine = read('docs/DUGBEE_REQUEST_STATE_MACHINE.md');
 const fallbackCriteria = read('docs/FALLBACK_ACCEPTANCE_CRITERIA.md');
@@ -30,7 +33,12 @@ const checks = [
   ['Chat bridge preserves DugBee request IDs', chatWorkspace.includes('requestId?: string') && chatWorkspace.includes('requestId: detail.requestId') && chatWorkspace.includes('requestId: beeTurnMeta?.requestId')],
   ['App launch path gates high-risk categories only', app.includes('requiresDugBeeLaunchConfirmation') && app.includes('endpoint security software')],
   ['Direct DugBee launch passes request ID', app.includes("requestId: latencyTurnId")],
+  ['DugBee direct model recommendation fast path exists', app.includes('resolveDugBeeModelRecommendationQuestion') && app.includes("invoke<string>('dugbee_recommend_models_for_system'")],
   ['Bee Rust accepts request ID and migration stores it', beeRs.includes('request_id: Option<String>') && requestIdMigration.includes('ALTER TABLE bee_conversations ADD COLUMN request_id TEXT') && requestIdMigration.includes('ALTER TABLE bee_event_log ADD COLUMN request_id TEXT')],
+  ['Bee Rust routes best-model questions through registry advice', beeRs.includes('build_dugbee_model_recommendation') && beeRs.includes('model_recommendation') && beeRs.includes('best') && beeRs.includes('agent')],
+  ['DugBee model advice command is registered', libRs.includes('commands::catalogue::dugbee_recommend_models_for_system')],
+  ['Model advice includes local and online category coverage', catalogueRs.includes('Local agent/tools') && catalogueRs.includes('Local coding') && catalogueRs.includes('Local image') && catalogueRs.includes('Local audio/music') && catalogueRs.includes('Local video') && catalogueRs.includes('Online chat') && catalogueRs.includes('Online vision')],
+  ['Model advice reuses hardware fit scoring', catalogueRs.includes('score_model_hardware_fit_for_profile') && hardwareScanRs.includes('latest_or_detect_system_profile')],
   ['DugBee weather/network failures are classified', beeRs.includes('weather_network_error') && beeRs.includes('os error 10013')],
   ['DugBee configured location fallback exists', beeRs.includes('saved_location_profile') && beeRs.includes('location_profile_query')],
   ['Request policy is documented', stateMachine.includes('Default typed DugBee behavior is single-flight')],
