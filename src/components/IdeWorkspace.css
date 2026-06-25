@@ -6507,10 +6507,30 @@
   align-items: center;
   border-radius: 8px;
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   justify-content: space-between;
   margin: 10px 0;
   padding: 9px 11px;
+}
+
+.ide-agent-run-notice__copy {
+  display: grid;
+  gap: 4px;
+  min-width: min(100%, 360px);
+}
+
+.ide-agent-run-notice__copy small {
+  color: inherit;
+  font-size: 12px;
+  opacity: 0.86;
+}
+
+.ide-agent-run-notice__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
 }
 
 .ide-agent-run-notice--done {

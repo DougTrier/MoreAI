@@ -173,14 +173,18 @@ pub async fn run_first_run_ai_bootstrap(
     crate::commands::bitnet_server::enforce_bitnet_routing(pool).await;
 
     let llama_cpp_models = crate::commands::bitnet_server::scan_local_bitnet_models();
-    if !llama_cpp_models.is_empty() {
+    let runnable_llama_cpp_models = llama_cpp_models
+        .iter()
+        .filter(|m| m.get("runnable").and_then(|v| v.as_bool()).unwrap_or(true))
+        .collect::<Vec<_>>();
+    if !runnable_llama_cpp_models.is_empty() {
         actions.push(format!(
             "Found {} llama.cpp / BitNet local model(s).",
-            llama_cpp_models.len()
+            runnable_llama_cpp_models.len()
         ));
     }
 
-    let llama_cpp_local_names = llama_cpp_models
+    let llama_cpp_local_names = runnable_llama_cpp_models
         .iter()
         .filter_map(|m| {
             m.get("local_name")
@@ -268,7 +272,7 @@ pub async fn run_first_run_ai_bootstrap(
         local_model_count,
         ollama_detected_count: ollama_models.len(),
         ollama_imported_count: imported_ollama,
-        llama_cpp_detected_count: llama_cpp_models.len(),
+        llama_cpp_detected_count: runnable_llama_cpp_models.len(),
         inventory,
         hardware,
         starter_pack,

@@ -2621,7 +2621,7 @@ pub async fn execute_agent_loop(
             let mut queues = inject_state.queues.lock().await;
             if let Some(injected) = queues.get_mut(&sid) {
                 // drain all queued messages into local vec
-                let drained: Vec<String> = injected.drain(..).collect();
+                let drained: Vec<String> = std::mem::take(injected);
                 drop(queues); // release lock before emit
                 for msg_text in drained {
                     // L1-2: Detect clarification / correction events from mid-run inject messages.
@@ -5253,11 +5253,16 @@ async fn execute_tool(
 
         // ── git_status — what changed? ────────────────────────────────────
         "git_status" => {
+            // Validate workspace_path is a real, accessible directory before
+            // passing it to git as current_dir (SEC-006 path-boundary guard).
+            let canonical_ws = std::path::Path::new(workspace_path)
+                .canonicalize()
+                .map_err(|e| format!("git_status: invalid workspace path '{workspace_path}': {e}"))?;
             let mut git_cmd = std::process::Command::new("git");
             crate::commands::process_utils::hide_window(&mut git_cmd);
             let out = git_cmd
                 .args(["status", "--short", "--porcelain"])
-                .current_dir(workspace_path)
+                .current_dir(&canonical_ws)
                 .output()
                 .map_err(|e| format!("git status failed: {e}. Is git installed?"))?;
             let stdout = String::from_utf8_lossy(&out.stdout).to_string();
@@ -5275,6 +5280,10 @@ async fn execute_tool(
 
         // ── git_diff — what exactly changed? ─────────────────────────────
         "git_diff" => {
+            // Validate workspace_path before passing to git (SEC-006).
+            let canonical_ws = std::path::Path::new(workspace_path)
+                .canonicalize()
+                .map_err(|e| format!("git_diff: invalid workspace path '{workspace_path}': {e}"))?;
             let base = tool_input["base"].as_str().unwrap_or("HEAD");
             let path_filter = tool_input["path"].as_str();
 
@@ -5283,7 +5292,7 @@ async fn execute_tool(
             crate::commands::process_utils::hide_window(&mut git_stat_cmd);
             let stat = git_stat_cmd
                 .args(["diff", base, "--stat"])
-                .current_dir(workspace_path)
+                .current_dir(&canonical_ws)
                 .output()
                 .map_err(|e| format!("git diff --stat failed: {e}"))?;
             let stat_str = String::from_utf8_lossy(&stat.stdout).to_string();
@@ -5298,7 +5307,7 @@ async fn execute_tool(
             crate::commands::process_utils::hide_window(&mut git_diff_cmd);
             let diff_out = git_diff_cmd
                 .args(&diff_args)
-                .current_dir(workspace_path)
+                .current_dir(&canonical_ws)
                 .output()
                 .map_err(|e| format!("git diff failed: {e}"))?;
 
@@ -6532,9 +6541,83 @@ fn resolve_path(workspace: &str, rel: &str) -> Result<std::path::PathBuf, String
 
 // ── Base URL resolution ───────────────────────────────────────────────────────
 
+fn normalize_ollama_native_base_url(endpoint_url: &str) -> String {
+    let mut base = endpoint_url.trim().trim_end_matches('/').to_string();
+    for suffix in [
+        "/v1/chat/completions",
+        "/chat/completions",
+        "/api/chat",
+        "/api/generate",
+        "/v1",
+        "/api",
+    ] {
+        if base.ends_with(suffix) {
+            let keep = base.len().saturating_sub(suffix.len());
+            base.truncate(keep);
+            break;
+        }
+    }
+    if base.is_empty() {
+        "http://127.0.0.1:11434".to_string()
+    } else {
+        base
+    }
+}
+
+fn ollama_native_http_error(
+    status: reqwest::StatusCode,
+    body_text: &str,
+    model_name: &str,
+) -> String {
+    let ollama_error = serde_json::from_str::<serde_json::Value>(body_text)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("error")
+                .and_then(|error| error.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| body_text.trim().to_string());
+    let lower_error = ollama_error.to_lowercase();
+
+    if status == reqwest::StatusCode::NOT_FOUND
+        && lower_error.contains("model")
+        && lower_error.contains("not found")
+    {
+        return serde_json::json!({
+            "code": "OLLAMA_MODEL_NOT_INSTALLED",
+            "severity": "Medium",
+            "title": "Ollama Model Not Installed",
+            "message": format!("Ollama is running, but it does not have the exact model tag '{model_name}' loaded or installed."),
+            "affected_resource": model_name,
+            "recommended_fix": "Refresh the Ollama model list, select the exact installed tag, or pull this model in Ollama before starting Agent Mode.",
+            "retryable": false
+        })
+        .to_string();
+    }
+
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return serde_json::json!({
+            "code": "OLLAMA_ENDPOINT_NOT_FOUND",
+            "severity": "High",
+            "title": "Ollama Endpoint Not Found",
+            "message": format!("More AI reached Ollama, but the native chat endpoint returned 404: {ollama_error}"),
+            "affected_resource": "/api/chat",
+            "recommended_fix": "Restart Ollama, then refresh local models. If this continues, check that the stored Ollama endpoint points to the Ollama server root, not another local service.",
+            "retryable": true
+        })
+        .to_string();
+    }
+
+    format!("Ollama native chat HTTP {status}: {body_text}")
+}
+
 fn resolve_base_url(provider_type: &str, endpoint_url: &str) -> Result<String, String> {
     let explicit = endpoint_url.trim();
     if !explicit.is_empty() {
+        if provider_type == "ollama" {
+            return Ok(normalize_ollama_native_base_url(explicit));
+        }
         return Ok(explicit.trim_end_matches('/').to_string());
     }
 
@@ -6552,7 +6635,9 @@ fn resolve_base_url(provider_type: &str, endpoint_url: &str) -> Result<String, S
         "mistral" => Ok("https://api.mistral.ai".to_string()),
         "xai" => Ok("https://api.x.ai".to_string()),
         "google" => Ok("https://generativelanguage.googleapis.com".to_string()),
-        "ollama" => Ok("http://127.0.0.1:11434".to_string()),
+        "ollama" => Ok(normalize_ollama_native_base_url(
+            "http://127.0.0.1:11434",
+        )),
         "lm_studio" => Ok("http://127.0.0.1:1234/v1".to_string()),
         "vllm" => Ok("http://127.0.0.1:8000/v1".to_string()),
         "llama_cpp" | "bitnet" => Err(format!(
@@ -6569,7 +6654,23 @@ fn resolve_base_url(provider_type: &str, endpoint_url: &str) -> Result<String, S
 
 #[cfg(test)]
 mod route_tests {
-    use super::resolve_base_url;
+    use super::{ollama_native_http_error, resolve_base_url};
+
+    #[test]
+    fn ollama_explicit_endpoint_normalizes_to_native_root() {
+        assert_eq!(
+            resolve_base_url("ollama", "http://127.0.0.1:11434/v1").unwrap(),
+            "http://127.0.0.1:11434"
+        );
+        assert_eq!(
+            resolve_base_url("ollama", "http://127.0.0.1:11434/v1/chat/completions").unwrap(),
+            "http://127.0.0.1:11434"
+        );
+        assert_eq!(
+            resolve_base_url("ollama", "http://127.0.0.1:11434/api/chat").unwrap(),
+            "http://127.0.0.1:11434"
+        );
+    }
 
     #[test]
     fn local_provider_defaults_do_not_fall_back_to_ollama() {
@@ -6596,6 +6697,22 @@ mod route_tests {
             resolve_base_url("llama_cpp", "http://127.0.0.1:11435/").unwrap(),
             "http://127.0.0.1:11435"
         );
+    }
+
+    #[test]
+    fn ollama_missing_model_error_is_structured() {
+        let err = ollama_native_http_error(
+            reqwest::StatusCode::NOT_FOUND,
+            r#"{"error":"model 'deepseek-coder-v2:16b' not found"}"#,
+            "deepseek-coder-v2:16b",
+        );
+        let value: serde_json::Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(value["code"], "OLLAMA_MODEL_NOT_INSTALLED");
+        assert_eq!(value["affected_resource"], "deepseek-coder-v2:16b");
+        assert!(value["recommended_fix"]
+            .as_str()
+            .unwrap()
+            .contains("select the exact installed tag"));
     }
 }
 
@@ -7543,7 +7660,7 @@ async fn call_ollama_native_stream(
     max_tokens: u32,
     cancel_flag: &std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<StreamResult, String> {
-    let base = base_url.trim_end_matches('/');
+    let base = normalize_ollama_native_base_url(base_url);
     let url = format!("{base}/api/chat");
     let full_messages = build_ollama_native_messages(system, messages);
 
@@ -7570,7 +7687,7 @@ async fn call_ollama_native_stream(
     if !resp.status().is_success() {
         let status = resp.status();
         let body_text = resp.text().await.unwrap_or_default();
-        return Err(format!("Ollama native chat HTTP {status}: {body_text}"));
+        return Err(ollama_native_http_error(status, &body_text, model_name));
     }
 
     let mut stream = resp.bytes_stream();

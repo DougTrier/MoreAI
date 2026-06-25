@@ -52,6 +52,10 @@ use sqlx::Row;
 use std::sync::OnceLock;
 use uuid::Uuid;
 
+// ── Logging shorthands ────────────────────────────────────────────────────────
+macro_rules! aminfo  { ($($t:tt)*) => { tracing::info!(target: "agent_memory", $($t)*) } }
+macro_rules! amerror { ($($t:tt)*) => { tracing::error!(target: "agent_memory", $($t)*) } }
+
 // ── Global pool ───────────────────────────────────────────────────────────────
 
 static MEMORY_POOL: OnceLock<SqlitePool> = OnceLock::new();
@@ -364,7 +368,7 @@ pub async fn init_agent_memory_db(app: &tauri::AppHandle) -> Result<SqlitePool, 
     .await
     .map_err(|e| format!("session_messages DDL: {e}"))?;
 
-    println!("[agent_memory] Database initialized: {}", db_path.display());
+    aminfo!("Database initialized: {}", db_path.display());
     Ok(pool)
 }
 
@@ -381,9 +385,7 @@ pub async fn append_ledger_event(
     let payload_str = payload.map(|v| v.to_string());
 
     let Ok(pool) = try_get_memory_pool() else {
-        eprintln!(
-            "[More AI] agent_memory: ledger append skipped because agent_memory.db is unavailable"
-        );
+        amerror!("ledger append skipped because agent_memory.db is unavailable");
         return id;
     };
     let _ = sqlx::query(
@@ -412,9 +414,7 @@ pub async fn query_ledger(
     limit: i64,
 ) -> Vec<LedgerEvent> {
     let Ok(pool) = try_get_memory_pool() else {
-        eprintln!(
-            "[More AI] agent_memory: ledger query skipped because agent_memory.db is unavailable"
-        );
+        amerror!("ledger query skipped because agent_memory.db is unavailable");
         return Vec::new();
     };
 
@@ -486,9 +486,7 @@ pub async fn store_working_memory_typed(session_id: &str, note: &str, note_type:
     let id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
     let Ok(pool) = try_get_memory_pool() else {
-        eprintln!(
-            "[More AI] agent_memory: working memory write skipped because agent_memory.db is unavailable"
-        );
+        amerror!("working memory write skipped because agent_memory.db is unavailable");
         return;
     };
 
@@ -521,9 +519,7 @@ pub async fn get_notes_for_file(file_path: &str) -> Vec<String> {
         return Vec::new();
     }
     let Ok(pool) = try_get_memory_pool() else {
-        eprintln!(
-            "[More AI] agent_memory: file note lookup skipped because agent_memory.db is unavailable"
-        );
+        amerror!("file note lookup skipped because agent_memory.db is unavailable");
         return Vec::new();
     };
 
@@ -564,9 +560,7 @@ pub async fn store_peer_message(content: &str, from_session: Option<&str>) -> St
     let id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
     let Ok(pool) = try_get_memory_pool() else {
-        eprintln!(
-            "[More AI] agent_memory: peer message write skipped because agent_memory.db is unavailable"
-        );
+        amerror!("peer message write skipped because agent_memory.db is unavailable");
         return id;
     };
 
@@ -594,9 +588,7 @@ pub async fn store_peer_message(content: &str, from_session: Option<&str>) -> St
 /// Fetch all undismissed peer messages, newest first.
 pub async fn get_pending_peer_messages() -> Vec<PeerMessage> {
     let Ok(pool) = try_get_memory_pool() else {
-        eprintln!(
-            "[More AI] agent_memory: peer message lookup skipped because agent_memory.db is unavailable"
-        );
+        amerror!("peer message lookup skipped because agent_memory.db is unavailable");
         return Vec::new();
     };
 
@@ -661,9 +653,7 @@ pub async fn build_peer_message_context() -> String {
 /// Fire-and-forget — called from agent:done handler.
 pub async fn write_session_summary(input: SessionSummaryInput) {
     let Ok(pool) = try_get_memory_pool() else {
-        eprintln!(
-            "[More AI] agent_memory: session summary write skipped because agent_memory.db is unavailable"
-        );
+        amerror!("session summary write skipped because agent_memory.db is unavailable");
         return;
     };
     let now = chrono::Utc::now();
@@ -1294,9 +1284,7 @@ pub const TEMPERAMENTS: &[&str] = &[
 /// Called fire-and-forget at the end of every agent session.
 pub async fn compute_project_temperament(workspace_path: &str) {
     let Ok(pool) = try_get_memory_pool() else {
-        eprintln!(
-            "[More AI] agent_memory: temperament calculation skipped because agent_memory.db is unavailable"
-        );
+        amerror!("temperament calculation skipped because agent_memory.db is unavailable");
         return;
     };
     if workspace_path.is_empty() {
@@ -1503,7 +1491,7 @@ pub fn read_project_personality(workspace_path: &str) -> Option<serde_json::Valu
 /// Called when an outcome signal shows the lesson was wrong.
 pub async fn contradict_lesson(lesson_id: &str) {
     let Ok(pool) = try_get_memory_pool() else {
-        eprintln!("[More AI] agent_memory: skipped contradict_lesson because agent_memory.db is unavailable");
+        amerror!("skipped contradict_lesson because agent_memory.db is unavailable");
         return;
     };
     let now = chrono::Utc::now().to_rfc3339();
@@ -1664,7 +1652,7 @@ pub async fn create_philosophy_template(workspace_path: String) -> Result<String
          - <!-- e.g. Deferred graceful migration for minor schema additions on fresh installs -->\n\n\
          ## The Real Target\n\
          <!-- What are we actually optimizing for? e.g. Lower entropy collaboration -->\n",
-        workspace_path.split(sep).last().unwrap_or("this project")
+        workspace_path.split(sep).next_back().unwrap_or("this project")
     );
 
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

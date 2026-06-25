@@ -1911,11 +1911,14 @@ export default function VoiceWorkspace() {
                 </div>
 
                 <div className="vs-form-actions" style={{ marginTop: 24 }}>
+                  <div style={{ marginBottom: 8, padding: '6px 10px', background: 'rgba(var(--color-warning-rgb,255,193,7),0.12)', border: '1px solid rgba(var(--color-warning-rgb,255,193,7),0.4)', borderRadius: 6, fontSize: 12, color: 'var(--color-text-dim)' }}>
+                    🔧 {t('voice.sfxComingSoon', 'Sound FX generation (AudioLDM2) — Coming Soon')}
+                  </div>
                   {!sfxRunning ? (
                     <button
                       className="vs-btn-save"
                       onClick={handleStartSfx}
-                      disabled={!sfxPrompt.trim()}
+                      disabled
                     >
                       {t('voice.generateSfxBtn', 'Generate Sound FX')}
                     </button>

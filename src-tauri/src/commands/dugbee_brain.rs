@@ -27,6 +27,11 @@ use std::sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 use tauri::command;
 
+fn shared_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(reqwest::Client::new)
+}
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -1534,7 +1539,7 @@ async fn query_anthropic_long(input: &str, model: &str) -> Result<String, String
     let api_key = get_api_key_for_provider("anthropic", "direct_key_anthropic")
         .await
         .map_err(|e| format!("Anthropic key not found: {e}"))?;
-    let client = reqwest::Client::new();
+    let client = shared_client();
     let body = json!({
         "model": model,
         "max_tokens": 1500,
@@ -1566,7 +1571,7 @@ async fn query_openai_long(input: &str, model: &str) -> Result<String, String> {
     let api_key = get_api_key_for_provider("openai", "direct_key_openai")
         .await
         .map_err(|e| format!("OpenAI key not found: {e}"))?;
-    let client = reqwest::Client::new();
+    let client = shared_client();
     let body = json!({
         "model": model,
         "max_tokens": 1500,
@@ -1596,7 +1601,7 @@ async fn query_openai_long(input: &str, model: &str) -> Result<String, String> {
 
 async fn query_ollama_long(input: &str, model: &str) -> Result<String, String> {
     use serde_json::json;
-    let client = reqwest::Client::new();
+    let client = shared_client();
     let body = json!({
         "model": model,
         "prompt": format!("{WRITING_SYSTEM_PROMPT}\n\n{input}"),
@@ -1623,7 +1628,7 @@ async fn query_ollama_long(input: &str, model: &str) -> Result<String, String> {
 async fn query_bitnet_long(input: &str, _model: &str) -> Result<String, String> {
     use serde_json::json;
     let port = crate::commands::bitnet_server::actual_port();
-    let client = reqwest::Client::new();
+    let client = shared_client();
     let body = json!({
         "model": "bitnet",
         "messages": [
@@ -1681,7 +1686,7 @@ async fn query_openai_compat_brain(
             .await
             .map_err(|e| format!("API key retrieval failed: {e}"))?;
 
-    let client = reqwest::Client::new();
+    let client = shared_client();
     // 400 tokens gives models room to complete 2-3 sentences before the
     // truncate_to_spoken_limit(100-word) trim cuts for TTS playback.
     let body = json!({
@@ -1742,7 +1747,7 @@ async fn query_openai_compat_long(
             .await
             .map_err(|e| format!("API key retrieval failed: {e}"))?;
 
-    let client = reqwest::Client::new();
+    let client = shared_client();
     let body = json!({
         "model": model,
         "max_tokens": 1500,
@@ -2048,7 +2053,7 @@ async fn query_anthropic_brain(input: &str, model: &str) -> Result<String, Strin
         .await
         .map_err(|e| format!("Anthropic key not found: {e}"))?;
 
-    let client = reqwest::Client::new();
+    let client = shared_client();
     let body = json!({
         "model": model,
         "max_tokens": 200,
@@ -2086,7 +2091,7 @@ async fn query_openai_brain(input: &str, model: &str) -> Result<String, String> 
         .await
         .map_err(|e| format!("OpenAI key not found: {e}"))?;
 
-    let client = reqwest::Client::new();
+    let client = shared_client();
     let body = json!({
         "model": model,
         "max_tokens": 200,
@@ -2132,7 +2137,7 @@ async fn query_ollama_brain(input: &str, model: &str) -> Result<String, String> 
          If explicitly asked who you are, say you are {model} speaking through DugBee."
     );
 
-    let client = reqwest::Client::new();
+    let client = shared_client();
     let body = json!({
         "model": model,
         "stream": false,
@@ -2171,7 +2176,7 @@ async fn query_bitnet(input: &str, _model: &str) -> Result<String, String> {
     // is a different service entirely.
     let port = crate::commands::bitnet_server::actual_port();
 
-    let client = reqwest::Client::new();
+    let client = shared_client();
     // Use the OpenAI-compatible endpoint the llama-server exposes.
     let body = json!({
         "model": "bitnet",

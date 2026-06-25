@@ -125,8 +125,13 @@ fn pending_skills() -> &'static Mutex<VecDeque<PendingSkill>> {
 
 /// Store a skill as pending approval (expires after 60 seconds)
 pub fn set_pending_approval(skill_id: &str, skill_name: &str) -> String {
-    let mut guard = pending_skills().lock().unwrap();
-    enqueue_pending(&mut guard, skill_id, skill_name)
+    match pending_skills().lock() {
+        Ok(mut guard) => enqueue_pending(&mut guard, skill_id, skill_name),
+        Err(e) => {
+            eprintln!("[shell_skill_registry] pending_skills lock poisoned: {e}");
+            String::new()
+        }
+    }
 }
 
 fn prune_expired_pending(queue: &mut VecDeque<PendingSkill>) {
@@ -180,13 +185,13 @@ fn peek_valid_pending(queue: &mut VecDeque<PendingSkill>) -> Option<(String, Str
 
 /// Consume the pending skill if it exists and hasn't expired (60s window).
 fn take_pending_approval(approval_id: &str) -> Option<(SkillApprovalPermit, String)> {
-    let mut guard = pending_skills().lock().unwrap();
+    let mut guard = pending_skills().lock().ok()?;
     take_valid_pending(&mut guard, approval_id)
 }
 
 /// Inspect the pending skill without consuming its one-time permit.
 pub fn peek_pending_approval() -> Option<(String, String, String)> {
-    let mut guard = pending_skills().lock().unwrap();
+    let mut guard = pending_skills().lock().ok()?;
     peek_valid_pending(&mut guard)
 }
 

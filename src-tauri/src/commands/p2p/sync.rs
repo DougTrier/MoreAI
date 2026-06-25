@@ -108,7 +108,7 @@ async fn set_sync_target_internal(
 
     // Set the sync target
     {
-        let mut targets = sync_targets().lock().unwrap();
+        let mut targets = sync_targets().lock().map_err(|e| format!("sync_targets lock poisoned: {e}"))?;
         targets.insert(session_id.to_string(), target_root_string);
     }
 
@@ -130,8 +130,7 @@ async fn set_sync_target_internal(
 
                             // Look up target path
                             let target_base = {
-                                let targets = sync_targets().lock().unwrap();
-                                targets.get(&session_clone).cloned()
+                                sync_targets().lock().ok().and_then(|t| t.get(&session_clone).cloned())
                             };
 
                             if let Some(base) = target_base {
@@ -199,7 +198,7 @@ async fn set_sync_target_internal(
         .watch(&sandbox_path, RecursiveMode::Recursive)
         .map_err(|e| format!("Failed to watch sandbox: {}", e))?;
 
-    let mut watchers = active_watchers().lock().unwrap();
+    let mut watchers = active_watchers().lock().map_err(|e| format!("active_watchers lock poisoned: {e}"))?;
     watchers.insert(session_id.to_string(), watcher);
 
     Ok(())
@@ -207,7 +206,7 @@ async fn set_sync_target_internal(
 
 #[tauri::command]
 pub async fn get_sync_status(session_id: String) -> Result<SyncStatus, String> {
-    let targets = sync_targets().lock().unwrap();
+    let targets = sync_targets().lock().map_err(|e| format!("sync_targets lock poisoned: {e}"))?;
     if let Some(target) = targets.get(&session_id) {
         Ok(SyncStatus {
             status: "in sync".to_string(),

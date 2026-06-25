@@ -1,6 +1,7 @@
 ﻿// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 import { useState, useMemo, useRef, useEffect } from 'react';
+import DOMPurify from 'dompurify';
 import logo from '../assets/logo.png';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
@@ -245,7 +246,7 @@ export default function ManualWorkspace({ onNavigate, activeTabContext, isActive
                 {c.nav && <button className="manual-go-btn" onClick={() => go(c.nav!.tab, c.nav!.section)}>→ {c.nav.label}</button>}
               </div>
               {/* Input source: bundled static JSON files (`src/i18n/manual_body_*.json`). Not user/AI input. No sanitizer needed. */}
-              <div className="manual-section-body" dangerouslySetInnerHTML={{ __html: manualBody[c.id] ?? '' }} />
+              <div className="manual-section-body" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(manualBody[c.id] ?? '') }} />
             </section>
           );
         })}

@@ -34,8 +34,12 @@ interface LocalScanModel {
   description: string;
   size_label: string;
   ram_mb: number;
-  source: 'local';
+  source: 'local' | 'lmstudio' | 'huggingface_cache' | 'more_ai' | 'manual';
   local_name: string;
+  source_label?: string;
+  path?: string;
+  runnable?: boolean;
+  installed?: boolean;
 }
 
 interface PullProgress {
@@ -75,6 +79,25 @@ function fmtRam(mb: number): string {
   return `${mb} MB`;
 }
 
+function isLocalScanModel(model: BitNetBrowserModel | LocalScanModel | null): model is LocalScanModel {
+  return !!model && ['local', 'lmstudio', 'huggingface_cache', 'more_ai', 'manual'].includes(model.source);
+}
+
+function isRunnableLocalModel(model: BitNetBrowserModel | LocalScanModel | null): boolean {
+  return isLocalScanModel(model) && model.runnable !== false;
+}
+
+function sourceLabel(source: LocalScanModel['source'], fallback?: string): string {
+  if (fallback) return fallback;
+  switch (source) {
+    case 'local': return 'BitNet folder';
+    case 'lmstudio': return 'LM Studio';
+    case 'huggingface_cache': return 'HuggingFace cache';
+    case 'more_ai': return 'More AI GGUF';
+    default: return 'Local disk';
+  }
+}
+
 const GATED_PATTERN = /gated model|Settings.*Services|huggingface token/i;
 
 export default function BitNetModelBrowser() {
@@ -94,6 +117,7 @@ export default function BitNetModelBrowser() {
   const [importPath, setImportPath]         = useState('');
   const [importName, setImportName]         = useState('');
   const [importing, setImporting]           = useState(false);
+  const [scanImporting, setScanImporting]   = useState<Record<string, boolean>>({});
   const [importError, setImportError]       = useState<string | null>(null);
 
   // Engine state
@@ -373,6 +397,28 @@ export default function BitNetModelBrowser() {
       .finally(() => setImporting(false));
   };
 
+  const handleImportScannedModel = (model: LocalScanModel) => {
+    if (!model.path || scanImporting[model.id]) return;
+    setScanImporting(prev => ({ ...prev, [model.id]: true }));
+    setImportError(null);
+    invoke<string>('import_gguf_file', { filePath: model.path, localName: model.local_name })
+      .then(localName => {
+        return invoke<LocalScanModel[]>('scan_local_bitnet_models')
+          .then(local => {
+            setLocalModels(local);
+            const found = local.find(m => m.local_name === localName && isRunnableLocalModel(m));
+            if (found) setSelectedId(found.id);
+          });
+      })
+      .then(() => refreshInstalled())
+      .catch(e => setImportError(String(e)))
+      .finally(() => setScanImporting(prev => {
+        const next = { ...prev };
+        delete next[model.id];
+        return next;
+      }));
+  };
+
   const refreshLocalScan = () => {
     invoke<LocalScanModel[]>('scan_local_bitnet_models')
       .then(local => setLocalModels(local))
@@ -388,12 +434,13 @@ export default function BitNetModelBrowser() {
 
   // ── Derived state ─────────────────────────────────────────────────────────
 
+  const selectedLocal = isLocalScanModel(selected) ? selected : null;
   const isInstalled = selected
-    ? selected.source === 'local'  // local scanned models are always on disk
+    ? isRunnableLocalModel(selected)
       || installedTags.has(selected.tag)
       || (!!selected.local_name && installedTags.has(selected.local_name))
-      // Also check: local GGUF file exists on disk (catches models downloaded in a prior session)
-      || (!!selected.local_name && localModels.some(m => m.local_name === selected.local_name))
+      // Also check: runnable local GGUF file exists on disk (catches models downloaded in a prior session)
+      || (!!selected.local_name && localModels.some(m => m.local_name === selected.local_name && isRunnableLocalModel(m)))
     : false;
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -600,21 +647,24 @@ export default function BitNetModelBrowser() {
       {/* Installed Models panel — always visible, shows what is on disk + status */}
       <div className="bnb-installed-section">
         <div className="bnb-installed-header">
-          <span className="bnb-installed-title">Installed Models</span>
-          <button className="bnb-link-btn" onClick={refreshLocalScan} title="Re-scan ~/.more_ai/models/bitnet/ for files">
+          <span className="bnb-installed-title">Local GGUF Models</span>
+          <button className="bnb-link-btn" onClick={refreshLocalScan} title="Scan More AI, LM Studio, and HuggingFace cache for GGUF files">
             ↻ Scan
           </button>
         </div>
 
         {localModels.length === 0 ? (
           <div className="bnb-installed-empty">
-            No models downloaded yet — select a model from the list below and click Download.
+            No GGUF models found yet. Download with More AI or LM Studio, then click Scan.
           </div>
         ) : (
           <div className="bnb-installed-list">
             {localModels.map(m => {
-              const modelFilename = `${m.local_name}.gguf`;
-              const isActive = !!engine.model_path &&
+              const runnable = isRunnableLocalModel(m);
+              const importingThis = !!scanImporting[m.id];
+              const label = sourceLabel(m.source, m.source_label);
+              const modelFilename = m.path ?? `${m.local_name}.gguf`;
+              const isActive = runnable && !!engine.model_path &&
                 engine.model_path.toLowerCase().includes(m.local_name.toLowerCase());
               return (
                 <div key={m.id} className={`bnb-installed-row ${isActive ? 'bnb-installed-row--active' : ''}`}>
@@ -622,11 +672,22 @@ export default function BitNetModelBrowser() {
                     {isActive && engine.running && (
                       <span className="bnb-installed-dot" title="Currently serving" />
                     )}
+                    <span className={`bnb-source-badge bnb-source-badge--${m.source}`}>{label}</span>
                     <span className="bnb-installed-name" title={modelFilename}>{m.local_name}</span>
                     <span className="bnb-installed-size">{m.size_label}</span>
                   </div>
                   <div className="bnb-installed-actions">
-                    {isActive && engine.running ? (
+                    {!runnable ? (
+                      <>
+                        <span className="bnb-installed-status-label">Found</span>
+                        <button
+                          className="bnb-installed-load-btn"
+                          onClick={() => handleImportScannedModel(m)}
+                          disabled={importingThis}
+                          title={`Import ${m.local_name} into More AI BitNet models`}
+                        >{importingThis ? 'Importing...' : 'Import'}</button>
+                      </>
+                    ) : isActive && engine.running ? (
                       <span className="bnb-badge-active">● Active</span>
                     ) : engine.running ? (
                       <>
@@ -716,9 +777,11 @@ export default function BitNetModelBrowser() {
           </optgroup>
         )}
         {localModels.length > 0 && (
-          <optgroup label="Installed on this Machine">
+          <optgroup label="Local GGUFs on this Machine">
             {localModels.map(m => (
-              <option key={m.id} value={m.id}>✓ {m.label} ({m.size_label})</option>
+              <option key={m.id} value={m.id}>
+                {isRunnableLocalModel(m) ? 'On disk' : 'Found'} - {m.label} ({sourceLabel(m.source, m.source_label)} - {m.size_label})
+              </option>
             ))}
           </optgroup>
         )}
@@ -791,7 +854,18 @@ export default function BitNetModelBrowser() {
 
           {/* Action buttons */}
           {!progress && (
-            selected.source === 'local' ? (
+            selectedLocal && !isRunnableLocalModel(selectedLocal) ? (
+              <div className="bnb-action-row">
+                <span className="bnb-badge-ready">Found in {sourceLabel(selectedLocal.source, selectedLocal.source_label)}</span>
+                <button
+                  className="bnb-dl-btn"
+                  onClick={() => handleImportScannedModel(selectedLocal)}
+                  disabled={!!scanImporting[selectedLocal.id]}
+                >
+                  {scanImporting[selectedLocal.id] ? 'Importing...' : 'Import into BitNet'}
+                </button>
+              </div>
+            ) : selectedLocal ? (
               <div className="bnb-action-row">
                 <span className="bnb-badge-installed">✓ On Disk</span>
                 {engine.running && (
@@ -837,7 +911,7 @@ export default function BitNetModelBrowser() {
       <div className="bnb-import-section">
         <div className="bnb-import-header">
           <span className="bnb-import-title">Import GGUF from disk</span>
-          <button className="bnb-link-btn" onClick={refreshLocalScan} title="Re-scan ~/.more_ai/models/bitnet/ for new files">
+          <button className="bnb-link-btn" onClick={refreshLocalScan} title="Scan More AI, LM Studio, and HuggingFace cache for GGUF files">
             ↻ Scan
           </button>
         </div>

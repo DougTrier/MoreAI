@@ -325,23 +325,39 @@ fn blocked_system_tool_reason(target: &str) -> Option<&'static str> {
 
 fn is_safe_direct_launch_target(target: &str) -> bool {
     let lower = target.to_lowercase();
-    if looks_like_uri(&lower) || existing_path_string(target).is_some() || lower.ends_with(".cpl") {
+
+    // Allow known-safe protocol/shell URIs and .cpl control-panel applets
+    if looks_like_uri(&lower) || lower.ends_with(".cpl") {
         return true;
     }
 
-    matches!(
-        lower.as_str(),
-        "notepad.exe"
-            | "calc.exe"
-            | "mspaint.exe"
-            | "explorer.exe"
-            | "taskmgr.exe"
-            | "control.exe"
-            | "resmon.exe"
-            | "perfmon.exe"
-            | "msinfo32.exe"
-            | "snippingtool.exe"
-    )
+    // Explicitly whitelisted executables (covers the fallback from known_exe()).
+    // Raw .exe paths that happen to exist on disk are NOT automatically safe — require
+    // them to be in this list to prevent DugBee from launching arbitrary binaries.
+    if lower.ends_with(".exe") || lower.ends_with(".msc") {
+        return matches!(
+            lower.as_str(),
+            "notepad.exe"
+                | "calc.exe"
+                | "mspaint.exe"
+                | "explorer.exe"
+                | "taskmgr.exe"
+                | "control.exe"
+                | "resmon.exe"
+                | "perfmon.exe"
+                | "msinfo32.exe"
+                | "snippingtool.exe"
+                | "devmgmt.msc"
+                | "services.msc"
+                | "eventvwr.msc"
+                | "taskschd.msc"
+                | "diskmgmt.msc"
+                | "compmgmt.msc"
+        );
+    }
+
+    // Non-exe existing paths (document files opened via ShellExecute association) are allowed
+    existing_path_string(target).is_some()
 }
 
 fn normalize_match_text(input: &str) -> String {

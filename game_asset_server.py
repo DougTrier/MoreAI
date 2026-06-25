@@ -23,6 +23,8 @@ import json
 import logging
 import os
 import random
+import secrets
+import sys as _sys
 import threading
 import time
 import uuid
@@ -156,6 +158,32 @@ def _generate_images(pipe, prompt: str, count: int, width: int, height: int, see
 # ── FastAPI ───────────────────────────────────────────────────────────────────
 
 app = FastAPI(title="More AI Game Asset Server", version=SERVER_VERSION)
+
+# CAT-5-002: Token auth middleware
+_SESSION_TOKEN = ""
+for _i, _a in enumerate(_sys.argv):
+    if _a == "--token" and _i + 1 < len(_sys.argv):
+        _SESSION_TOKEN = _sys.argv[_i + 1]
+        break
+
+try:
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import Response as _SR
+    class _TokenAuth(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            if request.method == "OPTIONS":
+                return await call_next(request)
+            provided = request.headers.get("x-more-ai-token", "")
+            if not _SESSION_TOKEN:
+                return _SR("Game Asset auth token is not configured", status_code=503)
+            if not provided:
+                return _SR("Missing Game Asset auth token", status_code=401)
+            if not secrets.compare_digest(provided, _SESSION_TOKEN):
+                return _SR("Invalid or stale Game Asset auth token", status_code=401)
+            return await call_next(request)
+    app.add_middleware(_TokenAuth)
+except Exception:
+    raise RuntimeError("Game Asset auth middleware is required")
 
 class SpriteRequest(BaseModel):
     session_id: str

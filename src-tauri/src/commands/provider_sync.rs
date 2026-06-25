@@ -505,7 +505,7 @@ fn is_internal_model(id: &str, provider: &str) -> bool {
 /// Turn "gpt-4o-mini-2024-07-18" → "GPT-4o Mini 2024-07-18"
 fn prettify_id(id: &str) -> String {
     // Remove provider prefix like "anthropic/" or "openai/"
-    let base = id.split('/').last().unwrap_or(id);
+    let base = id.split('/').next_back().unwrap_or(id);
     base.split(['-', '_', ':'])
         .map(|part| {
             let mut c = part.chars();

@@ -364,7 +364,7 @@ pub async fn export_conversation_md(
         if t != current_turn {
             if current_turn >= 0 && !turn_lines.is_empty() {
                 lines.push(format!("\n## Turn {}\n", turn_num));
-                lines.extend(turn_lines.drain(..));
+                lines.append(&mut turn_lines);
                 lines.push("\n---".to_string());
             }
             current_turn = t;

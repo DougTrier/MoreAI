@@ -478,7 +478,7 @@ fn house_turn(mut state: UnoState) -> UnoState {
         }
         if let Some(c) = state.draw_pile.pop() {
             // If drawn card is playable, play it
-            let drawn_legal = legal_plays(&[c.clone()], &state.current_color, &top_value);
+            let drawn_legal = legal_plays(std::slice::from_ref(&c), &state.current_color, &top_value);
             if !drawn_legal.is_empty() {
                 let draw_count = c.draw_count();
                 let is_skip = c.value == "skip" || c.value == "reverse";

@@ -24,6 +24,24 @@ use std::sync::{
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+// ── Media Foundation RAII guard ───────────────────────────────────────────────
+// Ensures MFShutdown + CoUninitialize are called on all exit paths (early
+// return via `?`, normal return, and panic unwind).
+#[cfg(windows)]
+struct MfGuard;
+
+#[cfg(windows)]
+impl Drop for MfGuard {
+    fn drop(&mut self) {
+        unsafe {
+            use windows::Win32::Media::MediaFoundation::MFShutdown;
+            use windows::Win32::System::Com::CoUninitialize;
+            MFShutdown().ok();
+            CoUninitialize();
+        }
+    }
+}
+
 // ── TLS half-wrappers for RTMPS ──────────────────────────────────────────────
 // native_tls::TlsStream<TcpStream> implements Read+Write but can't be split.
 // We wrap it in Arc<Mutex<>> and give the inner function two independent handles.
@@ -843,6 +861,9 @@ fn run_rtmp_stream(
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).map_err(|e| format!("MFStartup failed: {e}"))?;
     }
+    // RAII guard: MFShutdown + CoUninitialize run on all exit paths (early return, panic)
+    #[cfg(windows)]
+    let _mf_guard = MfGuard;
 
     let result = (|| {
         let addr = format!("{}:{}", host, port);
@@ -869,11 +890,7 @@ fn run_rtmp_stream(
         )
     })();
 
-    #[cfg(windows)]
-    unsafe {
-        MFShutdown().ok();
-        CoUninitialize();
-    }
+    // _mf_guard Drop handles MFShutdown + CoUninitialize
 
     result
 }
@@ -892,6 +909,9 @@ fn run_rtmps_stream(
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).map_err(|e| format!("MFStartup failed: {e}"))?;
     }
+    // RAII guard: MFShutdown + CoUninitialize run on all exit paths (early return, panic)
+    #[cfg(windows)]
+    let _mf_guard = MfGuard;
 
     let result = (|| {
         let addr = format!("{}:{}", host, port);
@@ -928,11 +948,7 @@ fn run_rtmps_stream(
         )
     })();
 
-    #[cfg(windows)]
-    unsafe {
-        MFShutdown().ok();
-        CoUninitialize();
-    }
+    // _mf_guard Drop handles MFShutdown + CoUninitialize
 
     result
 }

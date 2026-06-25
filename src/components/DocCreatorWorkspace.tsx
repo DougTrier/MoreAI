@@ -9,6 +9,7 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo } from 'react';
+import DOMPurify from 'dompurify';
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
@@ -2277,8 +2278,8 @@ const MermaidBlock: React.FC<{ code: string; title?: string; blockProps: Record<
       {title && <div style={{ fontSize:12, fontWeight:600, color:'#444', marginBottom:6, textAlign:'center' }}>{title}</div>}
       {error
         ? <div style={{ padding:8, background:'#fff3cd', border:'1px solid #ffc107', borderRadius:3, fontSize:11, color:'#856404' }}>Diagram error: {error}<br/><code style={{ fontSize:10 }}>{code}</code></div>
-        // Input source: SVG output from Mermaid.js rendering AI-sourced diagram code. securityLevel: strict is set above. SVG is Mermaid-sanitized.
-        : svg ? <div dangerouslySetInnerHTML={{ __html: svg }} style={{ textAlign:'center' }} />
+        // Input source: SVG output from Mermaid.js (securityLevel: strict). DOMPurify adds a second sanitization pass.
+        : svg ? <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } }) }} style={{ textAlign:'center' }} />
               : <div style={{ padding:16, textAlign:'center', color:'#aaa', fontSize:11 }}>Rendering diagram…</div>
       }
       {editing ? (
