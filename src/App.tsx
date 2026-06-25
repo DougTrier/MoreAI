@@ -890,8 +890,6 @@ function AppInner() {
   const [coeCommandNotice, setCoeCommandNotice] = useState('');
   const [dugBeeModelRecommendation, setDugBeeModelRecommendation] =
     useState<DugBeeModelRecommendationResponse | null>(null);
-  const [firstRunBootstrapNotice, setFirstRunBootstrapNotice] = useState('');
-  const [firstRunBootstrapStatus, setFirstRunBootstrapStatus] = useState<FirstRunBootstrapStatus | null>(null);
   const [keyStoreHealth, setKeyStoreHealth] = useState<KeyStoreHealthStatus | null>(null);
   const [keyStoreHealthDismissed, setKeyStoreHealthDismissed] = useState(false);
   const startupStartedAtRef = useRef(performanceNow());
@@ -1991,8 +1989,8 @@ function AppInner() {
 
   const [ollamaNumParallel, setOllamaNumParallel] = useState(1);
 
-  // First-run readiness check: scan/import local AI first, then surface a
-  // Starter Pack notice only when no usable local model is available.
+  // First-run readiness check: scan/import local AI first, then keep DugBee/COE
+  // informed without reserving a persistent banner in the app shell.
   useEffect(() => {
     let cancelled = false;
     let timer: number | null = null;
@@ -2011,7 +2009,6 @@ function AppInner() {
         invoke<FirstRunBootstrapStatus>('run_first_run_ai_bootstrap')
           .then(status => {
             if (cancelled) return;
-            setFirstRunBootstrapStatus(status);
             const firstPassHardwareSummary = buildDugBeeCapabilitySummaryFromBootstrap(status);
             writeAppStorage(COE_STARTUP_HARDWARE_SUMMARY_KEY, firstPassHardwareSummary);
             setCoeStartupWelcome(prev => updateStartupWelcomeHardwareLine(prev, firstPassHardwareSummary));
@@ -2029,10 +2026,6 @@ function AppInner() {
               ? 'No usable local model was found; setup choices are ready.'
               : 'Usable local AI path found or imported.');
             if (status.notice) {
-              const visibleNotice = status.starter_required
-                ? `${status.notice} ${status.starter_pack?.next_action ?? 'Open Settings > Local LLM to continue.'}`
-                : status.notice;
-              setFirstRunBootstrapNotice(visibleNotice);
               setCoeCommandNotice(status.starter_required
                 ? t('app.firstRunNoLocalModel', 'No usable local AI model was found. Settings > Local LLM has the Starter Pack setup.')
                 : status.notice);
@@ -2075,22 +2068,6 @@ function AppInner() {
   }, [markStartupPhase]);
 
   const [ollamaRestarting, setOllamaRestarting] = useState(false);
-
-  const firstRunNoticeText = useMemo(() => {
-    if (!firstRunBootstrapStatus) return firstRunBootstrapNotice;
-    if (firstRunBootstrapStatus.starter_required) {
-      const nextAction = firstRunBootstrapStatus.starter_pack?.next_action
-        ? t('app.firstRunLocalNextAction', 'Open Settings > Local LLM to continue.')
-        : '';
-      return `${t('app.firstRunNoLocalModel', 'No usable local AI model was found. Settings > Local LLM has the Starter Pack setup.')}${nextAction ? ` ${nextAction}` : ''}`;
-    }
-    const count = firstRunBootstrapStatus.notice.match(/found\s+(\d+)\s+usable local AI model/i)?.[1] ?? '';
-    if (count) {
-      return t('app.firstRunLocalReady', 'More AI found {{count}} usable local AI model(s) and imported anything new. You are ready to use local AI.')
-        .replace('{{count}}', count);
-    }
-    return firstRunBootstrapStatus.notice || firstRunBootstrapNotice;
-  }, [firstRunBootstrapNotice, firstRunBootstrapStatus, t]);
 
   const handleToggleOllama = async () => {
     setOllamaToggling(true);
@@ -2827,32 +2804,6 @@ function AppInner() {
             onClick={() => setStartupShellDismissed(true)}
           >
             Hide
-          </button>
-        </div>
-      )}
-
-      {firstRunBootstrapNotice && (
-        <div className="first-run-bootstrap-banner" role="status" data-testid="first-run-bootstrap-banner">
-          <span>{firstRunNoticeText}</span>
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsSection('models');
-              setActiveTab('settings');
-            }}
-          >
-            {t('app.localLlm', 'Local LLM')}
-          </button>
-          <button
-            type="button"
-            className="first-run-bootstrap-banner__dismiss"
-            aria-label={t('app.dismissFirstRunAria', 'Dismiss first-run AI setup notice')}
-            onClick={() => {
-              setFirstRunBootstrapNotice('');
-              setFirstRunBootstrapStatus(null);
-            }}
-          >
-            x
           </button>
         </div>
       )}

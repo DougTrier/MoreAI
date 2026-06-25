@@ -1,24 +1,27 @@
 ﻿"""
 More AI — Universal Voice Cloning Server (Gate 13.5)
 =====================================================
-Supports one packaged TTS/voice-clone backend:
+Voice cloning is intentionally unavailable in this release until the isolated
+XTTS runtime is reviewed and bundled.
 
-  XTTSv2    (Coqui TTS — CPML license, older installs)
+Preserved backend boundary:
+
+  XTTSv2    (Coqui TTS - unavailable until python_voice_env.zip exists)
   Chatterbox is explicitly unavailable in this release until a separate
   reviewed runtime is bundled.
 
 Backend selection:
-  POST /clone              → uses XTTSv2 (backward-compatible)
+  POST /clone              → reports XTTS unavailable
   POST /chatterbox_clone   → reports Chatterbox unavailable
-  POST /auto_clone         → aliases XTTSv2 /clone
+  POST /auto_clone         → reports XTTS unavailable
 
 Runs on port 7864. Auto-started by the More AI app.
 
 Endpoints:
   GET  /                  health check
-  POST /clone             text + voice_profile_path → SSE (XTTSv2)
+  POST /clone             text + voice_profile_path → SSE unavailable error
   POST /chatterbox_clone  text + voice_profile_path → SSE unavailable error
-  POST /auto_clone        text + voice_profile_path → SSE (XTTSv2)
+  POST /auto_clone        text + voice_profile_path → SSE unavailable error
 
 SSE event types:
   {"type":"progress","step":N,"total":M,"elapsed_s":T,"backend":"..."}
@@ -61,6 +64,12 @@ _tts_model        = None     # XTTSv2
 _chatterbox_model = None     # Chatterbox is not packaged in this release
 _pipeline_lock    = threading.Lock()
 
+XTTS_UNAVAILABLE_REASON = (
+    "XTTS voice cloning is not packaged in this release. Voice profiles still "
+    "work as Music tab reference voices. Enable speech generation only after a "
+    "reviewed python_voice_env.zip runtime is bundled."
+)
+
 CHATTERBOX_UNAVAILABLE_REASON = (
     "Chatterbox TTS is not packaged in this release. chatterbox-tts 0.1.7 "
     "pins PyTorch 2.6.0 and requires a separately reviewed runtime before it can be enabled."
@@ -69,15 +78,11 @@ CHATTERBOX_UNAVAILABLE_REASON = (
 # ── XTTSv2 pipeline ───────────────────────────────────────────────────────────
 
 def _load_xtts_pipeline():
-    global _tts_model
-    import torch
-    from TTS.api import TTS
-    has_cuda = torch.cuda.is_available()
-    log.info(f"Loading XTTSv2 pipeline... (CUDA={has_cuda})")
-    model_name  = "tts_models/multilingual/multi-dataset/xtts_v2"
-    _tts_model  = TTS(model_name, gpu=has_cuda)
-    log.info("XTTSv2 pipeline ready.")
-    return _tts_model
+    """
+    XTTS is intentionally unavailable for this packaged runtime.
+    Runtime pip install is not permitted in local-first offline operation.
+    """
+    raise RuntimeError(XTTS_UNAVAILABLE_REASON)
 
 def get_xtts_pipeline():
     global _tts_model
@@ -144,11 +149,14 @@ def health():
         "service":              "voice_server",
         "model_dir":            MODEL_DIR,
         "xtts_loaded":          _tts_model is not None,
+        "xtts_available":       False,
+        "xtts_status":          "unavailable",
+        "xtts_reason":          XTTS_UNAVAILABLE_REASON,
         "chatterbox_loaded":    False,
         "chatterbox_available": False,
         "chatterbox_status":    "unavailable",
         "chatterbox_reason":    CHATTERBOX_UNAVAILABLE_REASON,
-        "default_backend":      "xtts_v2",
+        "default_backend":      None,
     }
 
 class CloneRequest(BaseModel):
@@ -164,60 +172,9 @@ def clone(req: CloneRequest):
       data: {"type":"done","audio_path":"/abs/path.wav","elapsed_s":T}
       data: {"type":"error","message":"..."}
     """
-    job_id = uuid.uuid4().hex[:12]
-
     def event_stream():
-        t0 = time.time()
-        error_holder = {}
-        result_holder = {}
-        
-        if not os.path.isfile(req.voice_profile_path):
-            yield f"data: {json.dumps({'type':'error','message':f'Voice profile not found: {req.voice_profile_path}'})}\n\n"
-            return
-
-        def run_generation():
-            try:
-                tts = get_pipeline()
-                out_path = os.path.join(_RESULTS_DIR, f"{job_id}.wav")
-                
-                # Coqui TTS XTTS v2 API:
-                tts.tts_to_file(
-                    text=req.text,
-                    file_path=out_path,
-                    speaker_wav=req.voice_profile_path,
-                    language=req.language
-                )
-                
-                result_holder["out_path"] = out_path
-            except Exception as exc:
-                import traceback
-                error_holder["message"] = str(exc)
-                error_holder["tb"]      = traceback.format_exc()
-
-        thread = threading.Thread(target=run_generation, daemon=True)
-        thread.start()
-
-        # Simple heartbeat progress since tts_to_file is blocking without step callbacks
-        step = 0
-        while thread.is_alive():
-            elapsed = round(time.time() - t0, 1)
-            step += 1
-            yield f"data: {json.dumps({'type':'progress','step':step,'total':100,'elapsed_s':elapsed})}\n\n"
-            time.sleep(1.0)
-
-        thread.join()
-
-        if error_holder:
-            yield f"data: {json.dumps({'type':'error','message':error_holder['message']})}\n\n"
-            return
-
-        out_path = result_holder.get("out_path")
-        if out_path and os.path.exists(out_path):
-            elapsed = round(time.time() - t0, 1)
-            log.info(f"Audio saved: {out_path}  ({elapsed}s)")
-            yield f"data: {json.dumps({'type':'done','audio_path':out_path,'elapsed_s':elapsed})}\n\n"
-        else:
-            yield f"data: {json.dumps({'type':'error','message':'Generation failed, output file not found'})}\n\n"
+        log.warning(XTTS_UNAVAILABLE_REASON)
+        yield f"data: {json.dumps({'type':'error','message':XTTS_UNAVAILABLE_REASON,'backend':'xtts_v2','status':'unavailable'})}\n\n"
 
     return StreamingResponse(
         event_stream(),
@@ -264,8 +221,8 @@ class AutoCloneRequest(BaseModel):
 @app.post("/auto_clone")
 def auto_clone(req: AutoCloneRequest):
     """
-    Compatibility endpoint. Chatterbox is unavailable in this release,
-    so automatic voice cloning uses the packaged XTTSv2 backend.
+    Compatibility endpoint. Voice cloning is unavailable in this release
+    until a reviewed XTTS runtime is bundled.
     """
     return clone(CloneRequest(
         text=req.text,

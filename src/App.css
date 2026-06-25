@@ -2339,46 +2339,6 @@ body::before {
   }
 }
 
-.first-run-bootstrap-banner {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  background: rgba(234, 179, 8, 0.14);
-  border-bottom: 1px solid rgba(234, 179, 8, 0.42);
-  color: #fde68a;
-  font-size: 12px;
-  line-height: 1.35;
-  z-index: 30;
-}
-
-.first-run-bootstrap-banner span {
-  flex: 1;
-  min-width: 0;
-}
-
-.first-run-bootstrap-banner button {
-  flex: 0 0 auto;
-  border: 1px solid rgba(234, 179, 8, 0.55);
-  border-radius: 6px;
-  background: rgba(234, 179, 8, 0.16);
-  color: #fff7cc;
-  font-weight: 700;
-  font-size: 11px;
-  padding: 4px 9px;
-  cursor: pointer;
-}
-
-.first-run-bootstrap-banner button:hover {
-  background: rgba(234, 179, 8, 0.24);
-}
-
-.first-run-bootstrap-banner__dismiss {
-  width: 24px;
-  padding-left: 0 !important;
-  padding-right: 0 !important;
-}
-
 .key-store-health-banner {
   display: flex;
   align-items: center;

@@ -754,12 +754,13 @@ export default function ChatWorkspace({
     m.source_class === 'local_image' ||
     m.source_class === 'local_video'
   );
-  const chatCapableLocalModels = localModelsForCategory(localModels, 'chat')
+  const selectableLocalModels = filterSelectableModels(localModels, { purpose: 'all' });
+  const chatCapableLocalModels = localModelsForCategory(selectableLocalModels, 'chat')
     .filter(model => modelMatchesUseCase(model, 'chat'));
   const chatLocalModels = chatCapableLocalModels.filter(
     m => !(spokespersonModelId === m.id && isCppVoiceRuntimeModel(m))
   );
-  const hiddenNonChatLocalCount = localModels.length - chatCapableLocalModels.length;
+  const hiddenNonChatLocalCount = selectableLocalModels.length - chatCapableLocalModels.length;
   const voiceReservedLocalCount = chatCapableLocalModels.length - chatLocalModels.length;
   // OpenRouter must be defined first so onlineModels can exclude them.
   const openRouterModels = models.filter(m => m.provider_type === 'openrouter' || m.endpoint_url?.includes('openrouter.ai'));

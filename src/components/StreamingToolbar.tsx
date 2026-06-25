@@ -6,6 +6,14 @@ import { listen } from '../lib/tauriEvents';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { useTranslation } from '../i18n';
 
+type RecordingQuality = 'standard' | 'high' | 'archive';
+
+const RECORDING_QUALITY_OPTIONS: Array<{ id: RecordingQuality; label: string }> = [
+  { id: 'standard', label: 'Std' },
+  { id: 'high', label: 'High' },
+  { id: 'archive', label: 'Archive' },
+];
+
 export const StreamingToolbar: React.FC = () => {
   const { t } = useTranslation();
   const [streamStatus, setStreamStatus] = useState<'offline' | 'live'>('offline');
@@ -20,6 +28,7 @@ export const StreamingToolbar: React.FC = () => {
   const [recordingStatus, setRecordingStatus] = useState<'offline' | 'recording'>('offline');
   const [recordDuration, setRecordDuration] = useState(0);
   const [lastRecordingPath, setLastRecordingPath] = useState<string | null>(null);
+  const [recordingQuality, setRecordingQuality] = useState<RecordingQuality>('high');
   
   useEffect(() => {
     // Initial status
@@ -143,7 +152,7 @@ export const StreamingToolbar: React.FC = () => {
     });
     if (!savePath) return;
     try {
-      await invoke('start_recording', { savePath });
+      await invoke('start_recording', { savePath, quality: recordingQuality });
     } catch (e: any) {
       console.error('[Recording] start_recording failed:', e);
     }
@@ -203,14 +212,36 @@ export const StreamingToolbar: React.FC = () => {
           </button>
         </div>
       ) : (
-        <button
-          onClick={handleStartRecording}
-          style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'transparent', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.5)', padding: '4px 10px', borderRadius: '4px', fontSize: '12px', cursor: 'pointer' }}
-          title={t('stream.recordTitle', 'Record - capture this session as a screen recording (MP4). Saved to your chosen location.')}
-        >
-          <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#ef4444' }} />
-          {t('stream.record', 'Record')}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <select
+            value={recordingQuality}
+            onChange={e => setRecordingQuality(e.target.value as RecordingQuality)}
+            title="Recording quality"
+            style={{
+              height: 26,
+              minWidth: 68,
+              background: 'var(--color-bg-elevated)',
+              color: 'var(--color-text-primary)',
+              border: '1px solid rgba(239, 68, 68, 0.35)',
+              borderRadius: 4,
+              fontSize: 11,
+              fontWeight: 700,
+              padding: '2px 4px',
+            }}
+          >
+            {RECORDING_QUALITY_OPTIONS.map(option => (
+              <option key={option.id} value={option.id}>{option.label}</option>
+            ))}
+          </select>
+          <button
+            onClick={handleStartRecording}
+            style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'transparent', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.5)', padding: '4px 10px', borderRadius: '4px', fontSize: '12px', cursor: 'pointer' }}
+            title={t('stream.recordTitle', 'Record - capture the More AI window as an MP4 with DugBee/system audio and microphone audio. Saved to your chosen location.')}
+          >
+            <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#ef4444' }} />
+            {t('stream.record', 'Record')}
+          </button>
+        </div>
       )}
 
       {lastRecordingPath && (

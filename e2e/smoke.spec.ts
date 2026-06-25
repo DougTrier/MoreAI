@@ -97,7 +97,7 @@ test.describe('App Smoke Tests', () => {
   });
 
   test('DugBee local basics handle identity, math, timer, alarm, and cancel', async ({ page }) => {
-    await askDugBee(page, 'What is the name of the application?');
+    await askDugBee(page, 'DugBee, what is the name of the application?');
     await expect(page.getByTestId('dugbee-response')).toContainText('More AI by Trier OS', { timeout: 5000 });
 
     await askDugBee(page, 'What is 10 times 10?');

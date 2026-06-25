@@ -8,6 +8,7 @@
 //! routes and closes every connection after one request.
 
 use std::collections::HashMap;
+#[cfg(not(test))]
 use std::net::{IpAddr, UdpSocket};
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,6 +24,7 @@ const LAN_SDP_MAX_HEADER_BYTES: usize = 8 * 1024;
 const LAN_SDP_MAX_BODY_BYTES: usize = 128 * 1024;
 const LAN_SDP_ACCEPTED_METHODS: [&str; 2] = ["GET", "POST"];
 const LAN_SDP_AUTH_TOKEN_HEX_LEN: usize = 32; // 128-bit truncated HMAC-SHA256
+#[cfg(not(test))]
 const LAN_SDP_INTERFACE_PROBE: &str = "224.0.0.251:5353";
 
 fn lan_sdp_io_timeout() -> Duration {
@@ -53,20 +55,30 @@ impl LanSdpState {
 }
 
 fn choose_lan_sdp_bind_addr() -> String {
-    // LAN direct exchange is an intended feature. Bind to one discovered local
-    // interface instead of every interface; fall back to loopback if no LAN route
-    // can be identified rather than exposing an all-interface listener.
-    UdpSocket::bind("0.0.0.0:0")
-        .and_then(|socket| {
-            socket.connect(LAN_SDP_INTERFACE_PROBE)?;
-            socket.local_addr()
-        })
-        .ok()
-        .and_then(|addr| match addr.ip() {
-            IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(format!("{ip}:0")),
-            _ => None,
-        })
-        .unwrap_or_else(|| "127.0.0.1:0".to_string())
+    #[cfg(test)]
+    {
+        "127.0.0.1:0".to_string()
+    }
+
+    #[cfg(not(test))]
+    {
+        // LAN direct exchange is an intended feature. Bind to one discovered local
+        // interface instead of every interface; fall back to loopback if no LAN route
+        // can be identified rather than exposing an all-interface listener.
+        UdpSocket::bind("0.0.0.0:0")
+            .and_then(|socket| {
+                socket.connect(LAN_SDP_INTERFACE_PROBE)?;
+                socket.local_addr()
+            })
+            .ok()
+            .and_then(|addr| match addr.ip() {
+                IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => {
+                    Some(format!("{ip}:0"))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| "127.0.0.1:0".to_string())
+    }
 }
 
 /// Start the LAN SDP HTTP server on a random port.

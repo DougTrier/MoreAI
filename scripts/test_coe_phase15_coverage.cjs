@@ -7,11 +7,11 @@ const read = (...parts) => fs.readFileSync(path.join(root, ...parts), 'utf8');
 const exists = (...parts) => fs.existsSync(path.join(root, ...parts));
 
 const packageJson = JSON.parse(read('package.json'));
-const roadmap = read('COE Roadmap Tasklist.MD');
 const appSource = read('src', 'App.tsx');
 const beeStripSource = read('src', 'components', 'BeeStrip.tsx');
 const talkToSource = read('src', 'components', 'TalkToSelector.tsx');
 const e2eSource = read('e2e', 'coe-phase15.spec.ts');
+const reportSource = read('scripts', 'generate_phase15_playwright_report.cjs');
 
 const requiredContractScripts = {
   'test:coe-ui-map': 'global app awareness state transitions',
@@ -68,6 +68,8 @@ assert.ok(beeStripSource.includes("window.addEventListener('coe:speak-text'"), '
 assert.ok(talkToSource.includes('dugbee_brain_set_default'), 'TalkToSelector must support COE Brain override behavior');
 assert.ok(talkToSource.includes('dugbee_brain_release_session'), 'TalkToSelector must support COE Brain restore behavior');
 
-assert.ok(roadmap.includes('## Phase 15: Test Plan'), 'Roadmap must retain Phase 15 section');
+assert.ok(e2eSource.includes('Phase 15'), 'Phase 15 Playwright spec must retain explicit Phase 15 coverage markers');
+assert.ok(reportSource.includes('COE Phase 15 Playwright E2E Report'), 'Phase 15 report generator must retain the final report title');
+assert.ok(reportSource.includes('e2e/coe-phase15.spec.ts'), 'Phase 15 report generator must report the focused Playwright artifact');
 
 console.log('COE Phase 15 coverage OK (contract scripts, Playwright spec, console gate, report generator wiring)');

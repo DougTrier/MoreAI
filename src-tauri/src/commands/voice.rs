@@ -234,11 +234,20 @@ use std::time::Duration;
 
 const SERVER_SCRIPT: &str = include_str!("../../../voice_server.py");
 const SERVER_PORT: u16 = 7864;
+const XTTS_UNAVAILABLE_MESSAGE: &str = "XTTS voice cloning is not packaged in this release. Voice profiles still work as Music tab reference voices. Enable speech generation only after a reviewed python_voice_env.zip runtime is bundled.";
 
 static SERVER_PID: Mutex<Option<u32>> = Mutex::new(None);
 
 fn clone_url() -> String {
     format!("http://127.0.0.1:{}/clone", SERVER_PORT)
+}
+
+fn xtts_voice_cloning_available() -> bool {
+    std::env::var_os("MORE_AI_ENABLE_EXPERIMENTAL_XTTS").is_some()
+}
+
+pub(crate) fn xtts_unavailable_message() -> &'static str {
+    XTTS_UNAVAILABLE_MESSAGE
 }
 
 async fn server_alive() -> bool {
@@ -331,6 +340,15 @@ pub async fn generate_voice_clone(
     profile_id: String,
     language: Option<String>,
 ) -> Result<String, String> {
+    if !xtts_voice_cloning_available() {
+        let msg = xtts_unavailable_message().to_string();
+        let _ = app.emit(
+            &format!("voice:error:{}", session_id),
+            serde_json::json!({ "error": &msg }),
+        );
+        return Err(msg);
+    }
+
     let dir = voice_profiles_dir(&app)?;
     let profile_path = dir.join(&profile_id).join("profile.json");
 
@@ -474,5 +492,12 @@ mod tests {
         let message = chatterbox_unavailable_message();
         assert!(message.contains("not packaged"));
         assert!(message.contains("separately reviewed runtime"));
+    }
+
+    #[test]
+    fn xtts_is_truthfully_unavailable_without_reviewed_runtime() {
+        let message = xtts_unavailable_message();
+        assert!(message.contains("not packaged"));
+        assert!(message.contains("python_voice_env.zip"));
     }
 }

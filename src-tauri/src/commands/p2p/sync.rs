@@ -6,7 +6,6 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
-use tauri_plugin_dialog::DialogExt;
 
 // Global state for sync targets: session_id -> target_path
 fn sync_targets() -> &'static Arc<Mutex<HashMap<String, String>>> {
@@ -244,6 +243,32 @@ async fn sync_sandbox_to_guest_local_internal(
     Ok(())
 }
 
+#[cfg(not(test))]
+async fn pick_sync_target_folder(app: AppHandle) -> Result<Option<PathBuf>, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Select Destination Folder for P2P Sync")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| format!("Failed to open sync folder picker: {}", e))?;
+
+    selected
+        .map(|path| {
+            path.into_path()
+                .map_err(|_| "Selected sync target is not a filesystem path".to_string())
+        })
+        .transpose()
+}
+
+#[cfg(test)]
+async fn pick_sync_target_folder(_app: AppHandle) -> Result<Option<PathBuf>, String> {
+    Err("Sync folder picker is unavailable in unit tests".to_string())
+}
+
 #[tauri::command]
 pub async fn pick_sync_target(
     app: AppHandle,
@@ -255,23 +280,9 @@ pub async fn pick_sync_target(
         return Err("Sandbox does not exist. Cannot start sync.".to_string());
     }
 
-    let dialog_app = app.clone();
-    let selected = tauri::async_runtime::spawn_blocking(move || {
-        dialog_app
-            .dialog()
-            .file()
-            .set_title("Select Destination Folder for P2P Sync")
-            .blocking_pick_folder()
-    })
-    .await
-    .map_err(|e| format!("Failed to open sync folder picker: {}", e))?;
-
-    let Some(selected) = selected else {
+    let Some(selected_path) = pick_sync_target_folder(app.clone()).await? else {
         return Ok(None);
     };
-    let selected_path = selected
-        .into_path()
-        .map_err(|_| "Selected sync target is not a filesystem path".to_string())?;
     let target_root = canonical_target_root(&selected_path)?;
 
     if copy_existing {

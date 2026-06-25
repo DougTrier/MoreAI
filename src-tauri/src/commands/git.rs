@@ -143,7 +143,8 @@ pub fn get_git_status(repo_path: String) -> Result<GitStatus, String> {
             .unwrap_or(raw_path)
             .to_string();
         let is_untracked = index_status == '?' && worktree_status == '?';
-        let is_conflict = matches!(index_status, 'U' | 'A' | 'D') && matches!(worktree_status, 'U' | 'A' | 'D')
+        let is_conflict = matches!(index_status, 'U' | 'A' | 'D')
+            && matches!(worktree_status, 'U' | 'A' | 'D')
             || index_status == 'U'
             || worktree_status == 'U';
         let bucket = if is_conflict {
@@ -211,7 +212,11 @@ pub fn git_unstage_file(repo_path: String, path: String) -> Result<String, Strin
 }
 
 #[tauri::command]
-pub fn git_discard_file(repo_path: String, path: String, untracked: bool) -> Result<String, String> {
+pub fn git_discard_file(
+    repo_path: String,
+    path: String,
+    untracked: bool,
+) -> Result<String, String> {
     let canonical = canonical_repo_path(&repo_path)?;
     let rel = validate_relative_git_path(&path)?;
     if untracked {

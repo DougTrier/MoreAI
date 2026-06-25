@@ -136,6 +136,7 @@ pub fn mark_frontend_startup_ready(
     Ok(())
 }
 
+#[cfg(not(test))]
 pub fn show_native_startup_recovery_dialog(
     app: &AppHandle,
     title: &str,
@@ -152,6 +153,16 @@ pub fn show_native_startup_recovery_dialog(
         ))
         .title(title)
         .blocking_show();
+}
+
+#[cfg(test)]
+pub fn show_native_startup_recovery_dialog(
+    app: &AppHandle,
+    _title: &str,
+    phase: &str,
+    detail: &str,
+) {
+    let _ = append_native_startup_log(app, phase, detail);
 }
 
 // ─── Provider flag reconciliation ────────────────────────────────────────────

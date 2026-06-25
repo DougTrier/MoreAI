@@ -254,17 +254,23 @@ export async function setupApp(page: Page, options: SetupAppOptions = {}) {
     initialTab: options.initialTab ?? null,
     showStartupWelcome: options.showStartupWelcome ?? false,
   });
-  // The app is a Vite-powered SPA; the browser `load` event can lag behind the
-  // actual usable shell while large lazy chunks/assets finish compiling. The
-  // shared Suspense boundary also keeps showing the workspace fallback until the
-  // initial Chat workspace resolves, so the setup contract is: shell visible,
-  // primary navigation available, and no workspace still hidden behind the
-  // fallback. That mirrors when a human can safely start changing tabs.
-  await page.goto('/', { waitUntil: options.navigationWaitUntil ?? 'domcontentloaded' });
+  // The app is a Vite-powered SPA; document lifecycle events can lag or stall
+  // while large lazy chunks/assets finish compiling. The setup contract is:
+  // shell visible, primary navigation available, and no workspace still hidden
+  // behind the fallback. That mirrors when a human can safely start changing tabs.
+  await page.goto('/', { waitUntil: options.navigationWaitUntil ?? 'commit' });
   if (options.expectStartupShellWithinMs) {
-    await expect(page.getByTestId('first-run-progress-shell')).toBeVisible({ timeout: options.expectStartupShellWithinMs });
+    await expect.poll(async () => {
+      const staticSplashVisible = await page.getByTestId('static-startup-splash').isVisible().catch(() => false);
+      const progressShellVisible = await page.getByTestId('first-run-progress-shell').isVisible().catch(() => false);
+      const appShellVisible = await page.locator('.app-shell').isVisible().catch(() => false);
+      return staticSplashVisible || progressShellVisible || appShellVisible;
+    }, {
+      message: 'startup must show either the static splash, React progress shell, or app shell',
+      timeout: options.expectStartupShellWithinMs,
+    }).toBe(true);
   }
-  const appShellTimeoutMs = options.appShellTimeoutMs ?? 10000;
+  const appShellTimeoutMs = options.appShellTimeoutMs ?? 50000;
   await expect(page.locator('.app-shell')).toBeVisible({ timeout: appShellTimeoutMs });
   await expect(page.locator('#btn-manual')).toBeVisible({ timeout: appShellTimeoutMs });
   if (options.waitForWorkspace !== false) {

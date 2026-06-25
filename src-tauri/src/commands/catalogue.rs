@@ -896,7 +896,9 @@ async fn sync_local_model_intelligence_from_manifest(
         .first()
         .map(|model| model.manifest_source.clone())
         .unwrap_or_else(|| "generated_defaults".to_string());
-    let refresh_source_url = models.first().and_then(|model| model.refresh_source_url.clone());
+    let refresh_source_url = models
+        .first()
+        .and_then(|model| model.refresh_source_url.clone());
     let source_kind = if manifest_source.starts_with("trusted_refresh") {
         "trusted_refresh"
     } else if manifest_source.contains("fallback") {
@@ -1340,7 +1342,9 @@ async fn load_online_recommendation_rows(
                 provider_type: row.try_get("provider_type").unwrap_or_default(),
                 display_name: row.try_get("display_name").unwrap_or_default(),
                 performance_rank: row.try_get("performance_rank").unwrap_or(99),
-                cost_tier: row.try_get("cost_tier").unwrap_or_else(|_| "mid".to_string()),
+                cost_tier: row
+                    .try_get("cost_tier")
+                    .unwrap_or_else(|_| "mid".to_string()),
                 supports_vision: row.try_get::<i64, _>("supports_vision").unwrap_or(0) != 0,
                 supports_reasoning: row.try_get::<i64, _>("supports_reasoning").unwrap_or(0) != 0,
                 task_strengths: parse_task_strengths(
@@ -1494,12 +1498,16 @@ fn dugbee_recommendation_target(
         return DugBeeRecommendationTarget::Tools;
     }
 
-    if request_has_task(request, "coding") || matches!(request.coding_mode.as_deref(), Some("chat_code")) {
+    if request_has_task(request, "coding")
+        || matches!(request.coding_mode.as_deref(), Some("chat_code"))
+    {
         return DugBeeRecommendationTarget::Code;
     }
 
-    if matches!(request.document_use.as_deref(), Some("required" | "possible"))
-        || request_has_task(request, "documents")
+    if matches!(
+        request.document_use.as_deref(),
+        Some("required" | "possible")
+    ) || request_has_task(request, "documents")
         || request_has_task(request, "research")
         || request_has_task(request, "writing")
         || request_has_task(request, "business")
@@ -1556,7 +1564,10 @@ fn dugbee_request_guidance(request: Option<&DugBeeModelRecommendationRequest>) -
                 .to_string(),
         );
     }
-    if matches!(request.online_preference.as_deref(), Some("required" | "preferred")) {
+    if matches!(
+        request.online_preference.as_deref(),
+        Some("required" | "preferred")
+    ) {
         guidance.push(
             "Because you allowed online help, the online card is included for stronger hosted reasoning or tool support."
                 .to_string(),
@@ -1569,10 +1580,18 @@ fn source_url_for_catalogue_model(model: &CatalogueModel) -> Option<String> {
     model
         .source_url
         .clone()
-        .or_else(|| model.hf_repo.as_ref().map(|repo| format!("https://huggingface.co/api/models/{repo}")))
+        .or_else(|| {
+            model
+                .hf_repo
+                .as_ref()
+                .map(|repo| format!("https://huggingface.co/api/models/{repo}"))
+        })
         .or_else(|| {
             model.ollama_name.as_ref().map(|name| {
-                let family = name.split_once(':').map(|(family, _)| family).unwrap_or(name);
+                let family = name
+                    .split_once(':')
+                    .map(|(family, _)| family)
+                    .unwrap_or(name);
                 format!("https://ollama.com/library/{family}")
             })
         })
@@ -1671,7 +1690,10 @@ async fn verify_catalogue_model_source_impl(
             status: "deprecated".to_string(),
             status_label: "Source is deprecated or sunset; install is blocked.".to_string(),
             checked_at,
-            license_status: model.license_notes.clone().unwrap_or_else(|| "unknown".to_string()),
+            license_status: model
+                .license_notes
+                .clone()
+                .unwrap_or_else(|| "unknown".to_string()),
             checksum_status: "unknown".to_string(),
             stale_reasons,
             can_install: false,
@@ -1680,14 +1702,19 @@ async fn verify_catalogue_model_source_impl(
     }
 
     let Some(url) = source_url.clone() else {
-        warnings.push("No source URL is recorded; install requires explicit operator review.".to_string());
+        warnings.push(
+            "No source URL is recorded; install requires explicit operator review.".to_string(),
+        );
         return Ok(CatalogueSourceVerificationResult {
             model_id: model.id.clone(),
             source_url,
             status: "unknown".to_string(),
             status_label: "No source URL recorded.".to_string(),
             checked_at,
-            license_status: model.license_notes.clone().unwrap_or_else(|| "unknown".to_string()),
+            license_status: model
+                .license_notes
+                .clone()
+                .unwrap_or_else(|| "unknown".to_string()),
             checksum_status: "not_recorded".to_string(),
             stale_reasons: vec!["source_missing".to_string()],
             can_install: false,
@@ -1723,10 +1750,16 @@ async fn verify_catalogue_model_source_impl(
         warnings.push("License is not recorded in the local registry.".to_string());
     }
     if model.download_size_bytes.is_none() {
-        warnings.push("Download size is unknown until source metadata or runtime pull reports it.".to_string());
+        warnings.push(
+            "Download size is unknown until source metadata or runtime pull reports it."
+                .to_string(),
+        );
     }
     if model.source != "ollama" && model.source != "huggingface" {
-        warnings.push("Checksum verification depends on the runtime/source connector for this model type.".to_string());
+        warnings.push(
+            "Checksum verification depends on the runtime/source connector for this model type."
+                .to_string(),
+        );
     }
     record_local_registry_refresh_run(
         pool,
@@ -1749,7 +1782,10 @@ async fn verify_catalogue_model_source_impl(
             format!("Source check returned {http_status}; install is blocked until refreshed or reviewed.")
         },
         checked_at,
-        license_status: model.license_notes.clone().unwrap_or_else(|| "unknown".to_string()),
+        license_status: model
+            .license_notes
+            .clone()
+            .unwrap_or_else(|| "unknown".to_string()),
         checksum_status: if model.source == "huggingface" {
             "hf_lfs_hash_checked_during_download".to_string()
         } else if model.source == "ollama" {
@@ -1780,7 +1816,11 @@ async fn run_model_registry_refresh_jobs_impl(
     record_model_registry_source_run(
         pool,
         "source-more-ai-curated",
-        if curated_warnings.is_empty() { "success" } else { "partial" },
+        if curated_warnings.is_empty() {
+            "success"
+        } else {
+            "partial"
+        },
         0,
         0,
         if curated_warnings.is_empty() { 1 } else { 0 },
@@ -1790,7 +1830,12 @@ async fn run_model_registry_refresh_jobs_impl(
     .await;
     sources.push(RegistryRefreshSourceSummary {
         source_name: "More AI Curated Registry".to_string(),
-        status: if curated_warnings.is_empty() { "success" } else { "partial" }.to_string(),
+        status: if curated_warnings.is_empty() {
+            "success"
+        } else {
+            "partial"
+        }
+        .to_string(),
         models_seen: 0,
         facts_changed: if curated_warnings.is_empty() { 1 } else { 0 },
         warnings: curated_warnings,
@@ -1809,7 +1854,11 @@ async fn run_model_registry_refresh_jobs_impl(
     record_model_registry_source_run(
         pool,
         "source-ollama-library",
-        if ollama_warnings.is_empty() { "success" } else { "partial" },
+        if ollama_warnings.is_empty() {
+            "success"
+        } else {
+            "partial"
+        },
         ollama_seen,
         ollama_seen,
         ollama_seen,
@@ -1819,7 +1868,12 @@ async fn run_model_registry_refresh_jobs_impl(
     .await;
     sources.push(RegistryRefreshSourceSummary {
         source_name: "Ollama Library".to_string(),
-        status: if ollama_warnings.is_empty() { "success" } else { "partial" }.to_string(),
+        status: if ollama_warnings.is_empty() {
+            "success"
+        } else {
+            "partial"
+        }
+        .to_string(),
         models_seen: ollama_seen,
         facts_changed: ollama_seen,
         warnings: ollama_warnings,
@@ -1838,7 +1892,11 @@ async fn run_model_registry_refresh_jobs_impl(
     record_model_registry_source_run(
         pool,
         "source-huggingface-hub",
-        if hf_warnings.is_empty() { "success" } else { "partial" },
+        if hf_warnings.is_empty() {
+            "success"
+        } else {
+            "partial"
+        },
         hf_seen,
         hf_seen,
         hf_seen,
@@ -1848,7 +1906,12 @@ async fn run_model_registry_refresh_jobs_impl(
     .await;
     sources.push(RegistryRefreshSourceSummary {
         source_name: "Hugging Face Hub".to_string(),
-        status: if hf_warnings.is_empty() { "success" } else { "partial" }.to_string(),
+        status: if hf_warnings.is_empty() {
+            "success"
+        } else {
+            "partial"
+        }
+        .to_string(),
         models_seen: hf_seen,
         facts_changed: hf_seen,
         warnings: hf_warnings,
@@ -1891,7 +1954,11 @@ async fn run_model_registry_refresh_jobs_impl(
         pool,
         "All registry sources",
         None,
-        if warnings.is_empty() { "success" } else { "partial" },
+        if warnings.is_empty() {
+            "success"
+        } else {
+            "partial"
+        },
         sources.iter().map(|source| source.models_seen).sum(),
         sources.iter().map(|source| source.facts_changed).sum(),
         &warnings,
@@ -1976,14 +2043,7 @@ fn is_local_llm_route(model: &IdeModelRow) -> bool {
 fn online_route_supports_tools(provider_type: &str) -> bool {
     matches!(
         provider_type,
-        "anthropic"
-            | "openai"
-            | "openrouter"
-            | "google"
-            | "deepseek"
-            | "mistral"
-            | "xai"
-            | "groq"
+        "anthropic" | "openai" | "openrouter" | "google" | "deepseek" | "mistral" | "xai" | "groq"
     )
 }
 
@@ -2000,9 +2060,7 @@ fn local_recommendation_to_ide(rec: Option<LocalRecommendation>) -> Option<IdeMo
         label: rec.model_label,
         reason: format!(
             "{} hardware fit; {} tool path; {}.",
-            rec.fit,
-            rec.mode,
-            rec.hardware
+            rec.fit, rec.mode, rec.hardware
         ),
     })
 }
@@ -2079,9 +2137,10 @@ async fn select_certified_local_tool_recommendation(
         if !has_passing_tool_certification_for_profile(pool, &profile_id).await {
             continue;
         }
-        let Some((status, cap_score)) =
-            capability_for_model(model, &["native_tool_calling", "multi_tool_calling", "agent_loop"])
-        else {
+        let Some((status, cap_score)) = capability_for_model(
+            model,
+            &["native_tool_calling", "multi_tool_calling", "agent_loop"],
+        ) else {
             continue;
         };
         let fit = crate::commands::hardware_scan::score_model_hardware_fit_for_profile(
@@ -2106,7 +2165,11 @@ async fn select_certified_local_tool_recommendation(
             hardware: fit.hardware_note,
             download_size: model.download_size_bytes,
         };
-        if best.as_ref().map(|(best_score, _)| score > *best_score).unwrap_or(true) {
+        if best
+            .as_ref()
+            .map(|(best_score, _)| score > *best_score)
+            .unwrap_or(true)
+        {
             best = Some((score, rec));
         }
     }
@@ -2160,7 +2223,10 @@ fn response_text_excerpt(value: &serde_json::Value) -> String {
         .collect()
 }
 
-fn blocked_certification_probe(capability_key: &str, evidence_label: impl Into<String>) -> LocalModelCertificationProbe {
+fn blocked_certification_probe(
+    capability_key: &str,
+    evidence_label: impl Into<String>,
+) -> LocalModelCertificationProbe {
     LocalModelCertificationProbe {
         capability_key: capability_key.to_string(),
         result: "blocked".to_string(),
@@ -2327,7 +2393,10 @@ async fn run_ollama_tool_probe(
         evidence_label: if tool_calls > 0 {
             format!("Ollama returned {tool_calls} native tool call(s).")
         } else {
-            format!("Ollama returned no native tool calls. Text: {}", response_text_excerpt(&value))
+            format!(
+                "Ollama returned no native tool calls. Text: {}",
+                response_text_excerpt(&value)
+            )
         },
         latency_ms: start.elapsed().as_millis() as u64,
     })
@@ -2389,7 +2458,10 @@ async fn run_ollama_multi_tool_probe(
         evidence_label: if tool_calls >= 2 {
             format!("Ollama returned {tool_calls} tool calls for a chained probe.")
         } else {
-            format!("Ollama returned {tool_calls} tool call(s). Text: {}", response_text_excerpt(&value))
+            format!(
+                "Ollama returned {tool_calls} tool call(s). Text: {}",
+                response_text_excerpt(&value)
+            )
         },
         latency_ms: start.elapsed().as_millis() as u64,
     })
@@ -2443,7 +2515,12 @@ async fn store_certification_probe(
             strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
             strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
     )
-    .bind(format!("cert:{}:{}:{}", profile_id, probe.capability_key, uuid::Uuid::new_v4()))
+    .bind(format!(
+        "cert:{}:{}:{}",
+        profile_id,
+        probe.capability_key,
+        uuid::Uuid::new_v4()
+    ))
     .bind(profile_id)
     .bind(route_runtime)
     .bind(runtime_version.unwrap_or(""))
@@ -2598,10 +2675,8 @@ async fn run_local_model_certification_impl(
         )
         .await?,
     );
-    let mut route_probes: Vec<(&str, LocalModelCertificationProbe)> = probes
-        .drain(..)
-        .map(|probe| ("ollama", probe))
-        .collect();
+    let mut route_probes: Vec<(&str, LocalModelCertificationProbe)> =
+        probes.drain(..).map(|probe| ("ollama", probe)).collect();
     route_probes.push(("llama_cpp", run_llama_cpp_printed_tool_probe()));
     route_probes.push(("lm_studio", run_lmstudio_tool_probe()));
     route_probes.push(("hosted_api", run_hosted_tool_probe()));
@@ -2652,7 +2727,9 @@ async fn build_ide_model_tool_readiness(
 
     let models = load_enriched_catalogue_models(app, pool).await?;
     let profile = crate::commands::hardware_scan::latest_or_detect_system_profile(pool).await?;
-    let online_rows = load_online_recommendation_rows(pool).await.unwrap_or_default();
+    let online_rows = load_online_recommendation_rows(pool)
+        .await
+        .unwrap_or_default();
     let recommended_local_model = local_recommendation_to_ide(
         select_certified_local_tool_recommendation(pool, &models, &profile)
             .await
@@ -2843,7 +2920,9 @@ pub(crate) async fn build_dugbee_model_recommendation(
     sync_local_model_intelligence_from_manifest(app, pool).await?;
     let models = load_enriched_catalogue_models(app, pool).await?;
     let profile = crate::commands::hardware_scan::latest_or_detect_system_profile(pool).await?;
-    let online_rows = load_online_recommendation_rows(pool).await.unwrap_or_default();
+    let online_rows = load_online_recommendation_rows(pool)
+        .await
+        .unwrap_or_default();
 
     let local_chat = select_local_recommendation(&models, &profile, "Local chat", &["chat"], 30);
     let local_tools = select_local_recommendation(
@@ -2855,22 +2934,12 @@ pub(crate) async fn build_dugbee_model_recommendation(
     );
     let local_code =
         select_local_recommendation(&models, &profile, "Local coding", &["code_chat"], 30);
-    let local_docs = select_local_recommendation(
-        &models,
-        &profile,
-        "Local documents",
-        &["document_chat"],
-        25,
-    );
+    let local_docs =
+        select_local_recommendation(&models, &profile, "Local documents", &["document_chat"], 25);
     let local_vision =
         select_local_recommendation(&models, &profile, "Local vision", &["vision"], 30);
-    let local_image = select_local_recommendation(
-        &models,
-        &profile,
-        "Local image",
-        &["image_generation"],
-        30,
-    );
+    let local_image =
+        select_local_recommendation(&models, &profile, "Local image", &["image_generation"], 30);
     let local_audio = select_local_recommendation(
         &models,
         &profile,
@@ -2878,13 +2947,8 @@ pub(crate) async fn build_dugbee_model_recommendation(
         &["music_generation"],
         30,
     );
-    let local_video = select_local_recommendation(
-        &models,
-        &profile,
-        "Local video",
-        &["video_generation"],
-        30,
-    );
+    let local_video =
+        select_local_recommendation(&models, &profile, "Local video", &["video_generation"], 30);
 
     let online_chat = select_online_recommendation(&online_rows, "Online chat", "chat");
     let online_tools = select_online_recommendation(&online_rows, "Online agent/tools", "tools");
@@ -2967,10 +3031,13 @@ async fn build_dugbee_model_recommendation_cards(
     sync_local_model_intelligence_from_manifest(app, pool).await?;
     let models = load_enriched_catalogue_models(app, pool).await?;
     let profile = crate::commands::hardware_scan::latest_or_detect_system_profile(pool).await?;
-    let online_rows = load_online_recommendation_rows(pool).await.unwrap_or_default();
+    let online_rows = load_online_recommendation_rows(pool)
+        .await
+        .unwrap_or_default();
     let target = dugbee_recommendation_target(request);
 
-    let local_chat = select_local_recommendation(&models, &profile, "Best local chat", &["chat"], 30);
+    let local_chat =
+        select_local_recommendation(&models, &profile, "Best local chat", &["chat"], 30);
     let local_tools = select_local_recommendation(
         &models,
         &profile,
@@ -3034,11 +3101,17 @@ async fn build_dugbee_model_recommendation_cards(
 
     let (local_primary, local_category) = match target {
         DugBeeRecommendationTarget::Tools => (
-            local_tools.as_ref().or(local_code.as_ref()).or(local_chat.as_ref()),
+            local_tools
+                .as_ref()
+                .or(local_code.as_ref())
+                .or(local_chat.as_ref()),
             "Local Tool Agent",
         ),
         DugBeeRecommendationTarget::Code => (
-            local_code.as_ref().or(local_tools.as_ref()).or(local_chat.as_ref()),
+            local_code
+                .as_ref()
+                .or(local_tools.as_ref())
+                .or(local_chat.as_ref()),
             "Local Coding",
         ),
         DugBeeRecommendationTarget::Documents => (
@@ -3049,20 +3122,21 @@ async fn build_dugbee_model_recommendation_cards(
             local_vision.as_ref().or(local_chat.as_ref()),
             "Local Vision",
         ),
-        DugBeeRecommendationTarget::Image => (
-            local_image.as_ref().or(local_chat.as_ref()),
-            "Local Image",
-        ),
+        DugBeeRecommendationTarget::Image => {
+            (local_image.as_ref().or(local_chat.as_ref()), "Local Image")
+        }
         DugBeeRecommendationTarget::Audio => (
             local_audio.as_ref().or(local_chat.as_ref()),
             "Local Audio/Music",
         ),
-        DugBeeRecommendationTarget::Video => (
-            local_video.as_ref().or(local_chat.as_ref()),
-            "Local Video",
-        ),
+        DugBeeRecommendationTarget::Video => {
+            (local_video.as_ref().or(local_chat.as_ref()), "Local Video")
+        }
         DugBeeRecommendationTarget::Chat => (
-            local_chat.as_ref().or(local_tools.as_ref()).or(local_code.as_ref()),
+            local_chat
+                .as_ref()
+                .or(local_tools.as_ref())
+                .or(local_code.as_ref()),
             "Local Chat",
         ),
     };
@@ -3116,7 +3190,12 @@ async fn build_dugbee_model_recommendation_cards(
         local_recommendation_card("local-docs", local_docs.as_ref(), "Documents", "Install"),
         local_recommendation_card("local-vision", local_vision.as_ref(), "Vision", "Install"),
         local_recommendation_card("local-image", local_image.as_ref(), "Image", "Install"),
-        local_recommendation_card("local-audio", local_audio.as_ref(), "Audio/Music", "Install"),
+        local_recommendation_card(
+            "local-audio",
+            local_audio.as_ref(),
+            "Audio/Music",
+            "Install",
+        ),
         local_recommendation_card("local-video", local_video.as_ref(), "Video", "Install"),
         online_recommendation_card(
             "online-tools",
@@ -3291,7 +3370,9 @@ pub async fn list_local_model_registry_refresh_runs(
                 run_id: row.try_get("run_id").unwrap_or_default(),
                 source_name: row.try_get("source_name").unwrap_or_default(),
                 source_url: row.try_get("source_url").ok().flatten(),
-                status: row.try_get("status").unwrap_or_else(|_| "unknown".to_string()),
+                status: row
+                    .try_get("status")
+                    .unwrap_or_else(|_| "unknown".to_string()),
                 models_seen: row.try_get("models_seen").unwrap_or(0),
                 facts_changed: row.try_get("facts_changed").unwrap_or(0),
                 warnings_json: row.try_get("warnings_json").ok().flatten(),

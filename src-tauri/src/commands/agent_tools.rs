@@ -57,11 +57,8 @@ const MAX_DIAG_OUTPUT: usize = 20_000; // 20 KB cap for compiler diagnostics
 const DIAG_TIMEOUT_SECS: u64 = 90; // max seconds for cargo check / tsc
 const MAX_AGENT_NOTES: usize = 50; // max session notes via agent_note
 const DEFAULT_GOVERNANCE_READ_FILE: &str = "governance/README.md";
-const GOVERNANCE_READ_ALLOWLIST: &[&str] = &[
-    "governance",
-    "docs/governance",
-    ".more_ai/governance",
-];
+const GOVERNANCE_READ_ALLOWLIST: &[&str] =
+    &["governance", "docs/governance", ".more_ai/governance"];
 
 const CORE_CODING_TOOLS: &[&str] = &[
     "list_dir",
@@ -678,16 +675,25 @@ impl SessionToolState {
 
 fn validate_session_tool_name(name: &str) -> Result<(), String> {
     if !name.chars().all(|c| c.is_alphanumeric() || c == '_') || name.is_empty() {
-        return Err("Session tool name must contain only alphanumeric characters and underscores".to_string());
+        return Err(
+            "Session tool name must contain only alphanumeric characters and underscores"
+                .to_string(),
+        );
     }
     Ok(())
 }
 
-fn workspace_tool_file(workspace_path: &str, tool_name: &str) -> Result<std::path::PathBuf, String> {
+fn workspace_tool_file(
+    workspace_path: &str,
+    tool_name: &str,
+) -> Result<std::path::PathBuf, String> {
     validate_session_tool_name(tool_name)?;
     // Durable agent-authored tools live at .more_ai/tools/{tool_name}.tool.json.
     // Contract marker: .more_ai/tools/{tool_name}.tool.json
-    resolve_path(workspace_path, &format!(".more_ai/tools/{tool_name}.tool.json"))
+    resolve_path(
+        workspace_path,
+        &format!(".more_ai/tools/{tool_name}.tool.json"),
+    )
 }
 
 async fn load_workspace_tools_into_session(
@@ -770,9 +776,7 @@ fn load_open_project_root_snapshot(workspace_path: &str) -> String {
     } else {
         rows.join(", ")
     };
-    format!(
-        "Open Project Root (IDE Explorer): {workspace_path}\nTop-level children: {listing}"
-    )
+    format!("Open Project Root (IDE Explorer): {workspace_path}\nTop-level children: {listing}")
 }
 
 #[tauri::command]
@@ -822,8 +826,12 @@ pub async fn promote_session_tool(
         std::fs::create_dir_all(&history_dir)
             .map_err(|e| format!("Cannot create workspace tool history: {e}"))?;
         let backup = history_dir.join(format!("{}-{}.tool.json", tool_name, now_unix_string()));
-        std::fs::copy(&target, &backup)
-            .map_err(|e| format!("Cannot snapshot previous workspace tool '{}': {e}", target.display()))?;
+        std::fs::copy(&target, &backup).map_err(|e| {
+            format!(
+                "Cannot snapshot previous workspace tool '{}': {e}",
+                target.display()
+            )
+        })?;
     }
     let hash = session_tool_hash(&name, &description, &script);
     let payload = SessionToolDef {
@@ -843,8 +851,7 @@ pub async fn promote_session_tool(
     };
     let json = serde_json::to_string_pretty(&payload)
         .map_err(|e| format!("Cannot serialize session tool: {e}"))?;
-    std::fs::write(&target, json)
-        .map_err(|e| format!("Cannot write session tool: {e}"))?;
+    std::fs::write(&target, json).map_err(|e| format!("Cannot write session tool: {e}"))?;
     Ok(target.to_string_lossy().to_string())
 }
 
@@ -927,7 +934,9 @@ pub async fn rollback_workspace_tool(
     let history_dir = resolve_path(&workspace_path, ".more_ai/tools/history")?;
     let target = workspace_tool_file(&workspace_path, &name)?;
     if !history_dir.exists() {
-        return Err(format!("No rollback history exists for session tool '{name}'"));
+        return Err(format!(
+            "No rollback history exists for session tool '{name}'"
+        ));
     }
     let mut candidates = Vec::new();
     for entry in std::fs::read_dir(&history_dir)
@@ -941,7 +950,9 @@ pub async fn rollback_workspace_tool(
     }
     candidates.sort();
     let Some(latest) = candidates.pop() else {
-        return Err(format!("No rollback snapshot exists for session tool '{name}'"));
+        return Err(format!(
+            "No rollback snapshot exists for session tool '{name}'"
+        ));
     };
     std::fs::copy(&latest, &target)
         .map_err(|e| format!("Cannot restore workspace tool '{}': {e}", latest.display()))?;
@@ -1991,7 +2002,9 @@ fn validate_printed_tool_recovery(
             continue;
         }
         if !is_core_coding_tool_name(&name) {
-            blocked.push(format!("printed tool '{name}' is not in the core coding fallback set"));
+            blocked.push(format!(
+                "printed tool '{name}' is not in the core coding fallback set"
+            ));
             continue;
         }
         // accepts the first recoverable action tool from small batches
@@ -2067,7 +2080,10 @@ fn is_basic_listing_shell_command(command: &str) -> bool {
     matches!(c.as_str(), "ls" | "ls -l" | "ls -la" | "dir" | "tree")
 }
 
-fn command_requires_missing_manifest(command: &str, working_dir: &std::path::Path) -> Option<String> {
+fn command_requires_missing_manifest(
+    command: &str,
+    working_dir: &std::path::Path,
+) -> Option<String> {
     let c = command.trim().to_lowercase();
     if c.starts_with("cargo ")
         && !working_dir.join("Cargo.toml").exists()
@@ -2079,9 +2095,7 @@ fn command_requires_missing_manifest(command: &str, working_dir: &std::path::Pat
                 .to_string(),
         );
     }
-    if (c.starts_with("npm ")
-        || c.starts_with("pnpm ")
-        || c.starts_with("yarn "))
+    if (c.starts_with("npm ") || c.starts_with("pnpm ") || c.starts_with("yarn "))
         && !working_dir.join("package.json").exists()
     {
         return Some(
@@ -2363,9 +2377,12 @@ pub async fn execute_agent_loop(
             // ROOT-8: get_diagnostics is conditional — only mention if tsconfig/Cargo found
             let diag_step = {
                 let has_ts = std::path::Path::new(&ws).join("tsconfig.json").exists()
-                          || std::path::Path::new(&ws).join("package.json").exists();
+                    || std::path::Path::new(&ws).join("package.json").exists();
                 let has_rust = std::path::Path::new(&ws).join("Cargo.toml").exists()
-                             || std::path::Path::new(&ws).join("src-tauri").join("Cargo.toml").exists();
+                    || std::path::Path::new(&ws)
+                        .join("src-tauri")
+                        .join("Cargo.toml")
+                        .exists();
                 if has_ts || has_rust {
                     "3. get_diagnostics — compiler errors are the highest-signal findings; do this ONCE\n"
                 } else {
@@ -3286,8 +3303,11 @@ pub async fn execute_agent_loop(
         // ── If no tool calls → done ───────────────────────────────────────
         if tool_uses.is_empty() {
             let final_text = text_parts.join("\n\n");
-            if autopilot_completion_needs_more_work(&input.prompt, &final_text, &files_modified_this_session)
-                && tool_calls_made < budget
+            if autopilot_completion_needs_more_work(
+                &input.prompt,
+                &final_text,
+                &files_modified_this_session,
+            ) && tool_calls_made < budget
             {
                 let reason = if looks_like_autopilot_instructional_stop(&final_text) {
                     "Autopilot rejected an instructional stop and is continuing with tools"
@@ -5654,7 +5674,9 @@ async fn execute_tool(
         }
 
         "read_governance_file" => {
-            let rel = tool_input["path"].as_str().unwrap_or(DEFAULT_GOVERNANCE_READ_FILE);
+            let rel = tool_input["path"]
+                .as_str()
+                .unwrap_or(DEFAULT_GOVERNANCE_READ_FILE);
             let normalized = rel.replace('\\', "/");
             if normalized.contains("/../")
                 || normalized.starts_with("../")
@@ -5667,10 +5689,9 @@ async fn execute_tool(
                         .to_string(),
                 );
             }
-            if !GOVERNANCE_READ_ALLOWLIST
-                .iter()
-                .any(|prefix| normalized == *prefix || normalized.starts_with(&format!("{prefix}/")))
-            {
+            if !GOVERNANCE_READ_ALLOWLIST.iter().any(|prefix| {
+                normalized == *prefix || normalized.starts_with(&format!("{prefix}/"))
+            }) {
                 return Err(format!(
                     "read_governance_file blocked: '{rel}' is outside the governance read allowlist."
                 ));
@@ -6417,7 +6438,11 @@ fn normalize_child_working_dir(
     let candidate_str = candidate.to_string_lossy().replace('\\', "/");
     let full = resolve_path(workspace_path, &candidate_str).ok()?;
     let ws = std::path::Path::new(workspace_path).canonicalize().ok()?;
-    let rel = full.strip_prefix(ws).ok()?.to_string_lossy().replace('\\', "/");
+    let rel = full
+        .strip_prefix(ws)
+        .ok()?
+        .to_string_lossy()
+        .replace('\\', "/");
     Some(if rel.is_empty() { ".".to_string() } else { rel })
 }
 

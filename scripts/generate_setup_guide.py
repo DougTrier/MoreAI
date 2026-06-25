@@ -635,9 +635,9 @@ def section_features():
          "mood, and instruments and the AI composes a full track. Supports MP3 export, "
          "custom LoRA styles, and AI-assisted lyric writing."),
         ("🎤  Voice Studio", "7864",
-         "Clone any voice from a short audio sample (10–60 seconds) and generate speech "
-         "in that voice from text. Also includes a real-time Voice Changer for live audio "
-         "transformation. Powered by Coqui XTTS v2."),
+         "Save voice profiles for Music tab reference conditioning. XTTS speech "
+         "generation is unavailable until a reviewed python_voice_env.zip runtime "
+         "is bundled. The Voice Changer page is a local passthrough demo."),
         ("🌐  Translation", "7868",
          "Translate text and documents between 100+ languages using local Argos Translate "
          "models. No internet required. Supports batch document translation and history."),

@@ -41,7 +41,8 @@ assert.match(gapsDoc, /SQLx tracks applied migrations by version/i, 'migration g
 
 const packageJson = JSON.parse(read('package.json'));
 assert.equal(packageJson.scripts['test:migrations'], 'node scripts/test_migration_contract.cjs', 'package.json must expose the migration contract test');
-assert.equal(packageJson.scripts['test:db-upgrade-profile'], 'python scripts/test_db_upgrade_profile.py', 'package.json must expose the DB upgrade-profile fixture');
+assert.equal(packageJson.scripts['test:db-upgrade-profile'], 'node scripts/run_db_upgrade_profile.cjs', 'package.json must expose the DB upgrade-profile fixture through the PATH-independent launcher');
+assert.ok(fs.existsSync(path.join(root, 'scripts', 'run_db_upgrade_profile.cjs')), 'DB upgrade-profile launcher script must exist');
 assert.ok(fs.existsSync(path.join(root, 'scripts', 'test_db_upgrade_profile.py')), 'DB upgrade-profile fixture script must exist');
 
 console.log(`PASS: migration contract covers ${migrationFiles.length} migrations, duplicate-version blocking, documented gap tolerance, and applied-migration checksum guidance.`);

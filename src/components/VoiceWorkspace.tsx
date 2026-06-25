@@ -197,6 +197,8 @@ const VOICE_TAGS = [
 ];
 
 const POLL_MS = 800;
+const XTTS_VOICE_CLONING_UNAVAILABLE =
+  'XTTS voice cloning is not packaged in this release. Voice profiles still work as Music tab reference voices. Enable speech generation only after a reviewed python_voice_env.zip runtime is bundled.';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -725,58 +727,13 @@ export default function VoiceWorkspace() {
 
   const handleStartClone = async () => {
     if (!selected || !cloneText.trim()) return;
-    setCloneRunning(true);
-    setCloneProgress({ status: 'Starting…', percent: 2, audio_path: null, error: null });
-
-    const sessionId = `clone-${Date.now()}`;
-    const unlistenProgress = await invoke<() => void>('plugin:event|listen', {
-      event: `voice:progress:${sessionId}`,
-      handler: (event: any) => {
-        const payload = event.payload;
-        setCloneProgress(prev => prev ? {
-          ...prev,
-          status: payload.status ?? 'Working…',
-          percent: payload.step ? Math.min(100, Math.round((payload.step / payload.total) * 100)) : (prev.percent || 10)
-        } : null);
-      }
-    }).catch(() => () => {});
-
-    const unlistenDone = await invoke<() => void>('plugin:event|listen', {
-      event: `voice:done:${sessionId}`,
-      handler: (event: any) => {
-        setCloneRunning(false);
-        setCloneProgress({ status: 'Done', percent: 100, audio_path: event.payload.audio_path, error: null });
-        unlistenProgress();
-        unlistenDone();
-        unlistenError();
-      }
-    }).catch(() => () => {});
-
-    const unlistenError = await invoke<() => void>('plugin:event|listen', {
-      event: `voice:error:${sessionId}`,
-      handler: (event: any) => {
-        setCloneRunning(false);
-        setCloneProgress(prev => prev ? { ...prev, status: 'Error', error: event.payload.error } : null);
-        unlistenProgress();
-        unlistenDone();
-        unlistenError();
-      }
-    }).catch(() => () => {});
-
-    try {
-      await invoke('generate_voice_clone', {
-        sessionId,
-        text: cloneText.trim(),
-        profileId: selected.id,
-        language: cloneLanguage
-      });
-    } catch (e) {
-      setCloneRunning(false);
-      setCloneProgress(prev => prev ? { ...prev, status: 'Failed', error: String(e) } : null);
-      unlistenProgress();
-      unlistenDone();
-      unlistenError();
-    }
+    setCloneRunning(false);
+    setCloneProgress({
+      status: 'Unavailable',
+      percent: 0,
+      audio_path: null,
+      error: XTTS_VOICE_CLONING_UNAVAILABLE,
+    });
   };
 
   const handleStopClone = async () => {
@@ -1611,6 +1568,15 @@ export default function VoiceWorkspace() {
                   <span style={{ marginRight: 8 }}>🗣️</span> {t('voice.cloneSection', 'Text-to-Speech (Voice Clone)')}
                 </div>
                 <div className="vs-form" style={{ padding: '20px' }}>
+                  <div className="vs-info-box" style={{ borderColor: 'var(--color-warning, #f59e0b)', marginBottom: 18 }}>
+                    <div className="vs-info-box-title">
+                      {t('voice.xttsUnavailableTitle', 'XTTS Voice Cloning Not Packaged')}
+                    </div>
+                    <div className="vs-info-box-body">
+                      {t('voice.xttsUnavailableBody', XTTS_VOICE_CLONING_UNAVAILABLE)}
+                    </div>
+                  </div>
+
                   <div className="vs-field">
                     <label className="vs-label">{t('voice.textToSpeakLabel', 'Text to Speak')}</label>
                     <textarea
@@ -1618,7 +1584,7 @@ export default function VoiceWorkspace() {
                       placeholder={t('voice.textToSpeakPlaceholder', 'Type something for this voice to say...')}
                       value={cloneText}
                       onChange={e => setCloneText(e.target.value)}
-                      disabled={cloneRunning}
+                      disabled
                       style={{ minHeight: 80 }}
                     />
                   </div>
@@ -1630,7 +1596,7 @@ export default function VoiceWorkspace() {
                         className="vs-input" 
                         value={cloneLanguage} 
                         onChange={e => setCloneLanguage(e.target.value)}
-                        disabled={cloneRunning}
+                        disabled
                         style={{ appearance: 'auto', paddingRight: 12 }}
                       >
                         <option value="en">English</option>
@@ -1655,10 +1621,10 @@ export default function VoiceWorkspace() {
                         <button
                           className="vs-btn-save"
                           onClick={handleStartClone}
-                          disabled={!cloneText.trim()}
+                          disabled
                           style={{ width: '100%', height: 38 }}
                         >
-                          {t('voice.generateSpeechBtn', 'Generate Speech')}
+                          {t('voice.generateSpeechUnavailableBtn', 'Voice Clone Unavailable')}
                         </button>
                       ) : (
                         <button
