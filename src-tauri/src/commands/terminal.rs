@@ -116,7 +116,8 @@ where
 fn merge_terminal_output(stdout: Vec<u8>, stderr: Vec<u8>) -> String {
     let stdout = String::from_utf8_lossy(&stdout);
     let stderr = String::from_utf8_lossy(&stderr);
-    let mut result = String::with_capacity((stdout.len() + stderr.len()).min(MAX_OUTPUT_BYTES + 64));
+    let mut result =
+        String::with_capacity((stdout.len() + stderr.len()).min(MAX_OUTPUT_BYTES + 64));
     result.push_str(&stdout);
     if !stderr.is_empty() {
         if !result.is_empty() {

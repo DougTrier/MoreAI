@@ -70,6 +70,13 @@ src-tauri/consensus_build_error.txt
 src-tauri/resources/python_env.zip
 src-tauri/target-check/
 
+# Local media tooling used for README capture output
+vendor/ffmpeg-release-essentials.zip
+vendor/ffmpeg-workspace/
+vendor/ffmpeg-full-build/
+vendor/ffmpeg-*.7z
+vendor/ffmpeg-*.zip
+
 # Large media — host elsewhere (GitHub 100 MB file limit)
 Videos/
 

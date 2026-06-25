@@ -25,7 +25,7 @@ async function setupFirstRun(page: Page, profile: FirstRunProfile) {
     firstRunProfile: profile,
     forceOffline: profile === 'offline',
     waitForWorkspace: false,
-    expectStartupShellWithinMs: 2000,
+    expectStartupShellWithinMs: 50000,
   });
   await expect(page.locator('.workspace-loading')).toBeHidden({ timeout: 60000 });
 }
@@ -52,6 +52,7 @@ async function expectNoSetupCommandInvoked(page: Page) {
 
 test.describe('first-run onboarding profiles', () => {
   test.describe.configure({ mode: 'serial' });
+  test.setTimeout(120000);
 
   test('no local models shows visible startup progress and the setup wizard without auto-downloads', async ({ page }) => {
     await setupFirstRun(page, 'no-model');

@@ -11,6 +11,8 @@
 //! All progress is emitted as "music:progress" events for the frontend to display.
 
 use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{Emitter, Manager};
@@ -22,9 +24,22 @@ const SERVER_SCRIPT: &str = include_str!("../../../musicgen_server.py");
 
 static SERVER_PID: Mutex<Option<u32>> = Mutex::new(None);
 const SERVER_PORT: u16 = 7861;
+#[cfg(test)]
+static TEST_SERVER_PORT: AtomicU16 = AtomicU16::new(0);
+
+fn music_server_port() -> u16 {
+    #[cfg(test)]
+    {
+        let port = TEST_SERVER_PORT.load(Ordering::SeqCst);
+        if port != 0 {
+            return port;
+        }
+    }
+    SERVER_PORT
+}
 
 fn health_url() -> String {
-    format!("http://127.0.0.1:{}/", SERVER_PORT)
+    format!("http://127.0.0.1:{}/", music_server_port())
 }
 
 fn emit(app: &tauri::AppHandle, msg: impl Into<String>) {
@@ -75,7 +90,7 @@ async fn server_config_matches(model_id: &str) -> bool {
 
 async fn fetch_server_progress(client: &reqwest::Client) -> Option<serde_json::Value> {
     client
-        .get(format!("http://127.0.0.1:{SERVER_PORT}/progress"))
+        .get(format!("http://127.0.0.1:{}/progress", music_server_port()))
         .send()
         .await
         .ok()?
@@ -124,7 +139,7 @@ pub struct MusicResult {
 
 // ── Public commands ───────────────────────────────────────────────────────────
 
-/// Fully automatic: finds/downloads Python, installs packages, starts server.
+/// Uses the bundled music Python runtime and starts the server.
 /// Restarts if the script version or selected model has changed.
 #[tauri::command]
 pub async fn ensure_musicgen_server(
@@ -523,7 +538,7 @@ pub async fn chat_music_server(
     let client = crate::commands::python_sidecar::auth_client(Duration::from_secs(120))?;
 
     let resp = client
-        .post(format!("http://127.0.0.1:{SERVER_PORT}/chat"))
+        .post(format!("http://127.0.0.1:{}/chat", music_server_port()))
         .json(&serde_json::json!({ "message": message, "history": history }))
         .send()
         .await
@@ -550,7 +565,7 @@ pub async fn generate_lyrics_music_server(title: String, styles: String) -> Resu
     let client = crate::commands::python_sidecar::auth_client(Duration::from_secs(120))?;
 
     let resp = client
-        .post(format!("http://127.0.0.1:{SERVER_PORT}/lyrics"))
+        .post(format!("http://127.0.0.1:{}/lyrics", music_server_port()))
         .json(&serde_json::json!({ "title": title, "styles": styles }))
         .send()
         .await
@@ -577,7 +592,7 @@ pub async fn generate_styles_music_server(title: String) -> Result<String, Strin
     let client = crate::commands::python_sidecar::auth_client(Duration::from_secs(60))?;
 
     let resp = client
-        .post(format!("http://127.0.0.1:{SERVER_PORT}/styles"))
+        .post(format!("http://127.0.0.1:{}/styles", music_server_port()))
         .json(&serde_json::json!({ "title": title }))
         .send()
         .await
@@ -656,9 +671,13 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     async fn serve_once(body: String) -> tokio::task::JoinHandle<String> {
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", SERVER_PORT))
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .expect("bind mock music server");
+        TEST_SERVER_PORT.store(
+            listener.local_addr().expect("mock music addr").port(),
+            Ordering::SeqCst,
+        );
         tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.expect("accept mock music request");
             let mut request = Vec::new();

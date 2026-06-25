@@ -4,7 +4,6 @@ import { useState, useMemo, useRef, useEffect } from 'react';
 import logo from '../assets/logo.png';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
-import manualEn from '../i18n/manual_body_en.json';
 import ManualAgentPanel from './ManualAgentPanel';
 import './ManualWorkspace.css';
 
@@ -12,15 +11,15 @@ function stripHtml(html: string): string {
   return html.replace(/<[^>]+>/g, ' ').replace(/\s{2,}/g, ' ').trim();
 }
 
-// Language-specific manual body files — loaded statically so no async needed
-const MANUAL_BODIES: Record<string, Record<string, string>> = { en: manualEn };
+// Language-specific manual body files are loaded through one async path so Vite can split them consistently.
+const MANUAL_BODIES: Record<string, Record<string, string>> = {};
 async function loadManualBody(lang: string): Promise<Record<string, string>> {
   if (MANUAL_BODIES[lang]) return MANUAL_BODIES[lang];
   try {
     const mod = await import(`../i18n/manual_body_${lang}.json`);
     MANUAL_BODIES[lang] = mod.default ?? mod;
   } catch {
-    MANUAL_BODIES[lang] = manualEn; // fallback to English
+    MANUAL_BODIES[lang] = lang === 'en' ? {} : await loadManualBody('en');
   }
   return MANUAL_BODIES[lang];
 }
@@ -45,11 +44,16 @@ interface ChapterDef {
 
 export default function ManualWorkspace({ onNavigate, activeTabContext, isActive }: ManualWorkspaceProps) {
   const { t, lang } = useTranslation();
-  const [manualBody, setManualBody] = useState<Record<string, string>>(manualEn);
+  const [manualBody, setManualBody] = useState<Record<string, string>>({});
 
-  useMemo(() => {
-    loadManualBody(lang).then(setManualBody);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    let cancelled = false;
+    loadManualBody(lang).then(body => {
+      if (!cancelled) setManualBody(body);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [lang]);
 
   const CHAPTERS: ChapterDef[] = useMemo(() => {
@@ -136,7 +140,7 @@ export default function ManualWorkspace({ onNavigate, activeTabContext, isActive
   // Seed FTS whenever the manual body or chapter list changes
   useEffect(() => {
     const sections = CHAPTERS
-      .map(c => ({ section_id: c.id, title: c.title, body: stripHtml(manualBody[c.id] ?? manualEn[c.id as keyof typeof manualEn] ?? '') }))
+      .map(c => ({ section_id: c.id, title: c.title, body: stripHtml(manualBody[c.id] ?? '') }))
       .filter(c => c.body);
     if (sections.length > 0) {
       invoke('seed_manual_fts', { sections }).catch(() => { /* non-fatal: FTS unavailable */ });
@@ -241,7 +245,7 @@ export default function ManualWorkspace({ onNavigate, activeTabContext, isActive
                 {c.nav && <button className="manual-go-btn" onClick={() => go(c.nav!.tab, c.nav!.section)}>→ {c.nav.label}</button>}
               </div>
               {/* Input source: bundled static JSON files (`src/i18n/manual_body_*.json`). Not user/AI input. No sanitizer needed. */}
-              <div className="manual-section-body" dangerouslySetInnerHTML={{ __html: manualBody[c.id] ?? manualEn[c.id as keyof typeof manualEn] ?? '' }} />
+              <div className="manual-section-body" dangerouslySetInnerHTML={{ __html: manualBody[c.id] ?? '' }} />
             </section>
           );
         })}

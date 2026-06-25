@@ -206,14 +206,14 @@ export const UI_MAP: Record<string, UITabInfo> = {
   },
   voice: {
     id: 'voice',
-    label: 'Clone a Voice',
+    label: 'Voice Studio',
     subtitle: 'Voice Studio',
-    description: 'Clone any voice from a short audio sample, generate speech, and apply real-time voice conversion.',
+    description: 'Save voice profiles for music reference conditioning. XTTS speech generation is unavailable until its reviewed runtime is bundled.',
     controls: [
-      { element: 'Voice sample upload', action: 'upload 10–30 seconds of clean audio for voice cloning' },
-      { element: 'TTS input', action: 'type text to convert to speech in the cloned voice' },
-      { element: 'Generate Speech button', action: 'synthesize speech using the cloned voice model' },
-      { element: 'Real-Time Voice Changer', action: 'apply a voice profile to live microphone input' },
+      { element: 'Voice sample upload', action: 'upload 10-30 seconds of clean audio as a reusable voice profile' },
+      { element: 'Music reference selector', action: 'use a saved profile as vocal reference audio in Music Studio' },
+      { element: 'Voice Clone section', action: 'shows the XTTS unavailable release boundary' },
+      { element: 'Voice Changer demo', action: 'test local audio routing with passthrough processing' },
     ],
   },
   growth: {

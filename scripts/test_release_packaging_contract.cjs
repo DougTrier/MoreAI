@@ -18,6 +18,9 @@ const libRs = read('src-tauri', 'src', 'lib.rs');
 const startupRs = read('src-tauri', 'src', 'startup.rs');
 const dbRs = read('src-tauri', 'src', 'db.rs');
 const dbHealthRs = read('src-tauri', 'src', 'commands', 'db_health.rs');
+const voiceRs = read('src-tauri', 'src', 'commands', 'voice.rs');
+const voiceWorkspace = read('src', 'components', 'VoiceWorkspace.tsx');
+const voiceServer = read('voice_server.py');
 const installedStartupSmoke = read('scripts', 'test_installed_db_startup_smoke.ps1');
 const packageJson = readJson('package.json');
 
@@ -91,6 +94,13 @@ for (const required of [
 ]) {
   assert.match(releaseScript, new RegExp(`Add-BundleResource "${required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`), `${required} must be injected into release builds`);
 }
+
+assert.doesNotMatch(releaseScript, /python_voice_env\.zip/, 'XTTS voice cloning must stay disabled until a reviewed python_voice_env.zip release path exists');
+assert.match(voiceRs, /XTTS voice cloning is not packaged in this release/, 'Rust voice clone command must truthfully report XTTS unavailable');
+assert.match(voiceRs, /MORE_AI_ENABLE_EXPERIMENTAL_XTTS/, 'XTTS must stay gated behind an explicit experimental override until the runtime is reviewed');
+assert.match(voiceWorkspace, /XTTS voice cloning is not packaged in this release/, 'Voice Studio UI must label XTTS voice cloning as unavailable');
+assert.match(voiceWorkspace, /Voice Clone Unavailable/, 'Voice Studio must not present XTTS generation as an available release action');
+assert.match(voiceServer, /xtts_available":\s+False/, 'Voice sidecar health must report XTTS unavailable');
 
 for (const optional of [
   'resources/bitnet_engine',

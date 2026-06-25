@@ -325,7 +325,11 @@ export function mockTauriIPC() {
     if (input.model_id) return [String(input.model_id)];
     if (input.modelId) return [String(input.modelId)];
     if (cmd === 'start_colosseum_match') {
-      return [input.playerAId, input.playerBId, input.agentRoleId].filter(Boolean).map(String);
+      return [
+        input.playerAType === 'agent' ? input.playerAId : null,
+        input.playerBType === 'agent' ? input.playerBId : null,
+        input.agentRoleId,
+      ].filter(Boolean).map(String);
     }
     if (cmd === 'start_swarm_run') {
       const branchIds = Array.isArray(input.branches)
@@ -388,36 +392,89 @@ export function mockTauriIPC() {
     house_remaining_targets: ['C3', 'D4', 'E5'],
     illegal_moves: 0,
   });
+  const mockMonopolyState = () => ({
+    players: [
+      {
+        id: 'player',
+        is_cpu: false,
+        money: 1500,
+        position: 5,
+        in_jail: false,
+        jail_turns: 0,
+        get_out_cards: 0,
+        is_bankrupt: false,
+        net_worth: 1700,
+      },
+      {
+        id: 'cpu',
+        is_cpu: true,
+        money: 1420,
+        position: 12,
+        in_jail: false,
+        jail_turns: 0,
+        get_out_cards: 0,
+        is_bankrupt: false,
+        net_worth: 1640,
+      },
+    ],
+    current_player_idx: 0,
+    phase: 'pre_roll',
+    turn_number: 4,
+    last_dice: [3, 4],
+    consecutive_doubles: 0,
+    owned: [
+      { space_idx: 5, owner_idx: 0, houses: 1 },
+      { space_idx: 12, owner_idx: 1, houses: 0 },
+    ],
+    pending_buy_space: null,
+    outcome: 'pending',
+    log: [
+      'You acquired Data Pipeline Alpha.',
+      'Computer landed on GPU Cluster.',
+      'Your turn: roll to expand the network.',
+    ],
+    max_turns: 40,
+  });
   const mockColosseumState = (args: any) => {
     const game = args?.game ?? (args?.matchType === 'human_cpu' ? 'battleship' : 'blackjack');
     const isBattleship = game === 'battleship';
+    const isMonopoly = game === 'monopoly';
+    const isBlackjack = game === 'blackjack';
+    const isHumanA = args?.playerAType === 'human';
     return {
       match_id: 'mock-colosseum-match',
       game_type: game,
       match_type: args?.matchType ?? (isBattleship ? 'human_cpu' : 'agent_agent'),
       player_a_id: args?.playerAId ?? (isBattleship ? 'player' : 'matrix-ollama-exact'),
       player_a_type: args?.playerAType ?? (isBattleship ? 'human' : 'agent'),
-      player_a_name: isBattleship ? 'You' : 'Matrix Safe Agent',
-      player_b_id: args?.playerBId ?? (isBattleship ? 'cpu' : null),
-      player_b_name: isBattleship ? 'Computer' : (args?.playerBId ? 'Matrix Opponent' : null),
-      outcome: isBattleship ? 'pending' : 'in_progress',
-      total_turns: isBattleship && args?.afterMove ? 1 : 0,
+      player_a_name: isHumanA ? 'You' : 'Matrix Safe Agent',
+      player_b_id: args?.playerBId ?? (isBattleship || isMonopoly ? 'cpu' : null),
+      player_b_name: isBattleship || isMonopoly ? 'Computer' : (args?.playerBId ? 'Matrix Opponent' : 'Dealer'),
+      outcome: isBattleship || isMonopoly || isBlackjack ? 'pending' : 'in_progress',
+      total_turns: isBattleship && args?.afterMove ? 1 : isMonopoly ? 4 : 0,
       illegal_moves_a: 0,
-      state_json: isBattleship ? JSON.stringify(mockBattleshipState(Boolean(args?.afterMove))) : '{}',
-      player_hand: [{ suit: 'spades', rank: '9', hidden: false }],
+      state_json: isBattleship
+        ? JSON.stringify(mockBattleshipState(Boolean(args?.afterMove)))
+        : isMonopoly
+          ? JSON.stringify(mockMonopolyState())
+          : '{}',
+      player_hand: [
+        { suit: 'spades', rank: '9', hidden: false },
+        { suit: 'hearts', rank: '7', hidden: false },
+      ],
       dealer_hand: [{ suit: 'clubs', rank: 'Q', hidden: false }],
-      player_value: 9,
+      player_value: 16,
       dealer_visible_value: 10,
-      phase: isBattleship ? 'shooting' : 'complete',
-      legal_actions: isBattleship ? ['J9', 'J10'] : [],
-      is_complete: isBattleship ? false : true,
-      is_session_complete: isBattleship ? false : true,
+      phase: isBattleship ? 'shooting' : isMonopoly ? 'pre_roll' : isBlackjack ? 'player_turn' : 'complete',
+      legal_actions: isBattleship ? ['J9', 'J10'] : isMonopoly ? ['roll'] : isBlackjack ? ['hit', 'stand', 'double_down'] : [],
+      is_complete: isBattleship || isMonopoly || isBlackjack ? false : true,
+      is_session_complete: isBattleship || isMonopoly || isBlackjack ? false : true,
       recent_turns: [],
       rounds_total: args?.roundsTotal ?? 1,
-      rounds_played: isBattleship ? 0 : (args?.roundsTotal ?? 1),
+      rounds_played: isBattleship || isMonopoly || isBlackjack ? 0 : (args?.roundsTotal ?? 1),
       rounds_won: 0,
       rounds_lost: 0,
-      rounds_pushed: isBattleship ? 0 : 1,
+      rounds_pushed: isBattleship || isMonopoly || isBlackjack ? 0 : 1,
       win_rate: 0,
       badge_tier: 'none',
       badge_qualified: false,
@@ -516,6 +573,39 @@ export function mockTauriIPC() {
         return modelRows().map(profileForModel);
       case 'get_model_cap_profile':
         return profileForModel(modelRows().find(m => m.id === args?.modelId) ?? modelRows()[0]);
+      case 'get_ide_model_tool_readiness': {
+        const model = modelRows().find(m => m.id === args?.modelId) ?? modelRows()[0];
+        return {
+          model_id: model.id,
+          display_name: model.display_name,
+          model_name: model.model_name,
+          provider_type: model.provider_type,
+          source_class: model.source_class,
+          registry_profile_id: String(model.source_class ?? '').startsWith('local_') ? `local-profile:${model.id}` : null,
+          mode_label: 'Guarded Tool Fallback',
+          ide_tool_mode: 'printed_tool_fallback',
+          tool_calling_status: 'mock_guarded_fallback',
+          certification_level: 'guarded_tool_fallback',
+          can_start_agent: true,
+          can_write: true,
+          warning_required: true,
+          warning_title: 'IDE tool certification needed',
+          warning_message: 'This E2E model uses the guarded IDE fallback path so no live paid model or unmocked tool call is required.',
+          evidence_label: 'Mock E2E readiness allows the guarded IDE fallback route.',
+          evidence_notes: 'No-money Playwright harness fixture.',
+          recommended_local_model: {
+            model_id: 'test-2',
+            label: 'Local Llama',
+            reason: 'Local mocked fallback model for IDE release-blocker coverage.',
+          },
+          recommended_online_model: {
+            model_id: 'deepseek-v4-pro-openrouter-free',
+            label: 'DeepSeek V4 Pro (OpenRouter free)',
+            reason: 'Free mocked online route for IDE release-blocker coverage.',
+          },
+          fallback_action_label: 'Switch to Chat Coding',
+        };
+      }
       case 'get_model_catalogue':
       case 'list_model_catalogue':
       case 'list_catalogue_models':
@@ -1134,6 +1224,8 @@ export function mockTauriIPC() {
           memory_db_mb: 0,
           last_maintenance_at: 'never',
         };
+      case 'get_key_store_health':
+        return { available: true, status: 'ok', degradedReason: null };
       case 'get_database_health_report':
         return {
           generatedAt: now(),
@@ -1546,6 +1638,7 @@ export function mockTauriIPC() {
         return [
           { id: 'battleship', name: 'Battleship', icon: '⚓', tier: 1, primary_cognitive: 'spatial search and memory', drift_signal: 'repeats fired coordinates or abandons hit streaks', match_count: 0, is_builtin: true },
           { id: 'blackjack', name: 'Blackjack', icon: '🂡', tier: 1, primary_cognitive: 'arithmetic, probability, risk calibration', drift_signal: 'strategy drift under repeated hands', match_count: 0, is_builtin: true },
+          { id: 'monopoly', name: 'Monopoly', icon: '🏘️', tier: 1, primary_cognitive: 'resource planning, delayed reward, negotiation', drift_signal: 'overpays for weak assets or misses compounding advantages', match_count: 0, is_builtin: true },
         ];
       case 'get_arena_stats':
         return { total_matches: 0, agent_agent_matches: 0, human_agent_matches: 0, human_human_matches: 0, models_calibrated: 0, games_with_data: [] };

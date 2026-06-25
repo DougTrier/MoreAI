@@ -67,7 +67,7 @@
     "test:clean-machine-acceptance": "node scripts/test_clean_machine_acceptance_contract.cjs",
     "test:db-health": "node scripts/test_db_health_contract.cjs",
     "test:db-installed-startup": "powershell -ExecutionPolicy Bypass -File scripts/test_installed_db_startup_smoke.ps1",
-    "test:db-upgrade-profile": "python scripts/test_db_upgrade_profile.py",
+    "test:db-upgrade-profile": "node scripts/run_db_upgrade_profile.cjs",
     "test:migrations": "node scripts/test_migration_contract.cjs",
     "test:ide-release-contract": "node scripts/test_ide_release_blockers_contract.cjs",
     "test:hardware-profile": "node scripts/test_hardware_profile_contract.cjs",

@@ -10,6 +10,9 @@ use std::sync::{
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[cfg(windows)]
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+
+#[cfg(windows)]
 use windows::{
     core::{HSTRING, PCWSTR},
     Win32::{
@@ -19,10 +22,12 @@ use windows::{
             ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
         },
         Media::MediaFoundation::{
-            IMFMediaType, IMFSinkWriter, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
-            MFCreateSinkWriterFromURL, MFMediaType_Video, MFShutdown, MFStartup,
-            MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
-            MFSTARTUP_NOSOCKET, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+            IMFMediaType, IMFSinkWriter, MFAudioFormat_AAC, MFAudioFormat_PCM, MFCreateMediaType,
+            MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL, MFMediaType_Audio,
+            MFMediaType_Video, MFShutdown, MFStartup, MFVideoFormat_H264, MFVideoFormat_NV12,
+            MFVideoInterlace_Progressive, MFSTARTUP_NOSOCKET, MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+            MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS,
+            MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
             MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_VERSION,
         },
         Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
@@ -50,6 +55,7 @@ struct RecordState {
     active: bool,
     start_time: Option<std::time::Instant>,
     file_path: Option<String>,
+    quality: String,
     stop_flag: Option<Arc<AtomicBool>>,
     recorder_thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -60,9 +66,54 @@ impl RecordState {
             active: false,
             start_time: None,
             file_path: None,
+            quality: "high".to_string(),
             stop_flag: None,
             recorder_thread: None,
         }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RecordingProfile {
+    quality: String,
+    fps: u32,
+    video_bitrate: u32,
+    audio_sample_rate: u32,
+    audio_channels: u32,
+    audio_bitrate: u32,
+}
+
+fn recording_profile(quality: Option<&str>) -> RecordingProfile {
+    match quality
+        .unwrap_or("high")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "compact" | "standard" => RecordingProfile {
+            quality: "standard".to_string(),
+            fps: 30,
+            video_bitrate: 8_000_000,
+            audio_sample_rate: 44_100,
+            audio_channels: 2,
+            audio_bitrate: 160_000,
+        },
+        "archive" | "max" | "maximum" => RecordingProfile {
+            quality: "archive".to_string(),
+            fps: 30,
+            video_bitrate: 24_000_000,
+            audio_sample_rate: 44_100,
+            audio_channels: 2,
+            audio_bitrate: 256_000,
+        },
+        _ => RecordingProfile {
+            quality: "high".to_string(),
+            fps: 30,
+            video_bitrate: 14_000_000,
+            audio_sample_rate: 44_100,
+            audio_channels: 2,
+            audio_bitrate: 192_000,
+        },
     }
 }
 
@@ -183,15 +234,367 @@ fn bgra_to_nv12(bgra: &[u8], width: usize, height: usize) -> Vec<u8> {
     nv12
 }
 
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug)]
+struct AudioCaptureStatus {
+    mic_active: bool,
+    system_active: bool,
+}
+
+#[cfg(windows)]
+struct AudioCaptureRuntime {
+    mic_buffer: Arc<Mutex<Vec<f32>>>,
+    system_buffer: Arc<Mutex<Vec<f32>>>,
+    streams: Vec<cpal::Stream>,
+    status: AudioCaptureStatus,
+}
+
+#[cfg(windows)]
+impl AudioCaptureRuntime {
+    fn stream_count(&self) -> usize {
+        self.streams.len()
+    }
+}
+
+#[cfg(windows)]
+fn push_resampled_stereo<T, F>(
+    data: &[T],
+    source_channels: usize,
+    source_sample_rate: u32,
+    target_sample_rate: u32,
+    dest: &Arc<Mutex<Vec<f32>>>,
+    sample_to_f32: F,
+) where
+    T: Copy,
+    F: Fn(T) -> f32,
+{
+    let source_channels = source_channels.max(1);
+    let source_frames = data.len() / source_channels;
+    if source_frames == 0 || source_sample_rate == 0 || target_sample_rate == 0 {
+        return;
+    }
+
+    let step = (source_sample_rate as f64 / target_sample_rate as f64).max(0.000_001);
+    let mut pos = 0.0_f64;
+    let mut converted = Vec::with_capacity(((source_frames as f64 / step).ceil() as usize + 1) * 2);
+    while (pos as usize) < source_frames {
+        let frame = pos as usize;
+        let base = frame * source_channels;
+        let left = sample_to_f32(data[base]).clamp(-1.0, 1.0);
+        let right = if source_channels > 1 && base + 1 < data.len() {
+            sample_to_f32(data[base + 1]).clamp(-1.0, 1.0)
+        } else {
+            left
+        };
+        converted.push(left);
+        converted.push(right);
+        pos += step;
+    }
+
+    if let Ok(mut buffer) = dest.lock() {
+        buffer.extend(converted);
+
+        // Keep callbacks bounded if recording stalls or the writer falls behind.
+        let max_samples = target_sample_rate as usize * 2 * 6;
+        if buffer.len() > max_samples {
+            let keep_samples = target_sample_rate as usize * 2 * 2;
+            let drop_samples = buffer.len().saturating_sub(keep_samples);
+            buffer.drain(..drop_samples);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn build_stereo_capture_stream(
+    device: cpal::Device,
+    config: cpal::SupportedStreamConfig,
+    target_sample_rate: u32,
+    label: &'static str,
+    dest: Arc<Mutex<Vec<f32>>>,
+) -> Option<cpal::Stream> {
+    let source_sample_rate = config.sample_rate();
+    let source_channels = config.channels() as usize;
+    let sample_format = config.sample_format();
+    let stream_config: cpal::StreamConfig = config.into();
+    let error_label = label.to_string();
+
+    let stream_result = match sample_format {
+        cpal::SampleFormat::F32 => {
+            let dest = Arc::clone(&dest);
+            device.build_input_stream(
+                &stream_config,
+                move |data: &[f32], _| {
+                    push_resampled_stereo(
+                        data,
+                        source_channels,
+                        source_sample_rate,
+                        target_sample_rate,
+                        &dest,
+                        |sample| sample,
+                    );
+                },
+                move |err| eprintln!("[recording] {error_label} audio stream error: {err}"),
+                None,
+            )
+        }
+        cpal::SampleFormat::F64 => {
+            let dest = Arc::clone(&dest);
+            device.build_input_stream(
+                &stream_config,
+                move |data: &[f64], _| {
+                    push_resampled_stereo(
+                        data,
+                        source_channels,
+                        source_sample_rate,
+                        target_sample_rate,
+                        &dest,
+                        |sample| sample as f32,
+                    );
+                },
+                move |err| eprintln!("[recording] {error_label} audio stream error: {err}"),
+                None,
+            )
+        }
+        cpal::SampleFormat::I8 => {
+            let dest = Arc::clone(&dest);
+            device.build_input_stream(
+                &stream_config,
+                move |data: &[i8], _| {
+                    push_resampled_stereo(
+                        data,
+                        source_channels,
+                        source_sample_rate,
+                        target_sample_rate,
+                        &dest,
+                        |sample| sample as f32 / 128.0,
+                    );
+                },
+                move |err| eprintln!("[recording] {error_label} audio stream error: {err}"),
+                None,
+            )
+        }
+        cpal::SampleFormat::I16 => {
+            let dest = Arc::clone(&dest);
+            device.build_input_stream(
+                &stream_config,
+                move |data: &[i16], _| {
+                    push_resampled_stereo(
+                        data,
+                        source_channels,
+                        source_sample_rate,
+                        target_sample_rate,
+                        &dest,
+                        |sample| sample as f32 / 32_768.0,
+                    );
+                },
+                move |err| eprintln!("[recording] {error_label} audio stream error: {err}"),
+                None,
+            )
+        }
+        cpal::SampleFormat::I32 => {
+            let dest = Arc::clone(&dest);
+            device.build_input_stream(
+                &stream_config,
+                move |data: &[i32], _| {
+                    push_resampled_stereo(
+                        data,
+                        source_channels,
+                        source_sample_rate,
+                        target_sample_rate,
+                        &dest,
+                        |sample| sample as f32 / 2_147_483_648.0,
+                    );
+                },
+                move |err| eprintln!("[recording] {error_label} audio stream error: {err}"),
+                None,
+            )
+        }
+        cpal::SampleFormat::U8 => {
+            let dest = Arc::clone(&dest);
+            device.build_input_stream(
+                &stream_config,
+                move |data: &[u8], _| {
+                    push_resampled_stereo(
+                        data,
+                        source_channels,
+                        source_sample_rate,
+                        target_sample_rate,
+                        &dest,
+                        |sample| (sample as f32 - 128.0) / 128.0,
+                    );
+                },
+                move |err| eprintln!("[recording] {error_label} audio stream error: {err}"),
+                None,
+            )
+        }
+        cpal::SampleFormat::U16 => {
+            let dest = Arc::clone(&dest);
+            device.build_input_stream(
+                &stream_config,
+                move |data: &[u16], _| {
+                    push_resampled_stereo(
+                        data,
+                        source_channels,
+                        source_sample_rate,
+                        target_sample_rate,
+                        &dest,
+                        |sample| (sample as f32 - 32_768.0) / 32_768.0,
+                    );
+                },
+                move |err| eprintln!("[recording] {error_label} audio stream error: {err}"),
+                None,
+            )
+        }
+        cpal::SampleFormat::U32 => {
+            let dest = Arc::clone(&dest);
+            device.build_input_stream(
+                &stream_config,
+                move |data: &[u32], _| {
+                    push_resampled_stereo(
+                        data,
+                        source_channels,
+                        source_sample_rate,
+                        target_sample_rate,
+                        &dest,
+                        |sample| (sample as f32 - 2_147_483_648.0) / 2_147_483_648.0,
+                    );
+                },
+                move |err| eprintln!("[recording] {error_label} audio stream error: {err}"),
+                None,
+            )
+        }
+        other => {
+            eprintln!("[recording] {label} audio sample format is unsupported: {other:?}");
+            return None;
+        }
+    };
+
+    match stream_result {
+        Ok(stream) => match stream.play() {
+            Ok(()) => Some(stream),
+            Err(err) => {
+                eprintln!("[recording] could not start {label} audio stream: {err}");
+                None
+            }
+        },
+        Err(err) => {
+            eprintln!("[recording] could not build {label} audio stream: {err}");
+            None
+        }
+    }
+}
+
+#[cfg(windows)]
+fn start_audio_capture(target_sample_rate: u32) -> AudioCaptureRuntime {
+    let host = cpal::default_host();
+    let mic_buffer = Arc::new(Mutex::new(Vec::new()));
+    let system_buffer = Arc::new(Mutex::new(Vec::new()));
+    let mut streams = Vec::new();
+
+    let mic_stream = host.default_input_device().and_then(|device| {
+        let config = device.default_input_config().ok()?;
+        build_stereo_capture_stream(
+            device,
+            config,
+            target_sample_rate,
+            "microphone",
+            Arc::clone(&mic_buffer),
+        )
+    });
+    let mic_active = mic_stream.is_some();
+    if let Some(stream) = mic_stream {
+        streams.push(stream);
+    }
+
+    // CPAL's WASAPI backend can capture output-device loopback by opening an
+    // input stream on the default output device. If a driver refuses loopback,
+    // the recorder still keeps the mic stream and writes a valid AAC track.
+    let system_stream = host.default_output_device().and_then(|device| {
+        let config = device.default_output_config().ok()?;
+        build_stereo_capture_stream(
+            device,
+            config,
+            target_sample_rate,
+            "system output",
+            Arc::clone(&system_buffer),
+        )
+    });
+    let system_active = system_stream.is_some();
+    if let Some(stream) = system_stream {
+        streams.push(stream);
+    }
+
+    AudioCaptureRuntime {
+        mic_buffer,
+        system_buffer,
+        streams,
+        status: AudioCaptureStatus {
+            mic_active,
+            system_active,
+        },
+    }
+}
+
+#[cfg(windows)]
+fn drain_audio_samples(buffer: &Arc<Mutex<Vec<f32>>>, sample_count: usize) -> Vec<f32> {
+    let mut out = vec![0.0_f32; sample_count];
+    if let Ok(mut locked) = buffer.lock() {
+        let take = sample_count.min(locked.len());
+        out[..take].copy_from_slice(&locked[..take]);
+        locked.drain(..take);
+    }
+    out
+}
+
+#[cfg(windows)]
+fn soft_limit(sample: f32) -> f32 {
+    let scaled = sample * 0.9;
+    (scaled / (1.0 + scaled.abs() * 0.25)).clamp(-1.0, 1.0)
+}
+
+#[cfg(windows)]
+fn mix_audio_chunk(runtime: &AudioCaptureRuntime, frame_count: usize) -> Vec<i16> {
+    let sample_count = frame_count * 2;
+    let mic = if runtime.status.mic_active {
+        drain_audio_samples(&runtime.mic_buffer, sample_count)
+    } else {
+        vec![0.0; sample_count]
+    };
+    let system = if runtime.status.system_active {
+        drain_audio_samples(&runtime.system_buffer, sample_count)
+    } else {
+        vec![0.0; sample_count]
+    };
+
+    (0..sample_count)
+        .map(|idx| {
+            let mixed = if runtime.status.mic_active && runtime.status.system_active {
+                system[idx] + mic[idx]
+            } else if runtime.status.system_active {
+                system[idx]
+            } else if runtime.status.mic_active {
+                mic[idx]
+            } else {
+                0.0
+            };
+            (soft_limit(mixed) * i16::MAX as f32) as i16
+        })
+        .collect()
+}
+
 /// Create and configure the MF SinkWriter targeting an MP4/H264 file.
-/// Returns (sink_writer, video_stream_index).
+/// Returns (sink_writer, video_stream_index, audio_stream_index).
 #[cfg(windows)]
 unsafe fn create_sink_writer(
     path: &str,
     width: u32,
     height: u32,
     fps: u32,
-) -> Result<(IMFSinkWriter, u32), String> {
+    video_bitrate: u32,
+    audio_sample_rate: u32,
+    audio_channels: u32,
+    audio_bitrate: u32,
+) -> Result<(IMFSinkWriter, u32, u32), String> {
     MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).map_err(|e| format!("MFStartup failed: {e}"))?;
 
     let sink: IMFSinkWriter = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, None)
@@ -207,7 +610,7 @@ unsafe fn create_sink_writer(
         .SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)
         .map_err(|e| e.to_string())?;
     out_type
-        .SetUINT32(&MF_MT_AVG_BITRATE, 4_000_000)
+        .SetUINT32(&MF_MT_AVG_BITRATE, video_bitrate)
         .map_err(|e| e.to_string())?;
     out_type
         .SetUINT64(&MF_MT_FRAME_SIZE, pack64(width, height))
@@ -222,6 +625,38 @@ unsafe fn create_sink_writer(
     let stream_idx = sink
         .AddStream(&out_type)
         .map_err(|e| format!("AddStream failed: {e}"))?;
+
+    // Output media type: AAC stereo audio
+    let audio_out_type: IMFMediaType =
+        MFCreateMediaType().map_err(|e| format!("MFCreateMediaType (audio out) failed: {e}"))?;
+    audio_out_type
+        .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)
+        .map_err(|e| e.to_string())?;
+    audio_out_type
+        .SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)
+        .map_err(|e| e.to_string())?;
+    audio_out_type
+        .SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)
+        .map_err(|e| e.to_string())?;
+    audio_out_type
+        .SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, audio_sample_rate)
+        .map_err(|e| e.to_string())?;
+    audio_out_type
+        .SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, audio_channels)
+        .map_err(|e| e.to_string())?;
+    audio_out_type
+        .SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, audio_bitrate / 8)
+        .map_err(|e| e.to_string())?;
+    audio_out_type
+        .SetUINT32(&MF_MT_AVG_BITRATE, audio_bitrate)
+        .map_err(|e| e.to_string())?;
+    audio_out_type
+        .SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 1)
+        .map_err(|e| e.to_string())?;
+
+    let audio_stream_idx = sink
+        .AddStream(&audio_out_type)
+        .map_err(|e| format!("Add audio stream failed: {e}"))?;
 
     // Input media type: NV12
     let in_type: IMFMediaType =
@@ -241,10 +676,41 @@ unsafe fn create_sink_writer(
 
     sink.SetInputMediaType(stream_idx, &in_type, None)
         .map_err(|e| format!("SetInputMediaType failed: {e}"))?;
+
+    // Input media type: interleaved 16-bit stereo PCM.
+    let audio_in_type: IMFMediaType =
+        MFCreateMediaType().map_err(|e| format!("MFCreateMediaType (audio in) failed: {e}"))?;
+    audio_in_type
+        .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)
+        .map_err(|e| e.to_string())?;
+    audio_in_type
+        .SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)
+        .map_err(|e| e.to_string())?;
+    audio_in_type
+        .SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)
+        .map_err(|e| e.to_string())?;
+    audio_in_type
+        .SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, audio_sample_rate)
+        .map_err(|e| e.to_string())?;
+    audio_in_type
+        .SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, audio_channels)
+        .map_err(|e| e.to_string())?;
+    audio_in_type
+        .SetUINT32(
+            &MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+            audio_sample_rate * audio_channels * 2,
+        )
+        .map_err(|e| e.to_string())?;
+    audio_in_type
+        .SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, audio_channels * 2)
+        .map_err(|e| e.to_string())?;
+
+    sink.SetInputMediaType(audio_stream_idx, &audio_in_type, None)
+        .map_err(|e| format!("Set audio input media type failed: {e}"))?;
     sink.BeginWriting()
         .map_err(|e| format!("BeginWriting failed: {e}"))?;
 
-    Ok((sink, stream_idx))
+    Ok((sink, stream_idx, audio_stream_idx))
 }
 
 /// Write one NV12 frame to the sink writer.
@@ -282,6 +748,42 @@ unsafe fn write_frame(
     Ok(())
 }
 
+/// Write one interleaved stereo PCM chunk to the sink writer.
+#[cfg(windows)]
+unsafe fn write_audio_sample(
+    sink: &IMFSinkWriter,
+    stream_idx: u32,
+    pcm: &[i16],
+    timestamp_100ns: i64,
+    duration_100ns: i64,
+) -> Result<(), String> {
+    let byte_len = pcm.len() * 2;
+    let buf = MFCreateMemoryBuffer(byte_len as u32)
+        .map_err(|e| format!("MFCreateMemoryBuffer audio failed: {e}"))?;
+
+    let mut ptr = std::ptr::null_mut::<u8>();
+    buf.Lock(&mut ptr, None, None)
+        .map_err(|e| format!("Audio buffer lock failed: {e}"))?;
+    std::ptr::copy_nonoverlapping(pcm.as_ptr() as *const u8, ptr, byte_len);
+    buf.Unlock()
+        .map_err(|e| format!("Audio buffer unlock failed: {e}"))?;
+    buf.SetCurrentLength(byte_len as u32)
+        .map_err(|e| e.to_string())?;
+
+    let sample = MFCreateSample().map_err(|e| format!("MFCreateSample audio failed: {e}"))?;
+    sample.AddBuffer(&buf).map_err(|e| e.to_string())?;
+    sample
+        .SetSampleTime(timestamp_100ns)
+        .map_err(|e| e.to_string())?;
+    sample
+        .SetSampleDuration(duration_100ns)
+        .map_err(|e| e.to_string())?;
+
+    sink.WriteSample(stream_idx, &sample)
+        .map_err(|e| format!("Write audio sample failed: {e}"))?;
+    Ok(())
+}
+
 #[inline]
 fn pack64(hi: u32, lo: u32) -> u64 {
     ((hi as u64) << 32) | (lo as u64)
@@ -290,10 +792,33 @@ fn pack64(hi: u32, lo: u32) -> u64 {
 // ── Recorder thread ────────────────────────────────────────────────────────────
 
 #[cfg(windows)]
-fn run_recorder(save_path: String, stop_flag: Arc<AtomicBool>, fps: u32) {
+fn run_recorder(
+    app: AppHandle,
+    save_path: String,
+    stop_flag: Arc<AtomicBool>,
+    profile: RecordingProfile,
+) {
     unsafe {
         // MF requires COM initialisation on its thread
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+
+        let audio_runtime = start_audio_capture(profile.audio_sample_rate);
+        eprintln!(
+            "[recording] audio capture: mic={}, system={}, streams={}",
+            audio_runtime.status.mic_active,
+            audio_runtime.status.system_active,
+            audio_runtime.stream_count()
+        );
+        let _ = app.emit(
+            "recording:audio-status",
+            serde_json::json!({
+                "mic": audio_runtime.status.mic_active,
+                "system": audio_runtime.status.system_active,
+                "sample_rate": profile.audio_sample_rate,
+                "channels": profile.audio_channels,
+                "bitrate": profile.audio_bitrate,
+            }),
+        );
 
         // Initial capture to learn exact screen dimensions
         let (first_frame, width, height) = match capture_screen() {
@@ -305,8 +830,18 @@ fn run_recorder(save_path: String, stop_flag: Arc<AtomicBool>, fps: u32) {
             }
         };
 
-        let sink_result = create_sink_writer(&save_path, width, height, fps);
-        let (sink, stream_idx) = match sink_result {
+        let fps = profile.fps;
+        let sink_result = create_sink_writer(
+            &save_path,
+            width,
+            height,
+            fps,
+            profile.video_bitrate,
+            profile.audio_sample_rate,
+            profile.audio_channels,
+            profile.audio_bitrate,
+        );
+        let (sink, stream_idx, audio_stream_idx) = match sink_result {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("[recording] sink writer setup failed: {e}");
@@ -318,14 +853,28 @@ fn run_recorder(save_path: String, stop_flag: Arc<AtomicBool>, fps: u32) {
 
         let frame_duration_100ns = (10_000_000u64 / fps as u64) as i64;
         let frame_interval = std::time::Duration::from_nanos(1_000_000_000 / fps as u64);
+        let audio_frames_per_video_frame = (profile.audio_sample_rate / fps).max(1) as usize;
+        let audio_duration_100ns = (audio_frames_per_video_frame as i64 * 10_000_000i64)
+            / profile.audio_sample_rate as i64;
 
         // Write the first frame (already captured above)
         let nv12 = bgra_to_nv12(&first_frame, width as usize, height as usize);
         if let Err(e) = write_frame(&sink, stream_idx, &nv12, 0, frame_duration_100ns) {
             eprintln!("[recording] first frame write error: {e}");
         }
+        let first_audio = mix_audio_chunk(&audio_runtime, audio_frames_per_video_frame);
+        if let Err(e) = write_audio_sample(
+            &sink,
+            audio_stream_idx,
+            &first_audio,
+            0,
+            audio_duration_100ns,
+        ) {
+            eprintln!("[recording] first audio write error: {e}");
+        }
 
         let mut frame_idx: i64 = 1;
+        let mut audio_frame_idx: i64 = audio_frames_per_video_frame as i64;
         loop {
             if stop_flag.load(Ordering::Relaxed) {
                 break;
@@ -342,6 +891,21 @@ fn run_recorder(save_path: String, stop_flag: Arc<AtomicBool>, fps: u32) {
                         eprintln!("[recording] frame write error: {e}");
                         break;
                     }
+
+                    let audio_pcm = mix_audio_chunk(&audio_runtime, audio_frames_per_video_frame);
+                    let audio_ts =
+                        (audio_frame_idx * 10_000_000i64) / profile.audio_sample_rate as i64;
+                    if let Err(e) = write_audio_sample(
+                        &sink,
+                        audio_stream_idx,
+                        &audio_pcm,
+                        audio_ts,
+                        audio_duration_100ns,
+                    ) {
+                        eprintln!("[recording] audio write error: {e}");
+                        break;
+                    }
+                    audio_frame_idx += audio_frames_per_video_frame as i64;
                     frame_idx += 1;
                 }
             }
@@ -352,6 +916,7 @@ fn run_recorder(save_path: String, stop_flag: Arc<AtomicBool>, fps: u32) {
             }
         }
 
+        drop(audio_runtime);
         let _ = sink.Finalize();
         let _ = MFShutdown();
         CoUninitialize();
@@ -359,7 +924,12 @@ fn run_recorder(save_path: String, stop_flag: Arc<AtomicBool>, fps: u32) {
 }
 
 #[cfg(not(windows))]
-fn run_recorder(_save_path: String, _stop_flag: Arc<AtomicBool>, _fps: u32) {
+fn run_recorder(
+    _app: AppHandle,
+    _save_path: String,
+    _stop_flag: Arc<AtomicBool>,
+    _profile: RecordingProfile,
+) {
     eprintln!("[recording] screen recording is only supported on Windows");
 }
 
@@ -367,7 +937,11 @@ fn run_recorder(_save_path: String, _stop_flag: Arc<AtomicBool>, _fps: u32) {
 
 /// Begin screen recording. `save_path` is chosen by the frontend save-dialog before calling this.
 #[tauri::command]
-pub async fn start_recording(app: AppHandle, save_path: String) -> Result<(), String> {
+pub async fn start_recording(
+    app: AppHandle,
+    save_path: String,
+    quality: Option<String>,
+) -> Result<(), String> {
     let mut st = RECORD_STATE
         .lock()
         .map_err(|_| "recording state mutex poisoned".to_string())?;
@@ -378,20 +952,33 @@ pub async fn start_recording(app: AppHandle, save_path: String) -> Result<(), St
     let stop_flag = Arc::new(AtomicBool::new(false));
     let flag_clone = Arc::clone(&stop_flag);
     let path_clone = save_path.clone();
+    let profile = recording_profile(quality.as_deref());
+    let profile_for_thread = profile.clone();
+    let app_for_thread = app.clone();
 
     let thread = std::thread::spawn(move || {
-        run_recorder(path_clone, flag_clone, 15); // 15 fps — good balance of size vs smoothness
+        run_recorder(app_for_thread, path_clone, flag_clone, profile_for_thread);
     });
 
     st.active = true;
     st.start_time = Some(std::time::Instant::now());
     st.file_path = Some(save_path.clone());
+    st.quality = profile.quality.clone();
     st.stop_flag = Some(stop_flag);
     st.recorder_thread = Some(thread);
 
     let _ = app.emit(
         "recording:started",
-        serde_json::json!({ "file_path": save_path }),
+        serde_json::json!({
+            "file_path": save_path,
+            "quality": profile.quality,
+            "fps": profile.fps,
+            "video_bitrate": profile.video_bitrate,
+            "audio": "system_output_plus_microphone",
+            "audio_sample_rate": profile.audio_sample_rate,
+            "audio_channels": profile.audio_channels,
+            "audio_bitrate": profile.audio_bitrate,
+        }),
     );
     Ok(())
 }
@@ -469,6 +1056,7 @@ pub async fn get_recording_status() -> Result<serde_json::Value, String> {
         "active": st.active,
         "duration_s": st.start_time.map(|t| t.elapsed().as_secs()).unwrap_or(0),
         "file_path": st.file_path,
+        "quality": st.quality,
     }))
 }
 

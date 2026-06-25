@@ -41,6 +41,13 @@ async function openIde(page: Page, mode: 'manual' | 'conductor' = 'manual') {
   await expect(page.locator('.workspace-loading')).toBeHidden({ timeout: 60000 });
 }
 
+async function continueGuardedFallbackIfShown(page: Page) {
+  const continueButton = page.getByRole('button', { name: /Continue With Guarded Fallback|Continue Read-Only/i });
+  if (await continueButton.isVisible({ timeout: 1000 }).catch(() => false)) {
+    await continueButton.click();
+  }
+}
+
 test.describe('IDE release blockers', () => {
   test.describe.configure({ mode: 'serial' });
 
@@ -86,6 +93,7 @@ test.describe('IDE release blockers', () => {
 
     await page.locator('.ide-prompt-textarea').fill('[ide-audit-command-approval] run the safe test command');
     await page.getByRole('button', { name: /Run Agent/i }).click();
+    await continueGuardedFallbackIfShown(page);
 
     const dialog = page.getByTestId('ide-command-approval-dialog');
     await expect(dialog).toBeVisible({ timeout: 5000 });
@@ -116,6 +124,7 @@ test.describe('IDE release blockers', () => {
 
     await page.locator('.ide-prompt-textarea').fill('[ide-audit-command-approval] run the safe test command');
     await page.getByRole('button', { name: /Run Agent/i }).click();
+    await continueGuardedFallbackIfShown(page);
 
     await page.waitForTimeout(250);
     await expect(page.getByTestId('ide-command-approval-dialog')).toHaveCount(0);
@@ -134,6 +143,7 @@ test.describe('IDE release blockers', () => {
 
     await page.locator('.ide-prompt-textarea').fill('[ide-audit-write-file] create the cow PacMan file');
     await page.getByRole('button', { name: /Run Agent/i }).click();
+    await continueGuardedFallbackIfShown(page);
 
     await expect(page.locator('.ide-tree')).toContainText('cow-pacman.html', { timeout: 5000 });
     const createdFiles = await page.evaluate(() => (window as any).__MORE_AI_E2E_CREATED_FILES__);

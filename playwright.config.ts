@@ -40,7 +40,7 @@ export default defineConfig({
       ...noMoneyEnv,
     },
     url: 'http://localhost:1420',
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 120 * 1000,
   },
 });

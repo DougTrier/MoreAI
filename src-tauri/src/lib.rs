@@ -339,9 +339,10 @@ pub fn run() {
     // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS here. Both mechanisms apply independently
     // and duplicate/conflicting flags cause STATUS_ACCESS_VIOLATION on startup.
 
-    let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    #[cfg(not(test))]
+    let builder = builder.plugin(tauri_plugin_dialog::init());
+    let builder = builder
         .plugin(tauri_plugin_fs::init())
         .setup(|app| {
             let app_handle = app.handle().clone();
@@ -2783,6 +2784,7 @@ pub fn run() {
             commands::bee::bee_log_turn,
             commands::bee::bee_get_history,
             commands::bee::bee_log_event,
+            commands::bee::bee_log_voice_event,
             commands::bee::bee_get_pending_events,
             commands::bee::bee_dismiss_event,
             commands::bee::open_win_settings,

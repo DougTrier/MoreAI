@@ -40,7 +40,7 @@ const APP_PORTS: &[(u16, &str, &str, bool)] = &[
     (
         7864,
         "Voice Server",
-        "Coqui XTTS Voice Cloning server",
+        "Voice Studio service - XTTS cloning unavailable until the reviewed runtime ships",
         true,
     ),
     (

@@ -4,8 +4,8 @@ use crate::AppState;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::path::PathBuf;
 use tauri::{AppHandle, State};
-use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -151,6 +151,37 @@ pub async fn annotate_journal_entry(
     Ok(())
 }
 
+#[cfg(not(test))]
+fn pick_journal_export_path(
+    app: &AppHandle,
+    title: &str,
+    filter_name: &str,
+    extensions: &[&str],
+) -> Result<Option<PathBuf>, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    app.dialog()
+        .file()
+        .set_title(title)
+        .add_filter(filter_name, extensions)
+        .blocking_save_file()
+        .map(|path| {
+            path.into_path()
+                .map_err(|_| "Selected export path is not a filesystem path".to_string())
+        })
+        .transpose()
+}
+
+#[cfg(test)]
+fn pick_journal_export_path(
+    _app: &AppHandle,
+    _title: &str,
+    _filter_name: &str,
+    _extensions: &[&str],
+) -> Result<Option<PathBuf>, String> {
+    Err("Journal export dialog is unavailable in unit tests".to_string())
+}
+
 #[tauri::command]
 pub async fn export_journal_as_intent_training_data(
     state: State<'_, AppState>,
@@ -172,13 +203,9 @@ pub async fn export_journal_as_intent_training_data(
         jsonl.push('\n');
     }
 
-    if let Some(path) = app
-        .dialog()
-        .file()
-        .add_filter("JSONL", &["jsonl"])
-        .blocking_save_file()
+    if let Some(file_path) =
+        pick_journal_export_path(&app, "Export Intent Training Data", "JSONL", &["jsonl"])?
     {
-        let file_path = path.into_path().map_err(|_| "Invalid path".to_string())?;
         fs::write(&file_path, jsonl).map_err(|e| e.to_string())?;
         Ok(file_path.to_string_lossy().to_string())
     } else {
@@ -213,13 +240,9 @@ pub async fn export_journal(state: State<'_, AppState>, app: AppHandle) -> Resul
         md.push_str("\n---\n\n");
     }
 
-    if let Some(path) = app
-        .dialog()
-        .file()
-        .add_filter("Markdown", &["md"])
-        .blocking_save_file()
+    if let Some(file_path) =
+        pick_journal_export_path(&app, "Export Decision Journal", "Markdown", &["md"])?
     {
-        let file_path = path.into_path().map_err(|_| "Invalid path".to_string())?;
         fs::write(&file_path, md).map_err(|e| e.to_string())?;
         Ok(file_path.to_string_lossy().to_string())
     } else {

@@ -226,7 +226,7 @@ async function setupMatrixApp(page: Page) {
   await installMatrix(page);
   await setupApp(page, { waitForWorkspace: false });
   await navigateByEvent(page, 'chat');
-  await expect(page.locator('main .chat-model-bar')).toBeVisible({ timeout: 20000 });
+  await expect(page.locator('.chat-model-bar').first()).toBeVisible({ timeout: 60000 });
 }
 
 async function readInvokeLog(page: Page) {

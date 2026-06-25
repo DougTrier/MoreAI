@@ -2398,7 +2398,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
           )}
 
           <div data-testid="model-setup-download-safety" style={{ fontSize: 11, color: 'var(--color-text-dim)', lineHeight: 1.5 }}>
-            No download, model import, runtime repair, or hosted provider setup starts from this panel until you press an action button. Automated test harnesses are isolated from compiled release builds.
+            No download, model import, runtime repair, or hosted provider setup starts from this panel until you press an action button. A route that does not expose a safe pause/cancel control yet is shown without a fake pause/resume button. Automated test harnesses are isolated from compiled release builds.
           </div>
 
           {setupCenterStatus && (

@@ -15,7 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri               = { version = "2", features = ["protocol-asset"] }
+tauri               = { version = "2", default-features = false, features = ["wry", "compression", "dynamic-acl", "devtools", "protocol-asset"] }
 tauri-plugin-opener = "2"
 serde               = { version = "1", features = ["derive"] }
 serde_json          = "1"
@@ -104,35 +104,42 @@ smoke-tests = []
 [[bin]]
 name = "MoreAI"
 path = "src/main.rs"
+test = false
 
 [[bin]]
 name = "more-ai"
 path = "src/bin/more_ai.rs"
+test = false
 
 [[bin]]
 name = "smoke_test"
 path = "src/bin/smoke_test.rs"
 required-features = ["smoke-tests"]
+test = false
 
 [[bin]]
 name = "smoke_test_bridge"
 path = "src/bin/smoke_test_bridge.rs"
 required-features = ["smoke-tests"]
+test = false
 
 [[bin]]
 name = "copilot_test_harness"
 path = "src/bin/copilot_test_harness.rs"
 required-features = ["smoke-tests"]
+test = false
 
 [[bin]]
 name = "run_migrations"
 path = "src/bin/run_migrations.rs"
 required-features = ["smoke-tests"]
+test = false
 
 [[bin]]
 name = "test_gov"
 path = "src/bin/test_gov.rs"
 required-features = ["smoke-tests"]
+test = false
 
 [profile.release]
 opt-level     = 3

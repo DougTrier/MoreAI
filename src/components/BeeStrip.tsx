@@ -247,6 +247,29 @@ interface VoiceExchange {
   kind?: 'exchange' | 'pending' | 'reply' | 'system';
 }
 
+interface SpeechRecognitionAuditAlternative {
+  transcript: string;
+  normalized: string;
+  confidence: number | null;
+  score: number;
+  chosen: boolean;
+}
+
+interface DugBeeVoiceEventAudit {
+  requestId?: string | null;
+  eventType: string;
+  eventSource?: string;
+  rawTranscript?: string | null;
+  normalizedTranscript?: string | null;
+  alternatives?: SpeechRecognitionAuditAlternative[] | null;
+  accepted?: boolean | null;
+  decisionReason?: string | null;
+  actionKind?: string | null;
+  actionTarget?: string | null;
+  actionLabel?: string | null;
+  confidence?: number | null;
+}
+
 type BeeReminderKind = 'timer' | 'alarm';
 type BeeReminderStatus = 'active' | 'ringing';
 
@@ -2214,20 +2237,24 @@ function scoreSpeechAlternative(transcript: string, confidence: number): number 
   return score;
 }
 
-function getBestSpeechRecognitionText(result: SpeechRecognitionResult): string {
-  let bestText = '';
-  let bestScore = Number.NEGATIVE_INFINITY;
+function getSpeechRecognitionAlternatives(result: SpeechRecognitionResult): SpeechRecognitionAuditAlternative[] {
+  const alternatives: SpeechRecognitionAuditAlternative[] = [];
   for (let index = 0; index < result.length; index += 1) {
     const alternative = result[index];
     const transcript = alternative?.transcript?.trim() ?? '';
     if (!transcript) continue;
-    const score = scoreSpeechAlternative(transcript, alternative.confidence ?? 0);
-    if (score > bestScore) {
-      bestText = transcript;
-      bestScore = score;
-    }
+    const confidence = Number.isFinite(alternative.confidence) ? alternative.confidence : null;
+    alternatives.push({
+      transcript,
+      normalized: normalizeDugBeeVoiceTranscript(transcript),
+      confidence,
+      score: scoreSpeechAlternative(transcript, confidence ?? 0),
+      chosen: false,
+    });
   }
-  return normalizeDugBeeVoiceTranscript(bestText);
+  alternatives.sort((a, b) => b.score - a.score);
+  if (alternatives[0]) alternatives[0].chosen = true;
+  return alternatives;
 }
 
 const DUGBEE_SESSION_INTRO_KEY = 'more_ai_dugbee_intro_spoken_session';
@@ -2641,6 +2668,23 @@ export default function BeeStrip() {
   const unansweredAgentTurnsRef  = useRef(0);
   // Always-fresh reference to `speak` for async voice callbacks.
   const speakRef         = useRef<(text: string, options?: CoeSpeakOptions) => Promise<void>>(async () => {});
+  const logDugBeeVoiceEvent = useCallback((entry: DugBeeVoiceEventAudit) => {
+    invoke('bee_log_voice_event', {
+      sessionId: sessionId.current,
+      requestId: entry.requestId ?? null,
+      eventType: entry.eventType,
+      eventSource: entry.eventSource ?? 'voice',
+      rawTranscript: entry.rawTranscript ?? null,
+      normalizedTranscript: entry.normalizedTranscript ?? null,
+      alternativesJson: entry.alternatives ? JSON.stringify(entry.alternatives) : null,
+      accepted: entry.accepted ?? null,
+      decisionReason: entry.decisionReason ?? null,
+      actionKind: entry.actionKind ?? null,
+      actionTarget: entry.actionTarget ?? null,
+      actionLabel: entry.actionLabel ?? null,
+      confidence: entry.confidence ?? null,
+    }).catch(() => {});
+  }, []);
   const coeLatencyTurnRef = useRef<CoeLatencyTurnMeta | null>(null);
   const liveContextCacheRef = useRef<Map<string, { expiresAt: number; answer: CoeLiveContextAnswer }>>(new Map());
   const recentIntentsRef = useRef<CoeSessionIntentSummary[]>([]);
@@ -4732,6 +4776,17 @@ export default function BeeStrip() {
     const requestId = options.requestId ?? generateSessionId();
     const isCurrentBeeRequest = () => beeRequestSeqRef.current === requestSeq;
     const cleanedTrimmed = stripDugBeeAddress(trimmed);
+    if (options.source === 'voice') {
+      logDugBeeVoiceEvent({
+        requestId,
+        eventType: 'voice_router_started',
+        eventSource: 'router',
+        rawTranscript: trimmed,
+        normalizedTranscript: cleanedTrimmed,
+        accepted: true,
+        decisionReason: 'submitted_to_router',
+      });
+    }
     const isPotentialHandoffReply =
       isDugBeeContinuationReply(cleanedTrimmed) || isLikelyHandoffProviderReply(cleanedTrimmed);
     const isReplyToPendingDugBee =
@@ -5718,6 +5773,21 @@ export default function BeeStrip() {
         label: webShortcut.label,
         tab: 'webview',
       }));
+      if (options.source === 'voice') {
+        logDugBeeVoiceEvent({
+          requestId,
+          eventType: 'voice_action',
+          eventSource: 'router',
+          rawTranscript: trimmed,
+          normalizedTranscript: cleanedTrimmed,
+          accepted: true,
+          decisionReason: 'web_shortcut',
+          actionKind: 'navigation',
+          actionTarget: 'webview',
+          actionLabel: webShortcut.label,
+          confidence: 1.0,
+        });
+      }
       window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'webview' }));
       queueAiWebViewOpen({ url: webShortcut.url, label: webShortcut.label, source: 'dugbee' });
       setBeeState('happy');
@@ -5748,6 +5818,21 @@ export default function BeeStrip() {
         label,
         tab: tabId,
       }));
+      if (options.source === 'voice') {
+        logDugBeeVoiceEvent({
+          requestId,
+          eventType: 'voice_action',
+          eventSource: 'router',
+          rawTranscript: trimmed,
+          normalizedTranscript: cleanedTrimmed,
+          accepted: true,
+          decisionReason: 'quick_nav',
+          actionKind: 'navigation',
+          actionTarget: tabId,
+          actionLabel: label,
+          confidence: 1.0,
+        });
+      }
       window.dispatchEvent(new CustomEvent('navigate:tab', { detail: tabId }));
       setBeeState('happy');
       if (!isMuted && coeSpeakReplies) await speakWithRequest(`Taking you to ${label} now.`, { allowBargeIn: false });
@@ -5782,6 +5867,21 @@ export default function BeeStrip() {
         label: targetLabel,
         tab: tabId,
       }));
+      if (options.source === 'voice') {
+        logDugBeeVoiceEvent({
+          requestId,
+          eventType: 'voice_action',
+          eventSource: 'router',
+          rawTranscript: trimmed,
+          normalizedTranscript: cleanedTrimmed,
+          accepted: true,
+          decisionReason: 'ui_navigation_map',
+          actionKind: 'navigation',
+          actionTarget: tabId,
+          actionLabel: targetLabel,
+          confidence: 0.92,
+        });
+      }
       window.dispatchEvent(new CustomEvent('navigate:tab', { detail: tabId }));
       if (uiNavTarget.pointTarget) {
         window.setTimeout(() => {
@@ -6209,6 +6309,21 @@ export default function BeeStrip() {
         const label = NAV_LABELS[res.navigate_to] ?? res.navigate_to;
         const tabId = ROUTE_TO_TAB[res.navigate_to] ?? res.navigate_to;
         const navDoneResponse = t('bee.nav.done', 'Done! You\'re now in {label}.').replace('{label}', label);
+        if (options.source === 'voice') {
+          logDugBeeVoiceEvent({
+            requestId,
+            eventType: 'voice_action',
+            eventSource: 'router',
+            rawTranscript: trimmed,
+            normalizedTranscript: cleanedTrimmed,
+            accepted: true,
+            decisionReason: 'bee_response_navigate_to',
+            actionKind: 'navigation',
+            actionTarget: tabId,
+            actionLabel: label,
+            confidence: typeof res.confidence === 'number' ? res.confidence : null,
+          });
+        }
         window.dispatchEvent(new CustomEvent('navigate:tab', { detail: tabId }));
         setResponseText(navDoneResponse);
         markCoeFirstText();
@@ -6235,7 +6350,7 @@ export default function BeeStrip() {
       finishCoeLatencyTurn('failed');
       setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 3000);
     }
-  }, [appendVoiceLogEntry, applyDugBeeVisualAction, beeReminders, beeState, cancelDugBeeSpeechNow, clearPendingDugBeeReply, finishCoeLatencyTurn, hasActivePendingDugBeeReply, isMuted, markCoeFirstText, markTtsStartupStatus, pendingDugBeeReplyLabel, speak, syncPendingDugBeeReplyFromResponse]);
+  }, [appendVoiceLogEntry, applyDugBeeVisualAction, beeReminders, beeState, cancelDugBeeSpeechNow, clearPendingDugBeeReply, finishCoeLatencyTurn, hasActivePendingDugBeeReply, isMuted, logDugBeeVoiceEvent, markCoeFirstText, markTtsStartupStatus, pendingDugBeeReplyLabel, speak, syncPendingDugBeeReplyFromResponse]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') { handleSubmit(inputValue); setInputValue(''); }
@@ -6674,13 +6789,22 @@ export default function BeeStrip() {
       silenceStartRef.current = null;       // user spoke — reset silence tracking
       unansweredAgentTurnsRef.current = 0;  // user responded — reset session counter
       const finalParts: string[] = [];
+      const finalAlternatives: SpeechRecognitionAuditAlternative[] = [];
+      let finalConfidence: number | null = null;
       let interimText = '';
       for (let index = event.resultIndex; index < event.results.length; index += 1) {
         const result = event.results[index];
-        const bestText = getBestSpeechRecognitionText(result);
+        const alternatives = getSpeechRecognitionAlternatives(result);
+        const bestAlternative = alternatives[0];
+        const bestText = bestAlternative?.normalized ?? '';
         if (!bestText) continue;
-        if (result.isFinal) finalParts.push(bestText);
-        else interimText = bestText;
+        if (result.isFinal) {
+          finalParts.push(bestText);
+          finalAlternatives.push(...alternatives);
+          if (finalConfidence === null) finalConfidence = bestAlternative?.confidence ?? null;
+        } else {
+          interimText = bestText;
+        }
       }
       if (interimText) {
         latestInterimText = interimText;
@@ -6692,12 +6816,29 @@ export default function BeeStrip() {
       handledFinalResult = true;
       latestInterimText = '';
       setInputValue('');
+      const rawTranscript = finalAlternatives.filter(item => item.chosen).map(item => item.transcript).join(' ') || text;
+      logDugBeeVoiceEvent({
+        eventType: 'speech_final',
+        rawTranscript,
+        normalizedTranscript: text,
+        alternatives: finalAlternatives,
+        confidence: finalConfidence,
+      });
       const guardActive = Date.now() < voiceOutputGuardUntilRef.current
         || beeStateRef.current === 'speaking'
         || voiceConversationStateRef.current === 'speaking';
       if (text && (guardActive || isLikelyDugBeeEcho(text, currentSpokenTextRef.current))) {
         // Ignore DugBee's own speaker audio. Conversation mode remains enabled
         // and will reopen after the output guard expires.
+        logDugBeeVoiceEvent({
+          eventType: 'speech_ignored',
+          rawTranscript,
+          normalizedTranscript: text,
+          alternatives: finalAlternatives,
+          accepted: false,
+          decisionReason: guardActive ? 'dugbee_output_guard' : 'dugbee_echo',
+          confidence: finalConfidence,
+        });
         if (conversationModeRef.current) {
           silenceStartRef.current = Date.now();
           noSpeechRestart = true;
@@ -6708,6 +6849,15 @@ export default function BeeStrip() {
       const acceptsPendingContinuation = hasActivePendingDugBeeReply() && isDugBeeContinuationReply(text);
       if (!manual && conversationModeRef.current && !acceptsPendingContinuation && !shouldAcceptAutomaticVoiceTranscript(text)) {
         setIntentLabel('voice:ambient ignored');
+        logDugBeeVoiceEvent({
+          eventType: 'speech_ignored',
+          rawTranscript,
+          normalizedTranscript: text,
+          alternatives: finalAlternatives,
+          accepted: false,
+          decisionReason: 'ambient_not_directed',
+          confidence: finalConfidence,
+        });
         silenceStartRef.current = Date.now();
         noSpeechRestart = true;
         try { rec.stop(); } catch { stopListening(); }
@@ -6715,6 +6865,15 @@ export default function BeeStrip() {
       }
       if (text) {
         voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'speech_final');
+        logDugBeeVoiceEvent({
+          eventType: 'speech_accepted',
+          rawTranscript,
+          normalizedTranscript: text,
+          alternatives: finalAlternatives,
+          accepted: true,
+          decisionReason: acceptsPendingContinuation ? 'pending_reply' : 'voice_command',
+          confidence: finalConfidence,
+        });
         handleSubmit(text, { source: 'voice' });
         // If conversation mode is on, schedule mic reopen AFTER DugBee finishes speaking.
         // The actual reopen fires in the beeState speaking→idle useEffect below.
@@ -6802,6 +6961,7 @@ export default function BeeStrip() {
           ),
       );
       if (!handledFinalResult && latestInterimText && (!noSpeechRestart || acceptedAutomaticFallback)) {
+        const fallbackRawText = latestInterimText;
         const fallbackText = normalizeDugBeeVoiceTranscript(latestInterimText);
         latestInterimText = '';
         setInputValue('');
@@ -6809,6 +6969,14 @@ export default function BeeStrip() {
           const acceptsPendingFallback = hasActivePendingDugBeeReply() && isDugBeeContinuationReply(fallbackText);
           if (!manual && conversationModeRef.current && !acceptsPendingFallback && !shouldAcceptAutomaticVoiceTranscript(fallbackText)) {
             setIntentLabel('voice:ambient ignored');
+            logDugBeeVoiceEvent({
+              eventType: 'speech_ignored',
+              rawTranscript: fallbackRawText,
+              normalizedTranscript: fallbackText,
+              accepted: false,
+              decisionReason: 'ambient_not_directed_interim_fallback',
+              confidence: null,
+            });
             silenceStartRef.current = Date.now();
             noSpeechRestart = true;
             return;
@@ -6817,6 +6985,14 @@ export default function BeeStrip() {
           noSpeechRestart = false;
           silenceStartRef.current = null;
           voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'speech_final');
+          logDugBeeVoiceEvent({
+            eventType: 'speech_accepted',
+            rawTranscript: fallbackRawText,
+            normalizedTranscript: fallbackText,
+            accepted: true,
+            decisionReason: acceptsPendingFallback ? 'pending_reply_interim_fallback' : 'voice_command_interim_fallback',
+            confidence: null,
+          });
           handleSubmit(fallbackText, { source: 'voice' });
           if (conversationModeRef.current) convPendingRef.current = true;
         }
@@ -6854,7 +7030,7 @@ export default function BeeStrip() {
       setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 5000);
       stopListening();
     }
-  }, [isMuted, stopListening, handleSubmit, hasActivePendingDugBeeReply, t]);
+  }, [isMuted, stopListening, handleSubmit, hasActivePendingDugBeeReply, logDugBeeVoiceEvent, t]);
 
   // Keep ref current so the conv-mode auto-reopen can always call latest startPTT
   startPTTRef.current = startPTT;
@@ -7061,7 +7237,7 @@ export default function BeeStrip() {
   const displayText =
     effectiveState === 'thinking' ? '' :
     responseText                  ? responseText :
-    effectiveState === 'muted'    ? t('bee.placeholder.muted', 'Muted — I can still see you.') :
+    effectiveState === 'muted'    ? t('bee.placeholder.muted', 'Quiet mode is on - I will stay quiet until you need me.') :
     t('bee.placeholder', 'Ask Bee anything…');
   const responseClass = [
     'bee-response-text',

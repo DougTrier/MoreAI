@@ -3119,9 +3119,7 @@ fn is_local_model_recommendation_query(input: &str) -> bool {
         ],
     );
 
-    asks_for_recommendation
-        && mentions_model
-        && (mentions_local_model || mentions_system_context)
+    asks_for_recommendation && mentions_model && (mentions_local_model || mentions_system_context)
 }
 
 fn is_document_generation_query(input: &str) -> bool {
@@ -3828,6 +3826,57 @@ pub async fn bee_log_event(
     .execute(pool)
     .await
     .map_err(|e| format!("[Bee] bee_log_event failed: {e}"))?
+    .last_insert_rowid();
+    Ok(id)
+}
+
+/// Log one structured DugBee voice recognition/routing event.
+/// This is intentionally append-only: the UI can later build correction profiles
+/// from what was heard, why it was accepted/ignored, and which action ran.
+#[tauri::command]
+pub async fn bee_log_voice_event(
+    state: State<'_, AppState>,
+    session_id: String,
+    request_id: Option<String>,
+    event_type: String,
+    event_source: String,
+    raw_transcript: Option<String>,
+    normalized_transcript: Option<String>,
+    alternatives_json: Option<String>,
+    accepted: Option<bool>,
+    decision_reason: Option<String>,
+    action_kind: Option<String>,
+    action_target: Option<String>,
+    action_label: Option<String>,
+    confidence: Option<f64>,
+) -> Result<i64, String> {
+    let pool: &SqlitePool = &state.pool;
+    let accepted_int = accepted.map(|value| if value { 1_i64 } else { 0_i64 });
+    let id = sqlx::query(
+        r#"
+        INSERT INTO dugbee_voice_event_log
+            (session_id, request_id, event_type, event_source, raw_transcript,
+             normalized_transcript, alternatives_json, accepted, decision_reason,
+             action_kind, action_target, action_label, confidence)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "#,
+    )
+    .bind(&session_id)
+    .bind(&request_id)
+    .bind(&event_type)
+    .bind(&event_source)
+    .bind(&raw_transcript)
+    .bind(&normalized_transcript)
+    .bind(&alternatives_json)
+    .bind(accepted_int)
+    .bind(&decision_reason)
+    .bind(&action_kind)
+    .bind(&action_target)
+    .bind(&action_label)
+    .bind(confidence)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("[Bee] bee_log_voice_event failed: {e}"))?
     .last_insert_rowid();
     Ok(id)
 }
