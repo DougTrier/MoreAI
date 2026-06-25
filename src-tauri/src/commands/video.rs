@@ -324,7 +324,7 @@ fn find_model_dir(hf_base: &Path, model_name: &str) -> Option<PathBuf> {
     for entry in dir.flatten() {
         let name = entry.file_name().to_string_lossy().to_lowercase();
         if name.contains(&needle)
-            || needle.contains(&name.replace("__", "/").split('/').last().unwrap_or(""))
+            || needle.contains(&name.replace("__", "/").split('/').next_back().unwrap_or(""))
         {
             let p = entry.path();
             if p.is_dir() {

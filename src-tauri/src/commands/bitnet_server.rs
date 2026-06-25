@@ -337,8 +337,121 @@ pub fn list_bitnet_model_files() -> Vec<String> {
 /// Scan the local BitNet models directory and return every GGUF as a browser
 /// model entry. This surfaces models downloaded outside the app (manually
 /// placed in the directory or downloaded via terminal/browser).
+fn gguf_size_label(size_bytes: u64) -> String {
+    let size_mb = size_bytes as f64 / (1024.0 * 1024.0);
+    if size_mb >= 1024.0 {
+        format!("{:.1} GB", size_mb / 1024.0)
+    } else {
+        format!("{:.0} MB", size_mb)
+    }
+}
+
+fn gguf_source_label(source: &str) -> &'static str {
+    match source {
+        "lmstudio" => "LM Studio",
+        "huggingface_cache" => "HuggingFace cache",
+        "more_ai" => "More AI GGUF",
+        "local" => "BitNet folder",
+        _ => "local disk",
+    }
+}
+
+fn canonical_path_key(path: &std::path::Path) -> String {
+    path.canonicalize()
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .to_lowercase()
+}
+
+fn bitnet_scan_entry(
+    path: &std::path::Path,
+    source: &str,
+    runnable: bool,
+) -> Option<serde_json::Value> {
+    if !path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.eq_ignore_ascii_case("gguf"))
+        .unwrap_or(false)
+    {
+        return None;
+    }
+
+    let stem = path.file_stem().and_then(|s| s.to_str())?.to_string();
+    let size_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let size_mb = size_bytes / (1024 * 1024);
+    let source_label = gguf_source_label(source);
+    let description = if runnable {
+        format!("Installed BitNet GGUF - {}", path.display())
+    } else {
+        format!(
+            "Found in {source_label} - import this GGUF into More AI's BitNet models folder before starting the engine. {}",
+            path.display()
+        )
+    };
+    let id_prefix = if runnable { "local" } else { source };
+
+    Some(serde_json::json!({
+        "id":          format!("{}:{}", id_prefix, path.to_string_lossy()),
+        "tag":         if runnable { format!("local:{stem}") } else { format!("found:{stem}") },
+        "local_name":  stem,
+        "label":       stem,
+        "description": description,
+        "size_label":  gguf_size_label(size_bytes),
+        "ram_mb":      (size_mb / 2) as i64,
+        "source":      if runnable { "local" } else { source },
+        "source_label": source_label,
+        "path":        path.to_string_lossy().to_string(),
+        "runnable":    runnable,
+        "installed":   runnable
+    }))
+}
+
 #[tauri::command]
 pub fn scan_local_bitnet_models() -> Vec<serde_json::Value> {
+    let mut results = scan_local_bitnet_models_managed_only();
+    let managed_names = results
+        .iter()
+        .filter_map(|m| {
+            m.get("local_name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_lowercase())
+        })
+        .collect::<std::collections::HashSet<_>>();
+    let mut seen_external_paths = std::collections::HashSet::new();
+
+    for file in crate::commands::gguf_manager::scan_known_gguf_locations() {
+        let path = std::path::PathBuf::from(&file.path);
+        let key = canonical_path_key(&path);
+        if seen_external_paths.contains(&key) {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if managed_names.contains(&stem.to_lowercase()) {
+            continue;
+        }
+        if let Some(value) = bitnet_scan_entry(&path, &file.source, false) {
+            seen_external_paths.insert(key);
+            results.push(value);
+        }
+    }
+
+    results.sort_by(|a, b| {
+        let a_runnable = a.get("runnable").and_then(|v| v.as_bool()).unwrap_or(true);
+        let b_runnable = b.get("runnable").and_then(|v| v.as_bool()).unwrap_or(true);
+        b_runnable.cmp(&a_runnable).then_with(|| {
+            let a_name = a.get("local_name").and_then(|v| v.as_str()).unwrap_or("");
+            let b_name = b.get("local_name").and_then(|v| v.as_str()).unwrap_or("");
+            a_name.to_lowercase().cmp(&b_name.to_lowercase())
+        })
+    });
+
+    results
+}
+
+fn scan_local_bitnet_models_managed_only() -> Vec<serde_json::Value> {
     let dir = models_dir();
     let mut results = Vec::new();
     let entries = match std::fs::read_dir(&dir) {

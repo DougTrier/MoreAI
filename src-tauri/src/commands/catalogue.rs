@@ -509,7 +509,7 @@ fn row_manifest_keys(row: &CatalogueDbRow) -> Vec<String> {
         keys.push(repo.clone());
         keys.push(slug(repo));
         keys.push(compact_key(repo));
-        if let Some(model) = repo.split('/').last() {
+        if let Some(model) = repo.split('/').next_back() {
             keys.push(model.to_string());
             keys.push(slug(model));
             keys.push(compact_key(model));
@@ -1990,7 +1990,7 @@ fn push_model_lookup_keys(keys: &mut HashSet<String>, value: &str) {
         keys.insert(compact_key(&format!("{family}{tag}")));
     }
 
-    if let Some(last) = trimmed.split('/').last() {
+    if let Some(last) = trimmed.split('/').next_back() {
         keys.insert(last.to_ascii_lowercase());
         keys.insert(slug(last));
         keys.insert(compact_key(last));
@@ -2045,6 +2045,58 @@ fn online_route_supports_tools(provider_type: &str) -> bool {
         provider_type,
         "anthropic" | "openai" | "openrouter" | "google" | "deepseek" | "mistral" | "xai" | "groq"
     )
+}
+
+#[derive(Deserialize)]
+struct OllamaTagsResponse {
+    models: Vec<OllamaTagEntry>,
+}
+
+#[derive(Deserialize)]
+struct OllamaTagEntry {
+    name: String,
+}
+
+fn ollama_tag_matches_model_name(tag: &str, model_name: &str) -> bool {
+    let tag = tag.trim();
+    let model_name = model_name.trim();
+    tag.eq_ignore_ascii_case(model_name)
+        || (!model_name.contains(':') && tag.eq_ignore_ascii_case(&format!("{model_name}:latest")))
+}
+
+async fn live_ollama_model_names() -> Option<Vec<String>> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+        .ok()?;
+    let tags = client
+        .get(format!("{}/api/tags", super::ollama_server::OLLAMA_BASE))
+        .send()
+        .await
+        .ok()?
+        .json::<OllamaTagsResponse>()
+        .await
+        .ok()?;
+    Some(tags.models.into_iter().map(|model| model.name).collect())
+}
+
+fn format_installed_ollama_tags(tags: &[String]) -> String {
+    if tags.is_empty() {
+        return "No live Ollama tags were returned.".to_string();
+    }
+    let mut sorted = tags.to_vec();
+    sorted.sort_by_key(|tag| tag.to_ascii_lowercase());
+    let shown = sorted
+        .iter()
+        .take(8)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if sorted.len() > 8 {
+        format!("{shown}, and {} more", sorted.len() - 8)
+    } else {
+        shown
+    }
 }
 
 fn evidence_supports(status: &str) -> bool {
@@ -2757,6 +2809,47 @@ async fn build_ide_model_tool_readiness(
     };
     let is_local = is_local_llm_route(&selected);
 
+    if selected.provider_type == "ollama" {
+        if let Some(installed_tags) = live_ollama_model_names().await {
+            if !installed_tags
+                .iter()
+                .any(|tag| ollama_tag_matches_model_name(tag, &selected.model_name))
+            {
+                let installed_summary = format_installed_ollama_tags(&installed_tags);
+                let display_name = selected.display_name.clone();
+                let model_name = selected.model_name.clone();
+                let display_name_for_message = display_name.clone();
+                return Ok(IdeModelToolReadiness {
+                    model_id: selected.id,
+                    display_name,
+                    model_name: model_name.clone(),
+                    provider_type: selected.provider_type,
+                    source_class: selected.source_class,
+                    registry_profile_id: profile_id,
+                    mode_label: "Ollama tag missing".to_string(),
+                    ide_tool_mode: "not_installed".to_string(),
+                    tool_calling_status: "not_installed".to_string(),
+                    certification_level: "not_installed".to_string(),
+                    can_start_agent: false,
+                    can_write: false,
+                    warning_required: true,
+                    warning_title: "Ollama model tag is not installed".to_string(),
+                    warning_message: format!(
+                        "More AI has a registry entry for '{}', but the running Ollama server does not list the exact tag '{}'. Select an installed tag or pull/import this model first.",
+                        display_name_for_message, model_name
+                    ),
+                    evidence_label: format!("Live Ollama tags: {installed_summary}."),
+                    evidence_notes: Some(
+                        "Being visible in More AI means the model is known to the registry; Agent Mode still needs the exact runnable Ollama tag to exist in /api/tags.".to_string(),
+                    ),
+                    recommended_local_model,
+                    recommended_online_model,
+                    fallback_action_label: "Switch to Chat Coding".to_string(),
+                });
+            }
+        }
+    }
+
     if !is_local {
         let supports_tools = online_route_supports_tools(&selected.provider_type);
         let mode_label = if supports_tools {
@@ -2865,23 +2958,23 @@ async fn build_ide_model_tool_readiness(
         )
     } else if native_source_reported {
         (
-            "Native Tool Agent (unverified)",
+            "Agent Trial (source-reported tools)",
             "source_reported_unverified",
             true,
-            false,
             true,
-            "The source reports tool support, but this exact local route has not passed More AI's IDE probe.",
-            "This model can code in chat, but it is not certified to use IDE tools. Use read-only Agent Mode only after review, or switch to Chat Coding.",
+            true,
+            "The source reports tool support, but this exact local route has not yet proved itself in the IDE.",
+            "This model is not pre-certified, but you can test it directly in Agent Mode. If it fails, More AI will ask whether to remember it as chat-coding only.",
         )
     } else {
         (
-            "Chat Coding",
-            "chat_only",
-            false,
-            false,
+            "Agent Trial (unverified)",
+            "unverified_agent_trial",
             true,
-            "No native-tool or guarded-fallback evidence is registered for this local model.",
-            "This model can code in chat, but it is not certified to use IDE tools. Switch to Chat Coding mode or choose a certified tool-capable model.",
+            true,
+            true,
+            "No prior IDE tool evidence is registered for this local model.",
+            "This model has not been tested in the IDE yet. You can try Agent Mode now; if it fails, More AI will ask whether to remember it as chat-coding only.",
         )
     };
 
@@ -2900,7 +2993,7 @@ async fn build_ide_model_tool_readiness(
         can_write,
         warning_required,
         warning_title: if can_start_agent {
-            "IDE tool certification needed".to_string()
+            "IDE tool support is unverified".to_string()
         } else {
             "Use Chat Coding for this model".to_string()
         },
@@ -3182,8 +3275,7 @@ async fn build_dugbee_model_recommendation_cards(
         "Use Online Instead",
     );
 
-    let mut category_winners = Vec::new();
-    for card in [
+    let category_winners: Vec<_> = [
         local_recommendation_card("local-chat", local_chat.as_ref(), "Chat", "Install"),
         local_recommendation_card("local-tools", local_tools.as_ref(), "Tool Agent", "Install"),
         local_recommendation_card("local-code", local_code.as_ref(), "Coding", "Install"),
@@ -3215,11 +3307,10 @@ async fn build_dugbee_model_recommendation_cards(
             "Online Vision",
             "Use Online Instead",
         ),
-    ] {
-        if let Some(card) = card {
-            category_winners.push(card);
-        }
-    }
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
 
     let summary = format!(
         "I checked your Local Model Registry and online catalog against this hardware: {hardware_summary}"
@@ -3465,7 +3556,7 @@ async fn refresh_from_hf(
         // Author/model-name split for label
         let label =
             m.id.split('/')
-                .last()
+                .next_back()
                 .unwrap_or(&m.id)
                 .replace(['-', '_'], " ")
                 .split_whitespace()

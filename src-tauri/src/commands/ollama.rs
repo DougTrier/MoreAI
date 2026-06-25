@@ -836,7 +836,7 @@ pub fn run_ollama_pull_in_terminal(model_name: String, local_name: String) -> Re
         let hf_repo = model_name.trim_start_matches("hf.co/");
         let safe_name = if local_name.is_empty() {
             // Derive a clean name: take last path segment, strip -GGUF suffix, lowercase
-            let base = hf_repo.split('/').last().unwrap_or(hf_repo);
+            let base = hf_repo.split('/').next_back().unwrap_or(hf_repo);
             base.trim_end_matches("-GGUF")
                 .trim_end_matches("-gguf")
                 .to_lowercase()

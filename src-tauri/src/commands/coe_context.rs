@@ -85,7 +85,7 @@ pub fn get_coe_block() -> Option<String> {
     let mut parts = vec![format!("Active tab: {}", tab_label(&active_tab))];
 
     if let Some(ref file) = ide_file {
-        let short = file.split(['/', '\\']).last().unwrap_or(file.as_str());
+        let short = file.split(['/', '\\']).next_back().unwrap_or(file.as_str());
         match ide_line {
             Some(line) => parts.push(format!("IDE file: {} (line {})", short, line)),
             None => parts.push(format!("IDE file: {}", short)),

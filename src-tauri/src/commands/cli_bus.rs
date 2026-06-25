@@ -1335,7 +1335,7 @@ pub async fn cli_approve(
                         tokio::spawn(async move {
                             crate::commands::behavior_tracker::update_behavior_from_session_inner(
                                 &pool_bt,
-                                &[agent_bt.clone()],
+                                std::slice::from_ref(&agent_bt),
                                 Some(&agent_bt),
                                 None,
                                 None,

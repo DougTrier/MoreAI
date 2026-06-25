@@ -162,14 +162,25 @@ struct AasShellResponse {
     submodels: Option<Vec<serde_json::Value>>,
 }
 
+/// `accept_self_signed` must be explicitly `true` by callers that connect to
+/// industrial equipment with self-signed TLS certificates. When `true`, a
+/// warning is emitted so the bypass appears in logs/traces. Default is `false`.
 async fn fetch_aas_shells(
     url: &str,
     auth_type: &str,
     auth_value: &str,
+    accept_self_signed: bool,
 ) -> Result<Vec<serde_json::Value>, String> {
+    if accept_self_signed {
+        tracing::warn!(
+            url = url,
+            "TLS certificate verification disabled for AAS connection — \
+             acceptable only for industrial equipment with self-signed certs"
+        );
+    }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
-        .danger_accept_invalid_certs(true) // industrial networks often use self-signed certs
+        .danger_accept_invalid_certs(accept_self_signed)
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -370,7 +381,7 @@ pub async fn test_aas_connection(
     let auth_type: String = row.try_get("auth_type").unwrap_or_default();
     let auth_value: String = row.try_get("auth_value").unwrap_or_default();
 
-    match fetch_aas_shells(&url, &auth_type, &auth_value).await {
+    match fetch_aas_shells(&url, &auth_type, &auth_value, true).await {
         Ok(shells) => Ok(serde_json::json!({
             "ok": true,
             "shell_count": shells.len(),
@@ -399,7 +410,7 @@ pub async fn sync_aas_assets(
     let auth_type: String = row.try_get("auth_type").unwrap_or_default();
     let auth_value: String = row.try_get("auth_value").unwrap_or_default();
 
-    let shells = fetch_aas_shells(&url, &auth_type, &auth_value).await?;
+    let shells = fetch_aas_shells(&url, &auth_type, &auth_value, true).await?;
     let now = chrono::Utc::now()
         .format("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string();

@@ -166,30 +166,29 @@ pub fn register_owned_process(port: u16, pid: u32, label: &str) {
     if pid == 0 || is_user_managed_port(port) {
         return;
     }
-    owned_processes().lock().unwrap().insert(
-        port,
-        OwnedProcess {
-            pid,
-            label: label.to_string(),
-        },
-    );
+    if let Ok(mut owned) = owned_processes().lock() {
+        owned.insert(port, OwnedProcess { pid, label: label.to_string() });
+    } else {
+        eprintln!("[port_manager] owned_processes lock poisoned; skipping register for pid {pid}");
+    }
 }
 
 pub fn release_owned_process(port: u16, pid: u32) {
-    let mut owned = owned_processes().lock().unwrap();
-    if owned.get(&port).is_some_and(|process| process.pid == pid) {
-        owned.remove(&port);
+    if let Ok(mut owned) = owned_processes().lock() {
+        if owned.get(&port).is_some_and(|process| process.pid == pid) {
+            owned.remove(&port);
+        }
+    } else {
+        eprintln!("[port_manager] owned_processes lock poisoned; skipping release for port {port}");
     }
 }
 
 pub fn can_kill_port(port: u16, pid: Option<u32>) -> bool {
     pid.is_some_and(|pid| {
-        ownership_matches(
-            &owned_processes().lock().unwrap(),
-            port,
-            pid,
-            std::process::id(),
-        )
+        owned_processes()
+            .lock()
+            .map(|owned| ownership_matches(&owned, port, pid, std::process::id()))
+            .unwrap_or(false)
     })
 }
 
@@ -312,11 +311,17 @@ fn kill_pid(pid: u32) -> bool {
 /// Returns the count of PIDs successfully killed.
 pub fn kill_all_app_ports() -> usize {
     let our_pid = std::process::id();
-    let owned = owned_processes().lock().unwrap().clone();
+    let owned = match owned_processes().lock() {
+        Ok(guard) => guard.clone(),
+        Err(e) => {
+            eprintln!("[port_manager] owned_processes lock poisoned in kill_all_app_ports: {e}");
+            return 0;
+        }
+    };
     let mut killed = 0;
     for (port, process) in owned {
         if !ownership_matches(
-            &owned_processes().lock().unwrap(),
+            &owned_processes().lock().unwrap_or_else(|e| e.into_inner()),
             port,
             process.pid,
             our_pid,

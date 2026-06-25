@@ -117,6 +117,36 @@ interface IdeModelToolReadiness {
   fallback_action_label: string;
 }
 
+interface ChatOnlyModelPrompt {
+  modelId: string;
+  modelName: string;
+  reason: 'failure' | 'marked';
+  message: string;
+}
+
+const IDE_CHAT_ONLY_MODEL_STORAGE_KEY = 'ide_chat_only_model_ids';
+
+function readChatOnlyModelIds(): string[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(IDE_CHAT_ONLY_MODEL_STORAGE_KEY) ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeChatOnlyModelIds(ids: string[]) {
+  localStorage.setItem(IDE_CHAT_ONLY_MODEL_STORAGE_KEY, JSON.stringify(Array.from(new Set(ids))));
+}
+
+function rememberChatOnlyModel(modelId: string) {
+  writeChatOnlyModelIds([...readChatOnlyModelIds(), modelId]);
+}
+
+function forgetChatOnlyModel(modelId: string) {
+  writeChatOnlyModelIds(readChatOnlyModelIds().filter(id => id !== modelId));
+}
+
 const CONDUCTOR_WORKER_LIMIT = 5;
 const CONDUCTOR_MAX_OPENROUTER_WORKERS = 1;
 const CONDUCTOR_MIN_WORKERS_BY_TIER: Record<ConductorTier, number> = {
@@ -1877,6 +1907,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const agentToolNamesByCallIdRef = useRef<Map<string, string>>(new Map());
   const [agentRunning, setAgentRunning] = useState(false);
   const [agentRunNotice, setAgentRunNotice] = useState<{ kind: 'done' | 'error'; text: string } | null>(null);
+  const [chatOnlyModelPrompt, setChatOnlyModelPrompt] = useState<ChatOnlyModelPrompt | null>(null);
   const [ideToolReadinessWarning, setIdeToolReadinessWarning] = useState<IdeModelToolReadiness | null>(null);
   const ideToolReadinessOverrideRef = useRef<string | null>(null);
   const [agentInterruptCheckpoint, setAgentInterruptCheckpoint] = useState<CoeAgentInterruptCheckpoint | null>(null);
@@ -2482,6 +2513,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const activeSessionIdRef = useRef<string | null>(null);
   const [allModels, setAllModels] = useState<ModelRecord[]>([]);
   const modelsRef = useRef<ModelRecord[]>([]);
+  const [ideOllamaPullStatus, setIdeOllamaPullStatus] = useState<string | null>(null);
   const [swarmActiveModelIds, setSwarmActiveModelIds] = useState<Set<string>>(new Set());
   const swarmModelIdsRef = useRef<{ local: Set<string>; online: Set<string> }>({ local: new Set(), online: new Set() });
   const [ideMessages, setIdeMessages] = useState<IdeMessage[]>(() => {
@@ -3550,6 +3582,37 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     load();
     const unlisten = listen('models:updated', load);
     return () => { unlisten.then(f => f()); };
+  }, []);
+
+  useEffect(() => {
+    const unlistenProgress = listen<{ model: string; status?: string; percent?: number | null; done?: boolean; error?: string | null }>('ollama:pull_progress', ev => {
+      const payload = ev.payload;
+      if (!payload?.model) return;
+      if (payload.error) {
+        setIdeOllamaPullStatus(`Pull failed for ${payload.model}: ${payload.error}`);
+        return;
+      }
+      if (payload.done || payload.status === 'success') {
+        setIdeOllamaPullStatus(`Installed ${payload.model}. Refreshing local models...`);
+        setIdeToolReadinessWarning(null);
+        return;
+      }
+      const pct = typeof payload.percent === 'number' ? ` ${Math.round(payload.percent)}%` : '';
+      setIdeOllamaPullStatus(`Pulling ${payload.model}${pct}${payload.status ? ` - ${payload.status}` : ''}`);
+    });
+    const unlistenError = listen<{ model: string; error: string }>('ollama:pull:error', ev => {
+      if (ev.payload?.model) {
+        setIdeOllamaPullStatus(`Pull failed for ${ev.payload.model}: ${ev.payload.error}`);
+      }
+    });
+    const unlistenComplete = listen('ollama:pull:queue:complete', () => {
+      setIdeOllamaPullStatus(prev => prev?.startsWith('Installed ') ? prev : 'Ollama pull queue complete.');
+    });
+    return () => {
+      unlistenProgress.then(f => f());
+      unlistenError.then(f => f());
+      unlistenComplete.then(f => f());
+    };
   }, []);
 
   useEffect(() => { modelsRef.current = allModels; }, [allModels]);
@@ -5623,6 +5686,22 @@ Rules:
     if (activeIdeModelIds.length === 0) { setSendError('Select at least one model in the model bar.'); return; }
     const modelId = activeIdeModelIds[0];
     const runModelName = allModels.find(m => m.id === modelId)?.model_name ?? '';
+    const runModelLabel = runModelName || allModels.find(m => m.id === modelId)?.display_name || modelId;
+
+    if (!agentRunning && readChatOnlyModelIds().includes(modelId)) {
+      setChatOnlyModelPrompt({
+        modelId,
+        modelName: runModelLabel,
+        reason: 'marked',
+        message: `${runModelLabel} is marked as Chat Coding only from a previous failed Agent Mode test.`,
+      });
+      setAgentRunNotice({
+        kind: 'error',
+        text: `${runModelLabel} is marked Chat Coding only. You can switch to Chat Coding or clear the marker and test Agent Mode again.`,
+      });
+      setSendError(null);
+      return;
+    }
 
     // ── B1-3: Large context confirmation (> 50K estimated tokens) ─────────
     if (!skipLargeContextCheck && !agentRunning) {
@@ -5669,6 +5748,7 @@ Rules:
     setPromptText('');
     setSendError(null);
     setAgentRunNotice(null);
+    setChatOnlyModelPrompt(null);
 
     // B2-2: Auto-detect audit/review prompts → enable Plan First for this send only
     // FAIL-04: Do NOT call setPlanFirst(true) — that persists to localStorage and sticks
@@ -5874,6 +5954,7 @@ Rules:
         }
         // B2-1: If this was a plan-first run with no tool calls → show Proceed/Edit buttons
         setAgentRunNotice({ kind: 'done', text: `Agent finished: ${ev.payload.tool_calls_made} tool calls across ${ev.payload.turns_made} turns.` });
+        setChatOnlyModelPrompt(null);
         if (shouldPlanFirst && ev.payload.tool_calls_made === 0) {
           setPlanAwaitingApproval(true);
         }
@@ -5931,9 +6012,16 @@ Rules:
           cleanup();
           return;
         }
+        const parsedAgentError = parseTrierError(ev.payload.message);
         setSendError(ev.payload.message);
         setAgentRunning(false);
-        setAgentRunNotice({ kind: 'error', text: `Agent failed: ${ev.payload.message}` });
+        setAgentRunNotice({ kind: 'error', text: `Agent failed: ${parsedAgentError.message}` });
+        setChatOnlyModelPrompt({
+          modelId,
+          modelName: runModelName || agentModelName || modelId,
+          reason: 'failure',
+          message: parsedAgentError.message,
+        });
         recordModelCompetency(runModelName || agentModelName || modelId, {
           toolCalls: agentToolCallCountRef.current,
           edits: agentMessagesRef.current.flatMap(m => m.toolCalls ?? []).filter(tc => tc.tool_name === 'write_file' && !tc.is_error).length,
@@ -7352,17 +7440,58 @@ Rules:
 
       {agentRunNotice && (
         <div className={`ide-agent-run-notice ide-agent-run-notice--${agentRunNotice.kind}`}>
-          <span>{agentRunNotice.text}</span>
-          {agentRunNotice.kind === 'error' && (
-            <button
-              onClick={() => {
-                setPromptText(`Repair the failed agent run and continue from the last safe checkpoint. Failure: ${agentRunNotice.text}`);
-                setCenterView('agent');
-              }}
-            >
-              Repair and Continue
-            </button>
-          )}
+          <div className="ide-agent-run-notice__copy">
+            <span>{agentRunNotice.text}</span>
+            {chatOnlyModelPrompt && agentRunNotice.kind === 'error' && (
+              <small>
+                {chatOnlyModelPrompt.reason === 'marked'
+                  ? `${chatOnlyModelPrompt.modelName} is currently remembered as Chat Coding only.`
+                  : `Did ${chatOnlyModelPrompt.modelName} fail this Agent Mode test? You decide whether to remember it as Chat Coding only.`}
+              </small>
+            )}
+          </div>
+          <div className="ide-agent-run-notice__actions">
+            {agentRunNotice.kind === 'error' && (
+              <button
+                onClick={() => {
+                  setPromptText(`Repair the failed agent run and continue from the last safe checkpoint. Failure: ${agentRunNotice.text}`);
+                  setCenterView('agent');
+                }}
+              >
+                Repair and Continue
+              </button>
+            )}
+            {chatOnlyModelPrompt && agentRunNotice.kind === 'error' && (
+              <>
+                <button
+                  onClick={() => {
+                    rememberChatOnlyModel(chatOnlyModelPrompt.modelId);
+                    setAgentSubMode('chat');
+                    setChatOnlyModelPrompt(null);
+                    setIdeToolReadinessWarning(null);
+                    setAgentRunNotice({
+                      kind: 'done',
+                      text: `${chatOnlyModelPrompt.modelName} will use Chat Coding until you clear that choice.`,
+                    });
+                  }}
+                >
+                  Use Chat Coding
+                </button>
+                <button
+                  onClick={() => {
+                    forgetChatOnlyModel(chatOnlyModelPrompt.modelId);
+                    setChatOnlyModelPrompt(null);
+                    setAgentRunNotice({
+                      kind: 'done',
+                      text: `${chatOnlyModelPrompt.modelName} can keep testing Agent Mode.`,
+                    });
+                  }}
+                >
+                  Keep Testing Agent Mode
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
 
@@ -9659,6 +9788,11 @@ Rules:
                 {ideToolReadinessWarning.evidence_label}
                 {ideToolReadinessWarning.evidence_notes ? ` ${ideToolReadinessWarning.evidence_notes}` : ''}
               </p>
+              {ideOllamaPullStatus && (
+                <p className="ide-tool-readiness-banner__evidence">
+                  {ideOllamaPullStatus}
+                </p>
+              )}
               {(ideToolReadinessWarning.recommended_local_model || ideToolReadinessWarning.recommended_online_model) && (
                 <div className="ide-tool-readiness-banner__suggestions">
                   {ideToolReadinessWarning.recommended_local_model && (
@@ -9686,6 +9820,23 @@ Rules:
                   Turn Off Write Files
                 </button>
               )}
+              {ideToolReadinessWarning.certification_level === 'not_installed'
+                && ideToolReadinessWarning.provider_type === 'ollama'
+                && ideToolReadinessWarning.model_name && (
+                <button
+                  type="button"
+                  className="ide-tool-readiness-banner__continue"
+                  onClick={() => {
+                    setIdeOllamaPullStatus(`Starting Ollama pull for ${ideToolReadinessWarning.model_name}...`);
+                    invoke('pull_ollama_model_queue', { models: [ideToolReadinessWarning.model_name] })
+                      .catch(error => {
+                        setIdeOllamaPullStatus(`Pull failed for ${ideToolReadinessWarning.model_name}: ${String(error)}`);
+                      });
+                  }}
+                >
+                  Pull Exact Tag
+                </button>
+              )}
               {ideToolReadinessWarning.can_start_agent && (!agentAllowWrite || ideToolReadinessWarning.can_write) && (
                 <button
                   type="button"
@@ -9698,6 +9849,9 @@ Rules:
                 >
                   {ideToolReadinessWarning.certification_level === 'guarded_tool_fallback'
                     ? 'Continue With Guarded Fallback'
+                    : ideToolReadinessWarning.certification_level === 'unverified_agent_trial'
+                      || ideToolReadinessWarning.certification_level === 'source_reported_unverified'
+                    ? 'Test In Agent Mode'
                     : 'Continue Read-Only'}
                 </button>
               )}

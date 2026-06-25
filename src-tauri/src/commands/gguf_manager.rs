@@ -112,10 +112,24 @@ fn lmstudio_model_dirs() -> Vec<std::path::PathBuf> {
     // Default LM Studio model path on Windows
     if let Some(home) = dirs::home_dir() {
         dirs.push(home.join(".lmstudio").join("models"));
+        // Current LM Studio builds keep downloaded models in this cache path.
+        dirs.push(home.join(".cache").join("lm-studio").join("models"));
         // LM Studio also sometimes uses this path
         dirs.push(
             home.join("AppData")
                 .join("Roaming")
+                .join("LM Studio")
+                .join("models"),
+        );
+        dirs.push(
+            home.join("AppData")
+                .join("Local")
+                .join("LM-Studio")
+                .join("models"),
+        );
+        dirs.push(
+            home.join("AppData")
+                .join("Local")
                 .join("LM Studio")
                 .join("models"),
         );
@@ -124,6 +138,43 @@ fn lmstudio_model_dirs() -> Vec<std::path::PathBuf> {
         dirs.push(home.join("LMStudio").join("models"));
     }
 
+    dirs.into_iter().filter(|p| p.exists()).collect()
+}
+
+fn lmstudio_download_manifest_files() -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        files.push(home.join(".cache").join("lm-studio").join("downloads.json"));
+        files.push(home.join(".lmstudio").join("downloads.json"));
+        files.push(
+            home.join("AppData")
+                .join("Roaming")
+                .join("LM Studio")
+                .join("downloads.json"),
+        );
+        files.push(
+            home.join("AppData")
+                .join("Local")
+                .join("LM-Studio")
+                .join("downloads.json"),
+        );
+    }
+    files.into_iter().filter(|p| p.exists()).collect()
+}
+
+fn lmstudio_external_gguf_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        // LM Studio can target HuggingFace downloads into this Ollama-shaped
+        // library tree when browsing GGUF repos.
+        dirs.push(
+            home.join(".ollama")
+                .join("models")
+                .join("manifests")
+                .join("registry.ollama.ai")
+                .join("library"),
+        );
+    }
     dirs.into_iter().filter(|p| p.exists()).collect()
 }
 
@@ -175,6 +226,65 @@ fn scan_dir_for_ggufs(dir: &std::path::Path, source: &str) -> Vec<LocalGgufFile>
                 source: source.to_string(),
                 already_in_ollama: false, // filled in by caller
             });
+        }
+    }
+    results
+}
+
+fn local_gguf_from_path(path: &std::path::Path, source: &str) -> Option<LocalGgufFile> {
+    if path.extension().and_then(|e| e.to_str()) != Some("gguf") {
+        return None;
+    }
+    if !path.exists() {
+        return None;
+    }
+    let metadata = std::fs::metadata(path).ok()?;
+    let filename = path.file_name()?.to_str()?.to_string();
+    Some(LocalGgufFile {
+        path: path.to_string_lossy().to_string(),
+        filename: filename.clone(),
+        display_name: make_display_name(&filename),
+        size_bytes: metadata.len(),
+        size_mb: (metadata.len() as f64) / (1024.0 * 1024.0),
+        source: source.to_string(),
+        already_in_ollama: false,
+    })
+}
+
+fn scan_lmstudio_download_manifest() -> Vec<LocalGgufFile> {
+    let mut results = Vec::new();
+    for manifest in lmstudio_download_manifest_files() {
+        let Ok(text) = std::fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        for key in ["endedDownloadsMap", "downloadsMap"] {
+            let Some(entries) = json.get(key).and_then(|v| v.as_array()) else {
+                continue;
+            };
+            for entry in entries {
+                let Some(details) = entry.as_array().and_then(|pair| pair.get(1)) else {
+                    continue;
+                };
+                let completed = details
+                    .get("status")
+                    .and_then(|s| s.get("endReason"))
+                    .and_then(|v| v.as_str())
+                    .map(|reason| reason == "completed")
+                    .unwrap_or(false);
+                if key == "endedDownloadsMap" && !completed {
+                    continue;
+                }
+                let Some(target_path) = details.get("targetPath").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let path = std::path::PathBuf::from(target_path);
+                if let Some(file) = local_gguf_from_path(&path, "lmstudio") {
+                    results.push(file);
+                }
+            }
         }
     }
     results
@@ -248,6 +358,33 @@ async fn get_ollama_model_names() -> Vec<String> {
         .collect()
 }
 
+pub(crate) fn scan_known_gguf_locations() -> Vec<LocalGgufFile> {
+    let mut all: Vec<LocalGgufFile> = Vec::new();
+
+    for dir in lmstudio_model_dirs() {
+        all.extend(scan_dir_for_ggufs(&dir, "lmstudio"));
+    }
+    for dir in lmstudio_external_gguf_dirs() {
+        all.extend(scan_dir_for_ggufs(&dir, "lmstudio"));
+    }
+    all.extend(scan_lmstudio_download_manifest());
+
+    for dir in huggingface_cache_dirs() {
+        all.extend(scan_dir_for_ggufs(&dir, "huggingface_cache"));
+    }
+
+    let more_ai_dir = more_ai_gguf_dir();
+    if more_ai_dir.exists() {
+        all.extend(scan_dir_for_ggufs(&more_ai_dir, "more_ai"));
+    }
+
+    all.sort_by(|a, b| a.path.cmp(&b.path));
+    all.dedup_by(|a, b| a.path == b.path);
+    all.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+
+    all
+}
+
 // ── Tauri Commands ────────────────────────────────────────────────────────────
 
 /// Scan all known local GGUF locations: LM Studio, HuggingFace cache,
@@ -257,58 +394,18 @@ async fn get_ollama_model_names() -> Vec<String> {
 pub async fn scan_local_gguf_files() -> Result<Vec<LocalGgufFile>, String> {
     let ollama_names = get_ollama_model_names().await;
 
-    let mut all: Vec<LocalGgufFile> = Vec::new();
-
-    for dir in lmstudio_model_dirs() {
-        let mut files = scan_dir_for_ggufs(&dir, "lmstudio");
-        for f in &mut files {
-            let base = f
-                .filename
-                .trim_end_matches(".gguf")
-                .to_lowercase()
-                .replace(['_', '.'], "-");
-            f.already_in_ollama = ollama_names.iter().any(|n| {
-                n.to_lowercase().replace(['_', '.'], "-").contains(&base)
-                    || base.contains(&n.to_lowercase().replace(['_', '.'], "-"))
-            });
-        }
-        all.extend(files);
+    let mut all = scan_known_gguf_locations();
+    for f in &mut all {
+        let base = f
+            .filename
+            .trim_end_matches(".gguf")
+            .to_lowercase()
+            .replace(['_', '.'], "-");
+        f.already_in_ollama = ollama_names.iter().any(|n| {
+            let normalized = n.to_lowercase().replace(['_', '.'], "-");
+            normalized.contains(&base) || base.contains(&normalized)
+        });
     }
-
-    for dir in huggingface_cache_dirs() {
-        let mut files = scan_dir_for_ggufs(&dir, "huggingface_cache");
-        for f in &mut files {
-            let base = f
-                .filename
-                .trim_end_matches(".gguf")
-                .to_lowercase()
-                .replace(['_', '.'], "-");
-            f.already_in_ollama = ollama_names
-                .iter()
-                .any(|n| n.to_lowercase().replace(['_', '.'], "-").contains(&base));
-        }
-        all.extend(files);
-    }
-
-    let more_ai_dir = more_ai_gguf_dir();
-    if more_ai_dir.exists() {
-        let mut files = scan_dir_for_ggufs(&more_ai_dir, "more_ai");
-        for f in &mut files {
-            let base = f
-                .filename
-                .trim_end_matches(".gguf")
-                .to_lowercase()
-                .replace(['_', '.'], "-");
-            f.already_in_ollama = ollama_names
-                .iter()
-                .any(|n| n.to_lowercase().replace(['_', '.'], "-").contains(&base));
-        }
-        all.extend(files);
-    }
-
-    // Deduplicate by path
-    all.sort_by(|a, b| a.path.cmp(&b.path));
-    all.dedup_by(|a, b| a.path == b.path);
     all.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
 
     Ok(all)
@@ -476,7 +573,7 @@ pub async fn search_hf_gguf_catalog(
             } else {
                 m.model_id.clone()
             };
-            let name = repo_id.split('/').last().unwrap_or(&repo_id).to_string();
+            let name = repo_id.split('/').next_back().unwrap_or(&repo_id).to_string();
             let base_model = m.card_data.and_then(|cd| {
                 cd.base_model.and_then(|v| {
                     if let serde_json::Value::String(s) = &v {
@@ -703,6 +800,17 @@ pub fn get_lmstudio_scan_paths() -> Vec<String> {
         .iter()
         .map(|p| p.to_string_lossy().to_string())
         .collect();
+
+    paths.extend(
+        lmstudio_download_manifest_files()
+            .iter()
+            .map(|p| p.to_string_lossy().to_string()),
+    );
+    paths.extend(
+        lmstudio_external_gguf_dirs()
+            .iter()
+            .map(|p| p.to_string_lossy().to_string()),
+    );
 
     // Also show the More AI managed GGUF folder
     paths.push(more_ai_gguf_dir().to_string_lossy().to_string());

@@ -1372,8 +1372,12 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
       .then(p => { setModelsPath(p); setPendingPath(p); })
       .catch(() => {});
     // Build exclusion list: all models stored in ~/.more_ai/models/bitnet/
-    invoke<{ local_name: string }[]>('scan_local_bitnet_models')
-      .then(models => setLlamaCppNames(new Set(models.map(m => m.local_name))))
+    invoke<{ local_name: string; runnable?: boolean }[]>('scan_local_bitnet_models')
+      .then(models => setLlamaCppNames(new Set(
+        models
+          .filter(m => m.runnable !== false)
+          .map(m => m.local_name)
+      )))
       .catch(() => {});
 
     // Listen for in-app Ollama install progress

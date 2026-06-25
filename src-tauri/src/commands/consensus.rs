@@ -7,8 +7,14 @@ use crate::key_store::retrieve_key;
 use crate::AppState;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 use tauri::State;
 use uuid::Uuid;
+
+fn shared_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(reqwest::Client::new)
+}
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct ModelAttribution {
@@ -201,7 +207,7 @@ Do not include markdown blocks or any other text outside the JSON object.");
     };
     let api_key = retrieve_key(key_ref).await.unwrap_or_default();
 
-    let client = reqwest::Client::new();
+    let client = shared_client();
     let is_anthropic = model.endpoint_url.contains("api.anthropic.com");
 
     let chat_url = if is_anthropic {

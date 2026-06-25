@@ -31,3 +31,13 @@ repository-wide debt in older code, including:
 - Reduce this baseline in focused batches and update the count after each batch.
 - Treat an increase above 465 as a regression unless the baseline is deliberately
   reviewed and changed.
+
+## Resolved (removed from `#![allow(...)]` in lib.rs)
+
+| Lint | Resolved | Notes |
+|------|----------|-------|
+| `clippy::cloned_ref_to_slice_refs` | 2026-06-25 | Zero violations confirmed |
+| `clippy::double_ended_iterator_last` | 2026-06-25 | Zero violations confirmed |
+| `clippy::drain_collect` | 2026-06-25 | Zero violations confirmed |
+| `clippy::extend_with_drain` | 2026-06-25 | Zero violations confirmed |
+| `clippy::sliced_string_as_bytes` | 2026-06-25 | Zero violations confirmed |

@@ -6,17 +6,13 @@
     clippy::assertions_on_constants,
     clippy::assign_op_pattern,
     clippy::bind_instead_of_map,
-    clippy::cloned_ref_to_slice_refs,
     clippy::collapsible_if,
     clippy::collapsible_match,
     clippy::collapsible_str_replace,
     clippy::derivable_impls,
     clippy::doc_lazy_continuation,
     clippy::doc_overindented_list_items,
-    clippy::double_ended_iterator_last,
-    clippy::drain_collect,
     clippy::explicit_auto_deref,
-    clippy::extend_with_drain,
     clippy::format_in_format_args,
     clippy::get_first,
     clippy::if_same_then_else,
@@ -57,7 +53,6 @@
     clippy::should_implement_trait,
     clippy::single_char_add_str,
     clippy::single_match,
-    clippy::sliced_string_as_bytes,
     clippy::too_many_arguments,
     clippy::type_complexity,
     clippy::unnecessary_cast,
@@ -245,27 +240,18 @@ impl PoolSlot {
             self.ready_changed.notify_all();
         }
     }
-}
 
-impl std::ops::Deref for PoolSlot {
-    type Target = SqlitePool;
-    /// Returns a reference to the pool.
-    ///
-    /// Waits for the pool if a frontend command wins the race against async
-    /// database initialization. This blocks only the calling worker thread, not
-    /// the WebView/UI thread.
-    ///
-    /// # Panics
-    /// Panics only if startup still has not initialized the pool after the
-    /// readiness timeout. That indicates a real DB initialization failure.
-    fn deref(&self) -> &SqlitePool {
+    /// Returns the pool, waiting up to 30 s for DB initialization to complete.
+    /// Returns `Err` instead of panicking so callers can surface a user-visible
+    /// error via `?` propagation in `#[tauri::command]` handlers.
+    pub fn try_pool(&self) -> Result<&SqlitePool, String> {
         if let Some(pool) = self.pool.get() {
-            return pool;
+            return Ok(pool);
         }
         if let Some(reason) = self.failure.get() {
-            panic!(
-                "[More AI] DB pool unavailable because startup database initialization failed: {reason}"
-            );
+            return Err(format!(
+                "DB pool unavailable — startup initialization failed: {reason}"
+            ));
         }
 
         let mut ready = self.ready.lock().unwrap_or_else(|e| {
@@ -293,19 +279,24 @@ impl std::ops::Deref for PoolSlot {
         drop(ready);
 
         if let Some(reason) = self.failure.get() {
-            panic!(
-                "[More AI] DB pool unavailable because startup database initialization failed: {reason}"
-            );
+            return Err(format!(
+                "DB pool unavailable — startup initialization failed: {reason}"
+            ));
         }
 
-        if let Some(pool) = self.pool.get() {
-            pool
-        } else {
-            panic!(
-                "[More AI] DB pool accessed before initialization. \
-                 This is a startup ordering bug - ensure init_db completes before managing AppState."
-            );
-        }
+        self.pool.get().ok_or_else(|| {
+            "DB pool not yet initialized — startup ordering bug; ensure init_db completes before AppState is accessed".to_string()
+        })
+    }
+}
+
+impl std::ops::Deref for PoolSlot {
+    type Target = SqlitePool;
+    /// Returns a reference to the pool, blocking until ready (max 30 s).
+    /// Prefer `try_pool()` in `#[tauri::command]` handlers to get a `Result`
+    /// instead of a panic on DB init failure.
+    fn deref(&self) -> &SqlitePool {
+        self.try_pool().expect("[More AI] DB pool unavailable — see try_pool() error for details")
     }
 }
 

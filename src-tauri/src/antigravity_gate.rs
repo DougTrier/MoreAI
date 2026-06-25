@@ -133,7 +133,7 @@ pub fn parse_compliance_block(response_text: &str) -> Result<AntigravityComplian
             let actual_start = (start_idx + marker.len()) + json_start;
             let mut brace_count = 0;
             let mut end_idx = 0;
-            let bytes = response_text[actual_start..].as_bytes();
+            let bytes = &response_text.as_bytes()[actual_start..];
             for (i, &b) in bytes.iter().enumerate() {
                 if b == b'{' {
                     brace_count += 1;

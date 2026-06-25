@@ -636,6 +636,33 @@
   min-width: 0;
 }
 
+.bnb-source-badge {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  border-radius: 4px;
+  padding: 2px 5px;
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  color: #a5b4fc;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bnb-source-badge--lmstudio {
+  background: rgba(56, 189, 248, 0.11);
+  border-color: rgba(56, 189, 248, 0.28);
+  color: #7dd3fc;
+}
+
+.bnb-source-badge--huggingface_cache,
+.bnb-source-badge--more_ai {
+  background: rgba(251, 191, 36, 0.09);
+  border-color: rgba(251, 191, 36, 0.25);
+  color: #facc15;
+}
+
 .bnb-installed-size {
   font-size: 11px;
   color: var(--color-text-dim);

@@ -52,11 +52,31 @@ jobs:
       - name: Check Tauri backend
         run: cargo check --manifest-path src-tauri/Cargo.toml
 
-      - name: Run focused Rust tests
-        shell: pwsh
-        run: |
-          cargo test --manifest-path src-tauri/Cargo.toml hardware_fit --lib
-          cargo test --manifest-path src-tauri/Cargo.toml vendor_detection --lib
+      - name: Rust clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
+
+      - name: Rust format check
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Run full Rust test suite
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
+      - name: Setup Python for sidecar checks
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python quality tools
+        run: pip install ruff pip-audit
+
+      - name: Python lint
+        run: python -m ruff check .
+
+      - name: Python dependency audit
+        run: pip-audit -r scripts/requirements_voice.txt
+
+      - name: Migration gap check
+        run: node scripts/check_migration_gaps.cjs
 
   dependency-audit:
     name: Dependency audit
