@@ -11,7 +11,6 @@
 import React, { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo } from 'react';
 import DOMPurify from 'dompurify';
 import { invoke } from '@tauri-apps/api/core';
-import ModelSelect from './ModelSelect';
 import { type ModelRecord } from '../types/models';
 import { filterSelectableModels } from '../lib/modelUtils';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -1979,19 +1978,23 @@ Then briefly explain the key changes made (2-3 sentences).`;
               {sending && <div style={{ alignSelf:'flex-start', background:'var(--color-bg-elevated)', padding:'7px 10px', borderRadius:'10px 10px 10px 2px', fontSize:11, color:'var(--color-text-secondary)' }}>Thinking…</div>}
               <div ref={chatEndRef} />
             </div>
-            {/* Model selector — opens UPWARD so it never clips off the bottom of the panel */}
-            <style>{`.doc-model-select .ms-panel { top: auto !important; bottom: calc(100% + 4px) !important; }`}</style>
+            {/* Model selector — native <select> so it renders outside overflow:hidden boundaries */}
             <div style={{ padding:'4px 10px 0', borderTop:'1px solid var(--color-border)', display:'flex', alignItems:'center', gap:6, flexShrink:0 }}>
               <span style={{ fontSize:10, color:'var(--color-text-secondary)', whiteSpace:'nowrap', flexShrink:0 }}>AI Model:</span>
-              <div style={{ flex:1 }}>
-                <ModelSelect
-                  models={docModels}
-                  value={docModelId}
-                  onChange={setDocModelId}
-                  filterKinds={['chat', 'reasoning']}
-                  className="doc-model-select"
-                />
-              </div>
+              <select
+                value={docModelId}
+                onChange={e => setDocModelId(e.target.value)}
+                style={{ flex:1, background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:4, padding:'2px 4px', fontSize:11, cursor:'pointer' }}
+              >
+                {docModels.length === 0 && <option value="">Loading models…</option>}
+                {docModels.map(m => (
+                  <option key={m.id} value={m.id}>
+                    {(['ollama','llama_cpp','lm_studio','vllm'] as string[]).includes(m.provider_type)
+                      ? `⚡ ${m.display_name}`
+                      : `☁ ${m.display_name}`}
+                  </option>
+                ))}
+              </select>
             </div>
             <div style={{ padding:'6px 10px', display:'flex', gap:5, flexShrink:0 }}>
               <textarea className="doc-chat-input" value={input} onChange={e => setInput(e.target.value)}
