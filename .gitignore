@@ -28,6 +28,12 @@ dist-ssr
 *.db
 *.db-shm
 *.db-wal
+
+# Developer scratch artifacts
+Screenshots/
+screenshots/
+*.bak
+*.tmp
 bridge_config.json
 *.pem
 *.key

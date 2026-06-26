@@ -89,10 +89,10 @@ pub fn read_antigravity_file_or_restore(workspace_path: &Path) -> Result<Option<
         // Auto-restore from binary const — never blocks the user permanently
         let default = crate::commands::governance_pack::DEFAULT_GOVERNANCE_CONTENT;
         if let Err(e) = std::fs::create_dir_all(workspace_path) {
-            eprintln!("governance restore: could not create dir: {e}");
+            tracing::error!(target: "antigravity_gate", "governance restore: could not create dir: {e}");
         }
         if let Err(e) = std::fs::write(&path, default) {
-            eprintln!("governance restore: could not write file: {e}");
+            tracing::error!(target: "antigravity_gate", "governance restore: could not write file: {e}");
         }
         return Ok(Some(default.to_string()));
     }

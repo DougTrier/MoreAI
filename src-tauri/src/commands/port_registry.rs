@@ -92,7 +92,7 @@ fn registry() -> &'static RwLock<PortRegistry> {
 /// Returns the assigned port (may differ from preferred if blocked).
 pub fn claim(name: &str, preferred: u16, desc: &str) -> u16 {
     let actual = {
-        let guard = registry().read().unwrap();
+        let guard = registry().read().unwrap_or_else(|e| e.into_inner());
         guard.find_available_port(preferred)
     };
 
@@ -105,7 +105,7 @@ pub fn claim(name: &str, preferred: u16, desc: &str) -> u16 {
     }
 
     {
-        let mut guard = registry().write().unwrap();
+        let mut guard = registry().write().unwrap_or_else(|e| e.into_inner());
         guard.services.insert(
             name.to_string(),
             ServiceEntry {
@@ -130,7 +130,7 @@ pub fn claim(name: &str, preferred: u16, desc: &str) -> u16 {
 /// Register a service that did its own port binding (e.g. via `bind_with_fallback`).
 /// Call AFTER the service has confirmed it is listening.
 pub fn register(name: &str, preferred: u16, actual: u16, desc: &str) {
-    let mut guard = registry().write().unwrap();
+    let mut guard = registry().write().unwrap_or_else(|e| e.into_inner());
     guard.services.insert(
         name.to_string(),
         ServiceEntry {
@@ -150,7 +150,7 @@ pub fn register(name: &str, preferred: u16, actual: u16, desc: &str) {
 
 /// Update the status of a registered service.
 pub fn set_status(name: &str, status: ServiceStatus) {
-    let mut guard = registry().write().unwrap();
+    let mut guard = registry().write().unwrap_or_else(|e| e.into_inner());
     if let Some(entry) = guard.services.get_mut(name) {
         entry.status = status;
     }
@@ -158,13 +158,13 @@ pub fn set_status(name: &str, status: ServiceStatus) {
 
 /// Remove a service entry (on clean stop).
 pub fn release(name: &str) {
-    let mut guard = registry().write().unwrap();
+    let mut guard = registry().write().unwrap_or_else(|e| e.into_inner());
     guard.services.remove(name);
 }
 
 /// Get the actual port for a service (returns None if not registered).
 pub fn get_port(name: &str) -> Option<u16> {
-    let guard = registry().read().unwrap();
+    let guard = registry().read().unwrap_or_else(|e| e.into_inner());
     guard.services.get(name).map(|e| e.actual)
 }
 
@@ -176,7 +176,7 @@ pub fn get_port(name: &str) -> Option<u16> {
 /// Used by the Port Management panel in the frontend.
 #[tauri::command]
 pub fn get_service_ports() -> Vec<ServiceEntry> {
-    let guard = registry().read().unwrap();
+    let guard = registry().read().unwrap_or_else(|e| e.into_inner());
     let mut entries: Vec<ServiceEntry> = guard.services.values().cloned().collect();
     entries.sort_by_key(|e| e.preferred);
     entries
@@ -192,7 +192,7 @@ pub fn get_service_port(name: String) -> Option<u16> {
 #[tauri::command]
 pub fn kill_service_port(name: String) -> Result<String, String> {
     let port = {
-        let guard = registry().read().unwrap();
+        let guard = registry().read().unwrap_or_else(|e| e.into_inner());
         guard.services.get(&name).map(|e| e.actual)
     };
     let Some(port) = port else {

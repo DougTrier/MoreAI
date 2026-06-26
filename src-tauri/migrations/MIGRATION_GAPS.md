@@ -4,9 +4,9 @@
 Git history confirms these were **never created** (no deletion evidence) — they represent
 version numbers reserved by cancelled features or skipped during branch merges.
 
-**Status as of 2026-06-18:** 288 migration files are present. The highest applied
-migration file is `0311_repair_model_selection_view_v2.sql`, so new migrations
-must start at `0312`.
+**Status as of 2026-06-25:** 294 migration files are present. The highest applied
+migration file is `0317_dugbee_voice_event_log.sql`, so new migrations
+must start at `0318`.
 
 ## Gap Summary
 
@@ -63,4 +63,4 @@ number and checksum; any inserted migration with a lower version than already-ap
 ones would need manual DB intervention to apply in order. Instead, document gaps here
 and continue using the next available sequence number for new migrations.
 
-**Next available migration number: 0312**
+**Next available migration number: 0318**

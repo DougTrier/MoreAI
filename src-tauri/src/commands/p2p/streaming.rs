@@ -83,7 +83,7 @@ use windows::{
         Media::MediaFoundation::{
             IMFMediaType, IMFSample, IMFTransform, MFAudioFormat_AAC, MFAudioFormat_PCM,
             MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Audio,
-            MFMediaType_Video, MFShutdown, MFStartup, MFVideoFormat_H264, MFVideoFormat_NV12,
+            MFMediaType_Video, MFStartup, MFVideoFormat_H264, MFVideoFormat_NV12,
             MFVideoInterlace_Progressive, MFSTARTUP_NOSOCKET, MFT_MESSAGE_TYPE,
             MFT_OUTPUT_DATA_BUFFER, MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
             MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
@@ -92,7 +92,7 @@ use windows::{
         },
         Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
         System::Com::{
-            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+            CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER,
             COINIT_MULTITHREADED,
         },
         UI::WindowsAndMessaging::{FindWindowW, GetClientRect},
@@ -288,13 +288,14 @@ unsafe fn encode_h264_frame(
     duration_100ns: i64,
 ) -> Result<Vec<u8>, String> {
     // Build input sample
-    let buf = MFCreateMemoryBuffer(nv12.len() as u32).map_err(|e| e.to_string())?;
+    let frame_len = u32::try_from(nv12.len())
+        .map_err(|_| "Frame buffer exceeds 4 GB — refusing to encode".to_string())?;
+    let buf = MFCreateMemoryBuffer(frame_len).map_err(|e| e.to_string())?;
     let mut ptr: *mut u8 = std::ptr::null_mut();
     buf.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
     std::ptr::copy_nonoverlapping(nv12.as_ptr(), ptr, nv12.len());
     buf.Unlock().map_err(|e| e.to_string())?;
-    buf.SetCurrentLength(nv12.len() as u32)
-        .map_err(|e| e.to_string())?;
+    buf.SetCurrentLength(frame_len).map_err(|e| e.to_string())?;
     let sample: IMFSample = MFCreateSample().map_err(|e| e.to_string())?;
     sample.AddBuffer(&buf).map_err(|e| e.to_string())?;
     sample
@@ -419,13 +420,14 @@ unsafe fn encode_aac_chunk(
     duration_100ns: i64,
 ) -> Result<Vec<u8>, String> {
     let byte_len = pcm.len() * 2;
-    let buf = MFCreateMemoryBuffer(byte_len as u32).map_err(|e| e.to_string())?;
+    let byte_len_u32 = u32::try_from(byte_len)
+        .map_err(|_| "Audio buffer exceeds 4 GB — refusing to encode".to_string())?;
+    let buf = MFCreateMemoryBuffer(byte_len_u32).map_err(|e| e.to_string())?;
     let mut ptr: *mut u8 = std::ptr::null_mut();
     buf.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
     std::ptr::copy_nonoverlapping(pcm.as_ptr() as *const u8, ptr, byte_len);
     buf.Unlock().map_err(|e| e.to_string())?;
-    buf.SetCurrentLength(byte_len as u32)
-        .map_err(|e| e.to_string())?;
+    buf.SetCurrentLength(byte_len_u32).map_err(|e| e.to_string())?;
     let sample: IMFSample = MFCreateSample().map_err(|e| e.to_string())?;
     sample.AddBuffer(&buf).map_err(|e| e.to_string())?;
     sample

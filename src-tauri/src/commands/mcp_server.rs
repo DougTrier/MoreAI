@@ -257,6 +257,7 @@ struct ParsedRequest {
     method: String,
     path: String,
     auth_token: Option<String>,
+    origin: Option<String>,
     body: Vec<u8>,
 }
 
@@ -292,6 +293,7 @@ async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Result<ParsedR
     let path = parts[1].to_string();
 
     let mut auth_token: Option<String> = None;
+    let mut origin: Option<String> = None;
     let mut content_length: usize = 0;
 
     for line in lines {
@@ -304,10 +306,12 @@ async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Result<ParsedR
             let val = line[colon + 1..].trim();
             match key.as_str() {
                 "authorization" => {
-                    // Expect: "Bearer <token>"
                     if let Some(tok) = val.strip_prefix("Bearer ") {
                         auth_token = Some(tok.trim().to_string());
                     }
+                }
+                "origin" => {
+                    origin = Some(val.to_string());
                 }
                 "content-length" => {
                     content_length = val.parse().unwrap_or(0);
@@ -334,20 +338,41 @@ async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Result<ParsedR
         method,
         path,
         auth_token,
+        origin,
         body,
     })
 }
 
 // ─── HTTP response helpers ────────────────────────────────────────────────────
 
-fn http_ok(body: &str) -> Vec<u8> {
+/// Allowed browser origins for CORS. Direct callers (CLI, curl) send no Origin
+/// header — those requests proceed without any ACAO header, which is correct.
+fn cors_origin(origin: Option<&str>) -> &'static str {
+    match origin {
+        Some("tauri://localhost")        => "tauri://localhost",
+        Some("http://localhost:1420")    => "http://localhost:1420",
+        Some("https://localhost:1420")   => "https://localhost:1420",
+        // No Origin header (CLI / direct HTTP client) or unknown origin → no ACAO
+        _ => "",
+    }
+}
+
+fn http_ok_with_origin(body: &str, origin: Option<&str>) -> Vec<u8> {
+    let acao = cors_origin(origin);
+    let cors = if acao.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Access-Control-Allow-Origin: {acao}\r\n\
+             Access-Control-Allow-Methods: POST, GET, OPTIONS\r\n\
+             Access-Control-Allow-Headers: Authorization, Content-Type\r\n"
+        )
+    };
     format!(
         "HTTP/1.1 200 OK\r\n\
          Content-Type: application/json\r\n\
          Content-Length: {}\r\n\
-         Access-Control-Allow-Origin: *\r\n\
-         Access-Control-Allow-Methods: POST, GET, OPTIONS\r\n\
-         Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
+         {cors}\
          Connection: close\r\n\
          \r\n\
          {}",
@@ -355,6 +380,10 @@ fn http_ok(body: &str) -> Vec<u8> {
         body
     )
     .into_bytes()
+}
+
+fn http_ok(body: &str) -> Vec<u8> {
+    http_ok_with_origin(body, None)
 }
 
 fn http_err(status: u16, reason: &str, message: &str) -> Vec<u8> {
@@ -363,7 +392,6 @@ fn http_err(status: u16, reason: &str, message: &str) -> Vec<u8> {
         "HTTP/1.1 {status} {reason}\r\n\
          Content-Type: application/json\r\n\
          Content-Length: {}\r\n\
-         Access-Control-Allow-Origin: *\r\n\
          Connection: close\r\n\
          \r\n\
          {}",
@@ -373,14 +401,25 @@ fn http_err(status: u16, reason: &str, message: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+fn http_options_with_origin(origin: Option<&str>) -> Vec<u8> {
+    let acao = cors_origin(origin);
+    if acao.is_empty() {
+        b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_vec()
+    } else {
+        format!(
+            "HTTP/1.1 204 No Content\r\n\
+             Access-Control-Allow-Origin: {acao}\r\n\
+             Access-Control-Allow-Methods: POST, GET, OPTIONS\r\n\
+             Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
+             Connection: close\r\n\
+             \r\n"
+        )
+        .into_bytes()
+    }
+}
+
 fn http_options() -> Vec<u8> {
-    b"HTTP/1.1 204 No Content\r\n\
-      Access-Control-Allow-Origin: *\r\n\
-      Access-Control-Allow-Methods: POST, GET, OPTIONS\r\n\
-      Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
-      Connection: close\r\n\
-      \r\n"
-        .to_vec()
+    http_options_with_origin(None)
 }
 
 // ─── JSON-RPC helpers ─────────────────────────────────────────────────────────
@@ -881,7 +920,7 @@ async fn handle_connection(
 
     // CORS pre-flight
     if req.method == "OPTIONS" {
-        let _ = stream.write_all(&http_options()).await;
+        let _ = stream.write_all(&http_options_with_origin(req.origin.as_deref())).await;
         return;
     }
 
@@ -930,7 +969,7 @@ async fn handle_connection(
             .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
             .await;
     } else {
-        let _ = stream.write_all(&http_ok(&response_json)).await;
+        let _ = stream.write_all(&http_ok_with_origin(&response_json, req.origin.as_deref())).await;
     }
 }
 

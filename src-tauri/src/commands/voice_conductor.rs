@@ -245,7 +245,7 @@ pub fn push_briefing_internal(
         suggested_replies,
         timestamp: Utc::now().to_rfc3339(),
     };
-    let mut g = conductor().write().unwrap();
+    let mut g = conductor().write().unwrap_or_else(|e| e.into_inner());
     g.queue.push_back(event);
 }
 
@@ -397,7 +397,7 @@ async fn query_ollama(model: &str, system: &str, user_text: &str) -> Result<Stri
 /// Return the full conductor state snapshot for the Voice Control Center UI.
 #[tauri::command]
 pub fn vc_get_state() -> ConductorState {
-    let g = conductor().read().unwrap();
+    let g = conductor().read().unwrap_or_else(|e| e.into_inner());
     ConductorState {
         mode: g.mode.clone(),
         active_agent: g.active_agent.clone(),
@@ -415,7 +415,7 @@ pub fn vc_get_state() -> ConductorState {
 /// Change the active voice mode.
 #[tauri::command]
 pub fn vc_set_mode(mode: VoiceMode) -> Result<(), String> {
-    conductor().write().unwrap().mode = mode;
+    conductor().write().unwrap_or_else(|e| e.into_inner()).mode = mode;
     Ok(())
 }
 
@@ -424,7 +424,7 @@ pub fn vc_set_mode(mode: VoiceMode) -> Result<(), String> {
 /// Clearing (None) returns to PushToTalk.
 #[tauri::command]
 pub fn vc_set_active_agent(agent_id: Option<String>) {
-    let mut g = conductor().write().unwrap();
+    let mut g = conductor().write().unwrap_or_else(|e| e.into_inner());
     g.mode = if agent_id.is_some() {
         VoiceMode::Agent
     } else {
@@ -437,7 +437,7 @@ pub fn vc_set_active_agent(agent_id: Option<String>) {
 /// High-priority briefings are inserted at the front.
 #[tauri::command]
 pub fn vc_push_briefing(event: BriefingEvent) {
-    let mut g = conductor().write().unwrap();
+    let mut g = conductor().write().unwrap_or_else(|e| e.into_inner());
     if event.priority == BriefingPriority::High {
         g.queue.push_front(event);
     } else {
@@ -448,25 +448,25 @@ pub fn vc_push_briefing(event: BriefingEvent) {
 /// Peek at the next queued briefing without removing it.
 #[tauri::command]
 pub fn vc_peek_briefing() -> Option<BriefingEvent> {
-    conductor().read().unwrap().queue.front().cloned()
+    conductor().read().unwrap_or_else(|e| e.into_inner()).queue.front().cloned()
 }
 
 /// Pop (remove and return) the next briefing for reading aloud.
 #[tauri::command]
 pub fn vc_pop_briefing() -> Option<BriefingEvent> {
-    conductor().write().unwrap().queue.pop_front()
+    conductor().write().unwrap_or_else(|e| e.into_inner()).queue.pop_front()
 }
 
 /// Dismiss a specific briefing by ID without reading it.
 #[tauri::command]
 pub fn vc_dismiss_briefing(id: String) {
-    conductor().write().unwrap().queue.retain(|b| b.id != id);
+    conductor().write().unwrap_or_else(|e| e.into_inner()).queue.retain(|b| b.id != id);
 }
 
 /// Update speaking state. Called by the frontend when TTS starts/ends.
 #[tauri::command]
 pub fn vc_set_speaking(is_speaking: bool) {
-    let mut g = conductor().write().unwrap();
+    let mut g = conductor().write().unwrap_or_else(|e| e.into_inner());
     g.is_speaking = is_speaking;
     if !is_speaking {
         g.stop_flag = false; // clear stop signal after speaking ends
@@ -476,14 +476,14 @@ pub fn vc_set_speaking(is_speaking: bool) {
 /// Update listening state. Called by the frontend when the mic opens/closes.
 #[tauri::command]
 pub fn vc_set_listening(is_listening: bool) {
-    conductor().write().unwrap().is_listening = is_listening;
+    conductor().write().unwrap_or_else(|e| e.into_inner()).is_listening = is_listening;
 }
 
 /// Emergency stop — signal to the frontend to immediately stop TTS and close mic.
 /// The frontend should poll vc_check_stop() and honor this flag.
 #[tauri::command]
 pub fn vc_stop_all() {
-    let mut g = conductor().write().unwrap();
+    let mut g = conductor().write().unwrap_or_else(|e| e.into_inner());
     g.stop_flag = true;
     g.is_speaking = false;
     g.is_listening = false;
@@ -494,7 +494,7 @@ pub fn vc_stop_all() {
 /// vc_set_speaking(false).
 #[tauri::command]
 pub fn vc_check_stop() -> bool {
-    conductor().read().unwrap().stop_flag
+    conductor().read().unwrap_or_else(|e| e.into_inner()).stop_flag
 }
 
 /// Route a voice query to a specific agent and return a spoken-friendly response.
@@ -513,7 +513,7 @@ pub async fn vc_query_agent(agent_id: String, user_text: String) -> Result<Strin
 /// Agents take turns; no free-for-all. User interrupt always wins.
 #[tauri::command]
 pub fn vc_set_panel_agents(agent_a: String, agent_b: String) {
-    let mut g = conductor().write().unwrap();
+    let mut g = conductor().write().unwrap_or_else(|e| e.into_inner());
     g.panel_agents = vec![agent_a, agent_b];
     g.panel_turn = 0;
     g.mode = VoiceMode::Panel;
@@ -523,7 +523,7 @@ pub fn vc_set_panel_agents(agent_a: String, agent_b: String) {
 /// Clear panel mode and return to Push-to-Talk.
 #[tauri::command]
 pub fn vc_clear_panel() {
-    let mut g = conductor().write().unwrap();
+    let mut g = conductor().write().unwrap_or_else(|e| e.into_inner());
     g.panel_agents = Vec::new();
     g.panel_turn = 0;
     g.mode = VoiceMode::PushToTalk;
@@ -539,7 +539,7 @@ pub fn vc_clear_panel() {
 pub async fn vc_panel_turn(user_text: String) -> Result<Vec<SpokenResponse>, String> {
     // Snapshot panel agents while we hold the lock, then release before async calls
     let agents = {
-        let g = conductor().read().unwrap();
+        let g = conductor().read().unwrap_or_else(|e| e.into_inner());
         if g.panel_agents.len() != 2 {
             return Err(
                 "Panel mode requires exactly two agents. Use vc_set_panel_agents first."
@@ -553,7 +553,7 @@ pub async fn vc_panel_turn(user_text: String) -> Result<Vec<SpokenResponse>, Str
 
     for (i, agent_id) in agents.iter().enumerate() {
         // Check stop flag between agents so the user can interrupt mid-panel
-        if conductor().read().unwrap().stop_flag {
+        if conductor().read().unwrap_or_else(|e| e.into_inner()).stop_flag {
             break;
         }
 
@@ -575,7 +575,7 @@ pub async fn vc_panel_turn(user_text: String) -> Result<Vec<SpokenResponse>, Str
 
     // Advance turn counter
     {
-        let mut g = conductor().write().unwrap();
+        let mut g = conductor().write().unwrap_or_else(|e| e.into_inner());
         g.panel_turn = g.panel_turn.wrapping_add(1);
     }
 

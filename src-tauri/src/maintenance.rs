@@ -285,9 +285,13 @@ pub async fn run_maintenance(main_pool: &sqlx::SqlitePool) -> Result<(), String>
     let prov_pool = crate::provenance_store::try_get_provenance_pool()
         .map_err(|e| format!("provenance.db is unavailable; maintenance skipped: {e}"))?;
 
-    let runs_cutoff = format!("datetime('now', '-{} months')", cfg.retention_months_runs);
-    let audits_cutoff = format!("datetime('now', '-{} months')", cfg.retention_months_audits);
-    let blocks_cutoff = format!("datetime('now', '-{} months')", cfg.retention_months_runs);
+    // Retention window modifiers — typed from DB i64, bound as parameters (no SQL interpolation).
+    let runs_cutoff_mod   = format!("-{} months", cfg.retention_months_runs);
+    let audits_cutoff_mod = format!("-{} months", cfg.retention_months_audits);
+    // For checkpoint helpers that still accept a cutoff expression string (internal trusted use)
+    let runs_cutoff   = format!("datetime('now', '{}')", runs_cutoff_mod);
+    let audits_cutoff = format!("datetime('now', '{}')", audits_cutoff_mod);
+    let blocks_cutoff = runs_cutoff.clone();
 
     // --- Main DB: session_responses rollup and pruning ---
     #[derive(sqlx::FromRow)]
@@ -326,19 +330,17 @@ pub async fn run_maintenance(main_pool: &sqlx::SqlitePool) -> Result<(), String>
     checkpoint_score_table(score_pool, "model_runs", "started_at", &runs_cutoff).await?;
     checkpoint_score_table(score_pool, "audit_events", "audited_at", &audits_cutoff).await?;
 
-    sqlx::query(&format!(
-        "DELETE FROM model_runs WHERE started_at < {runs_cutoff}"
-    ))
-    .execute(score_pool)
-    .await
-    .map_err(|e| format!("Failed to prune model_runs: {e}"))?;
+    sqlx::query("DELETE FROM model_runs WHERE started_at < datetime('now', ?)")
+        .bind(&runs_cutoff_mod)
+        .execute(score_pool)
+        .await
+        .map_err(|e| format!("Failed to prune model_runs: {e}"))?;
 
-    sqlx::query(&format!(
-        "DELETE FROM audit_events WHERE audited_at < {audits_cutoff}"
-    ))
-    .execute(score_pool)
-    .await
-    .map_err(|e| format!("Failed to prune audit_events: {e}"))?;
+    sqlx::query("DELETE FROM audit_events WHERE audited_at < datetime('now', ?)")
+        .bind(&audits_cutoff_mod)
+        .execute(score_pool)
+        .await
+        .map_err(|e| format!("Failed to prune audit_events: {e}"))?;
 
     sqlx::query(
         "DELETE FROM lane_unreliable_events
@@ -358,19 +360,17 @@ pub async fn run_maintenance(main_pool: &sqlx::SqlitePool) -> Result<(), String>
     // block_revisions uses revised_at; same retention window as runs
     checkpoint_provenance_table(prov_pool, "block_revisions", "revised_at", &blocks_cutoff).await?;
 
-    sqlx::query(&format!(
-        "DELETE FROM code_blocks WHERE written_at < {blocks_cutoff}"
-    ))
-    .execute(prov_pool)
-    .await
-    .map_err(|e| format!("Failed to prune code_blocks: {e}"))?;
+    sqlx::query("DELETE FROM code_blocks WHERE written_at < datetime('now', ?)")
+        .bind(&runs_cutoff_mod)
+        .execute(prov_pool)
+        .await
+        .map_err(|e| format!("Failed to prune code_blocks: {e}"))?;
 
-    sqlx::query(&format!(
-        "DELETE FROM block_revisions WHERE revised_at < {blocks_cutoff}"
-    ))
-    .execute(prov_pool)
-    .await
-    .map_err(|e| format!("Failed to prune block_revisions: {e}"))?;
+    sqlx::query("DELETE FROM block_revisions WHERE revised_at < datetime('now', ?)")
+        .bind(&runs_cutoff_mod)
+        .execute(prov_pool)
+        .await
+        .map_err(|e| format!("Failed to prune block_revisions: {e}"))?;
 
     sqlx::query("VACUUM")
         .execute(prov_pool)

@@ -1126,7 +1126,7 @@ pub async fn execute_orchestration(
                 .execute(&pool2)
                 .await
                 {
-                    eprintln!("[orchestrator] DB persist failed for {sid}: {e}");
+                    tracing::warn!(target: "orchestrator", "DB persist failed for {sid}: {e}");
                     let _ = app2.emit(
                         "orchestration:persist_error",
                         serde_json::json!({"session_id": &sid, "error": e.to_string()}),
