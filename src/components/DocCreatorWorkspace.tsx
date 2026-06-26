@@ -731,7 +731,7 @@ const WorkspaceScreen: React.FC<{
       ? `\n\nIMPORTANT:\n1. After each question you ask, add a line starting with "💡 Used for:" explaining where this data appears.\n2. If you already know the answer from the profile or vault above, instead of asking, say "✓ From profile: [value]" and use it directly.\n3. Only ask for genuinely missing information not available above.`
       : '';
 
-    const systemPrompt = `You are a professional document writing assistant.\n${toneLine}\n${modeNote}${transparencyNote}\n\nProfile:\n${profileCtx}${vaultSection}\n\nSources: ${sources.join(', ') || 'none'}\n\nCurrent blocks (${content.blocks.length}): ${JSON.stringify(content.blocks.map(b=>({id:b.id,type:b.type,text:b.text?.slice(0,80)})))}\n\nWhen you update the document, include this tag in your response:\n<DOC_UPDATE>{"blocks":[...]}</DOC_UPDATE>\n\nBlock types: heading (level 1-3), paragraph, bullet_list (items:[]), numbered_list (items:[]), table (table_headers:[], table_rows:[[]], table_style), chart (chart_type: bar|line|pie, chart_data:[{name,value}], chart_title), mermaid (mermaid_code: "flowchart LR\\n  A-->B", mermaid_title), image (image_src, image_caption, image_align), signature (signature_name, signature_date), divider, spacer.\nAlways return the FULL updated blocks array. Give each block a short unique id string.`;
+    const systemPrompt = `You are a professional document writing assistant.\n${toneLine}\n${modeNote}${transparencyNote}\n\nProfile:\n${profileCtx}${vaultSection}\n\nSources: ${sources.join(', ') || 'none'}\n\nCurrent blocks (${content.blocks.length}): ${JSON.stringify(content.blocks.map(b=>({id:b.id,type:b.type,text:b.text?.slice(0,80)})))}\n\nWhen you update the document, include this tag in your response:\n<DOC_UPDATE>{"blocks":[...]}</DOC_UPDATE>\n\nBlock types: heading (level 1-3), paragraph, bullet_list (items:[]), numbered_list (items:[]), table (table_headers:[], table_rows:[[]], table_style), chart (chart_type: bar|line|pie, chart_data:[{name,value}], chart_title), mermaid (mermaid_code: "flowchart LR\\n  A-->B", mermaid_title), image (image_src, image_caption, image_align), signature (signature_name, signature_date), divider, spacer.\nCRITICAL: text fields must contain PLAIN TEXT only — never use HTML tags like <strong>, <em>, <b>, <br>, <p>, or any other HTML. Use the block type system for formatting instead. Bold = use a heading block. List items = bullet_list or numbered_list blocks. HTML tags will appear as literal characters in the final document.\nAlways return the FULL updated blocks array. Give each block a short unique id string.`;
 
     try {
       // CAT-12-002: Trim to last 10 turns to avoid sending the full history each call
@@ -1981,20 +1981,33 @@ Then briefly explain the key changes made (2-3 sentences).`;
             {/* Model selector — native <select> so it renders outside overflow:hidden boundaries */}
             <div style={{ padding:'4px 10px 0', borderTop:'1px solid var(--color-border)', display:'flex', alignItems:'center', gap:6, flexShrink:0 }}>
               <span style={{ fontSize:10, color:'var(--color-text-secondary)', whiteSpace:'nowrap', flexShrink:0 }}>AI Model:</span>
-              <select
-                value={docModelId}
-                onChange={e => setDocModelId(e.target.value)}
-                style={{ flex:1, background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:4, padding:'2px 4px', fontSize:11, cursor:'pointer' }}
-              >
-                {docModels.length === 0 && <option value="">Loading models…</option>}
-                {docModels.map(m => (
-                  <option key={m.id} value={m.id}>
-                    {(['ollama','llama_cpp','lm_studio','vllm'] as string[]).includes(m.provider_type)
-                      ? `⚡ ${m.display_name}`
-                      : `☁ ${m.display_name}`}
-                  </option>
-                ))}
-              </select>
+              {docModels.length === 0 ? (
+                <div style={{ flex:1, fontSize:10, color:'#f59e0b', display:'flex', alignItems:'center', gap:4 }}>
+                  <span>⚠ No models added.</span>
+                  <a
+                    href="#"
+                    onClick={e => { e.preventDefault(); window.dispatchEvent(new CustomEvent('nav:goto', { detail: { tab: 'settings', section: 'local-llm' } })); }}
+                    style={{ color:'#60a5fa', textDecoration:'underline', cursor:'pointer' }}
+                  >
+                    Settings → Local LLM
+                  </a>
+                  <span>to add models.</span>
+                </div>
+              ) : (
+                <select
+                  value={docModelId}
+                  onChange={e => setDocModelId(e.target.value)}
+                  style={{ flex:1, background:'var(--color-bg-input)', color:'var(--color-text-primary)', border:'1px solid var(--color-border)', borderRadius:4, padding:'2px 4px', fontSize:11, cursor:'pointer' }}
+                >
+                  {docModels.map(m => (
+                    <option key={m.id} value={m.id}>
+                      {(['ollama','llama_cpp','lm_studio','vllm'] as string[]).includes(m.provider_type)
+                        ? `⚡ ${m.display_name}`
+                        : `☁ ${m.display_name}`}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             <div style={{ padding:'6px 10px', display:'flex', gap:5, flexShrink:0 }}>
               <textarea className="doc-chat-input" value={input} onChange={e => setInput(e.target.value)}
