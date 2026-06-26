@@ -680,25 +680,11 @@ impl ModelAdapter for OpenAIAdapter {
                                 ));
                             }
                             if let Some(choice) = chunk.choices.first() {
-                                // Reasoning models (DeepSeek R1, o3) emit chain-of-thought
-                                // in reasoning_content before populating content. Emit both
-                                // so the user sees something instead of a blank panel.
-                                if let Some(rc) = &choice.delta.reasoning_content {
-                                    if !rc.is_empty() {
-                                        content_chunks += 1;
-                                        // AUDIT-MED-022: Backpressure telemetry — warn when channel ≥75% full.
-                                        if tx.capacity() <= tx.max_capacity() / 4 {
-                                            tracing::error!(
-                                                "[BACKPRESSURE] mpsc channel 'adapter_stream' is {}% full ({} slots remaining)",
-                                                (tx.max_capacity() - tx.capacity()) * 100 / tx.max_capacity(),
-                                                tx.capacity()
-                                            );
-                                        }
-                                        if tx.send(AdapterEvent::Chunk(rc.clone())).await.is_err() {
-                                            return Err("Channel closed".to_string());
-                                        }
-                                    }
-                                }
+                                // reasoning_content (DeepSeek R1, o3 chain-of-thought) is intentionally
+                                // suppressed from the regular chat stream. Streaming raw CoT into a
+                                // multi-model lane produces confusing visible reasoning text. The final
+                                // answer arrives in the normal `content` field which we emit below.
+                                let _ = &choice.delta.reasoning_content;
                                 if let Some(content) = &choice.delta.content {
                                     if !content.is_empty() {
                                         content_chunks += 1;

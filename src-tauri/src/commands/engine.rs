@@ -1562,7 +1562,10 @@ pub async fn execute_prompt(
                          one-third of the task, that is correct and complete for your turn.\n\
                          6. BUILD ON HISTORY. Conversation history shows other participants prefixed with [Name]: — \
                          read those to build on their work, but never reproduce or simulate them.\n\
-                         7. NO SELF-PREFIX. Never start your response with your own name. Just respond as yourself.",
+                         7. NO SELF-PREFIX. Never start your response with your own name. Just respond as yourself.\n\
+                         8. NO THINKING OUT LOUD. Do not include internal reasoning steps, planning notes, \
+                         chain-of-thought, or self-directed instructions in your response. \
+                         Output only your final answer — never narrate how you are deciding what to write.",
                         display = run.instance_label,
                         num = run.instance_num,
                         total = run.instance_total,
