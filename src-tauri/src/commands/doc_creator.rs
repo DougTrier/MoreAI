@@ -1164,20 +1164,78 @@ pub struct ChatMessage {
 }
 
 /// Send a message to the AI for document building.
-/// Uses the best available API key (Anthropic → OpenAI → OpenRouter → Ollama fallback).
+///
+/// When `model_id` is provided and non-empty the model is looked up by its DB id
+/// and routed to the correct provider.  When absent (or empty) the command falls
+/// back to the previous auto-selection order: Anthropic → OpenAI → OpenRouter →
+/// Ollama, so existing callers that omit the field keep working unchanged.
 #[tauri::command]
 pub async fn doc_creator_ai_message(
     state: State<'_, AppState>,
     system_prompt: String,
     messages: Vec<ChatMessage>,
+    model_id: Option<String>,
 ) -> Result<String, String> {
-    // Try Anthropic first
+    // ── Explicit model requested by the user ────────────────────────────────
+    if let Some(ref mid) = model_id {
+        if !mid.is_empty() {
+            let row = sqlx::query(
+                "SELECT model_name, provider_type, endpoint_url, api_key_ref \
+                 FROM models WHERE id = ? LIMIT 1"
+            )
+            .bind(mid)
+            .fetch_optional(&*state.pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+            if let Some(r) = row {
+                let model_name: String = r.get("model_name");
+                let provider: String   = r.get("provider_type");
+                let endpoint: String   = r.get::<Option<String>, _>("endpoint_url").unwrap_or_default();
+                let key_ref: String    = r.get::<Option<String>, _>("api_key_ref").unwrap_or_default();
+
+                match provider.as_str() {
+                    "anthropic" => {
+                        let key = crate::key_store::retrieve_key("direct_key_anthropic").await.unwrap_or_default();
+                        if key.is_empty() { return Err("Anthropic API key not configured — Settings → Services.".into()); }
+                        return anthropic_chat(&key, &model_name, &system_prompt, &messages).await;
+                    }
+                    "openai" => {
+                        let key = crate::key_store::retrieve_key("direct_key_openai").await.unwrap_or_default();
+                        if key.is_empty() { return Err("OpenAI API key not configured — Settings → Services.".into()); }
+                        return openai_chat(&key, &system_prompt, &messages).await;
+                    }
+                    "openrouter" => {
+                        let key = crate::key_store::retrieve_key("direct_key_openrouter").await.unwrap_or_default();
+                        if key.is_empty() { return Err("OpenRouter API key not configured — Settings → Services.".into()); }
+                        return openrouter_chat(&key, &model_name, &system_prompt, &messages).await;
+                    }
+                    "ollama" | "local" => {
+                        return ollama_chat_model(&model_name, &endpoint, &system_prompt, &messages).await;
+                    }
+                    "llama_cpp" | "bitnet" => {
+                        let base = if endpoint.is_empty() { "http://127.0.0.1:11435".to_string() } else { endpoint.clone() };
+                        return ollama_chat_model(&model_name, &base, &system_prompt, &messages).await;
+                    }
+                    _ => {
+                        // Generic OpenAI-compatible endpoint
+                        let key_name = if key_ref.is_empty() { format!("direct_key_{}", provider) } else { key_ref };
+                        let key = crate::key_store::retrieve_key(&key_name).await.unwrap_or_default();
+                        if !endpoint.is_empty() {
+                            return openai_compat_chat(&key, &endpoint, &model_name, &system_prompt, &messages).await;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Auto-selection fallback (original behaviour) ─────────────────────────
     let anthropic_key = crate::key_store::retrieve_key("direct_key_anthropic")
         .await
         .unwrap_or_default();
 
     if !anthropic_key.is_empty() {
-        // Query the user's enabled Anthropic model; fall back to the api_catalog default
         let ant_model = sqlx::query_scalar::<_, String>(
             "SELECT model_name FROM models WHERE enabled = 1 AND provider_type = 'anthropic' LIMIT 1"
         )
@@ -1186,7 +1244,6 @@ pub async fn doc_creator_ai_message(
         return anthropic_chat(&anthropic_key, &ant_model, &system_prompt, &messages).await;
     }
 
-    // Try OpenAI
     let openai_key = crate::key_store::retrieve_key("direct_key_openai")
         .await
         .unwrap_or_default();
@@ -1194,7 +1251,6 @@ pub async fn doc_creator_ai_message(
         return openai_chat(&openai_key, &system_prompt, &messages).await;
     }
 
-    // Try best enabled model from DB
     let row = sqlx::query(
         "SELECT model_name, provider_type FROM models WHERE enabled = 1 AND provider_type IN ('anthropic','openai','openrouter')
          ORDER BY CASE provider_type WHEN 'anthropic' THEN 1 WHEN 'openai' THEN 2 ELSE 3 END LIMIT 1"
@@ -1227,7 +1283,6 @@ pub async fn doc_creator_ai_message(
         }
     }
 
-    // Fallback: Ollama local
     ollama_chat(&system_prompt, &messages).await
 }
 
@@ -1365,6 +1420,41 @@ async fn openrouter_chat(
         .unwrap_or("No response")
         .to_string();
     Ok(text)
+}
+
+/// Ollama/llama.cpp chat with an explicit model name and base URL.
+async fn ollama_chat_model(model: &str, base_url: &str, system: &str, messages: &[ChatMessage]) -> Result<String, String> {
+    let base = base_url.trim_end_matches('/');
+    let url = format!("{}/api/chat", if base.is_empty() { "http://127.0.0.1:11434" } else { base });
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut msgs = vec![serde_json::json!({ "role": "system", "content": system })];
+    for m in messages { msgs.push(serde_json::json!({ "role": m.role, "content": m.content })); }
+    let body = serde_json::json!({ "model": model, "messages": msgs, "stream": false });
+    let resp = client.post(&url).json(&body).send().await
+        .map_err(|e| format!("Local model chat failed: {e}"))?;
+    let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(val["message"]["content"].as_str().unwrap_or("No response").to_string())
+}
+
+/// Generic OpenAI-compatible chat (for custom endpoints).
+async fn openai_compat_chat(api_key: &str, endpoint: &str, model: &str, system: &str, messages: &[ChatMessage]) -> Result<String, String> {
+    let url = if endpoint.ends_with("/chat/completions") { endpoint.to_string() }
+              else { format!("{}/chat/completions", endpoint.trim_end_matches('/')) };
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut msgs = vec![serde_json::json!({ "role": "system", "content": system })];
+    for m in messages { msgs.push(serde_json::json!({ "role": m.role, "content": m.content })); }
+    let body = serde_json::json!({ "model": model, "messages": msgs, "max_tokens": 4096 });
+    let mut req = client.post(&url).json(&body);
+    if !api_key.is_empty() { req = req.bearer_auth(api_key); }
+    let resp = req.send().await.map_err(|e| format!("API chat failed: {e}"))?;
+    let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(val["choices"][0]["message"]["content"].as_str().unwrap_or("No response").to_string())
 }
 
 async fn ollama_chat(system: &str, messages: &[ChatMessage]) -> Result<String, String> {
