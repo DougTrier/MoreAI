@@ -99,7 +99,9 @@ pub async fn start_image_server(app: AppHandle) -> Result<(), String> {
     // rembg and Pillow are included via build-release.ps1.
     let minimal_deps = ["fastapi", "uvicorn", "PIL"];
     for dep in &minimal_deps {
-        let check = std::process::Command::new(&python)
+        let mut check_cmd = std::process::Command::new(&python);
+        crate::commands::process_utils::hide_window(&mut check_cmd);
+        let check = check_cmd
             .args(["-c", &format!("import {}", dep.to_lowercase())])
             .output()
             .map(|o| o.status.success())
@@ -110,10 +112,9 @@ pub async fn start_image_server(app: AppHandle) -> Result<(), String> {
                 serde_json::json!({ "msg": format!("Installing {dep} (dev only)…") }),
             );
             let pkg = if *dep == "PIL" { "Pillow" } else { dep };
-            std::process::Command::new(&python)
-                .args(["-m", "pip", "install", "--quiet", pkg])
-                .status()
-                .ok();
+            let mut pip_cmd = std::process::Command::new(&python);
+            crate::commands::process_utils::hide_window(&mut pip_cmd);
+            pip_cmd.args(["-m", "pip", "install", "--quiet", pkg]).status().ok();
         }
     }
 
@@ -1149,7 +1150,9 @@ pub async fn capture_screen_to_temp(app: AppHandle) -> Result<String, String> {
         temp_path.to_string_lossy().replace('\\', "/")
     );
 
-    let output = tokio::process::Command::new(&python)
+    let mut cap_cmd = tokio::process::Command::new(&python);
+    crate::commands::process_utils::hide_window_tokio(&mut cap_cmd);
+    let output = cap_cmd
         .args(["-c", &script])
         .output()
         .await
@@ -1196,7 +1199,9 @@ pub async fn capture_app_window(app: AppHandle) -> Result<String, String> {
         temp.to_string_lossy().replace('\\', "/")
     );
 
-    let output = tokio::process::Command::new(&python)
+    let mut win_cmd = tokio::process::Command::new(&python);
+    crate::commands::process_utils::hide_window_tokio(&mut win_cmd);
+    let output = win_cmd
         .args(["-c", &script])
         .output()
         .await

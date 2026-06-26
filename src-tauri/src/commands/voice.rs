@@ -43,7 +43,9 @@ fn now_secs() -> f64 {
 }
 
 fn audio_duration(path: &Path) -> f64 {
-    let Ok(out) = std::process::Command::new("ffprobe")
+    let mut ffprobe_cmd = std::process::Command::new("ffprobe");
+    crate::commands::process_utils::hide_window(&mut ffprobe_cmd);
+    let Ok(out) = ffprobe_cmd
         .args([
             "-v",
             "quiet",
@@ -301,7 +303,9 @@ async fn ensure_voice_deps(py: &Path) -> Result<(), String> {
 }
 
 fn launch_server(script: &Path, py: &Path) -> Result<(), String> {
-    let mut child = std::process::Command::new(py)
+    let mut cmd = std::process::Command::new(py);
+    crate::commands::process_utils::hide_window(&mut cmd);
+    let mut child = cmd
         .arg(script)
         .arg("--token")
         .arg(crate::server_auth::get_session_token()) // CAT-5-002
