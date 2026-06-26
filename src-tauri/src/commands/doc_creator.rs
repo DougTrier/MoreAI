@@ -1215,9 +1215,19 @@ pub async fn doc_creator_ai_message(
                         let base = if endpoint.is_empty() { "http://127.0.0.1:11434".to_string() } else { endpoint.clone() };
                         return ollama_chat_model(&model_name, &base, &system_prompt, &messages).await;
                     }
-                    "llama_cpp" | "bitnet" | "lm_studio" | "vllm" => {
-                        // OpenAI-compatible API (/v1/chat/completions) — NOT Ollama's /api/chat
+                    "llama_cpp" | "bitnet" => {
+                        // BitNet / llama.cpp: OpenAI-compat API, defaults to port 11435
                         let base = if endpoint.is_empty() { "http://127.0.0.1:11435".to_string() } else { endpoint.clone() };
+                        return openai_compat_chat("", &base, &model_name, &system_prompt, &messages).await;
+                    }
+                    "lm_studio" => {
+                        // LM Studio: OpenAI-compat API, defaults to port 1234
+                        let base = if endpoint.is_empty() { "http://127.0.0.1:1234".to_string() } else { endpoint.clone() };
+                        return openai_compat_chat("", &base, &model_name, &system_prompt, &messages).await;
+                    }
+                    "vllm" => {
+                        // vLLM: OpenAI-compat API, defaults to port 8000
+                        let base = if endpoint.is_empty() { "http://127.0.0.1:8000".to_string() } else { endpoint.clone() };
                         return openai_compat_chat("", &base, &model_name, &system_prompt, &messages).await;
                     }
                     _ => {
@@ -1426,26 +1436,56 @@ async fn openrouter_chat(
 }
 
 /// Ollama/llama.cpp chat with an explicit model name and base URL.
+/// Ollama native /api/chat endpoint.
+/// - Adds keep_alive so the model stays loaded between Doc Creator turns.
+/// - Checks HTTP status so errors surface as real error messages not silent "No response".
 async fn ollama_chat_model(model: &str, base_url: &str, system: &str, messages: &[ChatMessage]) -> Result<String, String> {
-    let base = base_url.trim_end_matches('/');
-    let url = format!("{}/api/chat", if base.is_empty() { "http://127.0.0.1:11434" } else { base });
+    // Strip any path suffixes so we always build from the daemon base URL
+    let mut base = base_url.trim_end_matches('/').to_string();
+    for suffix in ["/v1/chat/completions", "/v1/completions", "/api/chat", "/api/generate", "/v1"] {
+        if base.ends_with(suffix) { base.truncate(base.len() - suffix.len()); break; }
+    }
+    if base.is_empty() { base = "http://127.0.0.1:11434".to_string(); }
+    let url = format!("{}/api/chat", base);
+
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
         .build()
         .map_err(|e| e.to_string())?;
     let mut msgs = vec![serde_json::json!({ "role": "system", "content": system })];
     for m in messages { msgs.push(serde_json::json!({ "role": m.role, "content": m.content })); }
-    let body = serde_json::json!({ "model": model, "messages": msgs, "stream": false });
+    let body = serde_json::json!({
+        "model": model,
+        "messages": msgs,
+        "stream": false,
+        "keep_alive": "30m"  // keep model loaded between Doc Creator turns
+    });
     let resp = client.post(&url).json(&body).send().await
-        .map_err(|e| format!("Local model chat failed: {e}"))?;
+        .map_err(|e| format!("Ollama request failed ({url}): {e}"))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body_text = resp.text().await.unwrap_or_default();
+        return Err(format!("Ollama HTTP {status}: {}", body_text.chars().take(300).collect::<String>()));
+    }
     let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     Ok(val["message"]["content"].as_str().unwrap_or("No response").to_string())
 }
 
-/// Generic OpenAI-compatible chat (for custom endpoints).
+/// Generic OpenAI-compatible chat (for custom endpoints, LM Studio, vLLM, etc.)
+/// Handles URL normalization so callers can pass any of:
+///   http://127.0.0.1:1234 | http://127.0.0.1:1234/v1 | http://127.0.0.1:1234/v1/chat/completions
 async fn openai_compat_chat(api_key: &str, endpoint: &str, model: &str, system: &str, messages: &[ChatMessage]) -> Result<String, String> {
-    let url = if endpoint.ends_with("/chat/completions") { endpoint.to_string() }
-              else { format!("{}/chat/completions", endpoint.trim_end_matches('/')) };
+    let base = endpoint.trim().trim_end_matches('/');
+    let url = if base.ends_with("/v1/chat/completions") || base.ends_with("/chat/completions") {
+        base.to_string()
+    } else if base.ends_with("/v1") {
+        format!("{base}/chat/completions")
+    } else if base.is_empty() {
+        // Should not happen — caller must provide an endpoint
+        return Err("No endpoint URL configured for this model. Check Settings → Local LLM.".to_string());
+    } else {
+        format!("{base}/v1/chat/completions")
+    };
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
         .build()
@@ -1455,7 +1495,12 @@ async fn openai_compat_chat(api_key: &str, endpoint: &str, model: &str, system: 
     let body = serde_json::json!({ "model": model, "messages": msgs, "max_tokens": 4096 });
     let mut req = client.post(&url).json(&body);
     if !api_key.is_empty() { req = req.bearer_auth(api_key); }
-    let resp = req.send().await.map_err(|e| format!("API chat failed: {e}"))?;
+    let resp = req.send().await.map_err(|e| format!("Request to {url} failed: {e}"))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body_text = resp.text().await.unwrap_or_default();
+        return Err(format!("HTTP {status} from {url}: {}", body_text.chars().take(300).collect::<String>()));
+    }
     let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     Ok(val["choices"][0]["message"]["content"].as_str().unwrap_or("No response").to_string())
 }
