@@ -11,6 +11,9 @@
 import React, { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo } from 'react';
 import DOMPurify from 'dompurify';
 import { invoke } from '@tauri-apps/api/core';
+import ModelSelect from './ModelSelect';
+import { type ModelRecord } from '../types/models';
+import { filterSelectableModels } from '../lib/modelUtils';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
 import { SchematicCanvas, SchematicData } from './SchematicCanvas';
@@ -441,6 +444,18 @@ const WorkspaceScreen: React.FC<{
   // DCE-9: Document Intelligence Patterns
   const [detectedPatterns, setDetectedPatterns] = useState<{ pattern_type: string; description: string; value: string; confidence: number }[]>([]);
 
+  // Model selection for Doc Creator
+  const [docModels, setDocModels]   = useState<ModelRecord[]>([]);
+  const [docModelId, setDocModelId] = useState('');
+
+  useEffect(() => {
+    invoke<ModelRecord[]>('list_models').catch(() => []).then(all => {
+      const filtered = filterSelectableModels(all, { purpose: 'chat' });
+      setDocModels(filtered);
+      if (filtered.length > 0 && !docModelId) setDocModelId(filtered[0].id);
+    });
+  }, []);
+
   // DCE-9: Document Intelligence
   const [playbooks, setPlaybooks]         = useState<{ id: string; name: string; doc_type: string; style_json: string; section_structure_json: string; source_paths_json: string }[]>([]);
   const [showPlaybookPanel, setShowPlaybookPanel] = useState(false);
@@ -725,6 +740,7 @@ const WorkspaceScreen: React.FC<{
       const response = await invoke<string>('doc_creator_ai_message', {
         systemPrompt,
         messages: trimmedMsgs.map(m => ({ role: m.role, content: m.text })),
+        modelId: docModelId || null,
       });
 
       const match = response.match(/<DOC_UPDATE>([\s\S]*?)<\/DOC_UPDATE>/);
@@ -1042,6 +1058,7 @@ Then briefly explain the key changes made (2-3 sentences).`;
       const response = await invoke<string>('doc_creator_ai_message', {
         systemPrompt,
         messages: [{ role: 'user', content: `Here is the document to polish:\n${JSON.stringify(content.blocks)}` }],
+        modelId: docModelId || null,
       });
       const match = response.match(/<DOC_UPDATE>([\s\S]*?)<\/DOC_UPDATE>/);
       const display = response.replace(/<DOC_UPDATE>[\s\S]*?<\/DOC_UPDATE>/g, '').trim();
@@ -1078,6 +1095,7 @@ Then briefly explain the key changes made (2-3 sentences).`;
           const kwResp = await invoke<string>('doc_creator_ai_message', {
             systemPrompt: 'You are a resume keyword analyzer. Be concise.',
             messages: [{ role:'user', content: `Job source: ${jobSource}\nResume text: ${content.blocks.map(b => b.text ?? (b.items ?? []).join(' ')).join(' ')}\n\nReturn JSON: {"score":0-100,"matched":["word",...],"missing":["word",...]}` }],
+            modelId: docModelId || null,
           });
           const kwJson = kwResp.match(/\{[\s\S]*\}/)?.[0];
           if (kwJson) {
@@ -1103,6 +1121,7 @@ Then briefly explain the key changes made (2-3 sentences).`;
       const summary = await invoke<string>('doc_creator_ai_message', {
         systemPrompt: `You are helping write a ${docType} document. Be brief and friendly.`,
         messages: [{ role:'user', content: prompt }],
+        modelId: docModelId || null,
       });
       setMessages(prev => [...prev, { role:'assistant', text: summary }]);
     } catch { /* silent — source was added, summary just failed */ }
@@ -1960,7 +1979,20 @@ Then briefly explain the key changes made (2-3 sentences).`;
               {sending && <div style={{ alignSelf:'flex-start', background:'var(--color-bg-elevated)', padding:'7px 10px', borderRadius:'10px 10px 10px 2px', fontSize:11, color:'var(--color-text-secondary)' }}>Thinking…</div>}
               <div ref={chatEndRef} />
             </div>
-            <div style={{ padding:'6px 10px', borderTop:'1px solid var(--color-border)', display:'flex', gap:5, flexShrink:0 }}>
+            {/* Model selector — lets user choose any local or API model for document creation */}
+            <div style={{ padding:'4px 10px 0', borderTop:'1px solid var(--color-border)', display:'flex', alignItems:'center', gap:6, flexShrink:0 }}>
+              <span style={{ fontSize:10, color:'var(--color-text-secondary)', whiteSpace:'nowrap', flexShrink:0 }}>AI Model:</span>
+              <div style={{ flex:1 }}>
+                <ModelSelect
+                  models={docModels}
+                  value={docModelId}
+                  onChange={setDocModelId}
+                  filterKinds={['chat', 'reasoning']}
+                  className="doc-model-select"
+                />
+              </div>
+            </div>
+            <div style={{ padding:'6px 10px', display:'flex', gap:5, flexShrink:0 }}>
               <textarea className="doc-chat-input" value={input} onChange={e => setInput(e.target.value)}
                 onKeyDown={e => { if(e.key==='Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
                 placeholder={mode==='interview'?'Answer the question… (Enter to send)':'Describe the change you want… (Enter to send)'}
