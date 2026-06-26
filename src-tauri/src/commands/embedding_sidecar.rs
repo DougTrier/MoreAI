@@ -83,7 +83,9 @@ pub async fn start_embedding_server(app: AppHandle) -> Result<String, String> {
     let python = super::python_sidecar::get_preferred_python(&app).await?;
     let script = extract_script()?;
 
-    let mut child = std::process::Command::new(&python)
+    let mut cmd = std::process::Command::new(&python);
+    crate::commands::process_utils::hide_window(&mut cmd);
+    let mut child = cmd
         .args([
             script.to_str().unwrap(),
             "--port",

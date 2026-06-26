@@ -471,8 +471,13 @@ function isProviderBackedDugBeeBrain(brainId: string): boolean {
     && !isOllamaTalkToId(brainId);
 }
 
-/** Build the serde-tagged BrainType argument for a routing-phrase brain ID. */
+/** Build the serde-tagged BrainType argument for a routing-phrase brain ID.
+ *  For `catalog_model_*` entries (specific sub-models from the DB), the caller
+ *  must use `dugbee_resolve_catalog_model` instead — this function returns a
+ *  sentinel so callers know to do an async resolve. */
 function brainArgForWakeWordId(id: string): Record<string, unknown> | null {
+  // catalog_model_* entries are resolved asynchronously via dugbee_resolve_catalog_model
+  if (id.startsWith('catalog_model_')) return { type: '__catalog_resolve__', id };
   switch (id) {
     case 'dugbee_local':   return { type: 'none' };
     case 'bitnet':         return { type: 'bit_net',     model: 'bitnet' };
@@ -6098,13 +6103,24 @@ export default function BeeStrip() {
         } catch { /* non-fatal — fall through to switch */ }
 
         if (needsBrainSwitch) {
-          try {
-            await invoke('dugbee_brain_set_default', { brain: brainArg });
-          } catch (e) { console.warn('[BeeStrip] routing phrase brain set failed:', e); }
+          // catalog_model_* entries need an async DB resolve before we can set the brain
+          let resolvedBrainArg: Record<string, unknown> | null = brainArg;
+          if ((brainArg as Record<string, string>).type === '__catalog_resolve__') {
+            try {
+              const resolved = await invoke<Record<string, unknown> | null>(
+                'dugbee_resolve_catalog_model', { brainId }
+              );
+              resolvedBrainArg = resolved ?? null;
+            } catch { resolvedBrainArg = null; }
+          }
+          if (resolvedBrainArg) {
+            try {
+              await invoke('dugbee_brain_set_default', { brain: resolvedBrainArg });
+            } catch (e) { console.warn('[BeeStrip] routing phrase brain set failed:', e); }
+          }
           try { localStorage.setItem('bee_talk_to_active', brainId); } catch {}
           window.dispatchEvent(new CustomEvent('bee:brain-changed', { detail: { id: brainId } }));
           setActiveBrainId(brainId);
-          // Also add the model to Chat's selected models — same as selecting from dropdown
           window.dispatchEvent(new CustomEvent('bee:add-to-chat', {
             detail: { talkToId: brainId, group: 'api' },
           }));
@@ -6763,6 +6779,30 @@ export default function BeeStrip() {
     // Ensure any stale instance is dead before creating a new one
     stopListening();
 
+    // Async Bluetooth audio probe — non-blocking, runs in the background.
+    // If the user has a Bluetooth device (AirPods, etc.) connected but the
+    // mic profile (HFP/AG Audio) isn't set as default input, voice will silently
+    // fail. We check once per startPTT and surface guidance when needed.
+    if (manual) {
+      navigator.mediaDevices?.enumerateDevices().then(devices => {
+        const audioInputs = devices.filter(d => d.kind === 'audioinput');
+        const hasBluetooth = audioInputs.some(d =>
+          /bluetooth|airpod|wireless|headset/i.test(d.label)
+        );
+        const hasHandsFree = audioInputs.some(d =>
+          /hands.free|hfp|ag.audio/i.test(d.label)
+        );
+        // Store for the no-speech handler to use
+        if (hasBluetooth && !hasHandsFree) {
+          (window as typeof window & { __bee_bluetooth_mic_warning?: boolean })
+            .__bee_bluetooth_mic_warning = true;
+        } else {
+          (window as typeof window & { __bee_bluetooth_mic_warning?: boolean })
+            .__bee_bluetooth_mic_warning = false;
+        }
+      }).catch(() => {/* non-critical */});
+    }
+
     const rec = new SR();
     rec.lang = 'en-US';
     rec.continuous = false;
@@ -6904,7 +6944,14 @@ export default function BeeStrip() {
         // >= threshold ms of silence: let this one-shot push-to-talk session end.
         silenceStartRef.current = null;
         noSpeechRestart = false;
-        const message = t('bee.voiceInput.noSpeech', 'I did not hear anything. Check the selected microphone or try again.');
+        const bluetoothWarning = (window as typeof window & { __bee_bluetooth_mic_warning?: boolean })
+          .__bee_bluetooth_mic_warning;
+        const message = bluetoothWarning
+          ? t(
+              'bee.voiceInput.bluetoothMic',
+              'Bluetooth headset detected but microphone not found. On Windows, right-click the speaker icon → Sound Settings → Input → select your headset\'s "Hands-Free" or "AG Audio" device.',
+            )
+          : t('bee.voiceInput.noSpeech', 'I did not hear anything. Check the selected microphone or try again.');
         preserveVoiceInputIssue = true;
         setVoiceInputHealth('ready');
         setVoiceInputIssue(message);

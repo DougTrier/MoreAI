@@ -449,7 +449,9 @@ pub async fn start_local_bridge(
     // AUDIT-CRIT-012 fix: store Child handle instead of std::mem::forget.
     // The child is moved into a tokio::spawn watcher that calls wait() and
     // reaps the process on exit, preventing zombie/orphan process accumulation.
-    let mut child = std::process::Command::new(&binary)
+    let mut bridge_cmd = std::process::Command::new(&binary);
+    crate::commands::process_utils::hide_window(&mut bridge_cmd);
+    let mut child = bridge_cmd
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()

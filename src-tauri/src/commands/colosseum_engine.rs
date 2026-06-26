@@ -1066,7 +1066,9 @@ async fn ensure_ollama_for_colosseum(base: &str) {
     let parallel =
         crate::commands::ollama_server::NUM_PARALLEL.load(std::sync::atomic::Ordering::Relaxed);
 
-    let _ = tokio::process::Command::new("ollama")
+    let mut ollama_cmd = tokio::process::Command::new("ollama");
+    crate::commands::process_utils::hide_window_tokio(&mut ollama_cmd);
+    let _ = ollama_cmd
         .arg("serve")
         .env("OLLAMA_NUM_PARALLEL", parallel.to_string())
         .stdout(std::process::Stdio::null())
