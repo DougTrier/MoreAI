@@ -88,7 +88,9 @@ async fn ensure_deps(py: &Path) -> Result<(), String> {
     .await
 }
 fn launch_server(script: &Path, py: &Path) -> Result<(), String> {
-    let mut child = std::process::Command::new(py)
+    let mut cmd = std::process::Command::new(py);
+    crate::commands::process_utils::hide_window(&mut cmd);
+    let mut child = cmd
         .arg(script)
         .arg("--token")
         .arg(crate::server_auth::get_session_token()) // CAT-5-002

@@ -117,7 +117,9 @@ fn extract_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 fn launch_server(script: &Path, py: &Path) -> Result<(), String> {
-    let mut child = std::process::Command::new(py)
+    let mut cmd = std::process::Command::new(py);
+    crate::commands::process_utils::hide_window(&mut cmd);
+    let mut child = cmd
         .arg(script)
         .spawn()
         .map_err(|e| format!("Cannot start translation server: {e}"))?;
