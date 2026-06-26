@@ -2775,8 +2775,17 @@ async fn run_non_blackjack_turn(
             }
             let prompt = battleship::format_prompt(&st);
             let prompt_chars = prompt.len() as i64;
-            let (raw_resp, latency_ms) =
-                call_model_once(app, main_pool, player_a_id, &prompt).await?;
+            // Fallback to a random legal coordinate if the model is unavailable so
+            // the game never freezes on a dead API endpoint or unstarted local server.
+            let (raw_resp, latency_ms) = match call_model_once(app, main_pool, player_a_id, &prompt).await {
+                Ok(pair) => pair,
+                Err(_) => {
+                    let mut legal = battleship::legal_actions(&st);
+                    legal.shuffle(&mut thread_rng());
+                    let fallback = legal.into_iter().next().unwrap_or_else(|| "A1".to_string());
+                    (fallback, 0_i64)
+                }
+            };
             let coord = battleship::parse_action(&raw_resp);
             let resp_chars = raw_resp.len() as i64;
             let (new_st, score, legal) = battleship::apply_player_shot(st, &coord);
@@ -3058,7 +3067,24 @@ async fn run_monopoly_agent_turn(
 
         let prompt = monopoly::format_prompt(&st);
         let prompt_chars = prompt.len() as i64;
-        let (raw_resp, latency_ms) = call_model_once(app, main_pool, player_a_id, &prompt).await?;
+        // 8-second per-action timeout — if the model doesn't respond, use the
+        // first legal action so the game never stalls on a slow or dead provider.
+        let (raw_resp, latency_ms) = match tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            call_model_once(app, main_pool, player_a_id, &prompt),
+        )
+        .await
+        {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(_)) | Err(_) => {
+                // Timed out or API error — play the first legal action to unblock.
+                let default_action = monopoly::legal_actions(&st)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| "end_turn".to_string());
+                (default_action, 8_000_i64)
+            }
+        };
         let action = monopoly::parse_action(&raw_resp, &st);
         let resp_chars = raw_resp.len() as i64;
 
@@ -3086,7 +3112,9 @@ async fn run_monopoly_agent_turn(
     }
 
     // Auto-run CPU opponent until it is player_a's turn again (or game over).
-    const MAX_CPU_ACTIONS: usize = 15;
+    // 30 allows chains of jail-turn + chance + community-chest + property buys
+    // without hitting the cap on normal turns.
+    const MAX_CPU_ACTIONS: usize = 30;
     for _ in 0..MAX_CPU_ACTIONS {
         if monopoly::is_complete(&st) {
             break;
