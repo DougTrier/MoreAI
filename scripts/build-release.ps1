@@ -192,8 +192,32 @@ foreach ($item in $RequiredStaticReleaseFiles) {
 
 if ($UseExistingRuntimeZips) {
     Write-Host "[1/6] Reusing existing runtime zips from src-tauri/resources..." -ForegroundColor Cyan
+
+    # ── Reassemble python_music_env.zip from split parts if the zip is missing ──
+    # The zip is split into .001/.002/... parts in src-tauri/resources/splits/ so
+    # each part stays under GitHub's 100 MB file size limit.
+    $SplitsDir = "$Root\src-tauri\resources\splits"
+    if (-not (Test-Path $MusicZipOut) -or (Get-Item $MusicZipOut).Length -lt 1MB) {
+        $parts = Get-ChildItem -Path $SplitsDir -Filter "python_music_env.zip.*" -ErrorAction SilentlyContinue |
+                 Sort-Object Name
+        if ($parts -and $parts.Count -gt 0) {
+            Write-Host "      Reassembling python_music_env.zip from $($parts.Count) split parts..." -ForegroundColor Cyan
+            $outStream = [System.IO.File]::OpenWrite($MusicZipOut)
+            foreach ($part in $parts) {
+                $inStream = [System.IO.File]::OpenRead($part.FullName)
+                $inStream.CopyTo($outStream)
+                $inStream.Close()
+            }
+            $outStream.Close()
+            $sz = [math]::Round((Get-Item $MusicZipOut).Length / 1MB, 0)
+            Write-Host "      python_music_env.zip reassembled ($sz MB)." -ForegroundColor Green
+        } else {
+            Write-Host "      WARNING: No split parts found in $SplitsDir and python_music_env.zip is missing." -ForegroundColor Yellow
+        }
+    }
+
     Assert-RequiredReleaseFile -Path $ZipOut -Message "Missing python_env.zip. Run without -UseExistingRuntimeZips after resolving the reviewed wheelhouse."
-    Assert-RequiredReleaseFile -Path $MusicZipOut -Message "Missing ACE-Step music runtime. Run scripts/python-release/resolve-wheelhouse.ps1 -Environment music, review the manifest, then run scripts/build-release.ps1."
+    Assert-RequiredReleaseFile -Path $MusicZipOut -Message "Missing ACE-Step music runtime. Add split parts to src-tauri/resources/splits/ or run scripts/python-release/resolve-wheelhouse.ps1 -Environment music."
     Write-Host "      python_env.zip present ($(Get-SizeMB $ZipOut) MB)." -ForegroundColor Green
     Write-Host "      python_music_env.zip present ($(Get-SizeMB $MusicZipOut) MB)." -ForegroundColor Green
     if (Test-Path $PlaywrightZipOut) {
