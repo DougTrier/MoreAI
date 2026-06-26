@@ -2777,11 +2777,19 @@ async fn run_non_blackjack_turn(
             }
             let prompt = battleship::format_prompt(&st);
             let prompt_chars = prompt.len() as i64;
-            // Fallback to a random legal coordinate if the model is unavailable so
-            // the game never freezes on a dead API endpoint or unstarted local server.
-            let (raw_resp, latency_ms) = match call_model_once(app, main_pool, player_a_id, &prompt).await {
-                Ok(pair) => pair,
-                Err(_) => {
+            // 15-second hard cap per turn — well under the frontend's 30 s timeout.
+            // Local models (BitNet, Ollama) can take >30 s loading weights on the
+            // first inference call; without this cap the frontend timeout fires before
+            // call_model_once returns, the UI stops updating, and the game appears frozen.
+            // On timeout OR error: play a random legal coordinate so the game continues.
+            let (raw_resp, latency_ms) = match tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                call_model_once(app, main_pool, player_a_id, &prompt),
+            )
+            .await
+            {
+                Ok(Ok(pair)) => pair,
+                Ok(Err(_)) | Err(_) => {
                     let mut legal = battleship::legal_actions(&st);
                     legal.shuffle(&mut thread_rng());
                     let fallback = legal.into_iter().next().unwrap_or_else(|| "A1".to_string());
