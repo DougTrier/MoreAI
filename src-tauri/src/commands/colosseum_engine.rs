@@ -2777,13 +2777,12 @@ async fn run_non_blackjack_turn(
             }
             let prompt = battleship::format_prompt(&st);
             let prompt_chars = prompt.len() as i64;
-            // 15-second hard cap per turn — well under the frontend's 30 s timeout.
-            // Local models (BitNet, Ollama) can take >30 s loading weights on the
-            // first inference call; without this cap the frontend timeout fires before
-            // call_model_once returns, the UI stops updating, and the game appears frozen.
+            // 5-second cap — game pacing over model quality.
+            // A slow model at 14 s/shot × 100 shots = 23 min/game. Fast cap means
+            // slow models fall back to a random legal shot and the game stays playable.
             // On timeout OR error: play a random legal coordinate so the game continues.
             let (raw_resp, latency_ms) = match tokio::time::timeout(
-                std::time::Duration::from_secs(15),
+                std::time::Duration::from_secs(5),
                 call_model_once(app, main_pool, player_a_id, &prompt),
             )
             .await
