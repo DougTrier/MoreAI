@@ -1245,7 +1245,7 @@ async fn evaluate_command_policy(pool: &sqlx::SqlitePool, command: &str) -> Poli
     let rows = match rows {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("[AGENT-POLICY] DB error reading policies — defaulting to Deny: {e}");
+            tracing::error!(target: "agent_policy", "DB error reading policies — defaulting to Deny: {e}");
             return PolicyDecision::Deny {
                 reason: "Policy DB unavailable — deny by default".to_string(),
             };
@@ -4760,7 +4760,7 @@ async fn execute_tool(
             )
             .await
             {
-                eprintln!("[agent_tools] write_file audit failed: {e}");
+                tracing::warn!(target: "agent_tools", "write_file audit failed: {e}");
             }
 
             if let Some(parent) = full.parent() {
@@ -4826,10 +4826,7 @@ async fn execute_tool(
             // safe read-only commands.  Admins can add/modify rows via the UI.
             match evaluate_command_policy(pool, command).await {
                 PolicyDecision::Deny { reason } => {
-                    eprintln!(
-                        "[AGENT-POLICY] run_command denied — policy=deny reason='{}' cmd={}",
-                        reason, command
-                    );
+                    tracing::warn!(target: "agent_policy", "run_command denied — policy=deny reason='{}' cmd={}", reason, command);
                     // ARCH-001-D + AUD-CRIT-008: audit chain entry for denied command.
                     let gov_hash =
                         crate::commands::audit_chain::resolve_governance_hash(pool).await;
@@ -4850,7 +4847,7 @@ async fn execute_tool(
                     )
                     .await
                     {
-                        eprintln!("[agent_tools] cmd_deny audit failed: {e}");
+                        tracing::warn!(target: "agent_tools", "cmd_deny audit failed: {e}");
                     }
                     return Err(format!(
                         "run_command denied by security policy: {reason}. \
@@ -4858,10 +4855,7 @@ async fn execute_tool(
                     ));
                 }
                 PolicyDecision::RequireApproval { token, reason } => {
-                    eprintln!(
-                        "[AGENT-POLICY] run_command approval-required — token={} reason='{}' cmd={}",
-                        token, reason, command
-                    );
+                    tracing::warn!(target: "agent_policy", "run_command approval-required — token={} reason='{}' cmd={}", token, reason, command);
                     // ARCH-001-D + AUD-CRIT-008: audit chain entry for approval-gated command.
                     let gov_hash =
                         crate::commands::audit_chain::resolve_governance_hash(pool).await;
@@ -4883,7 +4877,7 @@ async fn execute_tool(
                     )
                     .await
                     {
-                        eprintln!("[agent_tools] cmd_approval audit failed: {e}");
+                        tracing::warn!(target: "agent_tools", "cmd_approval audit failed: {e}");
                     }
                     // Emit approval-required event and BLOCK until user responds.
                     // Uses the same oneshot-channel pattern as per-file write confirmation.
@@ -4940,9 +4934,7 @@ async fn execute_tool(
                         ));
                     }
                     // User approved — fall through to Allow path below.
-                    eprintln!(
-                        "[AGENT-POLICY] run_command approved by user — token={token} cmd={command}"
-                    );
+                    tracing::info!(target: "agent_policy", "run_command approved by user — token={token} cmd={command}");
                 }
                 PolicyDecision::Allow => {
                     // ARCH-001-D: audit chain entry for allowed command (silent — no eprintln spam)
@@ -4966,18 +4958,14 @@ async fn execute_tool(
                     )
                     .await
                     {
-                        eprintln!("[agent_tools] cmd_allow audit failed: {e}");
+                        tracing::warn!(target: "agent_tools", "cmd_allow audit failed: {e}");
                     }
                     // Fall through to command execution
                 }
             }
 
-            // AUDIT-CRIT-001: Log every agent-executed shell command to stderr for audit visibility.
-            eprintln!(
-                "[AGENT-AUDIT] run_command: cwd={} cmd={}",
-                full_wd.display(),
-                command
-            );
+            // AUDIT-CRIT-001: Log every agent-executed shell command for audit visibility.
+            tracing::info!(target: "agent_audit", "run_command: cwd={} cmd={}", full_wd.display(), command);
 
             // AUDIT-MED-007: Append audit chain entry before execution so an app crash
             // AUD-CRIT-008: resolve governance hash before command execution audit entry.
@@ -5000,7 +4988,7 @@ async fn execute_tool(
             )
             .await
             {
-                eprintln!("[agent_tools] run_command audit failed: {e}");
+                tracing::warn!(target: "agent_tools", "run_command audit failed: {e}");
             }
 
             // AUDIT-CRIT-001: Timeout on agent shell commands.
@@ -5115,7 +5103,7 @@ async fn execute_tool(
             )
             .await
             {
-                eprintln!("[agent_tools] delegate_subagent audit failed: {e}");
+                tracing::warn!(target: "agent_tools", "delegate_subagent audit failed: {e}");
             }
 
             let sub_system = format!(
@@ -5425,7 +5413,11 @@ async fn execute_tool(
                 return Ok(cached);
             }
 
-            let ws = workspace_path.to_string();
+            // SEC-006: Canonicalize before passing to cargo/npx (same guard applied to git commands)
+            let canonical_ws = std::path::Path::new(workspace_path)
+                .canonicalize()
+                .map_err(|e| format!("get_diagnostics: invalid workspace path '{workspace_path}': {e}"))?;
+            let ws = canonical_ws.to_string_lossy().to_string();
             // ROOT-1b: Run cargo from src-tauri/ if that's where Cargo.toml lives
             let rust_dir = if cargo_toml.exists() {
                 ws.clone()

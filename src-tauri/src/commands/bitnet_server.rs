@@ -278,7 +278,7 @@ pub fn get_bitnet_engine_status(app: AppHandle) -> BitNetEngineStatus {
         model_path: model_lock()
             .read()
             .unwrap_or_else(|e| {
-                eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+                tracing::error!(target: "bitnet_server", "Mutex poisoned at {}:{}", file!(), line!());
                 e.into_inner()
             })
             .clone(),
@@ -881,7 +881,7 @@ pub fn rollback_bitnet_engine(app: AppHandle) -> Result<(), String> {
         kill_pid(pid);
         ENGINE_PID.store(0, Ordering::SeqCst);
         *model_lock().write().unwrap_or_else(|e| {
-            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            tracing::error!(target: "bitnet_server", "Mutex poisoned at {}:{}", file!(), line!());
             e.into_inner()
         }) = None;
         ACTUAL_PORT.store(BITNET_PORT, Ordering::SeqCst);
@@ -1035,7 +1035,7 @@ pub async fn start_bitnet_server(
 
     let model_str = model.to_string_lossy().into_owned();
     *model_lock().write().unwrap_or_else(|e| {
-        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+        tracing::error!(target: "bitnet_server", "Mutex poisoned at {}:{}", file!(), line!());
         e.into_inner()
     }) = Some(model_str.clone());
 
@@ -1113,7 +1113,7 @@ pub async fn start_bitnet_server(
         let status = child.wait().await;
         ENGINE_PID.store(0, Ordering::SeqCst);
         *model_lock().write().unwrap_or_else(|e| {
-            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            tracing::error!(target: "bitnet_server", "Mutex poisoned at {}:{}", file!(), line!());
             e.into_inner()
         }) = None;
         ACTUAL_PORT.store(BITNET_PORT, Ordering::SeqCst);
@@ -1204,7 +1204,7 @@ pub fn stop_bitnet_server(app: AppHandle) -> Result<(), String> {
         kill_pid(pid);
         ENGINE_PID.store(0, Ordering::SeqCst);
         *model_lock().write().unwrap_or_else(|e| {
-            eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+            tracing::error!(target: "bitnet_server", "Mutex poisoned at {}:{}", file!(), line!());
             e.into_inner()
         }) = None;
         ACTUAL_PORT.store(BITNET_PORT, Ordering::SeqCst);
@@ -1253,7 +1253,7 @@ pub fn start_bitnet_watchdog(app: AppHandle) {
                 let model = model_lock()
                     .read()
                     .unwrap_or_else(|e| {
-                        eprintln!("[MUTEX-POISON] {}:{}", file!(), line!());
+                        tracing::error!(target: "bitnet_server", "Mutex poisoned at {}:{}", file!(), line!());
                         e.into_inner()
                     })
                     .clone();
@@ -1327,7 +1327,7 @@ pub async fn enforce_bitnet_routing(pool: &sqlx::SqlitePool) {
             }
         }
         if registered > 0 {
-            println!("[More AI] BitNet repair: registered {registered} missing llama.cpp model(s) from disk");
+            tracing::info!(target: "bitnet_server", "BitNet repair: registered {registered} missing llama.cpp model(s) from disk");
         }
     }
 
@@ -1373,7 +1373,7 @@ pub async fn enforce_bitnet_routing(pool: &sqlx::SqlitePool) {
     .unwrap_or(0);
 
     if fixed > 0 {
-        println!("[More AI] BitNet routing enforcement: corrected {fixed} misrouted model(s) → llama_cpp");
+        tracing::info!(target: "bitnet_server", "BitNet routing enforcement: corrected {fixed} misrouted model(s) → llama_cpp");
     }
 
     // Hard-delete entries that must never appear in the model list:
@@ -1392,8 +1392,8 @@ pub async fn enforce_bitnet_routing(pool: &sqlx::SqlitePool) {
     .unwrap_or(0);
 
     if deleted > 0 {
-        println!(
-            "[More AI] BitNet routing enforcement: purged {deleted} stale/incompatible entr{}",
+        tracing::info!(target: "bitnet_server",
+            "BitNet routing enforcement: purged {deleted} stale/incompatible entr{}",
             if deleted == 1 { "y" } else { "ies" }
         );
     }

@@ -508,7 +508,7 @@ pub async fn route_and_execute(
     .execute(pool)
     .await
     {
-        eprintln!("[agent_router] analytics write failed: {e}");
+        tracing::warn!(target: "agent_router", "analytics write failed: {e}");
     }
 
     Ok(RoutingResult {

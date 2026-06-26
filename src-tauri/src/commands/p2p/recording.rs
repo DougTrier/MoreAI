@@ -722,7 +722,9 @@ unsafe fn write_frame(
     timestamp_100ns: i64,
     duration_100ns: i64,
 ) -> Result<(), String> {
-    let buf = MFCreateMemoryBuffer(nv12.len() as u32)
+    let frame_len = u32::try_from(nv12.len())
+        .map_err(|_| "Frame buffer exceeds 4 GB — refusing to encode".to_string())?;
+    let buf = MFCreateMemoryBuffer(frame_len)
         .map_err(|e| format!("MFCreateMemoryBuffer failed: {e}"))?;
 
     let mut ptr = std::ptr::null_mut::<u8>();
@@ -731,7 +733,7 @@ unsafe fn write_frame(
     std::ptr::copy_nonoverlapping(nv12.as_ptr(), ptr, nv12.len());
     buf.Unlock()
         .map_err(|e| format!("Buffer unlock failed: {e}"))?;
-    buf.SetCurrentLength(nv12.len() as u32)
+    buf.SetCurrentLength(frame_len)
         .map_err(|e| e.to_string())?;
 
     let sample = MFCreateSample().map_err(|e| format!("MFCreateSample failed: {e}"))?;
@@ -758,7 +760,9 @@ unsafe fn write_audio_sample(
     duration_100ns: i64,
 ) -> Result<(), String> {
     let byte_len = pcm.len() * 2;
-    let buf = MFCreateMemoryBuffer(byte_len as u32)
+    let byte_len_u32 = u32::try_from(byte_len)
+        .map_err(|_| "Audio buffer exceeds 4 GB — refusing to encode".to_string())?;
+    let buf = MFCreateMemoryBuffer(byte_len_u32)
         .map_err(|e| format!("MFCreateMemoryBuffer audio failed: {e}"))?;
 
     let mut ptr = std::ptr::null_mut::<u8>();
@@ -767,7 +771,7 @@ unsafe fn write_audio_sample(
     std::ptr::copy_nonoverlapping(pcm.as_ptr() as *const u8, ptr, byte_len);
     buf.Unlock()
         .map_err(|e| format!("Audio buffer unlock failed: {e}"))?;
-    buf.SetCurrentLength(byte_len as u32)
+    buf.SetCurrentLength(byte_len_u32)
         .map_err(|e| e.to_string())?;
 
     let sample = MFCreateSample().map_err(|e| format!("MFCreateSample audio failed: {e}"))?;

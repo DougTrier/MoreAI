@@ -541,6 +541,7 @@ pub async fn conductor_set_manual_ceiling(
         ));
     }
 
+    // col is a &'static str from the match above — only "max_depth" | "max_fan_out" | "max_token_budget_usd"
     sqlx::query(&format!(
         "UPDATE conductor_sessions SET {} = ? WHERE id = ?",
         col

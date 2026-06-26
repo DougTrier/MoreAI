@@ -492,16 +492,13 @@ pub async fn seed(pool: &sqlx::SqlitePool) {
         match result {
             Ok(_) => seeded += 1,
             Err(e_err) => {
-                eprintln!(
-                    "[api_catalog] Failed to seed {}/{}: {e_err}",
-                    e.provider_type, e.model_name
-                );
+                tracing::error!(target: "api_catalog", "Failed to seed {}/{}: {e_err}", e.provider_type, e.model_name);
                 failed += 1;
             }
         }
     }
 
-    println!("[api_catalog] Seed complete: {seeded} entries upserted, {failed} failed");
+    tracing::info!(target: "api_catalog", "Seed complete: {seeded} entries upserted, {failed} failed");
 }
 
 /// Return curated catalog entries for a specific provider as
@@ -739,17 +736,11 @@ pub async fn ensure_catalog_models_for_provider(provider_type: &str, pool: &sqlx
 
         match result {
             Ok(r) if r.rows_affected() > 0 => {
-                println!(
-                    "[api_catalog] Registered model from catalog: {} / {}",
-                    entry.provider_type, entry.model_name
-                );
+                tracing::info!(target: "api_catalog", "Registered model from catalog: {} / {}", entry.provider_type, entry.model_name);
             }
             Ok(_) => {} // INSERT OR IGNORE — already existed, no-op
             Err(e) => {
-                eprintln!(
-                    "[api_catalog] Failed to insert catalog model {}/{}: {e}",
-                    entry.provider_type, entry.model_name
-                );
+                tracing::error!(target: "api_catalog", "Failed to insert catalog model {}/{}: {e}", entry.provider_type, entry.model_name);
             }
         }
     }

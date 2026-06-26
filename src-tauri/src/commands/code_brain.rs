@@ -857,22 +857,20 @@ pub async fn record_verification_verdict(
 ) -> Result<VerificationRun, String> {
     let pool = &*state.pool;
 
-    let col = match agent_role.as_str() {
-        "researcher" => "researcher_verdict",
-        "critic" => "critic_verdict",
-        "adversary" => "adversary_verdict",
+    // One explicit query per column — avoids format!() column-name interpolation entirely.
+    let update_result = match agent_role.as_str() {
+        "researcher" => sqlx::query(
+            "UPDATE code_brain_verification_runs SET researcher_verdict = ?, status = 'RUNNING', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+        ).bind(&verdict_json).bind(&run_id).execute(pool).await,
+        "critic" => sqlx::query(
+            "UPDATE code_brain_verification_runs SET critic_verdict = ?, status = 'RUNNING', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+        ).bind(&verdict_json).bind(&run_id).execute(pool).await,
+        "adversary" => sqlx::query(
+            "UPDATE code_brain_verification_runs SET adversary_verdict = ?, status = 'RUNNING', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+        ).bind(&verdict_json).bind(&run_id).execute(pool).await,
         _ => return Err(format!("Unknown agent_role: {}", agent_role)),
     };
-
-    sqlx::query(&format!(
-        "UPDATE code_brain_verification_runs SET {} = ?, status = 'RUNNING', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        col
-    ))
-    .bind(&verdict_json)
-    .bind(&run_id)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    update_result.map_err(|e| e.to_string())?;
 
     let row = sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>)>(
         "SELECT researcher_verdict, critic_verdict, adversary_verdict FROM code_brain_verification_runs WHERE id = ?"
