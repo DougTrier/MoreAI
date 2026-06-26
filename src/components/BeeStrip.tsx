@@ -6779,31 +6779,15 @@ export default function BeeStrip() {
     // Ensure any stale instance is dead before creating a new one
     stopListening();
 
-    // Async Bluetooth audio probe — non-blocking, runs in the background.
-    // If the user has a Bluetooth device (AirPods, etc.) connected but the
-    // mic profile (HFP/AG Audio) isn't set as default input, voice will silently
-    // fail. We check once per startPTT and surface guidance when needed.
-    if (manual) {
-      navigator.mediaDevices?.enumerateDevices().then(devices => {
-        const audioInputs = devices.filter(d => d.kind === 'audioinput');
-        const hasBluetooth = audioInputs.some(d =>
-          /bluetooth|airpod|wireless|headset/i.test(d.label)
-        );
-        const hasHandsFree = audioInputs.some(d =>
-          /hands.free|hfp|ag.audio/i.test(d.label)
-        );
-        // Store for the no-speech handler to use
-        if (hasBluetooth && !hasHandsFree) {
-          (window as typeof window & { __bee_bluetooth_mic_warning?: boolean })
-            .__bee_bluetooth_mic_warning = true;
-        } else {
-          (window as typeof window & { __bee_bluetooth_mic_warning?: boolean })
-            .__bee_bluetooth_mic_warning = false;
-        }
-      }).catch(() => {/* non-critical */});
-    }
-
-    const rec = new SR();
+    // ── Bluetooth microphone wake-up ──────────────────────────────────────────
+    // Web Speech API does NOT automatically switch a Bluetooth headset into its
+    // microphone profile (HFP/AG Audio). We call getUserMedia first — this forces
+    // the OS/Bluetooth stack to activate the mic pipeline before SpeechRecognition
+    // tries to open it. Without this, AirPods (and other BT headsets) correctly
+    // show as the default input in Windows but produce only silence.
+    // We immediately stop the stream after it opens — we only need the side-effect.
+    const doStartRecognition = () => {
+      const rec = new SR();
     rec.lang = 'en-US';
     rec.continuous = false;
     rec.interimResults = true;
@@ -7061,21 +7045,41 @@ export default function BeeStrip() {
       }
     };
 
-    recognitionRef.current = rec;
-    try { rec.start(); } catch (e) {
-      console.warn('[DugBee PTT] start failed:', e);
-      if (conversationModeRef.current) setConversationMode(false);
-      const message = t(
-        'bee.voiceInput.startFailed',
-        'Browser speech recognition could not start. Check microphone permission and try push-to-talk again.',
-      );
-      setVoiceInputHealth('degraded');
-      setVoiceInputIssue(message);
-      setBeeState('alert');
-      setIntentLabel('voice input degraded');
-      setResponseText(message);
-      setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 5000);
-      stopListening();
+      recognitionRef.current = rec;
+      try { rec.start(); } catch (e) {
+        console.warn('[DugBee PTT] start failed:', e);
+        if (conversationModeRef.current) setConversationMode(false);
+        const message = t(
+          'bee.voiceInput.startFailed',
+          'Browser speech recognition could not start. Check microphone permission and try push-to-talk again.',
+        );
+        setVoiceInputHealth('degraded');
+        setVoiceInputIssue(message);
+        setBeeState('alert');
+        setIntentLabel('voice input degraded');
+        setResponseText(message);
+        setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 5000);
+        stopListening();
+      }
+    }; // end doStartRecognition
+
+    // Wake up Bluetooth microphone before starting recognition.
+    // getUserMedia forces the OS/Bluetooth stack to switch to HFP mic mode.
+    // The stream is immediately released — only the activation side-effect matters.
+    if (navigator.mediaDevices?.getUserMedia) {
+      navigator.mediaDevices.getUserMedia({ audio: true })
+        .then(stream => {
+          // Stop all tracks immediately — we only needed the device activation
+          stream.getTracks().forEach(t => t.stop());
+          doStartRecognition();
+        })
+        .catch(() => {
+          // getUserMedia failed (permission denied or no device) — start anyway
+          // so the user sees the SpeechRecognition error with actionable guidance
+          doStartRecognition();
+        });
+    } else {
+      doStartRecognition();
     }
   }, [isMuted, stopListening, handleSubmit, hasActivePendingDugBeeReply, logDugBeeVoiceEvent, t]);
 
