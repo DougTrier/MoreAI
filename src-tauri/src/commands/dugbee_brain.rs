@@ -3475,7 +3475,9 @@ pub fn dugbee_get_brain_inventory() -> Vec<BrainAvailability> {
 ///   group="cli"    — Desktop bridge apps detected on this PC
 ///   group="api"    — One flagship entry per provider where a key is present
 #[command]
-pub async fn dugbee_get_talk_to_list() -> Vec<TalkToEntry> {
+pub async fn dugbee_get_talk_to_list(
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<Vec<TalkToEntry>, String> {
     let brains = scan_available_brains().await;
     // Update inventory cache while we're here
     {
@@ -3551,11 +3553,115 @@ pub async fn dugbee_get_talk_to_list() -> Vec<TalkToEntry> {
     api.retain(|e| e.available);
     api.sort_by(|a, b| a.label.cmp(&b.label));
 
+    // ── Individual API model entries from the main DB ──────────────────────────
+    // For each configured provider, surface the actual enabled models so users
+    // can pick a specific sub-model (e.g. claude-fable-5 vs claude-sonnet-4-6).
+    let mut catalog: Vec<TalkToEntry> = Vec::new();
+    if let Ok(rows) = sqlx::query(
+        "SELECT id, model_name, provider_type, enabled \
+         FROM models \
+         WHERE enabled = 1 \
+           AND provider_type IN ('anthropic','openai','google','deepseek','groq','mistral','xai','openrouter') \
+         ORDER BY provider_type, model_name"
+    )
+    .fetch_all(&*state.pool)
+    .await
+    {
+        for row in &rows {
+            use sqlx::Row as _;
+            let id: String          = row.try_get("id").unwrap_or_default();
+            let model_name: String  = row.try_get("model_name").unwrap_or_default();
+            let provider: String    = row.try_get("provider_type").unwrap_or_default();
+            if id.is_empty() || model_name.is_empty() { continue; }
+
+            // Only show models whose provider key is configured
+            let provider_present = api.iter().any(|e| e.id == format!("{}_api", provider)
+                || e.id.starts_with(&format!("{}_", provider)));
+            if !provider_present { continue; }
+
+            let icon = match provider.as_str() {
+                "anthropic"  => "🟣",
+                "openai"     => "🟢",
+                "google"     => "🔮",
+                "deepseek"   => "🌊",
+                "groq"       => "⚡",
+                "mistral"    => "🌬️",
+                "xai"        => "✦",
+                "openrouter" => "🔀",
+                _            => "🤖",
+            };
+            let provider_label = match provider.as_str() {
+                "anthropic"  => "Claude",
+                "openai"     => "GPT",
+                "google"     => "Gemini",
+                "deepseek"   => "DeepSeek",
+                "groq"       => "Groq",
+                "mistral"    => "Mistral",
+                "xai"        => "Grok",
+                "openrouter" => "OpenRouter",
+                _            => &provider,
+            };
+            catalog.push(TalkToEntry {
+                id: format!("catalog_model_{id}"),
+                label: format!("{provider_label} — {model_name}"),
+                icon: icon.to_string(),
+                group: "catalog".to_string(),
+                available: true,
+                recommended: false,
+                hint: format!("Specific model: {model_name}"),
+                cost_class: "metered".to_string(),
+                offline: false,
+            });
+        }
+    }
+
     let mut result = vec![dugbee_only];
     result.extend(local);
     result.extend(cli);
     result.extend(api);
-    result
+    result.extend(catalog);
+    Ok(result)
+}
+
+/// Resolve a `catalog_model_{uuid}` Talk To entry to a `{type, model}` brain arg
+/// so the frontend can pass specific sub-models to `dugbee_brain_set_default`.
+/// Returns `Err` when the model is not found in the DB.
+#[command]
+pub async fn dugbee_resolve_catalog_model(
+    state: tauri::State<'_, crate::AppState>,
+    brain_id: String,
+) -> Result<Option<serde_json::Value>, String> {
+    let uuid = match brain_id.strip_prefix("catalog_model_") {
+        Some(u) => u,
+        None => return Ok(None),
+    };
+    let row = match sqlx::query(
+        "SELECT model_name, provider_type FROM models WHERE id = ? LIMIT 1"
+    )
+    .bind(uuid)
+    .fetch_optional(&*state.pool)
+    .await
+    .map_err(|e| e.to_string())? {
+        Some(r) => r,
+        None => return Ok(None),
+    };
+
+    use sqlx::Row as _;
+    let model_name: String = row.try_get("model_name").unwrap_or_default();
+    let provider: String   = row.try_get("provider_type").unwrap_or_default();
+
+    let brain_type = match provider.as_str() {
+        "anthropic"  => "anthropic",
+        "openai"     => "open_a_i",
+        "google"     => "google",
+        "deepseek"   => "deep_seek",
+        "groq"       => "groq",
+        "mistral"    => "mistral",
+        "xai"        => "xai",
+        "openrouter" => "open_router",
+        _            => return Ok(None),
+    };
+    Ok(Some(serde_json::json!({ "type": brain_type, "model": model_name })))
 }
 
 /// Quick liveness check for a local brain — returns true if the server is reachable.

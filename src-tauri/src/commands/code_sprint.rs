@@ -126,7 +126,9 @@ pub async fn run_code_sprint(
     let mut compile_errors: Vec<String> = Vec::new();
 
     if run_cargo {
-        let out = Command::new("cargo")
+        let mut cargo_cmd = Command::new("cargo");
+        crate::commands::process_utils::hide_window(&mut cargo_cmd);
+        let out = cargo_cmd
             .arg("check")
             .current_dir("src-tauri")
             .output()
@@ -138,7 +140,9 @@ pub async fn run_code_sprint(
         }
     }
     if run_tsc {
-        let out = Command::new("npx").args(["tsc", "--noEmit"]).output().ok();
+        let mut npx_cmd = Command::new("npx");
+        crate::commands::process_utils::hide_window(&mut npx_cmd);
+        let out = npx_cmd.args(["tsc", "--noEmit"]).output().ok();
         if let Some(o) = out {
             if !o.status.success() {
                 compile_errors.push(String::from_utf8_lossy(&o.stdout).into_owned());

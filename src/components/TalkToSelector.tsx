@@ -203,6 +203,8 @@ function isEntryUsable(entry: TalkToEntry | undefined): entry is TalkToEntry {
 }
 
 function brainForEntry(id: string, catalogModels: ModelRecord[]): Record<string, unknown> {
+  // DB catalog model entries (added by dugbee_get_talk_to_list) — resolved async in select()
+  if (id.startsWith('catalog_model_')) return { type: '__catalog_resolve__', id };
   const catalogModel = catalogModels.find(m => m.id === id);
   if (catalogModel) {
     const pt = catalogModel.provider_type;
@@ -496,7 +498,16 @@ export default function TalkToSelector() {
       }
     }
 
-    const brainArg = brainForEntry(entry.id, catalogModels);
+    let brainArg = brainForEntry(entry.id, catalogModels);
+    // catalog_model_* entries need an async DB resolve for the exact model name
+    if ((brainArg as Record<string, string>).type === '__catalog_resolve__') {
+      try {
+        const resolved = await invoke<Record<string, unknown> | null>(
+          'dugbee_resolve_catalog_model', { brainId: entry.id }
+        );
+        if (resolved) brainArg = resolved;
+      } catch { /* fall through with placeholder */ }
+    }
     try {
       // Always release any active session first so select_brain_for_input
       // picks up the new default brain immediately (not the stale session brain).
@@ -525,11 +536,13 @@ export default function TalkToSelector() {
     model: m,
   })), [catalogModels]);
 
-  const dugbeeEntry   = list.find(e => e.group === 'dugbee');  // always option 1
-  const localEntries  = list.filter(e => e.group === 'local');
-  const cliEntries    = list.filter(e => e.group === 'cli');
-  const apiEntries    = list.filter(e => e.group === 'api');
-  const allApiEntries = [...apiEntries, ...catalogEntries];
+  const dugbeeEntry     = list.find(e => e.group === 'dugbee');  // always option 1
+  const localEntries    = list.filter(e => e.group === 'local');
+  const cliEntries      = list.filter(e => e.group === 'cli');
+  const apiEntries      = list.filter(e => e.group === 'api');
+  // DB catalog entries injected by dugbee_get_talk_to_list (specific sub-models)
+  const dbCatalogEntries = list.filter(e => e.group === 'catalog');
+  const allApiEntries   = [...apiEntries, ...catalogEntries];
 
   const allEntries  = useMemo(() => [...list, ...catalogEntries], [list, catalogEntries]);
   const activeEntry = allEntries.find(e => e.id === active);
@@ -987,6 +1000,33 @@ export default function TalkToSelector() {
               {e.id === active && <span className="tts-check">✓</span>}
             </button>
           ))}
+
+          {/* ── SPECIFIC MODELS: individual sub-models from DB ── */}
+          {dbCatalogEntries.length > 0 && (
+            <>
+              <div className="tts-group-label">— SPECIFIC MODELS —</div>
+              {dbCatalogEntries.map(e => (
+                <button
+                  key={e.id}
+                  className={['tts-item', e.id === active ? 'tts-item--active' : ''].join(' ')}
+                  data-testid="talk-to-option"
+                  data-talk-to-id={e.id}
+                  data-talk-to-group={e.group}
+                  onClick={() => select(e)}
+                  title={e.hint}
+                  role="option"
+                  aria-selected={e.id === active}
+                >
+                  <span className="tts-item-icon">{e.icon}</span>
+                  <span className="tts-item-label" style={{ fontSize: 11 }}>{e.label}</span>
+                  <span className="tts-item-badges">
+                    <CostBadge costClass={e.cost_class} inline />
+                  </span>
+                  {e.id === active && <span className="tts-check">✓</span>}
+                </button>
+              ))}
+            </>
+          )}
 
           {/* ── Footer ── */}
           <div className="tts-footer">
