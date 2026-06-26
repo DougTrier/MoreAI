@@ -1211,11 +1211,14 @@ pub async fn doc_creator_ai_message(
                         return openrouter_chat(&key, &model_name, &system_prompt, &messages).await;
                     }
                     "ollama" | "local" => {
-                        return ollama_chat_model(&model_name, &endpoint, &system_prompt, &messages).await;
-                    }
-                    "llama_cpp" | "bitnet" => {
-                        let base = if endpoint.is_empty() { "http://127.0.0.1:11435".to_string() } else { endpoint.clone() };
+                        // Ollama native API (/api/chat)
+                        let base = if endpoint.is_empty() { "http://127.0.0.1:11434".to_string() } else { endpoint.clone() };
                         return ollama_chat_model(&model_name, &base, &system_prompt, &messages).await;
+                    }
+                    "llama_cpp" | "bitnet" | "lm_studio" | "vllm" => {
+                        // OpenAI-compatible API (/v1/chat/completions) — NOT Ollama's /api/chat
+                        let base = if endpoint.is_empty() { "http://127.0.0.1:11435".to_string() } else { endpoint.clone() };
+                        return openai_compat_chat("", &base, &model_name, &system_prompt, &messages).await;
                     }
                     _ => {
                         // Generic OpenAI-compatible endpoint
