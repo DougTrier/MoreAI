@@ -418,10 +418,6 @@ fn http_options_with_origin(origin: Option<&str>) -> Vec<u8> {
     }
 }
 
-fn http_options() -> Vec<u8> {
-    http_options_with_origin(None)
-}
-
 // ─── JSON-RPC helpers ─────────────────────────────────────────────────────────
 
 fn jsonrpc_ok(id: &Value, result: Value) -> String {
