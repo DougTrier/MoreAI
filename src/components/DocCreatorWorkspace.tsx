@@ -1979,7 +1979,8 @@ Then briefly explain the key changes made (2-3 sentences).`;
               {sending && <div style={{ alignSelf:'flex-start', background:'var(--color-bg-elevated)', padding:'7px 10px', borderRadius:'10px 10px 10px 2px', fontSize:11, color:'var(--color-text-secondary)' }}>Thinking…</div>}
               <div ref={chatEndRef} />
             </div>
-            {/* Model selector — lets user choose any local or API model for document creation */}
+            {/* Model selector — opens UPWARD so it never clips off the bottom of the panel */}
+            <style>{`.doc-model-select .ms-panel { top: auto !important; bottom: calc(100% + 4px) !important; }`}</style>
             <div style={{ padding:'4px 10px 0', borderTop:'1px solid var(--color-border)', display:'flex', alignItems:'center', gap:6, flexShrink:0 }}>
               <span style={{ fontSize:10, color:'var(--color-text-secondary)', whiteSpace:'nowrap', flexShrink:0 }}>AI Model:</span>
               <div style={{ flex:1 }}>
