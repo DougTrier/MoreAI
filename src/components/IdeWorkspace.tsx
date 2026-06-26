@@ -399,6 +399,7 @@ export interface ParsedFileWrite {
   path: string;
   content: string;
   applied: boolean;
+  inferred?: boolean; // true = path was guessed from language/active file, not explicit [FILE:]
 }
 
 export interface IdeMessage {
@@ -872,15 +873,66 @@ function parseAuditReport(text: string): AuditSection[] | null {
   return sections.length >= 2 ? sections : null;
 }
 
-function parseFileWrites(text: string): Omit<ParsedFileWrite, 'applied'>[] {
-  const results: Omit<ParsedFileWrite, 'applied'>[] = [];
-  const regex = /\[FILE:\s*([^\]\n]+)\]\s*\n```\w*\n([\s\S]*?)```/g;
-  let match;
-  while ((match = regex.exec(text)) !== null) {
-    const path = match[1].trim();
-    const content = match[2].replace(/\n$/, '');
-    if (path) results.push({ path, content });
+const LANG_EXT_MAP: Record<string, string> = {
+  typescript: 'ts', javascript: 'js', tsx: 'tsx', jsx: 'jsx',
+  python: 'py', rust: 'rs', go: 'go', java: 'java', kotlin: 'kt',
+  cpp: 'cpp', 'c++': 'cpp', c: 'c', csharp: 'cs', 'c#': 'cs',
+  css: 'css', scss: 'scss', html: 'html', xml: 'xml',
+  json: 'json', yaml: 'yaml', yml: 'yaml', toml: 'toml',
+  sql: 'sql', bash: 'sh', shell: 'sh', sh: 'sh', powershell: 'ps1',
+  markdown: 'md', swift: 'swift', ruby: 'rb', php: 'php',
+};
+
+function inferPath(lang: string, activeFilePath: string | undefined, blockIdx: number): string {
+  const ext = (LANG_EXT_MAP[lang.toLowerCase()] ?? lang.toLowerCase()) || 'txt';
+  // If active file's extension matches the language, suggest the active file
+  if (activeFilePath) {
+    const activeExt = activeFilePath.split('.').pop()?.toLowerCase() ?? '';
+    if (activeExt === ext) return activeFilePath;
   }
+  return blockIdx === 0 ? `output.${ext}` : `output-${blockIdx + 1}.${ext}`;
+}
+
+/**
+ * Parse [FILE: path] blocks (tool-calling models) AND standard markdown code
+ * blocks (chat-only models that ignore the [FILE:] format instruction).
+ * Standard code blocks get inferred=true so the UI shows an editable path field.
+ */
+function parseFileWrites(text: string, activeFilePath?: string): Omit<ParsedFileWrite, 'applied'>[] {
+  const results: Omit<ParsedFileWrite, 'applied'>[] = [];
+
+  // Pass 1: explicit [FILE: path] blocks — tool-calling model output
+  const fileTagRe = /\[FILE:\s*([^\]\n]+)\]\s*\n```[^\n]*\n([\s\S]*?)```/g;
+  const taggedRanges: Array<[number, number]> = [];
+  let m: RegExpExecArray | null;
+  while ((m = fileTagRe.exec(text)) !== null) {
+    const path = m[1].trim();
+    const content = m[2].replace(/\n$/, '');
+    if (path) {
+      results.push({ path, content });
+      taggedRanges.push([m.index, m.index + m[0].length]);
+    }
+  }
+
+  // Pass 2: standard code blocks — chat-only model output
+  // Skip blocks that were already captured above, and skip tiny/empty blocks.
+  const codeBlockRe = /```(\w+)?\n([\s\S]*?)```/g;
+  let blockIdx = 0;
+  while ((m = codeBlockRe.exec(text)) !== null) {
+    const blockStart = m.index;
+    const blockEnd = blockStart + m[0].length;
+    // Skip if inside or immediately after a [FILE:] block (already captured)
+    if (taggedRanges.some(([s, e]) => blockStart >= s - 10 && blockEnd <= e + 10)) continue;
+    const lang = m[1] ?? '';
+    const content = m[2].replace(/\n$/, '').trim();
+    // Skip empty blocks, blocks with no real code, and non-code languages
+    if (!content || content.split('\n').length < 2) continue;
+    if (['text', 'plaintext', 'output', 'console', 'log', 'terminal'].includes(lang.toLowerCase())) continue;
+    const path = inferPath(lang, activeFilePath, blockIdx);
+    results.push({ path, content, inferred: true });
+    blockIdx++;
+  }
+
   return results;
 }
 
@@ -4690,7 +4742,11 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
     const markDone = (mid: string) => {
       const responseText = ideCurrentResponsesRef.current.get(mid) ?? '';
-      const parsed = parseFileWrites(responseText);
+      // Pass active file so inferred paths default to the open file when language matches
+      const activeRelative = activeFile
+        ? activeFile.path.replace(/\\/g, '/').replace((workspacePathRef.current ?? '').replace(/\\/g, '/') + '/', '')
+        : undefined;
+      const parsed = parseFileWrites(responseText, activeRelative);
       const wp = workspacePathRef.current;
 
       if (parsed.length > 0 && autoApplyRef.current && wp) {
@@ -11531,16 +11587,29 @@ Rules:
                 <div className="ide-pending-writes-list">
                   {pending.map((fw, idx) => (
                     <div key={idx} className={`ide-pending-write-row${fw.applied ? ' applied' : ''}`}>
-                      <span className="ide-pending-write-path" title={fw.path}>
-                        {fw.applied ? '✓ ' : ''}{fw.path}
-                      </span>
+                      {fw.inferred && !fw.applied ? (
+                        // Inferred path from chat-only model — show editable input
+                        <input
+                          className="ide-pending-write-path-input"
+                          defaultValue={fw.path}
+                          placeholder="relative/path/to/file.ts"
+                          onBlur={e => { fw.path = e.target.value.trim() || fw.path; }}
+                          onChange={e => { fw.path = e.target.value; }}
+                          title="Edit path before applying — relative to workspace root"
+                          style={{ flex: 1, fontSize: '0.75rem', background: 'var(--color-bg-input)', color: 'var(--color-text-primary)', border: '1px dashed var(--color-accent)', borderRadius: 3, padding: '1px 4px' }}
+                        />
+                      ) : (
+                        <span className="ide-pending-write-path" title={fw.path}>
+                          {fw.applied ? '✓ ' : ''}{fw.path}
+                        </span>
+                      )}
                       <button
                         className="ide-btn-apply-file"
                         onClick={() => handleApplyFile(fw.msgId, fw.fileIdx, fw.path, fw.content)}
                         disabled={fw.applied || !workspacePath}
-                        title={fw.applied ? 'Already written to disk' : `Write ${fw.path} to disk`}
+                        title={fw.applied ? 'Already written to disk' : `Write to ${fw.path}`}
                       >
-                        {fw.applied ? t('idews.applied', 'Applied') : t('idews.apply', 'Apply')}
+                        {fw.applied ? t('idews.applied', 'Applied') : fw.inferred ? '💾 Save' : t('idews.apply', 'Apply')}
                       </button>
                     </div>
                   ))}
