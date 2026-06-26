@@ -1058,7 +1058,9 @@ pub async fn start_bitnet_server(
 
     let resolved_ctx = ctx_size.unwrap_or(8192).clamp(512, 65536);
     let ctx_str = resolved_ctx.to_string();
-    let mut child = TokioCmd::new(&exe)
+    let mut cmd = TokioCmd::new(&exe);
+    crate::commands::process_utils::hide_window_tokio(&mut cmd);
+    let mut child = cmd
         .args([
             "--model",
             &model_str,
