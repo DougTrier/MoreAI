@@ -108,3 +108,9 @@ src-tauri/resources/playwright_browsers.zip
 .more_ai/workspace_index.json
 .more_ai/checkpoint.json
 .more_ai/project_personality.json
+
+# Agent execution traces — runtime artifacts, not source
+.more_ai/agent-traces/
+
+# Codex dev-run log directory
+.codex/
