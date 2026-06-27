@@ -6423,12 +6423,14 @@ function NewMatchModal({
               <label className="col-modal__label">
                 {matchType === 'agent_cpu' ? 'Agent (plays vs CPU)' : 'Agent to Watch'}
               </label>
-              <ModelSelect
-                models={models}
-                value={playerAId}
-                onChange={setPlayerAId}
-                placeholder="— Select model —"
-              />
+              <div data-testid="colosseum-agent-model-select">
+                <ModelSelect
+                  models={models}
+                  value={playerAId}
+                  onChange={setPlayerAId}
+                  placeholder="— Select model —"
+                />
+              </div>
               <div className="col-modal__hint">
                 {matchType === 'agent_cpu' && selectedGame === 'battleship'
                   ? 'AI Captain Mode lets the selected model choose shots against the built-in computer. It can take seconds per turn; switch to You vs Computer for instant play.'

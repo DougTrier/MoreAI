@@ -75,6 +75,7 @@ In release builds, Music Studio should use `python_music_env.zip`. Debug builds 
 ## What Is Not Bundled By Default
 
 The base installer does not bundle every large AI model weight. That is intentional.
+Ollama is packaged as a managed external runtime, not as a bundled More AI engine. More AI can discover and guide Ollama setup, while llama.cpp / BitNet when `src-tauri\resources\bitnet_engine\llama-server.exe` is available is treated as the bundled CPU-safe local runtime path.
 
 Not bundled by default:
 

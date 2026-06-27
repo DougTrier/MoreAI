@@ -1035,6 +1035,10 @@ function AppInner() {
   }, [activeTab, startupPhases]);
   const startupShellVisible = !startupShellDismissed
     && !startupPhases.some(phase => phase.id === 'first_interactive' && phase.status === 'done');
+  const firstRunBootstrapPhase = startupPhases.find(phase => phase.id === 'first_run_bootstrap');
+  const firstRunBannerDetail = firstRunBootstrapPhase && firstRunBootstrapPhase.status !== 'pending'
+    ? firstRunBootstrapPhase.detail
+    : 'Loading the app shell first, then checking local models and setup readiness.';
   const keyStoreHealthVisible = !!keyStoreHealth
     && keyStoreHealth.status !== 'ok'
     && !keyStoreHealthDismissed;
@@ -2024,11 +2028,12 @@ function AppInner() {
             markStartupPhase('runtime_inventory', 'done', `Scanned ${scanned} local/runtime path(s).`);
             markStartupPhase('first_run_bootstrap', 'done', status.starter_required
               ? 'No usable local model was found; setup choices are ready.'
-              : 'Usable local AI path found or imported.');
-            if (status.notice) {
-              setCoeCommandNotice(status.starter_required
-                ? t('app.firstRunNoLocalModel', 'No usable local AI model was found. Settings > Local LLM has the Starter Pack setup.')
-                : status.notice);
+              : 'Existing local model ready for chat or imported.');
+            const firstRunBootstrapNotice = status.starter_required
+              ? t('app.firstRunNoLocalModel', 'No usable local AI model was found. Settings > Local LLM has the Starter Pack setup.')
+              : status.notice;
+            if (firstRunBootstrapNotice) {
+              setCoeCommandNotice(firstRunBootstrapNotice);
             }
             markStartupPhase('first_interactive', 'done', 'Main shell is interactive; setup work is visible if more action is needed.');
             if (status.starter_required) {
@@ -2780,10 +2785,10 @@ function AppInner() {
 
       {/* ── Body ── */}
       {startupShellVisible && (
-        <div className="first-run-progress-shell" role="status" data-testid="first-run-progress-shell">
-          <div className="first-run-progress-shell__copy">
+        <div className="first-run-progress-shell first-run-bootstrap-banner" role="status" data-testid="first-run-bootstrap-banner">
+          <div className="first-run-progress-shell__copy" data-testid="first-run-progress-shell">
             <strong>Starting More AI</strong>
-            <span>Loading the app shell first, then checking local models and setup readiness.</span>
+            <span>{firstRunBannerDetail}</span>
           </div>
           <div className="first-run-progress-shell__steps" data-testid="startup-timing-phases">
             {startupPhases.map(phase => (

@@ -676,6 +676,7 @@ Future audits should pay special attention to:
 - DugBee model-intelligence routing — capability evidence honesty, model-name speech normalization
 - IDE Agent Mode model/tool mismatch warnings (chat-only models selected for write-capable agent mode)
 - Local Ollama and llama.cpp availability guards
+- Ollama is a More AI-managed external runtime, not a fully bundled More AI engine. Bundling Ollama in a later release requires a separate legal/license and installer-size review.
 - Sidecar startup and stale-port recovery (orphan-kill sweep already present; verify effectiveness)
 - P2P WAN/NAT behavior and user consent boundaries
 - Agent audit checkpoint persistence

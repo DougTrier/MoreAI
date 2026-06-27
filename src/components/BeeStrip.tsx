@@ -2275,6 +2275,20 @@ function getSpeechRecognitionAlternatives(result: SpeechRecognitionResult): Spee
   return alternatives;
 }
 
+function getBestSpeechRecognitionText(result: SpeechRecognitionResult): {
+  text: string;
+  alternatives: SpeechRecognitionAuditAlternative[];
+  confidence: number | null;
+} {
+  const alternatives = getSpeechRecognitionAlternatives(result);
+  const bestAlternative = alternatives[0] ?? null;
+  return {
+    text: bestAlternative?.normalized ?? '',
+    alternatives,
+    confidence: bestAlternative?.confidence ?? null,
+  };
+}
+
 const DUGBEE_SESSION_INTRO_KEY = 'more_ai_dugbee_intro_spoken_session';
 const DUGBEE_SESSION_UNKNOWN_KEY = 'more_ai_dugbee_unknown_spoken_session';
 const DUGBEE_SESSION_UNKNOWN_ROTATION_KEY = 'more_ai_dugbee_unknown_clarification_index';
@@ -6831,14 +6845,16 @@ export default function BeeStrip() {
       let interimText = '';
       for (let index = event.resultIndex; index < event.results.length; index += 1) {
         const result = event.results[index];
-        const alternatives = getSpeechRecognitionAlternatives(result);
-        const bestAlternative = alternatives[0];
-        const bestText = bestAlternative?.normalized ?? '';
+        const {
+          text: bestText,
+          alternatives,
+          confidence,
+        } = getBestSpeechRecognitionText(result);
         if (!bestText) continue;
         if (result.isFinal) {
           finalParts.push(bestText);
           finalAlternatives.push(...alternatives);
-          if (finalConfidence === null) finalConfidence = bestAlternative?.confidence ?? null;
+          if (finalConfidence === null) finalConfidence = confidence;
         } else {
           interimText = bestText;
         }
