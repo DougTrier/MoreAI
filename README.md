@@ -1,10 +1,16 @@
 # More AI by Trier OS
 
-**The governed AI execution platform for creators, builders, and enterprises.**
+**One app. Every AI tool you need. No cloud required.**
 
 More AI is a local-first Windows desktop application that unifies 30 AI workspaces under one roof — chat, code, music, voice, knowledge, translation, orchestration, games, document extraction, and more. Every execution runs through a deterministic governance engine. No silent actions. No API surprises. No cloud required.
 
-*Built by Doug Trier / Trier OS — Copyright © 2026. All Rights Reserved.*
+*Built by Doug Trier / Trier OS · Open source under the [MIT License](LICENSE)*
+
+---
+
+> **This is an actively developed project.** Core workspaces — Chat, IDE, Music Studio, Picture Editor, Video Editor, and AI Colosseum — are solid and used every day. Some advanced features (P2P Collaborate, Voice Studio, AI WebView co-navigation) are still being refined and may have rough edges. When you find something broken, [open an issue](https://github.com/DougTrier/MoreAI/issues) — patches ship fast. Every report makes the app better for everyone.
+>
+> **Community involvement is welcome and encouraged.** If you want to test, suggest features, contribute code, or just explore what's possible when AI runs on your own hardware — you're in the right place.
 
 ---
 
@@ -195,13 +201,11 @@ Models earn capability scores and role badges by playing real games. Watch AI ag
 
 ### Download
 
-Get the latest installer from [GitHub Releases](https://github.com/DougTrier/MoreAI/releases):
+**[⬇ Download More AI v1.0.8 — Windows Installer](https://github.com/DougTrier/MoreAI/releases/latest)**
 
-```
-More AI by Trier OS_1.0.8_x64-setup.exe
-```
+No Python. No Rust. No prerequisites. Download, run, and go.
 
-No Python, no Rust, no prerequisites. Run and go.
+The installer bundles everything: Python 3.11 runtime, all server packages, FFmpeg, and the BitNet engine. The only things that download at runtime are AI model weights (hardware-specific, too large to bundle) and optional CUDA upgrades if an NVIDIA GPU is detected.
 
 ### Build from Source
 
@@ -217,17 +221,22 @@ See [QUICK_START.md](QUICK_START.md) for first-run setup in under 5 minutes.
 
 ---
 
-## Support
+## Join the Community
 
-- **Bug reports:** [GitHub Issues](https://github.com/DougTrier/MoreAI/issues)
-- **Discussions:** [GitHub Discussions](https://github.com/DougTrier/MoreAI/discussions)
-- **Security:** See [SECURITY.md](SECURITY.md) — do not open public issues for vulnerabilities
+More AI is a free, open-source project — built by one person, meant for everyone. The goal is simple: give people access to AI without making them hunt down runtimes, configure servers, or pay for a dozen subscriptions.
+
+Whether you want to test, report a bug, suggest an idea, or contribute code — you're welcome here. Every issue opened makes the app better for the next person who downloads it.
+
+- **Found a bug?** [Open an issue](https://github.com/DougTrier/MoreAI/issues) — patches ship fast
+- **Have an idea?** [Start a discussion](https://github.com/DougTrier/MoreAI/discussions) — all suggestions are read
+- **Want to contribute?** PRs are welcome — open an issue first so we can align on the approach
+- **Security issue?** See [SECURITY.md](SECURITY.md) — please don't post vulnerabilities in public issues
 
 ---
 
 ## Support Development
 
-If you find More AI useful, consider supporting the project:
+More AI is free forever — no paywalls, no subscriptions, no telemetry. If it saves you time or opens up AI that felt out of reach, consider supporting continued development:
 
 - ☕ **Buy Me a Coffee:** [buymeacoffee.com/dougtrier](https://buymeacoffee.com/dougtrier)
 - 💖 **GitHub Sponsors:** [github.com/sponsors/DougTrier](https://github.com/sponsors/DougTrier)
@@ -236,6 +245,8 @@ If you find More AI useful, consider supporting the project:
 
 ## License
 
-Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+MIT License — Copyright © 2026 Doug Trier / Trier OS.
 
-*More AI by Trier OS is proprietary software. The source is published for transparency and community contribution under the terms in [LICENSE](LICENSE). Commercial use, redistribution, and derivative products require written permission from Doug Trier / Trier OS.*
+Free to use, modify, distribute, and build on. See [LICENSE](LICENSE) for the full text.
+
+**Note:** The "More AI by Trier OS" name and logo are trademarks of Doug Trier / Trier OS. The MIT license covers the code — please don't ship a fork under the same name or branding. If you build something great with it, consider contributing back so the whole community benefits.
