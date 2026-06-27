@@ -8163,29 +8163,43 @@ mod governed_command_tests {
         let script_file =
             std::env::temp_dir().join(format!("more-ai-agent-child-{}.ps1", uuid::Uuid::new_v4()));
         let script = format!(
-            "$p = Start-Process ping -ArgumentList '-n','30','127.0.0.1' -PassThru\n\
+            "$childExe = (Get-Process -Id $PID).Path\n\
+             $p = Start-Process -FilePath $childExe -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 30' -PassThru\n\
              Set-Content -LiteralPath '{}' -Value $p.Id\n\
-             ping -n 30 127.0.0.1 | Out-Null\n",
+             Start-Sleep -Seconds 30\n",
             pid_file.to_string_lossy().replace('\'', "''")
         );
         std::fs::write(&script_file, script).expect("descendant fixture script");
         let command = format!(
-            "powershell -NoProfile -File {}",
+            "powershell -NoProfile -ExecutionPolicy Bypass -File {}",
             script_file.to_string_lossy()
         );
 
         let error = run_governed_command(
             &command,
             std::path::Path::new("."),
-            std::time::Duration::from_secs(3),
+            std::time::Duration::from_secs(10),
             active_cancel_flag(),
             None,
         )
         .await
         .expect_err("descendant fixture must time out");
-        assert!(error.contains("timed out"));
+        assert!(error.contains("timed out"), "{error}");
 
-        let pid: u32 = std::fs::read_to_string(&pid_file)
+        let mut pid_contents = None;
+        for _ in 0..20 {
+            match std::fs::read_to_string(&pid_file) {
+                Ok(contents) => {
+                    pid_contents = Some(contents);
+                    break;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                Err(err) => panic!("descendant pid fixture: {err:?}"),
+            }
+        }
+        let pid: u32 = pid_contents
             .expect("descendant pid fixture")
             .trim()
             .parse()
