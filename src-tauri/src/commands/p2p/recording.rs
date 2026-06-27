@@ -849,6 +849,14 @@ fn run_recorder(
             Ok(s) => s,
             Err(e) => {
                 eprintln!("[recording] sink writer setup failed: {e}");
+                // Reset state so a new recording can be started without restarting the app.
+                if let Ok(mut st) = RECORD_STATE.lock() {
+                    st.active = false;
+                    st.file_path = None;
+                    st.start_time = None;
+                    st.stop_flag = None;
+                }
+                let _ = app.emit("recording:error", serde_json::json!({ "error": e }));
                 let _ = MFShutdown();
                 CoUninitialize();
                 return;

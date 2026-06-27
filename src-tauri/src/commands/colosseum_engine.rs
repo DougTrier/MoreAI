@@ -3249,7 +3249,23 @@ async fn run_chess_agent_turn(
     // Agent's move (player_a = white).
     let prompt = chess::format_prompt(&st);
     let prompt_chars = prompt.len() as i64;
-    let (raw_resp, latency_ms) = call_model_once(app, main_pool, player_a_id, &prompt).await?;
+    // 25-second cap — fires before the frontend's 30 s JS timeout so the game
+    // always gets a move back rather than surfacing a timeout error to the UI.
+    let (raw_resp, latency_ms) = match tokio::time::timeout(
+        std::time::Duration::from_secs(25),
+        call_model_once(app, main_pool, player_a_id, &prompt),
+    )
+    .await
+    {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(_)) | Err(_) => {
+            // Timed out or model error — pick a random legal move so the game continues.
+            let mut legal = chess::legal_moves(&st);
+            legal.shuffle(&mut thread_rng());
+            let fallback = legal.into_iter().next().unwrap_or_else(|| "e2e4".to_string());
+            (fallback, 0_i64)
+        }
+    };
     let uci = chess::parse_action(&raw_resp, &st);
     let resp_chars = raw_resp.len() as i64;
 
@@ -3376,6 +3392,54 @@ async fn apply_human_chess_turn(
 ///
 /// Returns a plain-text suggestion string. The suggestion is displayed to the
 /// requesting player but is NOT automatically executed — the human decides.
+/// Fire-and-forget: look up the model by ID and ensure its backing server is
+/// running.  Returns immediately — server startup happens in a background task.
+/// Called from the frontend whenever the user selects a local model so that
+/// Chat, IDE, Games, and Doc Creator never fail with "connection refused".
+#[tauri::command]
+pub async fn prepare_model_server(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    model_id: String,
+) -> Result<String, String> {
+    let row = sqlx::query!(
+        "SELECT provider_type, endpoint_url, model_name FROM models WHERE id = ?",
+        model_id
+    )
+    .fetch_optional(&*state.pool)
+    .await
+    .map_err(|e| format!("DB error: {e}"))?;
+
+    let Some(row) = row else {
+        return Ok("not_found".to_string());
+    };
+
+    match row.provider_type.as_str() {
+        "ollama" => {
+            let endpoint = row.endpoint_url.clone();
+            tauri::async_runtime::spawn(async move {
+                ensure_ollama_for_colosseum(&endpoint).await;
+            });
+            Ok("starting_ollama".to_string())
+        }
+        "llama_cpp" | "bitnet" | "lm_studio" | "vllm" => {
+            if is_managed_bitnet_endpoint(&row.endpoint_url) {
+                let endpoint = row.endpoint_url.clone();
+                let model_name = row.model_name.clone();
+                let app_clone = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = ensure_bitnet_for_colosseum(Some(&app_clone), &endpoint, &model_name)
+                        .await;
+                });
+                Ok("starting_local".to_string())
+            } else {
+                Ok("not_applicable".to_string())
+            }
+        }
+        _ => Ok("not_applicable".to_string()),
+    }
+}
+
 ///
 /// Only valid when the match has `agent_role = 'advisor'` and `agent_role_id` set.
 /// Works for any game type that can be rendered as a game-state prompt.

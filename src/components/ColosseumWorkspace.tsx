@@ -9,6 +9,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
 import type { ModelRecord } from '../types/models';
 import { filterSelectableModels, modelMatchesUseCase } from '../lib/modelUtils';
+import ModelSelect from './ModelSelect';
 import { registerCoeSurfaceAdapter } from '../lib/coeSurfaceContract';
 import type { CoeCapabilityDecisionSummary } from '../lib/coeCapabilityRegistry';
 import { readDugBeeQuietState } from '../lib/dugbeeQuietContract';
@@ -175,22 +176,6 @@ interface MatchDisplayState {
   agent_role_id: string | null;
 }
 
-interface ModelOption {
-  id: string;
-  display_name: string;
-  provider_type: string;
-  role_badges: string[];
-}
-
-function toModelOption(model: ModelRecord): ModelOption {
-  return {
-    id: model.id,
-    display_name: model.display_name,
-    provider_type: model.provider_type,
-    role_badges: model.role_badges ?? [],
-  };
-}
-
 function isStaleOnlineApiSelectable(model: ModelRecord): boolean {
   if (!model.enabled || model.source_class !== 'online_api') return false;
   if (!modelMatchesUseCase(model, 'chat')) return false;
@@ -209,23 +194,19 @@ function isStaleOnlineApiSelectable(model: ModelRecord): boolean {
   return true;
 }
 
-function getColosseumSelectableModels(allModels: ModelRecord[]): ModelOption[] {
+function getColosseumSelectableModelRecords(allModels: ModelRecord[]): ModelRecord[] {
   const strict = filterSelectableModels(allModels, { purpose: 'chat' });
   const onlineApiWithStaleHealth = allModels.filter(isStaleOnlineApiSelectable);
-
   const byId = new Map<string, ModelRecord>();
   for (const model of [...strict, ...onlineApiWithStaleHealth]) {
     byId.set(model.id, model);
   }
-
-  return Array.from(byId.values())
-    .sort((a, b) => {
-      const aCost = a.input_cost_per_mtok ?? Number.POSITIVE_INFINITY;
-      const bCost = b.input_cost_per_mtok ?? Number.POSITIVE_INFINITY;
-      return aCost - bCost
-        || a.display_name.localeCompare(b.display_name, undefined, { numeric: true, sensitivity: 'base' });
-    })
-    .map(toModelOption);
+  return Array.from(byId.values()).sort((a, b) => {
+    const aCost = a.input_cost_per_mtok ?? Number.POSITIVE_INFINITY;
+    const bCost = b.input_cost_per_mtok ?? Number.POSITIVE_INFINITY;
+    return aCost - bCost
+      || a.display_name.localeCompare(b.display_name, undefined, { numeric: true, sensitivity: 'base' });
+  });
 }
 
 type ColosseumPacingModel = Pick<
@@ -6206,7 +6187,7 @@ function NewMatchModal({
     initialMatchType ?? (initialGame === 'battleship' ? 'human_cpu' : 'agent_agent'),
   );
   const CPU_GAMES = ['monopoly', 'chess', 'battleship'];
-  const [models, setModels] = useState<ModelOption[]>([]);
+  const [models, setModels] = useState<ModelRecord[]>([]);
   const [playerAId, setPlayerAId] = useState('');
   const [playerAName, setPlayerAName] = useState('Player 1');
   const [playerBName, setPlayerBName] = useState('Player 2');
@@ -6249,7 +6230,7 @@ function NewMatchModal({
         // selectability contract as Chat/Talk To. Online API routes may carry
         // stale offline health from prior probes, so trust their key-backed
         // selection_status while still keeping offline local runtimes hidden.
-        const selectable = getColosseumSelectableModels(all);
+        const selectable = getColosseumSelectableModelRecords(all);
         setModels(selectable);
         setPlayerAId(current => {
           if (initialModelId && selectable.some(m => m.id === initialModelId)) return initialModelId;
@@ -6442,18 +6423,12 @@ function NewMatchModal({
               <label className="col-modal__label">
                 {matchType === 'agent_cpu' ? 'Agent (plays vs CPU)' : 'Agent to Watch'}
               </label>
-              <select
-                className="col-modal__select"
-                data-testid="colosseum-agent-model-select"
+              <ModelSelect
+                models={models}
                 value={playerAId}
-                onChange={e => setPlayerAId(e.target.value)}
-              >
-                {models.map(m => {
-                  const badges = m.role_badges ?? [];
-                  const badgeStr = badges.length > 0 ? ` 🏆${badges.join('·')}` : '';
-                  return <option key={m.id} value={m.id}>{m.display_name}{badgeStr}</option>;
-                })}
-              </select>
+                onChange={setPlayerAId}
+                placeholder="— Select model —"
+              />
               <div className="col-modal__hint">
                 {matchType === 'agent_cpu' && selectedGame === 'battleship'
                   ? 'AI Captain Mode lets the selected model choose shots against the built-in computer. It can take seconds per turn; switch to You vs Computer for instant play.'
@@ -6531,17 +6506,13 @@ function NewMatchModal({
             {agentRole === 'advisor' && (
               <div className="col-modal__field">
                 <label className="col-modal__label">Advisor Model</label>
-                <select
-                  className="col-modal__select"
-                  data-testid="colosseum-advisor-model-select"
+                <ModelSelect
+                  models={models}
                   value={agentRoleModelId}
-                  onChange={e => setAgentRoleModelId(e.target.value)}
-                >
-                  <option value="">— Select a model —</option>
-                  {models.map(m => (
-                    <option key={m.id} value={m.id}>{m.display_name}</option>
-                  ))}
-                </select>
+                  onChange={setAgentRoleModelId}
+                  allowNone
+                  noneLabel="— Select a model —"
+                />
               </div>
             )}
 

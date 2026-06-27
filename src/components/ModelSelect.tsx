@@ -3,6 +3,7 @@
 // Replaces raw <select> elements across the app wherever a model is chosen.
 
 import { useState, useRef, useEffect, useMemo } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import type { ModelRecord } from '../types/models';
 import { KIND_LABEL, isChatCapable } from '../utils/modelCapabilities';
 import type { ModelKind } from '../utils/modelCapabilities';
@@ -189,7 +190,17 @@ export default function ModelSelect({
   const selected = allAvailableModels.find(m => m.id === value) ?? null;
   const selCap   = selected ? resolveCapFor(selected) : null;
 
-  const pick = (id: string) => { onChange(id); setOpen(false); setSearch(''); };
+  const LOCAL_PROVIDERS = new Set(['ollama', 'llama_cpp', 'lm_studio', 'vllm']);
+  const pick = (id: string) => {
+    onChange(id);
+    setOpen(false);
+    setSearch('');
+    // Fire-and-forget: boot the local server so the model is ready immediately.
+    const m = allAvailableModels.find(r => r.id === id);
+    if (m && LOCAL_PROVIDERS.has(m.provider_type)) {
+      invoke('prepare_model_server', { modelId: id }).catch(() => {});
+    }
+  };
 
   return (
     <div

@@ -2027,6 +2027,19 @@ function normalizeDugBeeVoiceTranscript(text: string): string {
     .replace(/\bbit\s*net\b/gi, 'BitNet')
     .replace(/\b(?:collosseum|colliseum|coliseum|kolosseum)\b/gi, 'Colosseum')
     .replace(/\b(?:a\s*i|ai)\s+columns?\b/gi, 'AI Colosseum')
+    // Model / provider names frequently misheard by browser STT
+    .replace(/\b(?:llama|lamma|la\s*ma)\b/gi, 'Llama')
+    .replace(/\b(?:olama|oh\s*llama|oh\s*lama|uh\s*lama)\b/gi, 'Ollama')
+    .replace(/\b(?:anthropic|anthem\s*pic|ant\s*ropic)\b/gi, 'Anthropic')
+    .replace(/\b(?:deep\s*seek|deeps\s*seek|deep\s*sick)\b/gi, 'DeepSeek')
+    .replace(/\b(?:open\s*ai|open\s*a\s*i|open\s*eye)\b/gi, 'OpenAI')
+    .replace(/\b(?:gpt|g\s*p\s*t)\b/g, 'GPT')
+    .replace(/\b(?:llm|l\s*l\s*m)\b/gi, 'LLM')
+    .replace(/\b(?:battle\s*ship)\b/gi, 'Battleship')
+    .replace(/\b(?:monopoly|mono\s*poly)\b/gi, 'Monopoly')
+    .replace(/\b(?:black\s*jack)\b/gi, 'Blackjack')
+    .replace(/\b(?:word\s*le)\b/gi, 'Wordle')
+    .replace(/\b(?:master\s*mind)\b/gi, 'Mastermind')
     .replace(/\s+/g, ' ')
     .trim();
   return canonicalizeDugBeeWakeText(cleaned);
