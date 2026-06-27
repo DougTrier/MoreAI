@@ -39,6 +39,7 @@ bridge_config.json
 *.pfx
 release/
 *.sha256
+/target/
 src-tauri/target/
 src-tauri/target-antigravity/
 more-ai-bridge/target/

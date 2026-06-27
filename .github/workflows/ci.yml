@@ -58,7 +58,8 @@ jobs:
         shell: pwsh
         run: |
           python scripts/prepare_sqlx_schema.py src-tauri/ci_schema.db
-          Add-Content -Path $env:GITHUB_ENV -Value "DATABASE_URL=sqlite://src-tauri/ci_schema.db"
+          $schemaDb = (Resolve-Path -Path "src-tauri/ci_schema.db").Path.Replace('\', '/')
+          Add-Content -Path $env:GITHUB_ENV -Value "DATABASE_URL=sqlite:///$schemaDb"
 
       - name: Check Tauri backend
         run: cargo check --manifest-path src-tauri/Cargo.toml
