@@ -4,6 +4,8 @@
 
 More AI is a free, open-source Windows desktop application that puts 30+ AI workspaces in one place — chat, code, music, voice, knowledge, translation, orchestration, games, image generation, document extraction, and more. Every execution runs through a governance engine so nothing happens silently. No subscriptions. No API surprises. Run fully local, use cloud APIs, or mix both — you decide.
 
+**The goal is simple: bring AI to everyone — no terminal, no command line, no technical setup required.** Download the installer, run it, and the app handles everything else. If you've ever felt locked out of AI because it was too complicated to get running, this is for you.
+
 *Built by Doug Trier / Trier OS · Open source under the [MIT License](LICENSE)*
 
 ---
@@ -85,7 +87,7 @@ Models earn capability scores and role badges by playing real games. Watch AI ag
 | Workspace | Description |
 |-----------|-------------|
 | **Chat** | Multi-model parallel streaming. Chain Mode, Debate Mode, vision attachments, full transcript export |
-| **IDE** | Monaco editor (VS Code engine). File tree, terminal, Directive Inbox, live agent module system |
+| **IDE** | Full code editor with file tree, integrated terminal, agent sidebar, and live module system |
 | **Skill Builder** | Design, validate, compile, and run AI Skills. JSON DAG format with typed I/O and governance policies |
 | **Orchestra Mode** | Sequential 4-role pipeline: Researcher → Writer → Critic → Publisher |
 | **Swarm Mode** | 2–20 parallel agent branches. Conductor merges outputs. Verifier scores 0–100 |
@@ -188,7 +190,7 @@ Models earn capability scores and role badges by playing real games. Watch AI ag
 |-------|-----------|
 | Desktop shell | Tauri 2 (Rust + WebView2) |
 | Frontend | React 19 · TypeScript · Vite |
-| Editor | Monaco Editor (VS Code engine) |
+| Editor | Monaco Editor (same engine that powers many modern code editors) |
 | Backend | Rust (async, Tokio) |
 | Databases | SQLite via SQLx with versioned migrations (5 isolated databases) |
 | Key storage | AES-256-GCM encrypted SQLite (Windows) · OS Keychain / Secret Service + AES-256-GCM fallback (macOS / Linux) |
