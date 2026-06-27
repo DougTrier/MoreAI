@@ -8,7 +8,7 @@ More AI is a free, open-source Windows desktop application that puts 30+ AI work
 
 ---
 
-> **This is an actively developed project.** Core workspaces — Chat, IDE, Music Studio, Picture Editor, Video Editor, and AI Colosseum — are solid and used every day. Some advanced features (P2P Collaborate, Voice Studio, AI WebView co-navigation) are still being refined and may have rough edges. When you find something broken, [open an issue](https://github.com/DougTrier/MoreAI/issues) — patches ship fast. Every report makes the app better for everyone.
+> **This is an actively developed project.** Core workspaces — Chat, IDE, Music Studio, Picture Editor, Video Editor, and AI Colosseum — are solid and used every day. Some advanced features (P2P Collaborate, Voice Studio, AI WebView co-navigation) are still being refined and may have rough edges. When you find something broken, [open an issue](https://github.com/DougTrier/MoreAI/issues) — every report is read and taken seriously. Every fix makes the app better for everyone.
 >
 > **Community involvement is welcome and encouraged.** If you want to test, suggest features, contribute code, or just explore what's possible when AI runs on your own hardware — you're in the right place.
 
@@ -227,7 +227,7 @@ More AI is a free, open-source project — built by one person, meant for everyo
 
 Whether you want to test, report a bug, suggest an idea, or contribute code — you're welcome here. Every issue opened makes the app better for the next person who downloads it.
 
-- **Found a bug?** [Open an issue](https://github.com/DougTrier/MoreAI/issues) — patches ship fast
+- **Found a bug?** [Open an issue](https://github.com/DougTrier/MoreAI/issues) — every report is read and taken seriously
 - **Have an idea?** [Start a discussion](https://github.com/DougTrier/MoreAI/discussions) — all suggestions are read
 - **Want to contribute?** PRs are welcome — open an issue first so we can align on the approach
 - **Security issue?** See [SECURITY.md](SECURITY.md) — please don't post vulnerabilities in public issues
