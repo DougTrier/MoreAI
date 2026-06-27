@@ -98,7 +98,9 @@ pub async fn start_embedding_server(app: AppHandle) -> Result<String, String> {
     let pid = child.id();
 
     {
-        let mut pid_slot = SERVER_PID.lock().map_err(|e| format!("PID lock poisoned: {e}"))?;
+        let mut pid_slot = SERVER_PID
+            .lock()
+            .map_err(|e| format!("PID lock poisoned: {e}"))?;
         *pid_slot = Some(pid);
     }
     crate::commands::port_manager::register_owned_process(SERVER_PORT, pid, "Embedding Server");
@@ -133,11 +135,17 @@ pub async fn start_embedding_server(app: AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn stop_embedding_server(app: AppHandle) -> Result<(), String> {
-    let pid = { *SERVER_PID.lock().map_err(|e| format!("PID lock poisoned: {e}"))? };
+    let pid = {
+        *SERVER_PID
+            .lock()
+            .map_err(|e| format!("PID lock poisoned: {e}"))?
+    };
     if let Some(pid) = pid {
         kill_process(pid);
         crate::commands::port_manager::release_owned_process(SERVER_PORT, pid);
-        *SERVER_PID.lock().map_err(|e| format!("PID lock poisoned: {e}"))? = None;
+        *SERVER_PID
+            .lock()
+            .map_err(|e| format!("PID lock poisoned: {e}"))? = None;
     }
     let _ = app.emit(
         "embedding_server:stopped",
@@ -149,7 +157,9 @@ pub async fn stop_embedding_server(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn embedding_server_status() -> Result<serde_json::Value, String> {
     let running = server_alive().await;
-    let pid = *SERVER_PID.lock().map_err(|e| format!("PID lock poisoned: {e}"))?;
+    let pid = *SERVER_PID
+        .lock()
+        .map_err(|e| format!("PID lock poisoned: {e}"))?;
     Ok(serde_json::json!({
         "running": running,
         "port": SERVER_PORT,

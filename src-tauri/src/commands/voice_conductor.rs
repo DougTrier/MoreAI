@@ -448,19 +448,32 @@ pub fn vc_push_briefing(event: BriefingEvent) {
 /// Peek at the next queued briefing without removing it.
 #[tauri::command]
 pub fn vc_peek_briefing() -> Option<BriefingEvent> {
-    conductor().read().unwrap_or_else(|e| e.into_inner()).queue.front().cloned()
+    conductor()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .queue
+        .front()
+        .cloned()
 }
 
 /// Pop (remove and return) the next briefing for reading aloud.
 #[tauri::command]
 pub fn vc_pop_briefing() -> Option<BriefingEvent> {
-    conductor().write().unwrap_or_else(|e| e.into_inner()).queue.pop_front()
+    conductor()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .queue
+        .pop_front()
 }
 
 /// Dismiss a specific briefing by ID without reading it.
 #[tauri::command]
 pub fn vc_dismiss_briefing(id: String) {
-    conductor().write().unwrap_or_else(|e| e.into_inner()).queue.retain(|b| b.id != id);
+    conductor()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .queue
+        .retain(|b| b.id != id);
 }
 
 /// Update speaking state. Called by the frontend when TTS starts/ends.
@@ -476,7 +489,10 @@ pub fn vc_set_speaking(is_speaking: bool) {
 /// Update listening state. Called by the frontend when the mic opens/closes.
 #[tauri::command]
 pub fn vc_set_listening(is_listening: bool) {
-    conductor().write().unwrap_or_else(|e| e.into_inner()).is_listening = is_listening;
+    conductor()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_listening = is_listening;
 }
 
 /// Emergency stop — signal to the frontend to immediately stop TTS and close mic.
@@ -494,7 +510,10 @@ pub fn vc_stop_all() {
 /// vc_set_speaking(false).
 #[tauri::command]
 pub fn vc_check_stop() -> bool {
-    conductor().read().unwrap_or_else(|e| e.into_inner()).stop_flag
+    conductor()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .stop_flag
 }
 
 /// Route a voice query to a specific agent and return a spoken-friendly response.
@@ -553,7 +572,11 @@ pub async fn vc_panel_turn(user_text: String) -> Result<Vec<SpokenResponse>, Str
 
     for (i, agent_id) in agents.iter().enumerate() {
         // Check stop flag between agents so the user can interrupt mid-panel
-        if conductor().read().unwrap_or_else(|e| e.into_inner()).stop_flag {
+        if conductor()
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .stop_flag
+        {
             break;
         }
 

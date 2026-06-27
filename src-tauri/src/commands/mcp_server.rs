@@ -349,9 +349,9 @@ async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Result<ParsedR
 /// header — those requests proceed without any ACAO header, which is correct.
 fn cors_origin(origin: Option<&str>) -> &'static str {
     match origin {
-        Some("tauri://localhost")        => "tauri://localhost",
-        Some("http://localhost:1420")    => "http://localhost:1420",
-        Some("https://localhost:1420")   => "https://localhost:1420",
+        Some("tauri://localhost") => "tauri://localhost",
+        Some("http://localhost:1420") => "http://localhost:1420",
+        Some("https://localhost:1420") => "https://localhost:1420",
         // No Origin header (CLI / direct HTTP client) or unknown origin → no ACAO
         _ => "",
     }
@@ -916,7 +916,9 @@ async fn handle_connection(
 
     // CORS pre-flight
     if req.method == "OPTIONS" {
-        let _ = stream.write_all(&http_options_with_origin(req.origin.as_deref())).await;
+        let _ = stream
+            .write_all(&http_options_with_origin(req.origin.as_deref()))
+            .await;
         return;
     }
 
@@ -965,7 +967,9 @@ async fn handle_connection(
             .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
             .await;
     } else {
-        let _ = stream.write_all(&http_ok_with_origin(&response_json, req.origin.as_deref())).await;
+        let _ = stream
+            .write_all(&http_ok_with_origin(&response_json, req.origin.as_deref()))
+            .await;
     }
 }
 

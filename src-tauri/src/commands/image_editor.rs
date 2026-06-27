@@ -114,7 +114,10 @@ pub async fn start_image_server(app: AppHandle) -> Result<(), String> {
             let pkg = if *dep == "PIL" { "Pillow" } else { dep };
             let mut pip_cmd = std::process::Command::new(&python);
             crate::commands::process_utils::hide_window(&mut pip_cmd);
-            pip_cmd.args(["-m", "pip", "install", "--quiet", pkg]).status().ok();
+            pip_cmd
+                .args(["-m", "pip", "install", "--quiet", pkg])
+                .status()
+                .ok();
         }
     }
 

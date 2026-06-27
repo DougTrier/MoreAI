@@ -5245,7 +5245,9 @@ async fn execute_tool(
             // passing it to git as current_dir (SEC-006 path-boundary guard).
             let canonical_ws = std::path::Path::new(workspace_path)
                 .canonicalize()
-                .map_err(|e| format!("git_status: invalid workspace path '{workspace_path}': {e}"))?;
+                .map_err(|e| {
+                    format!("git_status: invalid workspace path '{workspace_path}': {e}")
+                })?;
             let mut git_cmd = std::process::Command::new("git");
             crate::commands::process_utils::hide_window(&mut git_cmd);
             let out = git_cmd
@@ -5416,7 +5418,9 @@ async fn execute_tool(
             // SEC-006: Canonicalize before passing to cargo/npx (same guard applied to git commands)
             let canonical_ws = std::path::Path::new(workspace_path)
                 .canonicalize()
-                .map_err(|e| format!("get_diagnostics: invalid workspace path '{workspace_path}': {e}"))?;
+                .map_err(|e| {
+                    format!("get_diagnostics: invalid workspace path '{workspace_path}': {e}")
+                })?;
             let ws = canonical_ws.to_string_lossy().to_string();
             // ROOT-1b: Run cargo from src-tauri/ if that's where Cargo.toml lives
             let rust_dir = if cargo_toml.exists() {

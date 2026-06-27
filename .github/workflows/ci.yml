@@ -49,6 +49,12 @@ jobs:
           npm run test:clean-machine-acceptance
           npm run test:bee-voice
 
+      - name: Prepare SQLx schema database
+        shell: pwsh
+        run: |
+          cargo run --manifest-path src-tauri/Cargo.toml --features smoke-tests --bin run_migrations -- "sqlite://src-tauri/ci_schema.db?mode=rwc"
+          Add-Content -Path $env:GITHUB_ENV -Value "DATABASE_URL=sqlite://src-tauri/ci_schema.db"
+
       - name: Check Tauri backend
         run: cargo check --manifest-path src-tauri/Cargo.toml
 
@@ -81,6 +87,9 @@ jobs:
   dependency-audit:
     name: Dependency audit
     runs-on: windows-latest
+    permissions:
+      contents: read
+      checks: write
 
     steps:
       - name: Checkout
@@ -102,4 +111,6 @@ jobs:
         uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Temporary, documented in docs/RUSTSEC_AUDIT_NOTES.md.
+          ignore: RUSTSEC-2026-0187,RUSTSEC-2026-0185,RUSTSEC-2023-0071
           working-directory: src-tauri

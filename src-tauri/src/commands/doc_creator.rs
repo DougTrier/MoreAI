@@ -1181,7 +1181,7 @@ pub async fn doc_creator_ai_message(
         if !mid.is_empty() {
             let row = sqlx::query(
                 "SELECT model_name, provider_type, endpoint_url, api_key_ref \
-                 FROM models WHERE id = ? LIMIT 1"
+                 FROM models WHERE id = ? LIMIT 1",
             )
             .bind(mid)
             .fetch_optional(&*state.pool)
@@ -1190,52 +1190,125 @@ pub async fn doc_creator_ai_message(
 
             if let Some(r) = row {
                 let model_name: String = r.get("model_name");
-                let provider: String   = r.get("provider_type");
-                let endpoint: String   = r.get::<Option<String>, _>("endpoint_url").unwrap_or_default();
-                let key_ref: String    = r.get::<Option<String>, _>("api_key_ref").unwrap_or_default();
+                let provider: String = r.get("provider_type");
+                let endpoint: String = r
+                    .get::<Option<String>, _>("endpoint_url")
+                    .unwrap_or_default();
+                let key_ref: String = r
+                    .get::<Option<String>, _>("api_key_ref")
+                    .unwrap_or_default();
 
                 match provider.as_str() {
                     "anthropic" => {
-                        let key = crate::key_store::retrieve_key("direct_key_anthropic").await.unwrap_or_default();
-                        if key.is_empty() { return Err("Anthropic API key not configured — Settings → Services.".into()); }
+                        let key = crate::key_store::retrieve_key("direct_key_anthropic")
+                            .await
+                            .unwrap_or_default();
+                        if key.is_empty() {
+                            return Err(
+                                "Anthropic API key not configured — Settings → Services.".into()
+                            );
+                        }
                         return anthropic_chat(&key, &model_name, &system_prompt, &messages).await;
                     }
                     "openai" => {
-                        let key = crate::key_store::retrieve_key("direct_key_openai").await.unwrap_or_default();
-                        if key.is_empty() { return Err("OpenAI API key not configured — Settings → Services.".into()); }
+                        let key = crate::key_store::retrieve_key("direct_key_openai")
+                            .await
+                            .unwrap_or_default();
+                        if key.is_empty() {
+                            return Err(
+                                "OpenAI API key not configured — Settings → Services.".into()
+                            );
+                        }
                         return openai_chat(&key, &system_prompt, &messages).await;
                     }
                     "openrouter" => {
-                        let key = crate::key_store::retrieve_key("direct_key_openrouter").await.unwrap_or_default();
-                        if key.is_empty() { return Err("OpenRouter API key not configured — Settings → Services.".into()); }
+                        let key = crate::key_store::retrieve_key("direct_key_openrouter")
+                            .await
+                            .unwrap_or_default();
+                        if key.is_empty() {
+                            return Err(
+                                "OpenRouter API key not configured — Settings → Services.".into()
+                            );
+                        }
                         return openrouter_chat(&key, &model_name, &system_prompt, &messages).await;
                     }
                     "ollama" | "local" => {
                         // Ollama native API (/api/chat)
-                        let base = if endpoint.is_empty() { "http://127.0.0.1:11434".to_string() } else { endpoint.clone() };
-                        return ollama_chat_model(&model_name, &base, &system_prompt, &messages).await;
+                        let base = if endpoint.is_empty() {
+                            "http://127.0.0.1:11434".to_string()
+                        } else {
+                            endpoint.clone()
+                        };
+                        return ollama_chat_model(&model_name, &base, &system_prompt, &messages)
+                            .await;
                     }
                     "llama_cpp" | "bitnet" => {
                         // BitNet / llama.cpp: OpenAI-compat API, defaults to port 11435
-                        let base = if endpoint.is_empty() { "http://127.0.0.1:11435".to_string() } else { endpoint.clone() };
-                        return openai_compat_chat("", &base, &model_name, &system_prompt, &messages).await;
+                        let base = if endpoint.is_empty() {
+                            "http://127.0.0.1:11435".to_string()
+                        } else {
+                            endpoint.clone()
+                        };
+                        return openai_compat_chat(
+                            "",
+                            &base,
+                            &model_name,
+                            &system_prompt,
+                            &messages,
+                        )
+                        .await;
                     }
                     "lm_studio" => {
                         // LM Studio: OpenAI-compat API, defaults to port 1234
-                        let base = if endpoint.is_empty() { "http://127.0.0.1:1234".to_string() } else { endpoint.clone() };
-                        return openai_compat_chat("", &base, &model_name, &system_prompt, &messages).await;
+                        let base = if endpoint.is_empty() {
+                            "http://127.0.0.1:1234".to_string()
+                        } else {
+                            endpoint.clone()
+                        };
+                        return openai_compat_chat(
+                            "",
+                            &base,
+                            &model_name,
+                            &system_prompt,
+                            &messages,
+                        )
+                        .await;
                     }
                     "vllm" => {
                         // vLLM: OpenAI-compat API, defaults to port 8000
-                        let base = if endpoint.is_empty() { "http://127.0.0.1:8000".to_string() } else { endpoint.clone() };
-                        return openai_compat_chat("", &base, &model_name, &system_prompt, &messages).await;
+                        let base = if endpoint.is_empty() {
+                            "http://127.0.0.1:8000".to_string()
+                        } else {
+                            endpoint.clone()
+                        };
+                        return openai_compat_chat(
+                            "",
+                            &base,
+                            &model_name,
+                            &system_prompt,
+                            &messages,
+                        )
+                        .await;
                     }
                     _ => {
                         // Generic OpenAI-compatible endpoint
-                        let key_name = if key_ref.is_empty() { format!("direct_key_{}", provider) } else { key_ref };
-                        let key = crate::key_store::retrieve_key(&key_name).await.unwrap_or_default();
+                        let key_name = if key_ref.is_empty() {
+                            format!("direct_key_{}", provider)
+                        } else {
+                            key_ref
+                        };
+                        let key = crate::key_store::retrieve_key(&key_name)
+                            .await
+                            .unwrap_or_default();
                         if !endpoint.is_empty() {
-                            return openai_compat_chat(&key, &endpoint, &model_name, &system_prompt, &messages).await;
+                            return openai_compat_chat(
+                                &key,
+                                &endpoint,
+                                &model_name,
+                                &system_prompt,
+                                &messages,
+                            )
+                            .await;
                         }
                     }
                 }
@@ -1439,13 +1512,29 @@ async fn openrouter_chat(
 /// Ollama native /api/chat endpoint.
 /// - Adds keep_alive so the model stays loaded between Doc Creator turns.
 /// - Checks HTTP status so errors surface as real error messages not silent "No response".
-async fn ollama_chat_model(model: &str, base_url: &str, system: &str, messages: &[ChatMessage]) -> Result<String, String> {
+async fn ollama_chat_model(
+    model: &str,
+    base_url: &str,
+    system: &str,
+    messages: &[ChatMessage],
+) -> Result<String, String> {
     // Strip any path suffixes so we always build from the daemon base URL
     let mut base = base_url.trim_end_matches('/').to_string();
-    for suffix in ["/v1/chat/completions", "/v1/completions", "/api/chat", "/api/generate", "/v1"] {
-        if base.ends_with(suffix) { base.truncate(base.len() - suffix.len()); break; }
+    for suffix in [
+        "/v1/chat/completions",
+        "/v1/completions",
+        "/api/chat",
+        "/api/generate",
+        "/v1",
+    ] {
+        if base.ends_with(suffix) {
+            base.truncate(base.len() - suffix.len());
+            break;
+        }
     }
-    if base.is_empty() { base = "http://127.0.0.1:11434".to_string(); }
+    if base.is_empty() {
+        base = "http://127.0.0.1:11434".to_string();
+    }
     let url = format!("{}/api/chat", base);
 
     let client = reqwest::Client::builder()
@@ -1453,28 +1542,46 @@ async fn ollama_chat_model(model: &str, base_url: &str, system: &str, messages: 
         .build()
         .map_err(|e| e.to_string())?;
     let mut msgs = vec![serde_json::json!({ "role": "system", "content": system })];
-    for m in messages { msgs.push(serde_json::json!({ "role": m.role, "content": m.content })); }
+    for m in messages {
+        msgs.push(serde_json::json!({ "role": m.role, "content": m.content }));
+    }
     let body = serde_json::json!({
         "model": model,
         "messages": msgs,
         "stream": false,
         "keep_alive": "30m"  // keep model loaded between Doc Creator turns
     });
-    let resp = client.post(&url).json(&body).send().await
+    let resp = client
+        .post(&url)
+        .json(&body)
+        .send()
+        .await
         .map_err(|e| format!("Ollama request failed ({url}): {e}"))?;
     if !resp.status().is_success() {
         let status = resp.status();
         let body_text = resp.text().await.unwrap_or_default();
-        return Err(format!("Ollama HTTP {status}: {}", body_text.chars().take(300).collect::<String>()));
+        return Err(format!(
+            "Ollama HTTP {status}: {}",
+            body_text.chars().take(300).collect::<String>()
+        ));
     }
     let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    Ok(val["message"]["content"].as_str().unwrap_or("No response").to_string())
+    Ok(val["message"]["content"]
+        .as_str()
+        .unwrap_or("No response")
+        .to_string())
 }
 
 /// Generic OpenAI-compatible chat (for custom endpoints, LM Studio, vLLM, etc.)
 /// Handles URL normalization so callers can pass any of:
 ///   http://127.0.0.1:1234 | http://127.0.0.1:1234/v1 | http://127.0.0.1:1234/v1/chat/completions
-async fn openai_compat_chat(api_key: &str, endpoint: &str, model: &str, system: &str, messages: &[ChatMessage]) -> Result<String, String> {
+async fn openai_compat_chat(
+    api_key: &str,
+    endpoint: &str,
+    model: &str,
+    system: &str,
+    messages: &[ChatMessage],
+) -> Result<String, String> {
     let base = endpoint.trim().trim_end_matches('/');
     let url = if base.ends_with("/v1/chat/completions") || base.ends_with("/chat/completions") {
         base.to_string()
@@ -1482,7 +1589,9 @@ async fn openai_compat_chat(api_key: &str, endpoint: &str, model: &str, system: 
         format!("{base}/chat/completions")
     } else if base.is_empty() {
         // Should not happen — caller must provide an endpoint
-        return Err("No endpoint URL configured for this model. Check Settings → Local LLM.".to_string());
+        return Err(
+            "No endpoint URL configured for this model. Check Settings → Local LLM.".to_string(),
+        );
     } else {
         format!("{base}/v1/chat/completions")
     };
@@ -1491,18 +1600,31 @@ async fn openai_compat_chat(api_key: &str, endpoint: &str, model: &str, system: 
         .build()
         .map_err(|e| e.to_string())?;
     let mut msgs = vec![serde_json::json!({ "role": "system", "content": system })];
-    for m in messages { msgs.push(serde_json::json!({ "role": m.role, "content": m.content })); }
+    for m in messages {
+        msgs.push(serde_json::json!({ "role": m.role, "content": m.content }));
+    }
     let body = serde_json::json!({ "model": model, "messages": msgs, "max_tokens": 4096 });
     let mut req = client.post(&url).json(&body);
-    if !api_key.is_empty() { req = req.bearer_auth(api_key); }
-    let resp = req.send().await.map_err(|e| format!("Request to {url} failed: {e}"))?;
+    if !api_key.is_empty() {
+        req = req.bearer_auth(api_key);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("Request to {url} failed: {e}"))?;
     if !resp.status().is_success() {
         let status = resp.status();
         let body_text = resp.text().await.unwrap_or_default();
-        return Err(format!("HTTP {status} from {url}: {}", body_text.chars().take(300).collect::<String>()));
+        return Err(format!(
+            "HTTP {status} from {url}: {}",
+            body_text.chars().take(300).collect::<String>()
+        ));
     }
     let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    Ok(val["choices"][0]["message"]["content"].as_str().unwrap_or("No response").to_string())
+    Ok(val["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("No response")
+        .to_string())
 }
 
 async fn ollama_chat(system: &str, messages: &[ChatMessage]) -> Result<String, String> {

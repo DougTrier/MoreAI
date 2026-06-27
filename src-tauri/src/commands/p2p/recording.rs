@@ -724,8 +724,8 @@ unsafe fn write_frame(
 ) -> Result<(), String> {
     let frame_len = u32::try_from(nv12.len())
         .map_err(|_| "Frame buffer exceeds 4 GB — refusing to encode".to_string())?;
-    let buf = MFCreateMemoryBuffer(frame_len)
-        .map_err(|e| format!("MFCreateMemoryBuffer failed: {e}"))?;
+    let buf =
+        MFCreateMemoryBuffer(frame_len).map_err(|e| format!("MFCreateMemoryBuffer failed: {e}"))?;
 
     let mut ptr = std::ptr::null_mut::<u8>();
     buf.Lock(&mut ptr, None, None)
@@ -733,8 +733,7 @@ unsafe fn write_frame(
     std::ptr::copy_nonoverlapping(nv12.as_ptr(), ptr, nv12.len());
     buf.Unlock()
         .map_err(|e| format!("Buffer unlock failed: {e}"))?;
-    buf.SetCurrentLength(frame_len)
-        .map_err(|e| e.to_string())?;
+    buf.SetCurrentLength(frame_len).map_err(|e| e.to_string())?;
 
     let sample = MFCreateSample().map_err(|e| format!("MFCreateSample failed: {e}"))?;
     sample.AddBuffer(&buf).map_err(|e| e.to_string())?;

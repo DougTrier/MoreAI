@@ -19,7 +19,7 @@ tauri               = { version = "2", default-features = false, features = ["wr
 tauri-plugin-opener = "2"
 serde               = { version = "1", features = ["derive"] }
 serde_json          = "1"
-sqlx                = { version = "0.8", features = ["runtime-tokio", "sqlite", "migrate"] }
+sqlx                = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros", "derive"] }
 tokio               = { version = "1", features = ["full"] }
 chrono              = { version = "0.4", features = ["serde"] }
 uuid                = { version = "1", features = ["v4"] }

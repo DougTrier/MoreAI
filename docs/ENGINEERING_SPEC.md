@@ -29,6 +29,7 @@ Core invariants:
 - Local-first by default.
 - API keys stay in Rust/backend storage, not React.
 - Provider calls route through Rust adapters and registries.
+- Compiled EXE/MSI builds must call the real Tauri commands; E2E mock bridges and test-only globals are forbidden in production source.
 - Real-time model output flows through Tauri events.
 - Governance and permission checks fail closed.
 - Python sidecars are optional and must degrade gracefully if unavailable.
@@ -700,6 +701,8 @@ Built with `scripts\build-release.ps1 -UseExistingRuntimeZips` on 2026-06-25. Bu
 | MSI | 1,548.07 MB | `3F9AF23875A0B8612F045CE5E4B4172D80C51D96D7BB35D3A77B12E9DC0E347A` | ⏳ Blocked pending visual validation |
 
 Bundled: `python_env.zip` (604 MB), `python_music_env.zip` (557 MB), `playwright_browsers.zip` (325 MB), `ffmpeg.exe` (83 MB), `bitnet_engine/llama-server.exe` (11.5 MB).
+
+Phase 9 installer packaging verification performed on 2026-06-14: release artifacts were generated with manifest evidence, NSIS selected as the recommended installer, and MSI held back pending visual and launch validation.
 
 Zero internet required after install except AI model weights.
 

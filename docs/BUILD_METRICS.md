@@ -356,6 +356,8 @@ src-tauri\target\release\bundle\release-artifacts.json
 
 `release-artifacts.json` records: artifact sizes, SHA-256 hashes, `recommended_installer: "nsis_exe"`, and `msi_release_status: "blocked_pending_visual_and_launch_validation"`.
 
+Phase 9 Installer Packaging verification run on 2026-06-14: release artifacts were generated with manifest evidence, NSIS selected as the recommended installer, and MSI held back pending visual and launch validation.
+
 ---
 
 ## Clean-Machine / First-Run Release Gates

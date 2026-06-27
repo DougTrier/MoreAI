@@ -296,7 +296,8 @@ impl std::ops::Deref for PoolSlot {
     /// Prefer `try_pool()` in `#[tauri::command]` handlers to get a `Result`
     /// instead of a panic on DB init failure.
     fn deref(&self) -> &SqlitePool {
-        self.try_pool().expect("[More AI] DB pool unavailable — see try_pool() error for details")
+        self.try_pool()
+            .expect("[More AI] DB pool unavailable — see try_pool() error for details")
     }
 }
 

@@ -573,7 +573,11 @@ pub async fn search_hf_gguf_catalog(
             } else {
                 m.model_id.clone()
             };
-            let name = repo_id.split('/').next_back().unwrap_or(&repo_id).to_string();
+            let name = repo_id
+                .split('/')
+                .next_back()
+                .unwrap_or(&repo_id)
+                .to_string();
             let base_model = m.card_data.and_then(|cd| {
                 cd.base_model.and_then(|v| {
                     if let serde_json::Value::String(s) = &v {

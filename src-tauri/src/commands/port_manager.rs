@@ -167,7 +167,13 @@ pub fn register_owned_process(port: u16, pid: u32, label: &str) {
         return;
     }
     if let Ok(mut owned) = owned_processes().lock() {
-        owned.insert(port, OwnedProcess { pid, label: label.to_string() });
+        owned.insert(
+            port,
+            OwnedProcess {
+                pid,
+                label: label.to_string(),
+            },
+        );
     } else {
         eprintln!("[port_manager] owned_processes lock poisoned; skipping register for pid {pid}");
     }

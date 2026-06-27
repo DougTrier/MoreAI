@@ -3635,33 +3635,34 @@ pub async fn dugbee_resolve_catalog_model(
         Some(u) => u,
         None => return Ok(None),
     };
-    let row = match sqlx::query(
-        "SELECT model_name, provider_type FROM models WHERE id = ? LIMIT 1"
-    )
-    .bind(uuid)
-    .fetch_optional(&*state.pool)
-    .await
-    .map_err(|e| e.to_string())? {
+    let row = match sqlx::query("SELECT model_name, provider_type FROM models WHERE id = ? LIMIT 1")
+        .bind(uuid)
+        .fetch_optional(&*state.pool)
+        .await
+        .map_err(|e| e.to_string())?
+    {
         Some(r) => r,
         None => return Ok(None),
     };
 
     use sqlx::Row as _;
     let model_name: String = row.try_get("model_name").unwrap_or_default();
-    let provider: String   = row.try_get("provider_type").unwrap_or_default();
+    let provider: String = row.try_get("provider_type").unwrap_or_default();
 
     let brain_type = match provider.as_str() {
-        "anthropic"  => "anthropic",
-        "openai"     => "open_a_i",
-        "google"     => "google",
-        "deepseek"   => "deep_seek",
-        "groq"       => "groq",
-        "mistral"    => "mistral",
-        "xai"        => "xai",
+        "anthropic" => "anthropic",
+        "openai" => "open_a_i",
+        "google" => "google",
+        "deepseek" => "deep_seek",
+        "groq" => "groq",
+        "mistral" => "mistral",
+        "xai" => "xai",
         "openrouter" => "open_router",
-        _            => return Ok(None),
+        _ => return Ok(None),
     };
-    Ok(Some(serde_json::json!({ "type": brain_type, "model": model_name })))
+    Ok(Some(
+        serde_json::json!({ "type": brain_type, "model": model_name }),
+    ))
 }
 
 /// Quick liveness check for a local brain — returns true if the server is reachable.

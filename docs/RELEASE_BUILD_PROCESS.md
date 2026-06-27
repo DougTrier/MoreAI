@@ -143,6 +143,8 @@ src-tauri\target\release\bundle\msi\More AI by Trier OS_<version>_x64_en-US.msi
 src-tauri\target\release\bundle\nsis\More AI by Trier OS_<version>_x64-setup.exe
 ```
 
+NSIS EXE is the recommended installer for public/private tester downloads. MSI is blocked as a primary release artifact until installed-build validation, branding review, and 100%, 125%, and 150% Windows scaling checks pass cleanly.
+
 ## Installer Branding Requirement
 
 The release installers must look like More AI products, not generic Windows packages.
@@ -191,8 +193,11 @@ Minimum release verification used for the current package:
 
 ```powershell
 npm run typecheck
+npm run test:db-health
+npm run test:migrations
 npm run test:runtime-dependencies
 npm run test:coe-music
+npm run test:db-installed-startup
 
 Set-Location "G:\More AI by Trier OS\src-tauri"
 cargo check
@@ -209,6 +214,14 @@ npm run build
 npm run e2e
 npm run test:clean-machine-acceptance
 ```
+
+Database health is a release blocker. Do not package or publish an installer if DB health, migration immutability, startup readiness, or key-store degraded-state checks fail.
+
+No mock or fake release paths. Compiled EXE/MSI builds must call real Tauri commands and real backend paths; E2E mock bridges, test-only globals, and placeholder release behavior are blockers.
+
+Installed voice acceptance must prove the packaged Bee TTS path, not a source checkout fallback. Confirm `src-tauri\resources\bee_server.py` is bundled, voice assets write under `%USERPROFILE%\.more_ai\bee`, and `frontend-startup-ready.json` reports packaged-app readiness with TTS ready. `script_source: source_checkout` is a failure for installed acceptance. Web Speech fallback is not a release-ready voice pass.
+
+Before running high-risk smoke commands, review `AV_SAFE_VERIFICATION_RUNBOOK.md`. The command-safety problem to avoid is malformed or insufficiently checked Codex-launched command lines. Do not count any antivirus-blocked, interrupted, quarantined, or malformed-command run as passing evidence. When automated smoke is unsafe, use `DUGBEE_TTS_LIVE_ACCEPTANCE_CHECKLIST.md` for manual DugBee/TTS acceptance evidence.
 
 ## Current v1.0.8 Release Artifacts
 
