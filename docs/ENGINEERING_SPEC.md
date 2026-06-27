@@ -144,6 +144,12 @@ More AI by Trier OS/
       ManualWorkspace.tsx           DOMPurify HTML sanitization added 2026-06-25
       VoiceWorkspace.tsx            SFX Coming Soon label added 2026-06-25
       ...
+    lib/
+      setupLanguage.ts              User-Facing Setup Language — plain-language setup actions
+                                    for missing-runtime failures. buildPlainSetupAction(),
+                                    explainModelRuntimeChoice(), setupGuidanceForFeature().
+                                    advanced details hidden behind Diagnostics or Details toggle;
+                                    raw stack traces never shown to end users.
     i18n/                           24 JSON files, including 11 manual body files
     types/
     utils/
