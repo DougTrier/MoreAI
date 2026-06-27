@@ -57,7 +57,7 @@ export default function AboutModal({ isOpen, onClose }: AboutModalProps) {
         <div className="about-version-badge">v1.0.8</div>
 
         <p className="about-tagline">
-          {t('about.tagline', 'Free, open-source AI — 30+ workspaces in one app. No cloud required.')}
+          {t('about.tagline', 'Free, open-source AI — 30+ workspaces in one app. Local, cloud, or both.')}
         </p>
 
         <div className="about-stats-row">
@@ -73,7 +73,7 @@ export default function AboutModal({ isOpen, onClose }: AboutModalProps) {
           <div className="about-stat-sep" />
           <div className="about-stat">
             <span className="about-stat-value">{t('about.stat.localFirstValue', 'Local-first')}</span>
-            <span className="about-stat-label">{t('about.stat.localFirstLabel', 'No cloud required')}</span>
+            <span className="about-stat-label">{t('about.stat.localFirstLabel', 'Cloud optional')}</span>
           </div>
         </div>
 

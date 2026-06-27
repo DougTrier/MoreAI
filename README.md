@@ -1,8 +1,8 @@
 # More AI by Trier OS
 
-**One app. Every AI tool you need. No cloud required.**
+**One app. Every AI tool you need. Runs local, connects to cloud — your choice.**
 
-More AI is a free, open-source Windows desktop application that puts 30+ AI workspaces in one place — chat, code, music, voice, knowledge, translation, orchestration, games, image generation, document extraction, and more. Every execution runs through a governance engine so nothing happens silently. No subscriptions. No API surprises. No cloud required.
+More AI is a free, open-source Windows desktop application that puts 30+ AI workspaces in one place — chat, code, music, voice, knowledge, translation, orchestration, games, image generation, document extraction, and more. Every execution runs through a governance engine so nothing happens silently. No subscriptions. No API surprises. Run fully local, use cloud APIs, or mix both — you decide.
 
 *Built by Doug Trier / Trier OS · Open source under the [MIT License](LICENSE)*
 
@@ -17,7 +17,7 @@ More AI is a free, open-source Windows desktop application that puts 30+ AI work
 ## What Makes It Different
 
 - **Governed execution** — Every workflow declares its intent before running. Policy gates block bad output from propagating downstream. No silent failures — every blocked action shows exactly which rule triggered.
-- **Local-first** — Music and voice generation run entirely on your hardware. Python runtime, all pip packages, FFmpeg, and the BitNet engine are bundled in the installer. Zero internet required after install (except AI model weights and P2P relay).
+- **Local-first, cloud-optional** — Run fully offline with Ollama, llama.cpp, or BitNet. Connect cloud APIs (OpenAI, Anthropic, Google, DeepSeek, and more) when you want them. Mix both in the same swarm. The Python runtime, pip packages, FFmpeg, and BitNet engine are all bundled — no internet required to get started.
 - **Auto-server management** — Selecting any local model (Ollama, llama.cpp, BitNet) anywhere in the app automatically boots its server in the background. No manual `ollama serve` or port juggling.
 - **Multi-model orchestration** — Send one prompt to 2–20 models simultaneously. Chain them, debate them, run them in a swarm, or pipeline them with a verifier scoring 0–100.
 - **Full provider coverage** — One unified registry for every AI provider: cloud APIs, local runtimes, OpenRouter catalog (200+ models), and P2P bridge nodes.
