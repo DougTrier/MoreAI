@@ -118,6 +118,7 @@ def main():
 
     primary_model  = args.model_file
     fallback_model = "MDX23C-8KFFT-InstVoc_HQ.ckpt"
+    loaded_model = primary_model
 
     write_progress(pf, "model_loading", 20,
                    f"Loading {primary_model} (first run downloads model, cached after)…")
@@ -143,6 +144,7 @@ def main():
                     output_single_stem="Vocals",
                 )
                 separator.load_model(model_filename=fallback_model)
+                loaded_model = fallback_model
             except Exception as exc_fb:
                 write_progress(pf, "error", 0, "Model load failed", error=str(exc_fb))
                 sys.exit(1)
@@ -168,7 +170,7 @@ def main():
                 output_format="wav",
                 normalization_threshold=0.9,
             )
-            separator2.load_model(model_filename=PRIMARY_MODEL)
+            separator2.load_model(model_filename=loaded_model)
             output_files = separator2.separate(args.input)
         except Exception as exc2:
             write_progress(pf, "error", 0, "Separation failed", error=str(exc2))
