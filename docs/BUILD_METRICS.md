@@ -254,7 +254,7 @@ Utility scripts at root (not servers): `update_en_json.py`, `update_i18n.py`
 | OpenRouter 429 handling | Burst pressure reduced by backend throttling. |
 | CPP / BitNet voice models | Models reserved for DugBee Spokesperson hidden from normal Chat selection. |
 | Local model chat routing | Ollama models stream through native Ollama gateway, not OpenAI-compatible fallback. |
-| Runtime ownership | Ollama = managed external; llama.cpp/BitNet = bundled More AI CPU-safe runtime when `bitnet_engine\llama-server.exe` present. |
+| Runtime ownership | Ollama is a managed external runtime for this release; llama.cpp/BitNet = bundled More AI CPU-safe runtime when `bitnet_engine\llama-server.exe` present. |
 | DugBee TTS warm-up | Bee TTS may briefly use Web Speech during startup. Not a permanent failure. |
 | Bee TTS storage diagnostics | `/health` and `/diagnostics` expose TTS storage root, write probe, and voice paths separately from SQLite health. |
 | DugBee database health | Answers DB/startup-health questions locally from `get_database_health_report`. |

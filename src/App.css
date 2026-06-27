@@ -2229,7 +2229,8 @@ body::before {
 }
 
 /* First-run AI bootstrap banner */
-.first-run-progress-shell {
+.first-run-progress-shell,
+.first-run-bootstrap-banner {
   display: grid;
   grid-template-columns: minmax(220px, 1fr) minmax(280px, 1.6fr) auto;
   align-items: center;
