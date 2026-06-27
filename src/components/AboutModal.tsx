@@ -54,7 +54,7 @@ export default function AboutModal({ isOpen, onClose }: AboutModalProps) {
 
         <h1 className="about-title">{t('about.title', 'More AI by Trier OS')}</h1>
 
-        <div className="about-version-badge">v1.0.7</div>
+        <div className="about-version-badge">v1.0.8</div>
 
         <p className="about-tagline">
           {t('about.tagline', 'The governed AI execution platform for creators, builders, and enterprises.')}
@@ -91,7 +91,7 @@ export default function AboutModal({ isOpen, onClose }: AboutModalProps) {
         <div className="about-creator-block">
           <span className="about-label">{t('about.creatorLabel', 'Creator')}</span>
           <span className="about-creator-name">{t('about.builtBy', 'Doug Trier / Trier OS')}</span>
-          <span className="about-creator-sub">{t('about.copyright', 'Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.')}</span>
+          <span className="about-creator-sub">{t('about.copyright', 'Copyright © 2026 Doug Trier / Trier OS · MIT License')}</span>
         </div>
 
         <div className="about-divider" />
