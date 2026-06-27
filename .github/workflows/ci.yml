@@ -88,6 +88,9 @@ jobs:
   dependency-audit:
     name: Dependency audit
     runs-on: windows-latest
+    env:
+      CARGO_HTTP_TIMEOUT: 120
+      CARGO_NET_RETRY: 10
     permissions:
       contents: read
       checks: write
@@ -102,16 +105,31 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Install frontend dependencies
         run: npm ci
 
       - name: npm audit
         run: npm audit --audit-level=moderate
 
+      - name: Install cargo-audit
+        shell: pwsh
+        run: |
+          $exitCode = 1
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            cargo install cargo-audit --version 0.22.2 --locked
+            $exitCode = $LASTEXITCODE
+            if ($exitCode -eq 0) {
+              exit 0
+            }
+            if ($attempt -lt 3) {
+              Start-Sleep -Seconds (15 * $attempt)
+            }
+          }
+          exit $exitCode
+
       - name: Rust dependency audit
-        uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          # Temporary, documented in docs/RUSTSEC_AUDIT_NOTES.md.
-          ignore: RUSTSEC-2026-0187,RUSTSEC-2026-0185,RUSTSEC-2023-0071
-          working-directory: src-tauri
+        working-directory: src-tauri
+        run: cargo audit --ignore RUSTSEC-2026-0187 --ignore RUSTSEC-2026-0185 --ignore RUSTSEC-2023-0071
