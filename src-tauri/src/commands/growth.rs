@@ -153,6 +153,8 @@ pub struct KeywordResearchResult {
     pub topic_clusters: Vec<String>,
     pub keywords: Vec<KeywordEntry>,
     pub content_angles: Vec<String>,
+    // Not in the model's JSON output — set by the handler after parsing.
+    #[serde(default)]
     pub data_label: String,
 }
 
