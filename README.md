@@ -2,7 +2,7 @@
 
 **One app. Every AI tool you need. No cloud required.**
 
-More AI is a local-first Windows desktop application that unifies 30 AI workspaces under one roof — chat, code, music, voice, knowledge, translation, orchestration, games, document extraction, and more. Every execution runs through a deterministic governance engine. No silent actions. No API surprises. No cloud required.
+More AI is a free, open-source Windows desktop application that puts 30+ AI workspaces in one place — chat, code, music, voice, knowledge, translation, orchestration, games, image generation, document extraction, and more. Every execution runs through a governance engine so nothing happens silently. No subscriptions. No API surprises. No cloud required.
 
 *Built by Doug Trier / Trier OS · Open source under the [MIT License](LICENSE)*
 
@@ -201,11 +201,11 @@ Models earn capability scores and role badges by playing real games. Watch AI ag
 
 ### Download
 
-**[⬇ Download More AI v1.0.8 — Windows Installer](https://github.com/DougTrier/MoreAI/releases/latest)**
+**[⬇ Download the Latest Windows Installer](https://github.com/DougTrier/MoreAI/releases/latest)**
 
 No Python. No Rust. No prerequisites. Download, run, and go.
 
-The installer bundles everything: Python 3.11 runtime, all server packages, FFmpeg, and the BitNet engine. The only things that download at runtime are AI model weights (hardware-specific, too large to bundle) and optional CUDA upgrades if an NVIDIA GPU is detected.
+The installer bundles everything: Python 3.11 runtime, all server packages, FFmpeg, and the BitNet engine. AI model weights download on first use (hardware-specific and too large to bundle). If you have an NVIDIA GPU, a CUDA-optimized PyTorch build is swapped in automatically during onboarding.
 
 ### Build from Source
 

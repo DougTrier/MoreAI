@@ -57,7 +57,7 @@ export default function AboutModal({ isOpen, onClose }: AboutModalProps) {
         <div className="about-version-badge">v1.0.8</div>
 
         <p className="about-tagline">
-          {t('about.tagline', 'The governed AI execution platform for creators, builders, and enterprises.')}
+          {t('about.tagline', 'Free, open-source AI — 30+ workspaces in one app. No cloud required.')}
         </p>
 
         <div className="about-stats-row">
