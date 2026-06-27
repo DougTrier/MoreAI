@@ -30,8 +30,6 @@ dist-ssr
 *.db-wal
 
 # Developer scratch artifacts
-Screenshots/
-screenshots/
 *.bak
 *.tmp
 bridge_config.json
@@ -87,7 +85,7 @@ vendor/ffmpeg-*.7z
 vendor/ffmpeg-*.zip
 
 # Large media — host elsewhere (GitHub 100 MB file limit)
-Videos/
+# Videos/ — removed; files are small enough for GitHub
 
 # Future Plans
 Future Plans/
