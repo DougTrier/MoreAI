@@ -1507,7 +1507,10 @@ pub async fn evaluate_lane_correction(
     app: tauri::AppHandle,
 ) -> Result<bool, String> {
     let current_count = {
-        let mut store = state.0.lock().map_err(|e| format!("SwarmRunStateStore lock poisoned: {e}"))?;
+        let mut store = state
+            .0
+            .lock()
+            .map_err(|e| format!("SwarmRunStateStore lock poisoned: {e}"))?;
         let entry = store
             .entry(run_id.clone())
             .or_insert_with(|| SwarmRunState {

@@ -3262,7 +3262,10 @@ async fn run_chess_agent_turn(
             // Timed out or model error — pick a random legal move so the game continues.
             let mut legal = chess::legal_moves(&st);
             legal.shuffle(&mut thread_rng());
-            let fallback = legal.into_iter().next().unwrap_or_else(|| "e2e4".to_string());
+            let fallback = legal
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| "e2e4".to_string());
             (fallback, 0_i64)
         }
     };
@@ -3428,8 +3431,8 @@ pub async fn prepare_model_server(
                 let model_name = row.model_name.clone();
                 let app_clone = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = ensure_bitnet_for_colosseum(Some(&app_clone), &endpoint, &model_name)
-                        .await;
+                    let _ =
+                        ensure_bitnet_for_colosseum(Some(&app_clone), &endpoint, &model_name).await;
                 });
                 Ok("starting_local".to_string())
             } else {

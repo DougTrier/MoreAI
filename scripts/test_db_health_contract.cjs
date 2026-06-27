@@ -141,25 +141,48 @@ assert.equal(
 const pressureFixture = path.join(root, 'scripts', 'test_db_filesystem_pressure.py');
 assert.ok(fs.existsSync(pressureFixture), 'DB health must include a live SQLite filesystem-pressure fixture');
 
-const pythonCandidates = process.platform === 'win32'
-  ? [
-      ['python', [pressureFixture]],
-      ['py', ['-3', pressureFixture]],
-    ]
-  : [
-      ['python3', [pressureFixture]],
-      ['python', [pressureFixture]],
-    ];
+const pythonCandidates = [];
+for (const envName of ['MOREAI_TEST_PYTHON', 'PYTHON']) {
+  if (process.env[envName]) {
+    pythonCandidates.push([process.env[envName], [pressureFixture], envName]);
+  }
+}
+if (process.platform === 'win32' && process.env.USERPROFILE) {
+  pythonCandidates.push([
+    path.join(process.env.USERPROFILE, '.cache', 'codex-runtimes', 'codex-primary-runtime', 'dependencies', 'python', 'python.exe'),
+    [pressureFixture],
+    'bundled Codex Python',
+  ]);
+}
+pythonCandidates.push(
+  ...(process.platform === 'win32'
+    ? [
+        ['py', ['-3', pressureFixture], 'py launcher'],
+        ['python', [pressureFixture], 'python'],
+      ]
+    : [
+        ['python3', [pressureFixture], 'python3'],
+        ['python', [pressureFixture], 'python'],
+      ])
+);
 
 let pressureResult = null;
 let pressureCommand = null;
-for (const [command, args] of pythonCandidates) {
+const pressureFailures = [];
+for (const [command, args, label] of pythonCandidates) {
   const result = spawnSync(command, args, {
     cwd: root,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (result.error && result.error.code === 'ENOENT') {
+    pressureFailures.push(`${label}: not found`);
+    continue;
+  }
+  if (result.status !== 0) {
+    pressureFailures.push(
+      `${label}: exited ${result.status ?? 'without status'}\n${result.stdout || ''}${result.stderr || ''}`.trim()
+    );
     continue;
   }
   pressureResult = result;
@@ -167,11 +190,10 @@ for (const [command, args] of pythonCandidates) {
   break;
 }
 
-assert.ok(pressureResult, 'Python with sqlite3 is required for the live DB filesystem-pressure fixture');
-if (pressureResult.status !== 0) {
+if (!pressureResult) {
   throw new Error(
-    `DB filesystem-pressure fixture failed via ${pressureCommand}\n` +
-      `${pressureResult.stdout || ''}${pressureResult.stderr || ''}`
+    'Python with sqlite3 is required for the live DB filesystem-pressure fixture.\n' +
+      pressureFailures.join('\n\n')
   );
 }
 if (pressureResult.stdout.trim()) {

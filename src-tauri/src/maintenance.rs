@@ -286,10 +286,10 @@ pub async fn run_maintenance(main_pool: &sqlx::SqlitePool) -> Result<(), String>
         .map_err(|e| format!("provenance.db is unavailable; maintenance skipped: {e}"))?;
 
     // Retention window modifiers — typed from DB i64, bound as parameters (no SQL interpolation).
-    let runs_cutoff_mod   = format!("-{} months", cfg.retention_months_runs);
+    let runs_cutoff_mod = format!("-{} months", cfg.retention_months_runs);
     let audits_cutoff_mod = format!("-{} months", cfg.retention_months_audits);
     // For checkpoint helpers that still accept a cutoff expression string (internal trusted use)
-    let runs_cutoff   = format!("datetime('now', '{}')", runs_cutoff_mod);
+    let runs_cutoff = format!("datetime('now', '{}')", runs_cutoff_mod);
     let audits_cutoff = format!("datetime('now', '{}')", audits_cutoff_mod);
     let blocks_cutoff = runs_cutoff.clone();
 

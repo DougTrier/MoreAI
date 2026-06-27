@@ -92,8 +92,7 @@ use windows::{
         },
         Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
         System::Com::{
-            CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER,
-            COINIT_MULTITHREADED,
+            CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
         },
         UI::WindowsAndMessaging::{FindWindowW, GetClientRect},
     },
@@ -427,7 +426,8 @@ unsafe fn encode_aac_chunk(
     buf.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
     std::ptr::copy_nonoverlapping(pcm.as_ptr() as *const u8, ptr, byte_len);
     buf.Unlock().map_err(|e| e.to_string())?;
-    buf.SetCurrentLength(byte_len_u32).map_err(|e| e.to_string())?;
+    buf.SetCurrentLength(byte_len_u32)
+        .map_err(|e| e.to_string())?;
     let sample: IMFSample = MFCreateSample().map_err(|e| e.to_string())?;
     sample.AddBuffer(&buf).map_err(|e| e.to_string())?;
     sample
