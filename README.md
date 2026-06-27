@@ -1,52 +1,28 @@
 # More AI by Trier OS
 
-**The all-in-one governed AI execution platform for creators, builders, and enterprises.**
+**The governed AI execution platform for creators, builders, and enterprises.**
 
-More AI is a local-first desktop application (Windows, macOS, Linux) that unifies 30 AI workspaces under one roof — chat, code, music, voice, knowledge, translation, orchestration, email security, document extraction, and more. Every execution runs through a deterministic governance engine. No silent actions. No API surprises. No cloud required.
+More AI is a local-first Windows desktop application that unifies 30 AI workspaces under one roof — chat, code, music, voice, knowledge, translation, orchestration, games, document extraction, and more. Every execution runs through a deterministic governance engine. No silent actions. No API surprises. No cloud required.
 
-*Built by Doug Trier. Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*
+*Built by Doug Trier / Trier OS — Copyright © 2026. All Rights Reserved.*
 
 ---
 
 ## What Makes It Different
 
-- **Governed execution** — Every workflow declares its intent before running. Checkpoints block bad output from propagating downstream.
-- **Local-first** — Music and voice generation run entirely on your hardware. No data leaves unless you choose a cloud model.
-- **Multi-model orchestration** — Send one prompt to 2–20 models simultaneously. Chain, debate, swarm, or pipeline them together.
-- **Full provider coverage** — One registry for every AI provider: cloud APIs, local runtimes, OpenRouter catalog, and P2P bridge nodes.
+- **Governed execution** — Every workflow declares its intent before running. Policy gates block bad output from propagating downstream. No silent failures — every blocked action shows exactly which rule triggered.
+- **Local-first** — Music and voice generation run entirely on your hardware. Python runtime, all pip packages, FFmpeg, and the BitNet engine are bundled in the installer. Zero internet required after install (except AI model weights and P2P relay).
+- **Auto-server management** — Selecting any local model (Ollama, llama.cpp, BitNet) anywhere in the app automatically boots its server in the background. No manual `ollama serve` or port juggling.
+- **Multi-model orchestration** — Send one prompt to 2–20 models simultaneously. Chain them, debate them, run them in a swarm, or pipeline them with a verifier scoring 0–100.
+- **Full provider coverage** — One unified registry for every AI provider: cloud APIs, local runtimes, OpenRouter catalog (200+ models), and P2P bridge nodes.
+- **AI Colosseum** — Calibrate your models by having them play Blackjack, Wordle, Mastermind, Battleship, UNO, Monopoly, and Chess. Capability scores, role badges, and match history included.
 - **Cryptographic audit trail** — SHA-256 hash chain on every agentic decision. EU AI Act Art. 12/13/14/17 aligned.
 
 ---
 
 ## Screenshots
 
-<table>
-<tr>
-<td align="center"><img src="Screenshots/screenshot-chat.png" alt="Chat — multi-model parallel streaming" width="440"/><br/><sub>Chat — multi-model parallel streaming, API · Local · Peer</sub></td>
-<td align="center"><img src="Screenshots/screenshot-ide.png" alt="IDE — Monaco editor with agent sidebar" width="440"/><br/><sub>IDE — Monaco editor, Skill Builder, Orchestra, Swarm, Red Team</sub></td>
-</tr>
-<tr>
-<td align="center"><img src="Screenshots/screenshot-music-studio.png" alt="Music Studio — local ACE-Step generation" width="440"/><br/><sub>Music Studio — local ACE-Step generation with hardware-aware model selector</sub></td>
-<td align="center"><img src="Screenshots/screenshot-morning-briefing.png" alt="Morning Briefing — daily AI digest" width="440"/><br/><sub>Morning Briefing — daily digest with alerts, pending workflows, and automation suggestions</sub></td>
-</tr>
-<tr>
-<td align="center"><img src="Screenshots/screenshot-openrouter.png" alt="OpenRouter Catalog — sync and browse models" width="440"/><br/><sub>OpenRouter Catalog — sync and browse model context, capabilities, and pricing</sub></td>
-<td align="center"><img src="Screenshots/screenshot-mcp.png" alt="MCP Servers — tool integrations" width="440"/><br/><sub>MCP Servers — connect agents to PostgreSQL, GitHub, Slack, and 2,000+ community servers</sub></td>
-</tr>
-<tr>
-<td align="center"><img src="Screenshots/screenshot-metrics.png" alt="Metrics — real-time execution dashboard" width="440"/><br/><sub>Metrics — real-time CPU/RAM/GPU, execution traces, cost savings vs. cloud routing</sub></td>
-<td align="center"><img src="Screenshots/screenshot-add-model.png" alt="Add Model — one-click provider setup" width="440"/><br/><sub>Add Model — one-click setup for any cloud provider or local runtime</sub></td>
-</tr>
-<tr>
-<td align="center"><img src="Screenshots/screenshot-battleship.png" alt="AI Colosseum — Battleship" width="440"/><br/><sub>AI Colosseum — fast Battleship against the built-in computer</sub></td>
-<td align="center"><img src="Screenshots/screenshot-blackjack.png" alt="AI Colosseum — Blackjack" width="440"/><br/><sub>AI Colosseum — Blackjack with visible model/game controls</sub></td>
-</tr>
-<tr>
-<td align="center" colspan="2"><img src="Screenshots/screenshot-monopoly.png" alt="AI Colosseum — Monopoly" width="680"/><br/><sub>AI Colosseum — Monopoly-style resource planning board</sub></td>
-</tr>
-</table>
-
-Demo video coming soon, recorded from inside the app with DugBee narration.
+*New screenshots coming soon — recorded in-app with DugBee narration.*
 
 ---
 
@@ -56,7 +32,7 @@ Demo video coming soon, recorded from inside the app with DugBee narration.
 | Workspace | Description |
 |-----------|-------------|
 | **Chat** | Multi-model parallel streaming. Chain Mode, Debate Mode, vision attachments, full transcript export |
-| **IDE** | Monaco editor (VS Code engine). File tree, terminal, directive inbox, live agent module system |
+| **IDE** | Monaco editor (VS Code engine). File tree, terminal, Directive Inbox, live agent module system |
 | **Skill Builder** | Design, validate, compile, and run AI Skills. JSON DAG format with typed I/O and governance policies |
 | **Orchestra Mode** | Sequential 4-role pipeline: Researcher → Writer → Critic → Publisher |
 | **Swarm Mode** | 2–20 parallel agent branches. Conductor merges outputs. Verifier scores 0–100 |
@@ -73,25 +49,40 @@ Demo video coming soon, recorded from inside the app with DugBee narration.
 |-----------|-------------|
 | **Music Studio** | Local music generation via ACE-Step (3.5B). Reference audio, LoRA styles, AI lyric sidebar |
 | **Voice Studio** | Vocal extraction (Mel-Band RoFormer / MDX-Net). HuBERT + FAISS voice model training and conversion |
+| **Doc Creator** | AI-driven document generation — project briefs, resumes, proposals, interview prep |
 | **Doc Extractor** | 6-step AI pipeline: scan folder → Excel template → field map → extract → review grid → export |
+| **Picture Editor** | Local image editing with AI-assisted tools |
+| **Video Editor** | Screen recording, trim, crop, export with FFmpeg pipeline |
 
 ### Grow
 | Workspace | Description |
 |-----------|-------------|
-| **P2P Discover** | Discover and import pipeline optimizations from peers on your LAN |
-| **Decision Journal** | Searchable audit trail of every AI run — metrics, model choices, quality scores, annotations |
 | **Morning Briefing** | Daily AI digest: attention items, pending workflows, changes while away, automation suggestions |
 | **Knowledge Base** | Local RAG over PDFs, notes, and code. FAISS embeddings, chat with source citation |
 | **Translation** | Offline translation via argostranslate. 50+ languages. Live meeting overlay mode |
 | **Content & Growth** | YouTube scripts, SEO articles, newsletters, Twitter/X threads, LinkedIn posts, email sequences |
 | **Email Reputation** | Local-first DMARC monitoring, domain reputation scoring, and email authentication analysis |
+| **P2P Discover** | Discover and import pipeline optimizations from peers on your LAN |
+
+### AI Colosseum
+| Game | Description |
+|------|-------------|
+| **Blackjack** | Card counting strategy calibration — tests rule retention and risk decisions |
+| **Wordle** | Vocabulary and deductive reasoning calibration |
+| **Mastermind** | Hidden-information strategy calibration |
+| **Battleship** | Spatial reasoning and long-context stability calibration |
+| **UNO** | Rule retention under adversarial conditions |
+| **Monopoly** | Resource planning and negotiation calibration |
+| **Chess** | Deep strategic reasoning — minimax vs. model |
+
+*Models earn capability scores and role badges (conductor, reviewer, adversary, planner) through Colosseum matches. Badges unlock role-specific model dropdowns throughout the app.*
 
 ### Platform
 | Workspace | Description |
 |-----------|-------------|
 | **AI Models** | Unified model registry. All providers. Encrypted key storage. One-click connection testing |
 | **OpenRouter** | Full catalog browser (200+ models). Search, filter, one-click add. Masked key management |
-| **Bridge Agent** | P2P compute sharing via HTTPS with TLS fingerprint pinning. Strict no-NAT-traversal policy |
+| **Bridge Agent** | P2P compute sharing via HTTPS with TLS fingerprint pinning |
 | **MCP** | External MCP server registry. Tool explorer. Local MCP server to expose models to other tools |
 | **External Apps** | Register desktop apps as governed workers with declared capability contracts |
 | **Metrics** | Real-time CPU/RAM/GPU charts. Bridge peer status. AI intelligence feed. Telemetry event log |
@@ -104,7 +95,7 @@ Demo video coming soon, recorded from inside the app with DugBee narration.
 
 **Cloud APIs:** OpenAI · Anthropic (Claude) · Google (Gemini) · xAI (Grok) · DeepSeek · Groq · Together AI · Mistral · Perplexity · Azure OpenAI · OpenRouter (200+ models)
 
-**Local Runtimes:** Ollama · LM Studio · vLLM · llama.cpp · Local Diffusion · Custom OpenAI-Compatible endpoints
+**Local Runtimes:** Ollama · LM Studio · vLLM · llama.cpp · BitNet · Custom OpenAI-Compatible endpoints
 
 **Network:** Bridge Agent (P2P / LAN / VPN) · Headless Agent · P2P Friend Share
 
@@ -113,30 +104,28 @@ Demo video coming soon, recorded from inside the app with DugBee narration.
 ## Platform Capabilities
 
 - **Internationalization** — Full UI and Manual in 11 languages: English, Spanish, French, German, Chinese, Portuguese, Japanese, Korean, Arabic, Hindi, Turkish
-- **AI Spatial Awareness** — Every agent system prompt includes current tab identity, available controls, and a full workspace navigation map
-- **Governance Engine** — Governance nonce gate (`MoreAI Governance.md`), local policy folder, data boundary enforcement, per-model trust profiles, policy compliance scoring
+- **AI Spatial Awareness** — Every agent system prompt includes current tab identity, available controls, and a full workspace navigation map so agents always know where they are
+- **Governance Engine** — Nonce gate, local policy folder, data boundary enforcement, per-model trust profiles, policy compliance scoring. Fail-closed by design.
+- **Auto-Server Management** — Selecting any local model automatically boots Ollama, llama.cpp, or BitNet in the background
 - **IDE Module System** — Agents write JS modules loaded via Blob URL. Appear as live tabs with no rebuild or restart required
-- **Code Brain** — Live repo index (tree-sitter), auto compile/test loop, invariant scanner, patch gate, file reservations, loop detector, code sprint orchestration. Zero network, zero LLM.
+- **Code Brain** — Live repo index (tree-sitter), auto compile/test loop, invariant scanner, patch gate, file reservations, loop detector, code sprint orchestration
 - **Agent Performance Layer** — Intent classifier, dynamic model router, semantic cache, context bus, execution traces, knowledge graph, workflow lessons, predictive prewarmer, risk predictor, adaptive swarm optimizer
 - **Reasoning Memory Layer** — System-level operational pattern storage feeding the router and pre-execution simulation
 - **Pre-Execution Simulation** — Dry-run before every multi-step operation: VRAM check, policy check, cost/time estimate, approval gate
 - **Cryptographic Audit Chain** — SHA-256 hash chain of every agentic decision. Full provenance record per run
-- **Third-Party Connectors** — HTTPS-only connector registry with SSRF/DNS-rebinding protection and credential vault integration
-- **Translation Layer** — Immutable approved logic IDs with 3-round validation protocol and 30+ language implementations
-- **Industrial Digital Twin** — AAS/IEC 63278 integration. IDE grounded in real plant-floor hardware constraints
-- **Negotiated Autonomy** — Agents propose mid-task deal modifications. Human accepts, declines, or counters
+- **DugBee Voice Assistant** — Always-listening assistant with wake phrase detection, TTS response, workspace navigation, weather, math, distance, and custom skill integration
 
 ---
 
 ## Security
 
-- Fail-closed by design — any missing governance check hard-blocks execution
-- API keys protected with Windows DPAPI user-bound envelopes in isolated SQLite; macOS/Linux prefer OS Keychain / Secret Service with AES-256-GCM fallback
-- API keys zeroized in memory after use
-- TLS certificate validation enforced on all outbound requests
-- SSRF, path traversal, and command injection prevention in all Rust handlers
-- No external telemetry. No phone-home. Your operations are private.
-- CSP: `script-src 'self' blob:` (blob: required for Monaco workers and IDE module loader)
+- **Fail-closed governance** — any missing governance check hard-blocks execution
+- **API key isolation** — keys encrypted with AES-256-GCM in a dedicated SQLite database (`keys.db`), separate from all other data; keys never touch the React frontend
+- **Keys zeroized in memory** after use — never stored in `Arc`, `Mutex`, or long-lived state
+- **TLS enforced** on all outbound HTTPS — no `danger_accept_invalid_certs` in production
+- **SSRF, path traversal, and command injection** prevention in all Rust handlers
+- **No telemetry** — no phone-home, no usage tracking. Your operations are private.
+- **CSP:** `script-src 'self' blob: 'unsafe-eval'` — `unsafe-eval` required for Monaco Editor workers; `blob:` required for IDE module loader
 
 ---
 
@@ -144,37 +133,48 @@ Demo video coming soon, recorded from inside the app with DugBee narration.
 
 | Layer | Technology |
 |-------|-----------|
-| Desktop shell | Tauri 2 (Rust + WebView) |
+| Desktop shell | Tauri 2 (Rust + WebView2) |
 | Frontend | React 19 · TypeScript · Vite |
 | Editor | Monaco Editor (VS Code engine) |
 | Backend | Rust (async, Tokio) |
-| Database | SQLite via SQLx with versioned migrations |
-| Key storage | DPAPI user-bound envelopes in isolated SQLite (Windows) · OS Keychain / Secret Service + AES-256-GCM fallback (macOS / Linux) |
+| Databases | SQLite via SQLx with versioned migrations (5 isolated databases) |
+| Key storage | AES-256-GCM encrypted SQLite (Windows) · OS Keychain / Secret Service + AES-256-GCM fallback (macOS / Linux) |
+| Local AI | Python 3.11 embeddable · torch CPU · TTS (XTTSv2, Chatterbox) · ACE-Step · faster-whisper |
 | Testing | Playwright (194 tests, 0 failures) |
 
 ---
 
-## Setup
+## Getting Started
 
-### Prerequisites
-- [Node.js](https://nodejs.org/) 18+
-- [Rust](https://rustup.rs/) (stable)
-- [Tauri prerequisites](https://tauri.app/v1/guides/getting-started/prerequisites) for your OS
+### Download
 
-### Run in development
-```bash
-npm install
-npm run tauri dev
+Get the latest installer from [GitHub Releases](https://github.com/DougTrier/MoreAI/releases):
+
+```
+More AI by Trier OS_1.0.8_x64-setup.exe
 ```
 
-### Build for production
+No Python, no Rust, no prerequisites. Run and go.
+
+### Build from Source
+
 ```powershell
-# Windows — use the release script (bundles Python + all pip packages)
+git clone https://github.com/DougTrier/MoreAI.git
+cd MoreAI
+npm install
 .\scripts\build-release.ps1
 ```
 
-See [INSTALL.md](INSTALL.md) for full installation and Bridge Agent setup instructions.
-See [QUICK_START.md](QUICK_START.md) to get to your first prompt in 5 minutes.
+See [INSTALL.md](INSTALL.md) for full build and Bridge Agent instructions.
+See [QUICK_START.md](QUICK_START.md) for first-run setup in under 5 minutes.
+
+---
+
+## Support
+
+- **Bug reports:** [GitHub Issues](https://github.com/DougTrier/MoreAI/issues)
+- **Discussions:** [GitHub Discussions](https://github.com/DougTrier/MoreAI/discussions)
+- **Security:** See [SECURITY.md](SECURITY.md) — do not open public issues for vulnerabilities
 
 ---
 
@@ -189,4 +189,6 @@ If you find More AI useful, consider supporting the project:
 
 ## License
 
-Copyright © 2026 Doug Trier / Trier OS. Released under the [MIT License](LICENSE).
+Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
+
+*More AI by Trier OS is proprietary software. The source is published for transparency and community contribution under the terms in [LICENSE](LICENSE). Commercial use, redistribution, and derivative products require written permission from Doug Trier / Trier OS.*

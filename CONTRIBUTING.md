@@ -1,32 +1,28 @@
 # Contributing to More AI by Trier OS
 
-More AI by Trier OS is a local-first AI orchestration platform. The codebase spans a Rust backend (Tauri 2), a React 19 frontend, 30 workspaces, a live governance engine, media generation pipelines, and a self-evolving IDE module system. If you're reading this to contribute, you probably already know what that means in terms of surface area. We appreciate you taking the time.
+*Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*
+
+More AI by Trier OS is a local-first AI orchestration platform built on Tauri 2 (Rust) and React 19. The codebase spans 30 workspaces, a live governance engine, media generation pipelines, a multi-game AI Colosseum, and a self-evolving IDE module system. If you are here to contribute, you probably already understand what that surface area means. We appreciate your time.
 
 ---
 
 ## Before You Start
 
-Open a **Discussion** rather than an Issue if you want to explore an idea before coding it. Issues are for confirmed bugs and accepted feature requests. Discussions are for everything else.
+Open a **Discussion** before writing code for anything non-trivial. Issues are for confirmed bugs and accepted feature requests. Discussions are for ideas, architectural proposals, and "I want to help — where?" conversations.
 
-If you are fixing a bug, open the Issue first (or comment on the existing one) so we can confirm the fix direction before you invest the time.
+If you are fixing a confirmed bug, comment on the Issue first so we can confirm the fix direction before you invest the time.
 
 ---
 
-## 1. The Documentation Standard
+## Code Standards
 
-Every `.tsx`, `.ts`, `.rs`, and `.css` file you create or meaningfully modify should have a header that gives a developer full situational awareness. We are not enforcing a density ratio — we are enforcing **awareness**. A developer landing in a file cold should understand what it does, where it fits, and what it depends on.
+### File Headers
 
-### What a good header contains
+Every `.tsx`, `.ts`, `.rs`, and `.css` file you create or meaningfully modify needs a header that gives a developer full situational awareness. A developer landing in a file cold should understand what it does, where it fits, and what it depends on — without reading the full file.
 
-1. **Copyright line** — `// Copyright © 2026 Doug Trier / Trier OS. MIT License.`
-2. **Module title** — filename plus a human-readable description
-3. **Purpose paragraph** — 2–3 sentences: what this does, why it exists, how it fits the architecture
-4. **Key dependencies** — Tauri commands consumed, important props, major state variables, or Rust command names exposed
-
-### Example — React component
-
+**React component:**
 ```tsx
-// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 /**
  * IdeWorkspace.tsx — IDE Mode Workspace
@@ -39,100 +35,96 @@ Every `.tsx`, `.ts`, `.rs`, and `.css` file you create or meaningfully modify sh
  *   list_directory       — read workspace file tree
  *   read_file_content    — load a file into the editor
  *   write_file_content   — save editor content to disk
- *   delete_file          — remove a file or folder
- *   rename_file          — rename a file or folder
  *   run_terminal_command — execute a shell command in the terminal
  *
  * -- KEY STATE --
  *   workspacePath  — root folder open in the IDE
  *   activeFile     — the file currently open in the editor
  *   isDirty        — unsaved changes pending
- *   loadedModules  — agent-installed panels from ide-modules/
  */
 ```
 
-### Example — Rust module
-
+**Rust module:**
 ```rust
-// Copyright © 2026 Doug Trier / Trier OS. MIT License.
+// Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.
 
 //! key_store.rs — API Key Storage
 //!
-//! Cross-platform encrypted key storage.
-//! Resolution order at runtime:
-//!   1. Windows Credential Manager (DPAPI)
-//!   2. macOS Keychain
-//!   3. Linux Secret Service
-//!   4. AES-256-GCM SQLite fallback
+//! Cross-platform encrypted key storage. Resolution order:
+//!   1. Windows — AES-256-GCM SQLite (vault bypassed by design)
+//!   2. macOS   — Keychain Services → AES-256-GCM SQLite
+//!   3. Linux   — Secret Service → AES-256-GCM SQLite
 //!
 //! Keys are NEVER returned to the React frontend. The Rust layer resolves
 //! a key, uses it in a single HTTP request, then drops it immediately.
 ```
 
-### What won't be accepted
-
-```tsx
-// IDE component
-export default function IdeWorkspace() { ... }
-```
-
-No copyright. No context. No dependency documentation. A reviewer will ask you to add it before merge.
-
-The bar is not "dense" — it is "clear." If your header gives a competent developer enough context to understand what the file does without reading all of it, it's good enough.
+Headers that omit copyright, context, or dependency documentation will be flagged in review.
 
 ---
 
-## 2. Architecture Principles
+## Architecture Rules
 
-Understanding these will save you significant debugging time.
+**All AI and data logic lives in Rust.** The React frontend never makes direct HTTP calls to AI providers. It calls Tauri commands via `invoke()`. New AI integrations go in `src-tauri/src/adapters/`.
 
-**All AI and data logic lives in Rust.** The React frontend never makes direct HTTP calls to AI providers. It calls Tauri commands via `invoke()`, which trigger Rust handlers that do the actual work. If you are adding an AI integration, it goes in `src-tauri/src/adapters/`.
+**API keys never touch the frontend.** Keys are stored encrypted in `keys.db`, resolved in Rust, used for a single request, and dropped. A key must never appear in a Tauri event payload, React state, `console.log`, or any log file. See SEC-1 through SEC-19 in [SECURITY.md](SECURITY.md).
 
-**API keys never touch the frontend.** Keys are stored via the OS credential vault (`keyring` crate), resolved in Rust, used for a single request, and dropped. A key must never appear in a Tauri event payload, React state, `console.log`, or any log file. See SEC-1 through SEC-19 in [SECURITY.md](SECURITY.md).
+**SQLite migrations are immutable.** Once a `.sql` migration file in `src-tauri/migrations/` is applied, it cannot be edited — not even to fix a typo or add a comment. The SQLx checksum will fail on startup and the app will refuse to launch. To change the schema, add a new numbered migration file.
 
-**SQLite migrations are immutable.** Once a `.sql` migration file in `src-tauri/migrations/` is applied, it cannot be edited — not even to fix a typo or add a comment. The `sqlx` checksum will fail on startup and the app will refuse to launch. To change the schema, add a new migration file.
+**Every new Tauri command must be registered in `lib.rs`.** Add it to the `.invoke_handler()` call in `src-tauri/src/lib.rs`. If you add a command but don't register it, the frontend `invoke()` call will fail silently.
 
-**Tauri commands are declared in `lib.rs`.** Every new `#[tauri::command]` function must be registered in the `.invoke_handler()` call in `src-tauri/src/lib.rs`. If you add a command but don't register it, the frontend `invoke()` call will fail silently.
+**Workspace context is reported to the Central Brain.** Every workspace component calls `reportTabContext(tabId, summary)` from `useBrain()`. If you add a new workspace, add this call so agents have situational awareness.
 
-**State is reported to the Central Brain.** Every workspace component calls `reportTabContext(tabId, summary)` from `useBrain()`. If you add a new workspace, add this call so agents have situational awareness. Follow the pattern in any existing workspace component.
+**`buildUIAwarenessBlock` in `uiMap.ts` is the static navigation map.** When you add or change controls in a workspace, update the corresponding entry in `src/lib/uiMap.ts` so voice commands and agents know what's available.
 
-**`buildUIAwarenessBlock` in `uiMap.ts` is the static navigation map.** When you add or change controls in a workspace, update the corresponding entry in `src/lib/uiMap.ts` so agents know what's available.
-
----
-
-## 3. Build and Test Requirements
-
-Before submitting a PR:
-
-1. `npm run build` — zero TypeScript errors, zero warnings
-2. `npx tsc --noEmit` — confirms types before the full build
-3. Run the Playwright suite: `npx playwright test` — all tests must pass
-4. If you changed any UI — test it manually against a running dev build
-5. No new `console.error` or `console.warn` calls unless they are genuinely exceptional and handled
+**Zero Rust warnings.** Run `cargo fix` then handle any remaining warnings manually before submitting a PR. Warnings become errors in CI.
 
 ---
 
-## 4. Pull Request Process
+## Build and Test Requirements
 
-1. Fork the repository and create a branch — `fix/description` or `feat/description`
-2. Follow the documentation standard above
-3. Fill out the PR template completely, including what you tested and how
+Before opening a PR:
+
+1. `npx tsc --noEmit` — zero TypeScript errors
+2. `npm run build` — full Vite build, zero warnings
+3. `npx playwright test` — all 194 tests must pass
+4. Manual test of any changed UI against a running `npm run tauri dev` build
+5. No new `console.error` or `console.warn` unless genuinely exceptional
+6. No Rust warnings — `cargo clippy` clean
+
+---
+
+## Pull Request Process
+
+1. Fork the repository and create a descriptively named branch: `fix/chess-agent-timeout` or `feat/whisper-stt`
+2. Follow the code standards above
+3. Fill out the PR template completely — what changed, what you tested, what you didn't test
 4. Submit to `main`
 
-PRs are reviewed manually. You will get honest, direct feedback. If something needs to change, we will tell you specifically what and why. We will work with you to get it across the line.
+PRs are reviewed manually. You will get direct, specific feedback. We will work with you to get it merged.
 
 ---
 
-## 5. What We Are Looking For
+## What We're Looking For
 
-- Bug fixes with clear reproduction steps
-- Performance improvements with measurable before/after
-- New AI provider adapters that follow the existing adapter pattern
-- New workspace modules that use the `ide-modules/` live-load system rather than requiring a rebuild
-- Security improvements — especially anything in the API key path or bridge agent transport
-- Better ideas: if you see a smarter architecture for something, say so in a Discussion
+- **Bug fixes** with clear reproduction steps and a test that catches the regression
+- **Performance improvements** with measurable before/after (latency, token count, memory)
+- **New AI provider adapters** that follow the existing pattern in `src-tauri/src/adapters/`
+- **New workspace panels** that use the IDE live-load module system rather than requiring a rebuild
+- **Security improvements** — especially anything in the API key path, bridge agent transport, or CSP
+- **Better ideas** — if you see a smarter architecture for something, open a Discussion
 
-If you have real-world experience with AI orchestration, local model infrastructure, Tauri desktop development, or Rust async — your input is especially valuable. Open a Discussion.
+If you have real-world experience with AI orchestration, local model infrastructure, Tauri desktop development, Rust async, or Windows Media Foundation — your input is especially valuable.
+
+---
+
+## What We Don't Accept
+
+- Mock data, fake responses, stub APIs, or simulated behavior in production code paths
+- New features that add 3D, game assets, or avatar UI (these sections are permanently removed)
+- Changes that introduce Rust warnings or TypeScript errors
+- PRs that skip the Playwright suite
+- New SQLite columns added to existing migration files
 
 ---
 
