@@ -73,11 +73,18 @@ export const StreamingToolbar: React.FC = () => {
       if (fp) setLastRecordingPath(fp);
     });
 
+    const unlistenRecError = listen<any>('recording:error', () => {
+      // Sink writer failed to initialise — reset UI so user can try again.
+      setRecordingStatus('offline');
+      setRecordDuration(0);
+    });
+
     return () => {
       unlistenStatus.then(f => f());
       unlistenMic.then(f => f());
       unlistenRecStart.then(f => f());
       unlistenRecStop.then(f => f());
+      unlistenRecError.then(f => f());
     };
   }, []);
 

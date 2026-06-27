@@ -1816,6 +1816,7 @@ pub fn run() {
             commands::colosseum_engine::deal_next_round,
             commands::colosseum_engine::abort_match,
             commands::colosseum_engine::get_agent_suggestion,
+            commands::colosseum_engine::prepare_model_server,
             // Compile Loop
             commands::compile_loop::run_compile_loop,
             commands::compile_loop::get_compile_loop_status,
