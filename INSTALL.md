@@ -1,67 +1,112 @@
 # Installation Guide — More AI by Trier OS
 
+*Copyright © 2026 Doug Trier / Trier OS. All Rights Reserved.*
+
 ---
 
-## Desktop Application
+## Windows — Installer (Recommended)
 
-### Windows
+Download the latest **NSIS EXE installer** from the [GitHub Releases](https://github.com/DougTrier/MoreAI/releases) page.
 
-**Option A — Installer (recommended)**
-Download the latest `.msi` or `.exe` installer from the [GitHub Releases](https://github.com/DougTrier/more-ai-trier-os/releases) page.
-Run the installer — no administrator rights required, installs to your user profile.
+```
+More AI by Trier OS_1.0.8_x64-setup.exe
+```
 
-**Option B — Build from source**
+Run the installer — no administrator rights required. Installs to your user profile. The installer bundles:
+
+- The application shell (Tauri + React frontend)
+- Python 3.11 embeddable runtime (`python_env.zip` — no system Python needed)
+- All pip packages for all servers pre-installed (torch CPU, TTS, fastapi, transformers, etc.)
+- Music generation runtime (`python_music_env.zip`)
+- FFmpeg binary
+- BitNet engine binary
+- Governance pack files
+
+**No internet connection required after install**, except for:
+- AI model weights (downloaded on first use — hardware-specific, too large to bundle)
+- PyTorch CUDA upgrade (offered during onboarding if an NVIDIA GPU is detected)
+- P2P Collaborate peer discovery (requires outbound WebSocket to Nostr relay servers)
+
+> **MSI note:** The MSI is built alongside the NSIS EXE but is not the recommended installer for most users. Use the EXE.
+
+---
+
+## Windows — Build from Source
+
+Prerequisites: Node.js 18+, Rust stable, WebView2 runtime (ships with Windows 11; download for Windows 10).
+
 ```powershell
-# Prerequisites: Node.js 18+, Rust stable, WebView2 runtime (ships with Windows 11)
-git clone https://github.com/DougTrier/more-ai-trier-os.git
-cd "more-ai-trier-os"
+git clone https://github.com/DougTrier/MoreAI.git
+cd MoreAI
 npm install
+
+# Always use the release script — NOT npm run tauri build directly.
+# The script downloads Python, bootstraps pip, installs all server dependencies,
+# and packages python_env.zip before invoking Tauri.
 .\scripts\build-release.ps1
-# Installer output: src-tauri/target/release/bundle/
+
+# Installer output:
+#   src-tauri/target/release/bundle/nsis/  ← use this
+#   src-tauri/target/release/bundle/msi/
 ```
 
-### macOS
-```bash
-# Prerequisites: Node.js 18+, Rust stable, Xcode Command Line Tools
-npm install
-npx tauri build
-# Output: src-tauri/target/release/bundle/macos/
-```
+See [docs/RELEASE_BUILD_PROCESS.md](docs/RELEASE_BUILD_PROCESS.md) for full release build documentation.
 
-### Linux
-```bash
-# Prerequisites: Node.js 18+, Rust stable, webkit2gtk, libayatana-appindicator3
-npm install
-npx tauri build
-# Output: src-tauri/target/release/bundle/deb/ or appimage/
-```
+---
 
-### Run in Development Mode
+## Development Mode
+
 ```bash
 npm install
 npm run tauri dev
 ```
 
+Development mode uses live-reload and points to your locally running AI services. It does not bundle Python or pip packages — those are only needed for the production installer.
+
 ---
 
-## Bridge Agent Service (Optional)
+## macOS / Linux
 
-The Bridge Agent lets you share a local LLM (e.g. Ollama) securely with other More AI instances on your LAN or VPN. It runs as a background service with HTTPS + TLS fingerprint pinning. **NAT traversal and public relay servers are intentionally omitted.**
+More AI is currently developed and tested on Windows. The Tauri shell compiles on macOS and Linux, but the Python server bundling and Windows-native screen recording are Windows-only. Cross-platform support is planned.
 
-### Windows Service
+```bash
+# macOS
+npm install && npx tauri build
+# Output: src-tauri/target/release/bundle/macos/
 
-1. Build the bridge agent:
-   ```powershell
-   cd more-ai-bridge
-   cargo build --release
-   ```
-2. Copy `more-ai-bridge.exe` to a permanent location (e.g. `C:\Program Files\Trier OS\Bridge\`).
-3. Copy `bridge_config.example.json` to `bridge_config.json` and set your IP, port, and TLS settings.
-4. Open an **Administrator** PowerShell in that directory and run:
-   ```powershell
-   .\scripts\install-service-win.ps1
-   ```
-5. To stop and uninstall: `.\scripts\uninstall-service-win.ps1`
+# Linux (requires webkit2gtk 4.1+, libayatana-appindicator3)
+npm install && npx tauri build
+# Output: src-tauri/target/release/bundle/deb/ or appimage/
+```
+
+---
+
+## Bridge Agent (Optional — LAN / VPN Compute Sharing)
+
+The Bridge Agent exposes a local LLM (e.g. Ollama) as a secure HTTPS endpoint that other More AI instances on your LAN or VPN can use. It is a pure relay — no prompt or response data is written to disk.
+
+### Security properties
+
+| Property | Value |
+|---|---|
+| Protocol | HTTPS only — no plain HTTP on non-localhost |
+| Certificate | Self-signed, fingerprint pinned in both nodes |
+| Authentication | Bearer token required on every request |
+| Data at rest | None — pure relay |
+| NAT traversal | Intentionally unsupported |
+
+### Windows
+
+```powershell
+cd more-ai-bridge
+cargo build --release
+# Copy more-ai-bridge.exe to a permanent location
+# Copy bridge_config.example.json → bridge_config.json and configure IP, port, TLS
+# In an Administrator PowerShell from that directory:
+.\scripts\install-service-win.ps1
+# To uninstall:
+.\scripts\uninstall-service-win.ps1
+```
 
 ### Linux (systemd)
 
@@ -84,9 +129,9 @@ launchctl list | grep more-ai-bridge
 
 ---
 
-## Database & App Data
+## App Data Location
 
-More AI stores all user data in the OS app data directory — never in the project folder.
+More AI stores all user data in the OS app data directory — never in the install or project folder.
 
 | OS | Path |
 |----|------|
@@ -94,7 +139,19 @@ More AI stores all user data in the OS app data directory — never in the proje
 | macOS | `~/Library/Application Support/com.trieross.more-ai/` |
 | Linux | `~/.config/com.trieross.more-ai/` |
 
-API keys are encrypted with AES-256-GCM and stored in SQLite. On macOS and Linux the OS credential vault (Keychain / Secret Service) is used as the primary store where available. On Windows, AES-256-GCM SQLite is the sole store. No keys are ever written to plain text files.
+AI model weights are downloaded to `~/.more_ai/` on first use.
+
+### Databases
+
+| File | Purpose |
+|---|---|
+| `more_ai.db` | Main registry: models, chats, migrations, API catalog, swarm configs |
+| `keys.db` | Encrypted API keys — isolated from main DB |
+| `model_scores.db` | Inference run logs, quality summaries, audit events, hash-chain checkpoints |
+| `provenance.db` | Code block authorship, revision diffs, hash-chain checkpoints |
+| `memory.db` | Project memory, conversation context |
+
+API keys are encrypted with AES-256-GCM and stored in `keys.db`. On Windows, AES-256-GCM SQLite is the sole storage mechanism (Windows Credential Manager is not used). On macOS and Linux the OS credential vault is the primary store with AES-256-GCM SQLite as fallback. Keys are never written to plain text files.
 
 ---
 
@@ -104,8 +161,8 @@ API keys are encrypted with AES-256-GCM and stored in SQLite. On macOS and Linux
 |-------------|---------|-------|
 | Node.js | 18+ | [nodejs.org](https://nodejs.org) |
 | Rust | stable | [rustup.rs](https://rustup.rs) |
-| WebView2 | any | Ships with Windows 11; download for Windows 10 |
-| Xcode CLT | any | macOS only |
+| WebView2 | any | Ships with Windows 11; [download for Windows 10](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) |
+| Xcode CLT | any | macOS only — `xcode-select --install` |
 | webkit2gtk | 4.1+ | Linux only |
 
 Full Tauri prerequisites: [tauri.app/start/prerequisites](https://tauri.app/start/prerequisites)
