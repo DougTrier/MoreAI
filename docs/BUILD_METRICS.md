@@ -371,7 +371,7 @@ src-tauri\target\release\bundle\release-artifacts.json
 | CM-07 selector hygiene | Chat, DugBee, IDE, Picture Editor selectors. | Only runnable models for that surface; no duplicates; voice-reserved models hidden from Chat. |
 | CM-08 API-assisted setup | Configure hosted provider keys. | Hosted models available only for configured providers; missing keys show setup action. |
 | CM-09 offline export | Export and install offline package. | Installer includes runtimes, models, migrations, voice assets, manifests; runs without internet for local features. |
-| CM-10 setup language | Trigger missing-runtime failures. | Each surface shows plain-language action; no raw stack traces. |
+| CM-10 setup language | Trigger missing-runtime failures. | Each surface shows plain-language setup action; no raw stack trace exposed to end users. |
 
 ---
 
