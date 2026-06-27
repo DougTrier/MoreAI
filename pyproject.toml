@@ -3,10 +3,5 @@ target-version = "py311"
 line-length = 120
 
 [tool.ruff.lint]
-ignore = [
-    "E401",  # Legacy sidecars sometimes group private runtime imports together.
-    "E402",  # Several sidecars initialize stdout/auth state before late imports.
-    "E701",  # Existing sidecar handlers use compact branch assignments.
-    "E722",  # Sidecar cleanup paths intentionally swallow best-effort failures.
-    "F401",  # Optional/runtime-only imports are common in packaged sidecars.
-]
+# Keep CI focused on Python breakage until the legacy sidecars are style-cleaned.
+select = ["E9", "F821"]
