@@ -22,7 +22,54 @@ More AI is a local-first Windows desktop application that unifies 30 AI workspac
 
 ## Screenshots
 
-*New screenshots coming soon — recorded in-app with DugBee narration.*
+<table>
+<tr>
+<td colspan="2" align="center"><img src="Screenshots/Screenshot%202026-06-27%20015516.jpg" alt="11-model parallel swarm — all responding simultaneously" width="880"/><br/><sub>Chat — 11-model swarm: OpenAI, DeepSeek, Mistral, Google Gemini, Qwen, and local models all streaming in parallel</sub></td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td align="center"><img src="Screenshots/Screenshot%202026-06-27%20015230.jpg" alt="Full Swarm configuration" width="440"/><br/><sub>Chat — Full Swarm builder: GPU + CPU agents, cost tiers, 10 parallel API agents</sub></td>
+<td align="center"><img src="Screenshots/Screenshot%202026-06-27%20021136.jpg" alt="IDE Agent Console" width="440"/><br/><sub>IDE — Agent Console: 9 tool calls across 8 turns, file explorer, terminal, live tool call trace</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="Screenshots/Screenshot%202026-06-27%20023510.jpg" alt="AI Skill Builder" width="440"/><br/><sub>Skill Builder — Design AI micro-programs in plain English or JSON DAG; validate, compile, register</sub></td>
+<td align="center"><img src="Screenshots/Screenshot%202026-06-27%20015129.jpg" alt="Model Registry" width="440"/><br/><sub>Platform — Model Registry: Anthropic, OpenAI, Google, DeepSeek, Mistral, Ollama, llama.cpp and 339 more</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="Screenshots/Screenshot%202026-06-27%20023106.jpg" alt="OpenRouter Catalog — 596 models" width="440"/><br/><sub>Platform — OpenRouter Catalog: 596 models with live pricing, context windows, and benchmark scores</sub></td>
+<td align="center"><img src="Screenshots/Screenshot%202026-06-27%20022231.jpg" alt="Music Studio" width="440"/><br/><sub>Music Studio — Local ACE-Step generation; hardware-aware model selector; lyrics + style tag sidebar</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="Screenshots/Screenshot%202026-06-27%20022630.jpg" alt="Picture Editor — AI image generation" width="440"/><br/><sub>Picture Editor — AI image generation (ultra-realistic brindle Pitbull via Google Nano Bard); local + API models</sub></td>
+<td align="center"><img src="Screenshots/Screenshot%202026-06-27%20022150.jpg" alt="AI WebView governed browser" width="440"/><br/><sub>AI WebView — Governed co-navigation: COE inspect/action approval gates, agent action feed, pop-out WebView2</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="Screenshots/Screenshot%202026-06-27%20022214.jpg" alt="P2P Collaborate" width="440"/><br/><sub>Collaborate — P2P workspace: Human Chat (encrypted) + Agent Chat side by side, WebRTC/Nostr signaling</sub></td>
+<td align="center"><img src="Screenshots/Screenshot%202026-06-27%20022254.jpg" alt="Video Editor" width="440"/><br/><sub>Video Editor — Session recorder with export presets: YouTube HD/4K, TikTok/Shorts, Instagram Reel, LinkedIn</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="Screenshots/Screenshot%202026-06-27%20023245.jpg" alt="Governance Pack verified" width="440"/><br/><sub>Settings — Governance Pack: Trust posture high, all 8 governance files verified (Security, Standards, Determinism, Gates, Privacy, Incident)</sub></td>
+<td align="center"><img src="Screenshots/Screenshot%202026-06-27%20023437.jpg" alt="Local AI Setup" width="440"/><br/><sub>Settings — Local AI Setup: 157 model routes, 12 ready, hardware scan, intent-first model recommendations</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="Screenshots/Screenshot%202026-06-27%20023147.jpg" alt="Platform Hub" width="440"/><br/><sub>Platform Hub — Connect AI, Browse Models, Bridge Agent, MCP Servers, External Apps, Usage &amp; Cost</sub></td>
+<td align="center"><img src="Screenshots/Screenshot%202026-06-27%20023120.jpg" alt="Built-in Manual" width="440"/><br/><sub>Platform — Built-in 58-chapter Manual with AI-powered Manual Expert Agent sidebar</sub></td>
+</tr>
+</table>
+
+---
+
+## AI Colosseum — Gameplay Videos
+
+Models earn capability scores and role badges by playing real games. Watch AI agents compete:
+
+| Game | Video |
+|------|-------|
+| **Blackjack** | [▶ Watch Blackjack match](Videos/Black%20Jack.mp4) |
+| **Chess** | [▶ Watch Chess match](Videos/Chess%20Match.mp4) |
+| **Monopoly** | [▶ Watch Monopoly match](Videos/More%20AI%20Monopoly.mp4) |
 
 ---
 
