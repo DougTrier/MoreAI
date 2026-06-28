@@ -4,6 +4,15 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ---
 
+## [1.0.9] - 2026-06-28
+
+### Security
+
+- **PDF parsing hardening** - rebuilt with the vendored `lopdf` nesting guard so deeply nested PDF objects fail safely instead of risking stack exhaustion during PDF handling.
+- **Release metadata** - bumped package, Tauri, Cargo, About modal, installer guidance, and offline export sample versions for the security rebuild.
+
+---
+
 ## [1.0.8] — 2026-06-26
 
 ### Game Engine — Stability & Agent Reliability
