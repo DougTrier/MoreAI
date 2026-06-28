@@ -6167,7 +6167,7 @@
 .ide-command-palette-overlay {
   position: fixed;
   inset: 0;
-  z-index: 12000;
+  z-index: 2147483600;
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -6221,6 +6221,31 @@
 
 .ide-command-palette-row small {
   color: var(--color-text-muted, #8b92bd);
+}
+
+.ide-local-probe {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--color-text-muted, #8b92bd);
+}
+
+.ide-local-probe--checking {
+  color: #facc15;
+}
+
+.ide-local-probe--ready {
+  color: #6ee7b7;
+}
+
+.ide-local-probe--failed {
+  color: #fca5a5;
+}
+
+.ide-online-row--warn {
+  outline: 1px solid rgba(248, 113, 113, 0.28);
+  background: rgba(127, 29, 29, 0.12);
 }
 
 .cap-badge--tool-uncertain {

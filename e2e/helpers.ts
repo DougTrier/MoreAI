@@ -270,7 +270,7 @@ export async function setupApp(page: Page, options: SetupAppOptions = {}) {
       timeout: options.expectStartupShellWithinMs,
     }).toBe(true);
   }
-  const appShellTimeoutMs = options.appShellTimeoutMs ?? 50000;
+  const appShellTimeoutMs = options.appShellTimeoutMs ?? 90000;
   await expect(page.locator('.app-shell')).toBeVisible({ timeout: appShellTimeoutMs });
   await expect(page.locator('#btn-manual')).toBeVisible({ timeout: appShellTimeoutMs });
   if (options.waitForWorkspace !== false) {

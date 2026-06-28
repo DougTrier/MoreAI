@@ -1409,6 +1409,7 @@ export function mockTauriIPC() {
         const created = window.__MORE_AI_E2E_CREATED_FILES__ ?? [];
         return [
           { name: 'src', path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\src`, is_dir: true, size: null },
+          { name: 'README.md', path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\README.md`, is_dir: false, size: 1024 },
           { name: 'package.json', path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\package.json`, is_dir: false, size: 2048 },
           ...created.map(name => ({
             name,
@@ -1418,8 +1419,37 @@ export function mockTauriIPC() {
           })),
         ];
       }
-      case 'read_file_content':
+      case 'collect_workspace_context':
+        return [
+          {
+            name: 'README.md',
+            path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\README.md`,
+            size: 1024,
+            content: '# More AI IDE Audit\n\nThis markdown file exists so Playwright can verify the preview pane.\n',
+          },
+          {
+            name: 'package.json',
+            path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\package.json`,
+            size: 2048,
+            content: '{ "name": "tauri-app", "version": "1.0.9", "scripts": { "typecheck": "tsc --noEmit" } }',
+          },
+          {
+            name: 'IdeWorkspace.tsx',
+            path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\src\\components\\IdeWorkspace.tsx`,
+            size: 4096,
+            content: 'export const phase15Mock = true;\\nexport function IdeWorkspace() { return null; }\\n',
+          },
+        ];
+      case 'read_file_content': {
+        const targetPath = String(args?.path ?? args?.filePath ?? args?.relativePath ?? '');
+        if (/README\.md$/i.test(targetPath)) {
+          return '# More AI IDE Audit\n\nThis markdown file exists so Playwright can verify the preview pane.\n';
+        }
+        if (/package\.json$/i.test(targetPath)) {
+          return '{\n  "name": "tauri-app",\n  "version": "1.0.9"\n}\n';
+        }
         return 'export const phase15Mock = true;\n';
+      }
       case 'write_file_content': {
         const rel = String(args?.relativePath ?? args?.targetPath ?? '').split(/[\\/]/).pop();
         if (rel) {
@@ -1434,7 +1464,56 @@ export function mockTauriIPC() {
       case 'rename_file':
         return null;
       case 'list_workspace_tree':
-        return 'src/\npackage.json\n';
+        return 'src/\nREADME.md\npackage.json\n';
+      case 'execute_terminal_command_session':
+        return `mock terminal output for: ${args?.command ?? ''}`;
+      case 'cancel_terminal_command':
+      case 'kernel_cancel_all_sessions':
+        recordInvoke(cmd, args, []);
+        return cmd === 'kernel_cancel_all_sessions' ? 1 : null;
+      case 'get_git_status':
+        return {
+          is_repo: true,
+          branch: 'codex-remediation',
+          uncommitted_changes: true,
+          dirty_count: 1,
+          staged_count: 0,
+          unstaged_count: 1,
+          untracked_count: 0,
+          conflict_count: 0,
+          changed_files: [
+            {
+              path: 'src/components/IdeWorkspace.tsx',
+              index_status: ' ',
+              worktree_status: 'M',
+              bucket: 'unstaged',
+            },
+          ],
+        };
+      case 'git_list_branches':
+        return [
+          { name: 'codex-remediation', current: true },
+          { name: 'main', current: false },
+        ];
+      case 'git_file_diff':
+        return 'diff --git a/src/components/IdeWorkspace.tsx b/src/components/IdeWorkspace.tsx\\n+export const phase15Mock = true;\\n';
+      case 'git_stage_file':
+        return `Staged ${args?.path ?? 'file'}`;
+      case 'git_unstage_file':
+        return `Unstaged ${args?.path ?? 'file'}`;
+      case 'git_discard_file':
+        return `Discarded ${args?.path ?? 'file'}`;
+      case 'git_commit_staged':
+        return '70df27d39c50b12a23db4b05a4a076a8f23f0a73';
+      case 'git_switch_branch':
+        return `Switched to ${args?.branch ?? 'branch'}`;
+      case 'git_create_branch':
+        return `Created ${args?.branch ?? 'branch'}`;
+      case 'list_session_tools':
+        return [];
+      case 'revoke_session_tool':
+      case 'test_session_tool':
+        return cmd === 'test_session_tool' ? 'mock session tool passed' : null;
       case 'auto_start_lsp':
       case 'index_workspace':
       case 'set_approved_orchestrate_workspace':
@@ -1557,6 +1636,9 @@ export function mockTauriIPC() {
         window.__MORE_AI_E2E_PENDING_CMD_SESSION__ = undefined;
         return null;
       }
+      case 'respond_to_write_confirm':
+      case 'respond_to_tool_approval':
+        return null;
       case 'execute_conductor_session':
         assertNoMoneySafeModels(cmd, args);
         window.__MORE_AI_E2E_CONDUCTOR_CALL__ = args;
@@ -1592,6 +1674,8 @@ export function mockTauriIPC() {
           status: 'completed',
         };
       case 'cancel_agent_loop':
+        recordInvoke(cmd, args, []);
+        return null;
       case 'inject_agent_message':
         return null;
       case 'get_model_domain_profile':
