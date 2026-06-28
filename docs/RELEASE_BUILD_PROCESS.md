@@ -6,7 +6,7 @@ Owner: Doug Trier / Trier OS
 
 Last updated: 2026-06-10
 
-Applies to: More AI by Trier OS v1.0.8 Windows MSI and NSIS EXE builds
+Applies to: More AI by Trier OS v1.0.9 Windows NSIS EXE security rebuilds and prior v1.0.8 Windows MSI and NSIS EXE builds
 
 ## Release Goal
 
@@ -129,11 +129,11 @@ After a successful release build, the MSI and EXE are written under the Tauri re
 G:\More AI by Trier OS\src-tauri\target\release\bundle
 ```
 
-Current v1.0.8 installer locations:
+Current v1.0.9 installer locations:
 
 ```text
-G:\More AI by Trier OS\src-tauri\target\release\bundle\msi\More AI by Trier OS_1.0.8_x64_en-US.msi
-G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI by Trier OS_1.0.8_x64-setup.exe
+G:\More AI by Trier OS\src-tauri\target\release\bundle\msi\More AI by Trier OS_1.0.9_x64_en-US.msi
+G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI by Trier OS_1.0.9_x64-setup.exe
 ```
 
 Future versioned builds should follow the same pattern:
@@ -223,7 +223,15 @@ Installed voice acceptance must prove the packaged Bee TTS path, not a source ch
 
 Before running high-risk smoke commands, review `AV_SAFE_VERIFICATION_RUNBOOK.md`. The command-safety problem to avoid is malformed or insufficiently checked Codex-launched command lines. Do not count any antivirus-blocked, interrupted, quarantined, or malformed-command run as passing evidence. When automated smoke is unsafe, use `DUGBEE_TTS_LIVE_ACCEPTANCE_CHECKLIST.md` for manual DugBee/TTS acceptance evidence.
 
-## Current v1.0.8 Release Artifacts
+## Current v1.0.9 Security Rebuild Artifact
+
+Built on 2026-06-28 using `.\scripts\build-release.ps1 -UseExistingRuntimeZips` after the vendored `lopdf` nesting guard security remediation. Only the NSIS EXE is intended for GitHub release upload for this rebuild.
+
+| Artifact | Size | SHA-256 |
+|---|---:|---|
+| `src-tauri\target\release\bundle\nsis\More AI by Trier OS_1.0.9_x64-setup.exe` | 1532.10 MB | `19F92114BD47C8408AD725F040F08AAE618DDDE37C87EFE1B9830B489B192880` |
+
+## Previous v1.0.8 Release Artifacts
 
 Built on 2026-06-10 using `.\scripts\build-release.ps1 -UseExistingRuntimeZips` after rebuilding the ACE-Step music runtime and applying the installed-machine hardening pass for Ollama readiness, FFmpeg download recovery, and hidden Windows child processes.
 

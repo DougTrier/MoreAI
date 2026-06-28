@@ -9,7 +9,7 @@
 Download the latest **NSIS EXE installer** from the [GitHub Releases](https://github.com/DougTrier/MoreAI/releases) page.
 
 ```
-More AI by Trier OS_1.0.8_x64-setup.exe
+More AI by Trier OS_1.0.9_x64-setup.exe
 ```
 
 Run the installer — no administrator rights required. Installs to your user profile. The installer bundles:
