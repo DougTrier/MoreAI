@@ -132,4 +132,18 @@ jobs:
 
       - name: Rust dependency audit
         working-directory: src-tauri
-        run: cargo audit --ignore RUSTSEC-2026-0187 --ignore RUSTSEC-2026-0185 --ignore RUSTSEC-2023-0071
+        shell: pwsh
+        run: |
+          $quinnTree = cargo tree --target all -i quinn-proto 2>&1 | Out-String
+          if ($quinnTree -notmatch "nothing to print") {
+            Write-Error "RUSTSEC-2026-0185 ignore is no longer valid: quinn-proto is in the compiled Cargo tree."
+            exit 1
+          }
+
+          $rsaTree = cargo tree --target all -i rsa 2>&1 | Out-String
+          if ($rsaTree -notmatch "nothing to print") {
+            Write-Error "RUSTSEC-2023-0071 ignore is no longer valid: rsa is in the compiled Cargo tree."
+            exit 1
+          }
+
+          cargo audit --ignore RUSTSEC-2026-0185 --ignore RUSTSEC-2023-0071

@@ -17,7 +17,10 @@ const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
 
 assert.ok(manual.coe, 'English manual must include a dedicated COE chapter');
 assert.ok(manualWorkspaceSource.includes("id: 'coe'"), 'Manual navigation must include the COE chapter');
-assert.ok(manualWorkspaceSource.includes('manualEn[c.id as keyof typeof manualEn]'), 'Manual must fall back to English for untranslated COE sections');
+assert.ok(
+  manualWorkspaceSource.includes("{ ...(await loadManualBody('en')), ...body }"),
+  'Manual must fall back to English for untranslated COE sections',
+);
 
 const coe = manual.coe;
 const requiredPhrases = [

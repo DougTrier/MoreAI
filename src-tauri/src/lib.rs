@@ -124,6 +124,8 @@ pub mod commands;
 mod db;
 pub mod error;
 mod key_store;
+#[cfg(test)]
+mod lopdf_security_tests;
 pub mod maintenance;
 pub mod memory;
 pub mod model_health;
