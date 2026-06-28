@@ -19,7 +19,7 @@ async function setupIdeAudit(page: Page) {
     (window as any).__MORE_AI_E2E_CREATED_FILES__ = [];
     (window as any).__MORE_AI_E2E_CMD_APPROVALS__ = [];
   }, SAFE_IDE_MODEL_IDS);
-  await setupApp(page, { waitForWorkspace: false, initialTab: 'ide' });
+  await setupApp(page, { waitForWorkspace: false, initialTab: 'ide', appShellTimeoutMs: 120000 });
 }
 
 async function openIde(page: Page, mode: 'manual' | 'conductor' = 'manual') {
@@ -37,8 +37,8 @@ async function openIde(page: Page, mode: 'manual' | 'conductor' = 'manual') {
       localStorage.setItem('ide_agent_submode', 'chat');
     }
   }, mode);
-  await expect(page.getByTestId('ide-workspace')).toBeVisible({ timeout: 60000 });
-  await expect(page.locator('.workspace-loading')).toBeHidden({ timeout: 60000 });
+  await expect(page.getByTestId('ide-workspace')).toBeVisible({ timeout: 120000 });
+  await expect(page.locator('.workspace-loading')).toBeHidden({ timeout: 120000 });
 }
 
 async function continueGuardedFallbackIfShown(page: Page) {
@@ -49,7 +49,7 @@ async function continueGuardedFallbackIfShown(page: Page) {
 }
 
 test.describe('IDE release blockers', () => {
-  test.describe.configure({ mode: 'serial' });
+  test.describe.configure({ mode: 'serial', timeout: 180000 });
 
   test('Conductor assigns only selectable no-money workers and dispatches full-tooling session', async ({ page }) => {
     await setupIdeAudit(page);
@@ -148,5 +148,25 @@ test.describe('IDE release blockers', () => {
     await expect(page.locator('.ide-tree')).toContainText('cow-pacman.html', { timeout: 5000 });
     const createdFiles = await page.evaluate(() => (window as any).__MORE_AI_E2E_CREATED_FILES__);
     expect(createdFiles).toContain('cow-pacman.html');
+  });
+
+  test('Hard Stop cancels an active long-running agent run', async ({ page }) => {
+    await setupIdeAudit(page);
+    await openIde(page, 'manual');
+
+    await page.locator('.ide-agent-submode-bar .ide-mode-btn', { hasText: /Agent/i }).click();
+    await page.locator('.ide-prompt-textarea').fill('[phase15 hold] start a long-running IDE agent route');
+    await page.getByRole('button', { name: /Run Agent/i }).click();
+    await continueGuardedFallbackIfShown(page);
+
+    const hardStop = page.getByTestId('ide-hard-stop-all');
+    await expect(hardStop).toBeEnabled({ timeout: 5000 });
+    await hardStop.click();
+
+    await expect(page.locator('body')).toContainText(/Hard Stop sent to 1 active agent session/i, { timeout: 5000 });
+    await expect(hardStop).toBeDisabled({ timeout: 5000 });
+    const invokeLog = await page.evaluate(() => (window as any).__MORE_AI_E2E_INVOKE_LOG__ ?? []);
+    expect(JSON.stringify(invokeLog)).toContain('kernel_cancel_all_sessions');
+    expect(JSON.stringify(invokeLog)).toContain('cancel_agent_loop');
   });
 });

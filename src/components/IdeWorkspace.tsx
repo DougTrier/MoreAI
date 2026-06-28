@@ -124,6 +124,19 @@ interface ChatOnlyModelPrompt {
   message: string;
 }
 
+interface OllamaGenerationProbe {
+  ok: boolean;
+  message: string;
+  response_preview?: string | null;
+  latency_ms: number;
+}
+
+interface LocalModelProbeState {
+  status: 'checking' | 'ready' | 'failed';
+  message: string;
+  latencyMs?: number;
+}
+
 const IDE_CHAT_ONLY_MODEL_STORAGE_KEY = 'ide_chat_only_model_ids';
 
 function readChatOnlyModelIds(): string[] {
@@ -279,7 +292,15 @@ interface ContextFile {
   name: string;
   path: string;
   size: number;
-  content: string;
+  content?: string;
+}
+
+function normalizeContextPath(pathValue: string): string {
+  return pathValue.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+function contextFileStorageSnapshot(files: ContextFile[]): ContextFile[] {
+  return files.map(({ name, path, size }) => ({ name, path, size }));
 }
 
 /** A plan / roadmap file the Conductor reads privately — invisible to sub-agents. */
@@ -1337,11 +1358,52 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     catch { return new Set<string>(); }
   });
   const [localConflictMsg, setLocalConflictMsg] = useState<string | null>(null);
+  const [localModelProbeStatus, setLocalModelProbeStatus] = useState<Record<string, LocalModelProbeState>>({});
 
-  const toggleLocalIdeModel = (id: string) => {
+  const probeLocalModelForIde = useCallback(async (model: ModelRecord): Promise<boolean> => {
+    setLocalModelProbeStatus(prev => ({
+      ...prev,
+      [model.id]: { status: 'checking', message: 'Checking local generation...' },
+    }));
+    try {
+      const result = await invoke<OllamaGenerationProbe>('probe_ollama_model_generation', {
+        modelName: model.model_name,
+      });
+      setLocalModelProbeStatus(prev => ({
+        ...prev,
+        [model.id]: {
+          status: result.ok ? 'ready' : 'failed',
+          message: result.ok
+            ? `Ready for IDE chat (${result.latency_ms} ms).`
+            : result.message,
+          latencyMs: result.latency_ms,
+        },
+      }));
+      if (!result.ok) {
+        setLocalConflictMsg(`${model.display_name} is installed but failed a tiny IDE generation probe. ${result.message} Re-pull or repair this model before using it for IDE work.`);
+      }
+      return result.ok;
+    } catch (error) {
+      const message = String(error);
+      setLocalModelProbeStatus(prev => ({
+        ...prev,
+        [model.id]: { status: 'failed', message },
+      }));
+      setLocalConflictMsg(`${model.display_name} could not be checked for IDE generation readiness. ${message}`);
+      return false;
+    }
+  }, []);
+
+  const toggleLocalIdeModel = async (id: string) => {
     if (!selectedLocalIdeIds.has(id)) {
       const conflict = findLocalModelConflict(id, 'ide');
       if (conflict) { setLocalConflictMsg(localConflictMessage(conflict)); return; }
+      const model = modelsRef.current.find(m => m.id === id);
+      const existingProbe = localModelProbeStatus[id];
+      if (model && existingProbe?.status !== 'ready') {
+        const ok = await probeLocalModelForIde(model);
+        if (!ok) return;
+      }
     }
     setSelectedLocalIdeIds(prev => {
       const next = new Set(prev);
@@ -1900,6 +1962,18 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [workspaceSearchStatus, setWorkspaceSearchStatus] = useState('Not searched');
   const [workspaceReplacePreview, setWorkspaceReplacePreview] = useState<WorkspaceReplacePreview | null>(null);
   const [ideTaskBoard, setIdeTaskBoard] = useState<IdeTaskRecord[]>([]);
+
+  useEffect(() => {
+    if (!commandPaletteOpen) return;
+    const handleCommandPaletteKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setCommandPaletteOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleCommandPaletteKey);
+    return () => window.removeEventListener('keydown', handleCommandPaletteKey);
+  }, [commandPaletteOpen]);
   const [governanceOverrideDraft, setGovernanceOverrideDraft] = useState('');
   const [governanceOverrideStatus, setGovernanceOverrideStatus] = useState('Not saved');
   const [visualEvidenceItems, setVisualEvidenceItems] = useState<VisualEvidenceItem[]>([]);
@@ -2556,7 +2630,10 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [promptText, setPromptText] = useState('');
   const promptTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [contextFiles, setContextFiles] = useState<ContextFile[]>(() => {
-    try { return JSON.parse(localStorage.getItem('ide_context_files') ?? '[]'); } catch { return []; }
+    try {
+      const parsed = JSON.parse(localStorage.getItem('ide_context_files') ?? '[]') as ContextFile[];
+      return Array.isArray(parsed) ? contextFileStorageSnapshot(parsed) : [];
+    } catch { return []; }
   });
   const [isSending, setIsSending] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
@@ -3826,7 +3903,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     } catch {}
   }, [orchestraLiveAssignments]);
   useEffect(() => { try { localStorage.setItem('ide_messages', JSON.stringify(ideMessages.slice(-100))); } catch {} }, [ideMessages]);
-  useEffect(() => { try { localStorage.setItem('ide_context_files', JSON.stringify(contextFiles)); } catch {} }, [contextFiles]);
+  useEffect(() => { try { localStorage.setItem('ide_context_files', JSON.stringify(contextFileStorageSnapshot(contextFiles))); } catch {} }, [contextFiles]);
   useEffect(() => { localStorage.setItem('ide_context_scope', contextScope); }, [contextScope]);
   useEffect(() => { try { localStorage.setItem('ide_instance_counts', JSON.stringify(ideInstanceCounts)); } catch {} }, [ideInstanceCounts]);
   useEffect(() => { localStorage.setItem('ide_orch_tier', orchTier); }, [orchTier]);
@@ -4327,9 +4404,10 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
   const handleAddContext = () => {
     if (!activeFile || fileError || !fileContent) return;
+    const activePathKey = normalizeContextPath(activeFile.path);
 
-    // Prevent duplicates
-    if (!contextFiles.some(f => f.name === activeFile.name)) {
+    // Prevent duplicates by path, not basename.
+    if (!contextFiles.some(f => normalizeContextPath(f.path) === activePathKey)) {
       setContextFiles([...contextFiles, {
         name: activeFile.name,
         path: activeFile.path,
@@ -4338,6 +4416,20 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       }]);
     }
   };
+
+  const hydrateContextFilesForSend = useCallback(async (files: ContextFile[]): Promise<ContextFile[]> => {
+    const wp = workspacePathRef.current;
+    if (!wp || files.length === 0) return files;
+    return Promise.all(files.map(async file => {
+      if (typeof file.content === 'string') return file;
+      const content = await invoke<string>('read_file_content', { workspacePath: wp, targetPath: file.path });
+      return {
+        ...file,
+        size: file.size || content.length,
+        content,
+      };
+    }));
+  }, []);
 
   // ── Context Scope Handlers (Phase 2 — ROADMAP) ──
 
@@ -4422,6 +4514,36 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   }, [p2pSandboxPath]);
 
   const [sendError, setSendError] = useState<string | null>(null);
+  const ensureSelectedLocalModelsReady = useCallback(async (): Promise<boolean> => {
+    for (const id of selectedLocalIdeIds) {
+      const model = allModels.find(m => m.id === id);
+      if (!model || (model.provider_type !== 'ollama' && model.source_class !== 'local_llm')) {
+        continue;
+      }
+      const current = localModelProbeStatus[id];
+      if (current?.status === 'failed') {
+        setSelectedLocalIdeIds(prev => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+        setSendError(`${model.display_name} was removed from this IDE run because its local generation probe failed. ${current.message}`);
+        return false;
+      }
+      if (current?.status !== 'ready') {
+        const ok = await probeLocalModelForIde(model);
+        if (!ok) {
+          setSelectedLocalIdeIds(prev => {
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          });
+          return false;
+        }
+      }
+    }
+    return true;
+  }, [allModels, localModelProbeStatus, probeLocalModelForIde, selectedLocalIdeIds]);
 
   // ── Terminal state ──
   const [terminalOpen, setTerminalOpen] = useState(true);
@@ -4721,8 +4843,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [newFileParent, setNewFileParent] = useState<string | null>(null);
   const [newFileName, setNewFileName] = useState('');
 
-  const handleRemoveContext = (name: string) => {
-    setContextFiles(contextFiles.filter(f => f.name !== name));
+  const handleRemoveContext = (pathValue: string) => {
+    const removeKey = normalizeContextPath(pathValue);
+    setContextFiles(contextFiles.filter(f => normalizeContextPath(f.path) !== removeKey));
   };
 
   // Auto-scroll IDE conversation to bottom when messages update
@@ -5110,6 +5233,10 @@ Rules:
         setIsSending(false);
         return;
       }
+      if (!(await ensureSelectedLocalModelsReady())) {
+        setIsSending(false);
+        return;
+      }
 
       let runtimeOrchestraIds = orchestraIds;
 
@@ -5492,12 +5619,16 @@ Rules:
       }));
       setIdeMessages(prev => [...prev, userMsg, ...aiPlaceholders]);
 
+      const hydratedContextFiles = contextFiles.length > 0
+        ? await hydrateContextFilesForSend(contextFiles)
+        : null;
+
       await invoke('execute_prompt', {
         input: {
           prompt: executionPrompt,
           model_ids: activeIdeModelIds,
           model_instances: modelInstances,
-          context_files: contextFiles.length > 0 ? contextFiles : null,
+          context_files: hydratedContextFiles,
           images: null,
           session_id: sessionId,
           compliance_block: complianceBlock,
@@ -5740,6 +5871,7 @@ Rules:
     if (!promptText.trim()) return;
     if (!workspacePath) { setSendError('Open a workspace folder first.'); return; }
     if (activeIdeModelIds.length === 0) { setSendError('Select at least one model in the model bar.'); return; }
+    if (!(await ensureSelectedLocalModelsReady())) return;
     const modelId = activeIdeModelIds[0];
     const runModelName = allModels.find(m => m.id === modelId)?.model_name ?? '';
     const runModelLabel = runModelName || allModels.find(m => m.id === modelId)?.display_name || modelId;
@@ -8461,12 +8593,13 @@ Rules:
                       <tbody>
                         {localModels.map(m => {
                           const active = selectedLocalIdeIds.has(m.id);
+                          const probe = localModelProbeStatus[m.id];
                           const quant = parseQuant(m.model_name);
                           const capBadge = modelCapabilityBadge(m.model_name);
                           return (
                             <tr
                               key={m.id}
-                              className={`ide-online-row${active ? ' ide-online-row--active' : ''}`}
+                              className={`ide-online-row${active ? ' ide-online-row--active' : ''}${probe?.status === 'failed' ? ' ide-online-row--warn' : ''}`}
                               onClick={() => toggleLocalIdeModel(m.id)}
                             >
                               <td className="ide-online-td">
@@ -8486,6 +8619,13 @@ Rules:
                                   )}
                                 </div>
                                 <span className="chat-online-model-id">{m.model_name}</span>
+                                {probe && (
+                                  <span className={`ide-local-probe ide-local-probe--${probe.status}`}>
+                                    {probe.status === 'checking'
+                                      ? 'Checking generation readiness...'
+                                      : probe.message}
+                                  </span>
+                                )}
                                 {/* Q1-3: Domain reliability sub-line */}
                                 {(() => {
                                   const p = domainProfiles[m.model_name];
@@ -11475,11 +11615,11 @@ Rules:
                 contextFiles.map(cf => {
                   const isOffending = boundaryEval?.offending_files?.includes(cf.name);
                   return (
-                    <div key={cf.name} data-testid="context-pill" style={{ display: 'flex', alignItems: 'center', backgroundColor: isOffending ? 'rgba(var(--error-color-rgb), 0.2)' : 'rgba(var(--accent-color-rgb), 0.2)', border: isOffending ? '1px solid var(--error-color)' : '1px solid var(--accent-color)', borderRadius: '4px', padding: '0.2rem 0.5rem', fontSize: '0.75rem', color: isOffending ? 'var(--error-color)' : 'var(--text-color)' }}>
+                    <div key={cf.path} data-testid="context-pill" style={{ display: 'flex', alignItems: 'center', backgroundColor: isOffending ? 'rgba(var(--error-color-rgb), 0.2)' : 'rgba(var(--accent-color-rgb), 0.2)', border: isOffending ? '1px solid var(--error-color)' : '1px solid var(--accent-color)', borderRadius: '4px', padding: '0.2rem 0.5rem', fontSize: '0.75rem', color: isOffending ? 'var(--error-color)' : 'var(--text-color)' }}>
                       <span>{isOffending ? '⛔ ' : ''}[File: {cf.name} ({Math.round(cf.size / 1024)} KB)]</span>
                       {contextScope === 'custom' && (
                         <button 
-                          onClick={() => handleRemoveContext(cf.name)}
+                          onClick={() => handleRemoveContext(cf.path)}
                           style={{ background: 'transparent', border: 'none', color: isOffending ? 'var(--error-color)' : 'var(--text-color)', marginLeft: '0.5rem', cursor: 'pointer', padding: 0 }}
                         >
                           ✕

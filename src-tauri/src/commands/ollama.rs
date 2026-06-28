@@ -614,6 +614,90 @@ struct OllamaGenerateChunk {
     done: Option<bool>,
 }
 
+#[derive(Deserialize)]
+struct OllamaGenerateProbeResponse {
+    response: Option<String>,
+    done: Option<bool>,
+    error: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct OllamaGenerationProbe {
+    pub ok: bool,
+    pub message: String,
+    pub response_preview: Option<String>,
+    pub latency_ms: u128,
+}
+
+#[tauri::command]
+pub async fn probe_ollama_model_generation(
+    model_name: String,
+) -> Result<OllamaGenerationProbe, String> {
+    let started = std::time::Instant::now();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let response = client
+        .post(format!(
+            "{}/api/generate",
+            super::ollama_server::OLLAMA_BASE
+        ))
+        .json(&serde_json::json!({
+            "model": model_name,
+            "prompt": "Return exactly IDE_OK",
+            "stream": false,
+            "keep_alive": "5m",
+            "options": {
+                "num_predict": 8,
+                "temperature": 0
+            }
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Ollama unreachable: {e}"))?;
+
+    let status = response.status();
+    let body = response.text().await.unwrap_or_else(|_| String::new());
+    let latency_ms = started.elapsed().as_millis();
+
+    if !status.is_success() {
+        return Ok(OllamaGenerationProbe {
+            ok: false,
+            message: format!(
+                "Ollama returned HTTP {status}: {}",
+                body.chars().take(220).collect::<String>()
+            ),
+            response_preview: None,
+            latency_ms,
+        });
+    }
+
+    let parsed: OllamaGenerateProbeResponse = serde_json::from_str(&body)
+        .map_err(|e| format!("Could not parse Ollama probe response: {e}"))?;
+    if let Some(error) = parsed.error {
+        return Ok(OllamaGenerationProbe {
+            ok: false,
+            message: error.chars().take(220).collect(),
+            response_preview: None,
+            latency_ms,
+        });
+    }
+
+    let preview = parsed.response.unwrap_or_default();
+    Ok(OllamaGenerationProbe {
+        ok: parsed.done.unwrap_or(true) && !preview.trim().is_empty(),
+        message: if preview.trim().is_empty() {
+            "Ollama responded but returned no text.".to_string()
+        } else {
+            "Generation probe passed.".to_string()
+        },
+        response_preview: Some(preview.chars().take(80).collect()),
+        latency_ms,
+    })
+}
+
 /// Stream an Ollama chat completion for the Music Studio lyrics sidebar.
 /// Emits `ollama:lyrics:chunk:{session_id}` with the accumulated text on each
 /// token, then `ollama:lyrics:done:{session_id}` with the final full text.

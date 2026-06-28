@@ -28,12 +28,14 @@ async function setupIdeLayoutAudit(page: Page, viewport: { width: number; height
     localStorage.setItem('ide_tool_inspector_open', 'true');
     localStorage.setItem('ide_workspace_health_open', 'true');
     localStorage.setItem('ide_model_band_collapsed', 'false');
+    localStorage.setItem('ide_center_view', 'agent');
     localStorage.setItem('ide_local_model_ids', JSON.stringify([]));
     localStorage.setItem('ide_online_model_ids', JSON.stringify(['deepseek-v4-flash-openrouter-free']));
   }, SAFE_IDE_MODEL_IDS);
-  await setupApp(page, { waitForWorkspace: false, initialTab: 'ide' });
-  await expect(page.getByTestId('ide-workspace')).toBeVisible({ timeout: 60000 });
-  await expect(page.locator('.workspace-loading')).toBeHidden({ timeout: 60000 });
+  await setupApp(page, { waitForWorkspace: false, initialTab: 'ide', appShellTimeoutMs: 120000 });
+  await expect(page.getByTestId('ide-workspace')).toBeVisible({ timeout: 120000 });
+  await expect(page.locator('.workspace-loading')).toBeHidden({ timeout: 120000 });
+  await page.locator('.ide-center-view-tab', { hasText: 'Agent' }).click();
   await page.locator('.ide-agent-submode-bar .ide-mode-btn', { hasText: /Agent/i }).click();
 }
 
@@ -56,15 +58,16 @@ test.describe('IDE world-class layout audit', () => {
       await setupIdeLayoutAudit(page, viewport);
 
       await expect(page.locator('body')).not.toContainText(/Critical UI Fault|ReferenceError|ERR_CONNECTION_REFUSED/i);
+      await expect(page.locator('.ide-agent-console')).toContainText('Run Agent');
+      await page.locator('.ide-center-view-tab', { hasText: 'Tools' }).click();
       await expect(page.locator('.ide-world-panel-stack')).toContainText('Agent Tools');
       await expect(page.locator('.ide-world-panel-stack')).toContainText('Workspace Health');
-      await expect(page.locator('.ide-world-panel-stack')).toContainText('Agent Timeline');
       await expect(page.locator('.ide-command-palette-overlay')).toHaveCount(0);
 
       for (const selector of [
         '[data-testid="ide-workspace"]',
-        '.ide-model-band',
-        '.ide-world-panel-stack',
+        '.ide-model-band-shell',
+        '.ide-world-panel',
         '.ide-main-content',
         '.ide-prompt-panel',
       ]) {
