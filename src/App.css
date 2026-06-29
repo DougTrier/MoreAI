@@ -320,7 +320,8 @@ body::before {
   background: rgba(0, 0, 0, 0.72);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-  z-index: 9800;
+  z-index: 2147483400;
+  isolation: isolate;
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -328,6 +329,8 @@ body::before {
 }
 
 .savings-modal-panel {
+  position: relative;
+  z-index: 1;
   background: #0d1117;
   border: 1px solid #1e293b;
   border-radius: 0.75rem;

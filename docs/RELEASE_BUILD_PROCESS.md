@@ -4,9 +4,9 @@ Status: current release packaging runbook
 
 Owner: Doug Trier / Trier OS
 
-Last updated: 2026-06-10
+Last updated: 2026-06-29
 
-Applies to: More AI by Trier OS v1.0.8 Windows MSI and NSIS EXE builds
+Applies to: More AI by Trier OS v1.10.0 Windows Application NSIS builds, Supplemental optional runtime builds, diagnostic FullOffline MSI builds, and prior v1.0.9 Windows NSIS EXE security rebuilds
 
 ## Release Goal
 
@@ -51,8 +51,8 @@ Optional resources are bundled when present:
 
 | Resource | Behavior |
 |---|---|
-| `src-tauri\resources\bitnet_engine` | Bundled llama.cpp/BitNet server engine when the script can resolve a Windows binary. |
-| `src-tauri\resources\playwright_browsers.zip` | Offline browser automation support for AI WebView/browser agent workflows. |
+| `src-tauri\resources\bitnet_engine` | Source folder for the bundled llama.cpp/BitNet server engine. Application builds stage the non-CUDA runtime. Supplemental builds package the large NVIDIA CUDA DLLs separately. Diagnostic FullOffline builds stage the complete folder and package it as `bitnet_engine.zip`. |
+| `src-tauri\resources\playwright_browsers.zip` | Optional offline browser automation support for AI WebView/browser agent workflows. Application builds skip this by default. Supplemental builds install it into the app-data browser runtime folder. Diagnostic FullOffline builds include it automatically. |
 | `src-tauri\resources\MicrosoftEdgeWebView2RuntimeInstallerX64.exe` | Optional explicit WebView2 installer resource. |
 | `src-tauri\resources\MicrosoftEdgeWebview2Setup.exe` | Optional explicit WebView2 setup resource. |
 | `src-tauri\resources\ffmpeg.exe` or `src-tauri\resources\ffmpeg` | Optional standalone FFmpeg binary. |
@@ -75,7 +75,7 @@ In release builds, Music Studio should use `python_music_env.zip`. Debug builds 
 ## What Is Not Bundled By Default
 
 The base installer does not bundle every large AI model weight. That is intentional.
-Ollama is packaged as a managed external runtime, not as a bundled More AI engine. More AI can discover and guide Ollama setup, while llama.cpp / BitNet when `src-tauri\resources\bitnet_engine\llama-server.exe` is available is treated as the bundled CPU-safe local runtime path.
+Ollama is packaged as a managed external runtime, not as a bundled More AI engine. More AI can discover and guide Ollama setup, while llama.cpp / BitNet when `src-tauri\resources\bitnet_engine\llama-server.exe` is available is treated as the bundled local runtime path. If CUDA llama.cpp DLLs are installed beside that engine, NVIDIA systems can use GPU offload. The Application NSIS profile keeps the CUDA payload out of the EXE; the Supplemental EXE installs NVIDIA CUDA DLLs into `%USERPROFILE%\.more_ai\bitnet_engine`.
 
 Not bundled by default:
 
@@ -121,29 +121,112 @@ Set-Location "G:\More AI by Trier OS"
 
 This mode still requires both runtime zips and still injects the release resources into Tauri. It is faster because it does not reinstall the Python wheelhouses.
 
+## Package Profiles
+
+The release script supports three shipping profiles plus one diagnostic profile.
+
+### Application Profile
+
+Application is the default shipping profile. `Standard` remains accepted as a backwards-compatible alias:
+
+```powershell
+.\scripts\build-release.ps1 -UseExistingRuntimeZips
+```
+
+Application produces the normal NSIS installer. It includes the app shell, Python runtimes, music runtime, FFmpeg when present, the Tauri embedded WebView2 bootstrapper, governance/resources, and the default non-CUDA BitNet/llama.cpp runtime. It intentionally skips Playwright browsers and oversized NVIDIA CUDA BitNet DLLs.
+
+The release script also creates a clear alias beside Tauri's default installer output:
+
+```text
+src-tauri\target\release\bundle\nsis\More AI Application_<version>_x64-setup.exe
+```
+
+This is the primary app installer users should download first.
+
+### Supplemental Profile
+
+Supplemental is the optional heavyweight local runtime package:
+
+```powershell
+.\scripts\build-release.ps1 -PackageProfile Supplemental
+```
+
+Supplemental produces:
+
+```text
+src-tauri\target\release\bundle\supplemental\More AI Supplemental_<version>_x64-setup.exe
+```
+
+It installs:
+
+- NVIDIA CUDA BitNet/llama.cpp DLLs into `%USERPROFILE%\.more_ai\bitnet_engine`
+- Playwright browser automation runtime into `%APPDATA%\com.trieross.more-ai\playwright_browsers`
+
+Install order:
+
+1. Install **More AI Application**.
+2. Install **More AI Supplemental** only if the user wants NVIDIA llama.cpp/BitNet GPU acceleration or offline Playwright browser automation.
+
+The app can still run without Supplemental. Users can add it later without reinstalling the application.
+
+### FullOffline Profile
+
+FullOffline is diagnostic only after v1.10 external-machine testing showed the ~2.3 GB embedded-CAB MSI can fail with Windows Installer errors such as "The system cannot open the device or file specified."
+
+```powershell
+.\scripts\build-release.ps1 -UseExistingRuntimeZips -PackageProfile FullOffline
+```
+
+FullOffline defaults to the MSI bundle target and includes:
+
+- `python_env.zip`
+- `python_music_env.zip`
+- `playwright_browsers.zip`
+- Full BitNet/llama.cpp runtime compressed as `bitnet_engine.zip`, including NVIDIA CUDA payload files when they are present in `src-tauri\resources\bitnet_engine`
+- FFmpeg when present
+- Tauri embedded WebView2 bootstrapper
+- Governance, model registry, dependency manifest, DugBee, and shell skill resources
+
+FullOffline still does not bundle large AI model weights. Models such as Granite 4.1 8B remain guided downloads or user-imported assets after install.
+
+The FullOffline MSI is built as one installer with multiple embedded CAB streams. Tauri still generates the WiX source, but `build-release.ps1` rewrites the generated WiX media layout so the BitNet/CUDA zip, Python runtime, music runtime, and browser automation payloads live in separate embedded CABs. This avoids the single-CAB payload limit, but it did not pass external install validation for v1.10.
+
+Do not force FullOffline to NSIS. NSIS and single-CAB MSI packaging both fail on the complete offline payload. Use the default command above so the split-CAB MSI path runs.
+
+Do not publish FullOffline as the primary user download unless it has passed fresh external-machine install validation. The current v1.10 public/private tester path is **More AI Application + optional More AI Supplemental**.
+
 ## Installer Output Locations
 
-After a successful release build, the MSI and EXE are written under the Tauri release bundle folder:
+After a successful release build, installers are written under the Tauri release bundle folder:
 
 ```text
 G:\More AI by Trier OS\src-tauri\target\release\bundle
 ```
 
-Current v1.0.8 installer locations:
+Current v1.10.0 installer locations:
 
 ```text
-G:\More AI by Trier OS\src-tauri\target\release\bundle\msi\More AI by Trier OS_1.0.8_x64_en-US.msi
-G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI by Trier OS_1.0.8_x64-setup.exe
+G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI by Trier OS_1.10.0_x64-setup.exe
+G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI Application_1.10.0_x64-setup.exe
+G:\More AI by Trier OS\src-tauri\target\release\bundle\supplemental\More AI Supplemental_1.10.0_x64-setup.exe
+```
+
+FullOffline MSI candidate location:
+
+```text
+G:\More AI by Trier OS\src-tauri\target\release\bundle\msi\More AI by Trier OS_1.10.0_x64_en-US.msi
 ```
 
 Future versioned builds should follow the same pattern:
 
 ```text
-src-tauri\target\release\bundle\msi\More AI by Trier OS_<version>_x64_en-US.msi
 src-tauri\target\release\bundle\nsis\More AI by Trier OS_<version>_x64-setup.exe
+src-tauri\target\release\bundle\nsis\More AI Application_<version>_x64-setup.exe
+src-tauri\target\release\bundle\supplemental\More AI Supplemental_<version>_x64-setup.exe
+src-tauri\target\release\bundle\msi\More AI by Trier OS_<version>_x64_en-US.msi
 ```
 
-NSIS EXE is the recommended installer for public/private tester downloads. MSI is blocked as a primary release artifact until installed-build validation, branding review, and 100%, 125%, and 150% Windows scaling checks pass cleanly.
+Application NSIS remains the primary public/private tester download. Supplemental is the optional local acceleration/browser automation package. FullOffline MSI is diagnostic-only until it passes external install validation.
 
 ## Installer Branding Requirement
 
@@ -163,7 +246,8 @@ Before shipping a release:
 
 - The `.exe` installer file must show the More AI icon in Windows Explorer.
 - The `.msi` installer must use More AI branding where Windows Installer allows it.
-- Opening either installer must show More AI by Trier OS branding and More AI logo artwork, not the default Tauri, NSIS, Wix, or Windows placeholder visuals.
+- Opening the `.exe` installer must show More AI by Trier OS branding and More AI logo artwork, not the default Tauri, NSIS, or Windows placeholder visuals.
+- Installer visuals must be checked at 100%, 125%, and 150% Windows scaling.
 - If the More AI logo changes, regenerate `src-tauri\icons\icon.ico`, the PNG icon set, and the installer BMP artwork before building the release.
 - The branding files must be checked as part of release verification before hashes are recorded.
 
@@ -185,7 +269,7 @@ src-tauri\resources\python_music_env.zip
 scripts\python-release\manifests\music.installed.json
 ```
 
-After that, run the full release build or the faster `-UseExistingRuntimeZips` build to produce MSI/EXE installers.
+After that, run the full release build or the faster `-UseExistingRuntimeZips` build to produce the NSIS EXE installer.
 
 ## Verification Commands
 
@@ -206,6 +290,13 @@ Set-Location "G:\More AI by Trier OS"
 .\scripts\build-release.ps1 -UseExistingRuntimeZips
 ```
 
+FullOffline candidate verification should use:
+
+```powershell
+Set-Location "G:\More AI by Trier OS"
+.\scripts\build-release.ps1 -UseExistingRuntimeZips -PackageProfile FullOffline
+```
+
 Additional release candidates should also run the broader app gates when time allows:
 
 ```powershell
@@ -223,7 +314,32 @@ Installed voice acceptance must prove the packaged Bee TTS path, not a source ch
 
 Before running high-risk smoke commands, review `AV_SAFE_VERIFICATION_RUNBOOK.md`. The command-safety problem to avoid is malformed or insufficiently checked Codex-launched command lines. Do not count any antivirus-blocked, interrupted, quarantined, or malformed-command run as passing evidence. When automated smoke is unsafe, use `DUGBEE_TTS_LIVE_ACCEPTANCE_CHECKLIST.md` for manual DugBee/TTS acceptance evidence.
 
-## Current v1.0.8 Release Artifacts
+## Current v1.10.0 Local IDE Rebuild Target
+
+The v1.10.0 installer is the current target for the local-runtime and IDE-routing rebuild. It should be built with:
+
+```powershell
+.\scripts\build-release.ps1 -UseExistingRuntimeZips
+```
+
+For the full self-contained installer candidate, use:
+
+```powershell
+.\scripts\build-release.ps1 -UseExistingRuntimeZips -PackageProfile Application
+.\scripts\build-release.ps1 -PackageProfile Supplemental
+```
+
+The Application NSIS EXE is the primary upload path. The Supplemental EXE is a custom self-extracting package that installs the heavyweight optional local runtimes: Playwright browser assets and CUDA-capable BitNet/llama.cpp DLLs. The diagnostic FullOffline MSI remains useful for packaging research, but it is not the v1.10 download path until it passes fresh external-machine install validation. Large model weights remain guided downloads or imports.
+
+## Previous v1.0.9 Security Rebuild Artifact
+
+Built on 2026-06-28 using `.\scripts\build-release.ps1 -UseExistingRuntimeZips` after the vendored `lopdf` nesting guard security remediation. Only the NSIS EXE is intended for GitHub release upload for this rebuild.
+
+| Artifact | Size | SHA-256 |
+|---|---:|---|
+| `src-tauri\target\release\bundle\nsis\More AI by Trier OS_1.0.9_x64-setup.exe` | 1532.10 MB | `19F92114BD47C8408AD725F040F08AAE618DDDE37C87EFE1B9830B489B192880` |
+
+## Previous v1.0.8 Release Artifacts
 
 Built on 2026-06-10 using `.\scripts\build-release.ps1 -UseExistingRuntimeZips` after rebuilding the ACE-Step music runtime and applying the installed-machine hardening pass for Ollama readiness, FFmpeg download recovery, and hidden Windows child processes.
 

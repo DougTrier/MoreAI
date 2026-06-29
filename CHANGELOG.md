@@ -4,6 +4,32 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ---
 
+## [1.10.0] - 2026-06-29
+
+### Local Runtimes
+
+- **CUDA-ready llama.cpp packaging** - release builds now bundle the local llama.cpp / BitNet engine folder when present, including CUDA runtime DLLs for NVIDIA systems while keeping large runtime payloads out of normal source Git.
+- **GPU load routing** - local GGUF models now expose GPU/CPU/hybrid load preferences and use GPU offload by default for larger llama.cpp models when hardware supports it.
+- **Model startup truthfulness** - llama.cpp loading now treats `503 Loading model` as warmup instead of immediate failure, and the UI surfaces resource-lane badges so users can see whether a model is running on GPU, CPU, or hybrid memory.
+
+### IDE
+
+- **Agent routing** - Agent Mode now keeps one tool-capable primary agent and moves non-tool-capable selections into Chat Coding companion roles instead of blocking the whole run.
+- **Beginner model recommendation** - Granite 4.1 8B is promoted as the preferred local IDE Agent recommendation for 16 GB VRAM systems after local tool-calling validation.
+
+### Release Safety
+
+- **Migration byte guard** - SQL migration files are pinned to LF line endings so Windows checkouts do not mutate old SQLx migration checksums during release builds.
+
+## [1.0.9] - 2026-06-28
+
+### Security
+
+- **PDF parsing hardening** - rebuilt with the vendored `lopdf` nesting guard so deeply nested PDF objects fail safely instead of risking stack exhaustion during PDF handling.
+- **Release metadata** - bumped package, Tauri, Cargo, About modal, installer guidance, and offline export sample versions for the security rebuild.
+
+---
+
 ## [1.0.8] — 2026-06-26
 
 ### Game Engine — Stability & Agent Reliability

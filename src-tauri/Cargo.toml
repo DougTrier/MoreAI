@@ -1,6 +1,6 @@
 [package]
 name = "tauri-app"
-version = "1.0.8"
+version = "1.10.0"
 description = "More AI by Trier OS — Local-first multi-model AI orchestration IDE"
 authors = ["Doug Trier"]
 edition = "2021"
@@ -44,7 +44,7 @@ rustls-pki-types = "1.14.1"
 hex = "0.4.3"
 sysinfo = "0.38.4"
 zip     = { version = "2", default-features = false, features = ["deflate"] }
-lopdf   = "0.34"
+lopdf   = { path = "../vendor/lopdf-0.42.0-security" }
 regex = "1.12.3"
 tracing            = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

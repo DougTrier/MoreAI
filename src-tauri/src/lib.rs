@@ -124,6 +124,8 @@ pub mod commands;
 mod db;
 pub mod error;
 mod key_store;
+#[cfg(test)]
+mod lopdf_security_tests;
 pub mod maintenance;
 pub mod memory;
 pub mod model_health;
@@ -1150,6 +1152,7 @@ pub fn run() {
             commands::ollama::launch_ollama,
             commands::ollama::list_local_ollama_models,
             commands::ollama::chat_ollama_model,
+            commands::ollama::probe_ollama_model_generation,
             commands::ollama::get_ollama_ps,
             commands::ollama::open_ollama_models_folder,
             commands::ollama::open_external_url,

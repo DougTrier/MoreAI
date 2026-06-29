@@ -14,6 +14,14 @@ const talkToSelector = fs.readFileSync(path.join(root, 'src', 'components', 'Tal
 const talkToSelectorCss = fs.readFileSync(path.join(root, 'src', 'components', 'TalkToSelector.css'), 'utf8');
 const tauriLib = fs.readFileSync(path.join(root, 'src-tauri', 'src', 'lib.rs'), 'utf8');
 const beeTts = fs.readFileSync(path.join(root, 'src-tauri', 'src', 'commands', 'bee_tts.rs'), 'utf8');
+const runtimeDependencies = fs.readFileSync(
+  path.join(root, 'src-tauri', 'src', 'commands', 'runtime_dependencies.rs'),
+  'utf8',
+);
+const dependencyManifest = fs.readFileSync(
+  path.join(root, 'src-tauri', 'resources', 'dependency_manifest.json'),
+  'utf8',
+);
 const voiceControlCenter = fs.readFileSync(
   path.join(root, 'src', 'components', 'VoiceControlCenter.tsx'),
   'utf8',
@@ -61,6 +69,10 @@ assert.match(beeStrip, /markTtsStartupStatus/);
 assert.match(beeStrip, /dugbee:tts-ready/);
 assert.match(beeStrip, /dugbee:tts-fallback/);
 assert.match(beeStrip, /dugbee:tts-retry-local/);
+assert.match(beeStrip, /LOCAL_TTS_UNAVAILABLE_ENGINE_LABEL/);
+assert.doesNotMatch(beeStrip, /SpeechSynthesisUtterance|speechSynthesis\.speak|WEB_SPEECH_TTS_ENGINE_LABEL|falling back to Web Speech/);
+assert.doesNotMatch(dependencyManifest, /web_speech_fallback|Browser Speech Fallback|emergency TTS fallback/);
+assert.doesNotMatch(runtimeDependencies, /web_speech_fallback|Browser\/OS speech fallback/);
 assert.match(beeStrip, /__moreAiDugBeeTtsStatus/);
 assert.match(beeStrip, /ttsEngineLabel=\{ttsEngineLabel\}/);
 assert.match(beeStrip, /startPremiumTtsWarmup/);
@@ -90,6 +102,24 @@ assert.match(beeStrip, /rec\.interimResults = true/);
 assert.match(beeStrip, /rec\.maxAlternatives = 5/);
 assert.match(beeStrip, /function normalizeDugBeeVoiceTranscript/);
 assert.match(beeStrip, /getBestSpeechRecognitionText/);
+assert.match(beeStrip, /function buildSpeechRecognitionMissMessage/);
+assert.match(beeStrip, /function isZeroConfidenceSpeechResult/);
+assert.match(beeStrip, /Browser speech recognition guessed/);
+assert.match(beeStrip, /Recognizer guessed at 0%/);
+assert.match(beeStrip, /Conversation mode was paused because the recognizer keeps returning zero-confidence guesses/);
+assert.match(beeStrip, /voiceInputDeviceLabelRef/);
+assert.match(beeStrip, /zeroConfidenceSpeechMissesRef/);
+assert.match(beeStrip, /VOICE_ASR_MIC_RESET_MISS_THRESHOLD/);
+assert.match(beeStrip, /resetBrowserSpeechRecognitionMic/);
+assert.match(beeStrip, /More AI is resetting the browser microphone stream now/);
+assert.match(beeStrip, /Browser ASR mic stream reset/);
+assert.match(beeStrip, /function isLikelyUsefulManualVoiceTranscript/);
+assert.match(beeStrip, /reportSpeechRecognitionMiss/);
+assert.match(beeStrip, /voice:not understood/);
+assert.match(beeStrip, /manual_unclear_asr/);
+assert.match(beeStrip, /data-testid="bee-asr-status"/);
+assert.match(beeStrip, /data-testid="bee-asr-last-issue"/);
+assert.match(beeStripCss, /\.bee-vex--system/);
 assert.match(beeStrip, /voice:hearing/);
 assert.match(beeStrip, /const shouldRouteModelTurnToChat = effectiveBrainId !== 'dugbee_local' && !isCoeTurn/);
 assert.match(beeStrip, /COE-active turns stay in the DugBee\/COE brain lane below instead of the Chat bridge/);

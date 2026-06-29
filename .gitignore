@@ -25,9 +25,20 @@ dist-ssr
 
 # Trier OS Specific Exclusions
 .env
+.dev-app-data/
 *.db
 *.db-shm
 *.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite-journal
+*.sqlite3-shm
+*.sqlite3-wal
+*.sqlite3-journal
+keys.meta
 
 # Developer scratch artifacts
 *.bak
@@ -77,6 +88,12 @@ src-tauri/resources/python_music_env.zip
 src-tauri/target-check/
 # Split parts ARE tracked (each <100 MB for GitHub)
 # !src-tauri/resources/splits/
+
+# Local CUDA llama.cpp payloads are too large for normal Git; use the
+# runtime/download cache or Git LFS if these need to be versioned.
+src-tauri/resources/bitnet_engine/cublas*_12.dll
+src-tauri/resources/bitnet_engine/cudart64_12.dll
+src-tauri/resources/bitnet_engine/ggml-cuda.dll
 
 # Local media tooling used for README capture output
 vendor/ffmpeg-release-essentials.zip

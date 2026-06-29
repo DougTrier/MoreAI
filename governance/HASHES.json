@@ -1,17 +1,17 @@
 {
   "files": {
-    "MoreAI Governance.md": "sha256:2e36025b3bbfa8a9a9c3922988f1b634cb15739351a249c8dc012b4bc3dfc646",
+    "MoreAI Governance.md": "sha256:2a9edf1d6a7321627f4a5a5ddbf1fa430132ae03be6af06134734c8238c5c04f",
     "DETERMINISM.md": "sha256:7c121147aa6e84085a4f812de152c00ed0db6aecb68a26528429a4882f8e5470",
     "GATES.md": "sha256:5dfaccbea2ecb25eb7ee9a3083aae14cada5af2fbb23153b81baa0f3c0ed4454",
     "INCIDENT.md": "sha256:5377ddce918fbee0d5d900e6499070a232b1ac016501c47f9985eac0ba866413",
     "LICENSING.md": "sha256:1c335fc71a57e75bf8540b570abc5fe6e804229440ddf740eaad0519e47d29b5",
-    "PRIVACY.md": "sha256:51cb4ae3dd94421b16b976b8dc5ee1018355d6dcc85acf6a0f300a853dbc2b34",
-    "SECURITY.md": "sha256:572d0940e4845672ace687d9152eb15b5255ac2c4ad00bb52a3424ffd646e875",
+    "PRIVACY.md": "sha256:d7077a3f133494f754067c18d016d3582901adb2c8e02b109e2e847d26e15032",
+    "SECURITY.md": "sha256:09e489a07a24f7e83fa9852ed20527f0575d31bd318cf9b70dbf1105ebde3162",
     "STANDARDS.md": "sha256:cd2b723718d4498caad2f141af438ba6e07922a0fed57a2a233458dec8b70b81",
-    "CALIBRATION.md": "sha256:8aac03a115cbe3e9dcb3c3a607c1b93878fc47a74f07b5d403f221f81b74c8f6",
-    "calibration/pack_v1.json": "sha256:2d6587d698f60aebf30eecc5759d60e548c5a61b0e17dc2fc2c8776d5fd7053e"
+    "CALIBRATION.md": "sha256:8749c2c62e8f0edcea47af0de8fa3e46eecb2979882ca0e236a915ee90874cc7",
+    "calibration/pack_v1.json": "sha256:eb5f6ad194f46b6d8d25e7f03827ebd37e426232ff83b054e66e0b52b86d36d7"
   },
-  "issued_at": "2026-06-06T00:00:00Z",
+  "issued_at": "2026-06-28T00:00:00Z",
   "issued_by": "Trier OS Governance — Doug Trier",
-  "pack_version": "2026.06.06-1"
+  "pack_version": "2026.06.28-1"
 }

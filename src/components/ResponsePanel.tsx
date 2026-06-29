@@ -15,6 +15,7 @@
  */
 
 import { useState, useEffect, useRef } from 'react';
+import type { MouseEvent } from 'react';
 import { listen } from '../lib/tauriEvents';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
@@ -25,6 +26,7 @@ import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import type { ModelRecord } from '../types/models';
 import { PROVIDER_LABELS } from '../types/models';
 import type { StreamChunkPayload, StreamDonePayload, StreamErrorPayload } from '../types/engine';
+import { normalizeAiWebViewUrl, queueAiWebViewOpen } from '../lib/aiWebViewOpenBridge';
 import { saveAsTxt, saveAsMd, saveAsPdf, saveAsDocx } from '../utils/docExport';
 import FailureStateCard from './FailureStateCard';
 import './ResponsePanel.css';
@@ -110,6 +112,31 @@ const CodeBlock = ({ inline, className, children, ...props }: any) => {
     <code className={className} {...props}>
       {children}
     </code>
+  );
+};
+
+const MarkdownLink = ({ href, children, ...props }: any) => {
+  const url = normalizeAiWebViewUrl(typeof href === 'string' ? href : '');
+
+  const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!url) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const label = typeof children === 'string' ? children : url;
+    window.dispatchEvent(new CustomEvent('navigate:tab', { detail: 'webview' }));
+    queueAiWebViewOpen({ url, label, source: 'chat-link' });
+  };
+
+  return (
+    <a
+      {...props}
+      href={url ?? href}
+      onClick={handleClick}
+      title={url ? 'Open in AI WebView' : undefined}
+      data-more-ai-link-route={url ? 'ai-webview' : undefined}
+    >
+      {children}
+    </a>
   );
 };
 
@@ -339,7 +366,7 @@ export default function ResponsePanel({
           ) : (
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
-              components={{ code: CodeBlock }}
+              components={{ code: CodeBlock, a: MarkdownLink }}
               urlTransform={(url) => url.startsWith('data:image/') ? url : defaultUrlTransform(url)}
             >
               {content}

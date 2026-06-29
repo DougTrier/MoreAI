@@ -2,7 +2,7 @@
 
 //! governance_pack.rs — Universal Trier OS Governance Pack verification
 //! =====================================================================
-//! Reads the eight pack files from ./governance/, recomputes SHA-256 of
+//! Reads the governance pack files from ./governance/, recomputes SHA-256 of
 //! each file's body, compares to the canonical hashes in HASHES.json,
 //! and writes per-file verification state to governance_state.
 //!
@@ -497,10 +497,12 @@ const ALL_GOVERNANCE_FILES: &[&str] = &[
     "PACK_VERSION",
 ];
 
-/// Deploys all governance files to ~/.more_ai/ on first install.
+/// Deploys all canonical governance pack files to ~/.more_ai/.
 /// Also ensures ~/.more_ai/governance/ exists with at least one rule file —
 /// this subdirectory is what get_governance_state() checks to allow execution.
-/// Skips any file that is already present — preserves user edits.
+/// User-authored execution rules live under ~/.more_ai/governance/ and are not
+/// part of ALL_GOVERNANCE_FILES, so canonical pack updates can be redeployed
+/// without touching user rule files.
 /// Called once at app startup.
 pub fn ensure_governance_file_deployed(app: &tauri::AppHandle) {
     let dest_dir = match dirs::home_dir() {
@@ -515,16 +517,11 @@ pub fn ensure_governance_file_deployed(app: &tauri::AppHandle) {
 
     let src_dir = bundle_governance_dir(app);
 
-    // Files that are authoritative pack data — always overwrite to keep in sync with the bundle.
-    // User-authored execution rules live in ~/.more_ai/governance/ (not listed here).
-    const ALWAYS_OVERWRITE: &[&str] = &["HASHES.json", "PACK_VERSION", "MoreAI Governance.md"];
-
     for fname in ALL_GOVERNANCE_FILES {
         let dest = dest_dir.join(fname);
-        let always_overwrite = ALWAYS_OVERWRITE.contains(fname);
-        if dest.exists() && !always_overwrite {
-            continue; // Already present — do not overwrite user edits
-        }
+        // Canonical pack files must move together with HASHES.json, otherwise
+        // old user copies can be compared against a new manifest and falsely
+        // degrade the trust posture.
         // Ensure parent directory exists (handles calibration/pack_v1.json subdir)
         if let Some(parent) = dest.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -659,7 +656,7 @@ pub async fn restore_governance_to_default(
         r#"INSERT INTO governance_audit
            (id, file_name, event_kind, new_status, actor, occurred_at, detail)
            VALUES (?, 'all', 'restored_to_default', 'verified', 'user:restore', ?,
-                   'Full restore — all 8 governance files redeployed from bundle')"#,
+                   'Full restore — all governance pack files redeployed from bundle')"#,
     )
     .bind(uuid::Uuid::new_v4().to_string())
     .bind(&now)

@@ -132,7 +132,7 @@ export default function GovernancePanel() {
   };
 
   const POSTURE_LABELS: Record<string, string> = {
-    high:    t('govpanel.posture_high', 'Full governance — all 8 pack files verified'),
+    high:    t('govpanel.posture_high', 'Full governance — all pack files verified'),
     medium:  t('govpanel.posture_medium', 'Reduced — some files modified or opted out'),
     low:     t('govpanel.posture_low', 'Minimal — multiple files missing or modified'),
     unknown: t('govpanel.posture_unknown', 'Not yet verified'),
@@ -177,7 +177,7 @@ export default function GovernancePanel() {
           </code>
           <p className="gov-panel__governance-file-desc">
             {t('govpanel.governance_file_desc',
-              'This file governs all AI execution in More AI. You can replace it with your own governance file. The folder is yours — open it to view, edit, or swap the file.'
+              'This canonical pack file is hash-verified at startup. Custom execution rules belong in the governance subfolder; restoring defaults returns this pack to full trust.'
             )}
           </p>
         </div>

@@ -51,6 +51,42 @@ if (!ide.includes('autoApproveCommandsRef.current') || !ide.includes('Auto-appro
   fail('IDE auto-approve command state must be live-synced and must bypass command approval prompts.');
 }
 
+if (!ide.includes('const [agentAllowWrite, setAgentAllowWrite] = useState(true);')
+  || !ide.includes("type AgentPersona = 'none' | 'auditor';")
+  || !ide.includes("localStorage.removeItem('agent_persona')")
+  || !ide.includes("if (agentPersona === 'auditor')")
+  || !ide.includes('setAgentAllowWrite(false)')
+  || !ide.includes('setAgentAllowWrite(true)')
+  || !ide.includes('Audit (read-only)')) {
+  fail('IDE Agent coding must default to write-enabled none mode, with Audit as the only explicit read-only focus.');
+}
+
+if (!ide.includes('buildAgentPlainTextFileWrites')
+  || !ide.includes('inferRequestedFilePathFromText')
+  || !ide.includes('agent plain-text file fallback')
+  || !mock.includes('routing-matrix-agent-plain-html')) {
+  fail('IDE Agent Mode must recover when local models return full file content as plain text instead of calling write_file.');
+}
+
+if (!ide.includes('resolveOllaGpuLaneCounts')
+  || !ide.includes('activeIdeAssistantCount')
+  || !ide.includes('/ ${activeIdeAssistantCount} assistants')
+  || !ide.includes('localLaneCounts.forEach((count, id)')) {
+  fail('IDE local swarm activation must preserve assistant lane counts as model instance counts.');
+}
+
+for (const removedPersona of ['value="architect"', 'value="refactor"', 'value="explainer"']) {
+  if (ide.includes(removedPersona)) {
+    fail(`IDE Agent rail must not expose extra persona option ${removedPersona}; coding should stay simple.`);
+  }
+}
+
+if (!css.includes('.ide-persona-select option')
+  || !css.includes('.ide-agent-budget-select option')
+  || !css.includes('color-scheme: dark')) {
+  fail('IDE Agent select controls must force dark option colors so native dropdowns remain readable.');
+}
+
 if (!ide.includes('allowWrite: agentAllowWrite') || !ide.includes('allowTerminal: agentAllowTerminal') || !ide.includes('maxDepth: 5')) {
   fail('IDE Orchestra must pass governed full-tooling permission flags into execute_conductor_session.');
 }
@@ -373,6 +409,10 @@ for (const required of [
   'Tool-calling uncertain model requested',
   'Autopilot detected a noisy local-model tool dump',
   'modelHasUncertainIdeToolCalling',
+  "new Set(['not_installed', 'missing', 'unavailable', 'unsupported', 'not_applicable'])",
+  'This Agent swarm has no runnable tool agent',
+  'Agent Mode needs one runnable tool agent',
+  'buildCurrentSwarmMembers',
   'Tool-calling uncertain',
   'isExplicitAgentContinuationPrompt',
   'const shouldUseAgentContinuation',
@@ -397,7 +437,7 @@ for (const required of [
   "setCenterView('tools')",
   "setCenterView('plugins')",
   "format: 'more-ai.workspace-tool.v1'",
-  "centerView === 'editor' && <div className=\"ide-prompt-input-area\"",
+  "rightTab === 'ai' && centerView === 'editor' && String(ideMode) !== 'manual' && <div className=\"ide-prompt-input-area\"",
   'ide-agent-split',
   'ide-agent-pane--conversation',
   'ide-agent-pane--tools',

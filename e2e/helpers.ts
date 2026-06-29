@@ -22,6 +22,11 @@ interface SetupAppOptions {
   beeTtsAudioDurationSeconds?: number;
   showStartupWelcome?: boolean;
   navigationWaitUntil?: 'load' | 'domcontentloaded' | 'networkidle' | 'commit';
+  ideLocalModelIds?: string[];
+  ideOnlineModelIds?: string[];
+  ideMode?: 'manual' | 'conductor';
+  ideAgentSubMode?: 'chat' | 'agent';
+  ideConductorModelId?: string | null;
 }
 
 type TabId =
@@ -164,7 +169,17 @@ export async function setupApp(page: Page, options: SetupAppOptions = {}) {
     });
   });
   await page.addInitScript(mockTauriIPC);
-  await page.addInitScript(({ firstRunProfile, forceOffline, initialTab, showStartupWelcome }) => {
+  await page.addInitScript(({
+    firstRunProfile,
+    forceOffline,
+    initialTab,
+    showStartupWelcome,
+    ideLocalModelIds,
+    ideOnlineModelIds,
+    ideMode,
+    ideAgentSubMode,
+    ideConductorModelId,
+  }) => {
     if (firstRunProfile) {
       (window as any).__MORE_AI_E2E_FIRST_RUN_PROFILE__ = firstRunProfile;
     }
@@ -212,15 +227,19 @@ export async function setupApp(page: Page, options: SetupAppOptions = {}) {
     localStorage.setItem('ide_first_run_complete', 'true');
     localStorage.setItem('ide_first_agent_complete', 'true');
     localStorage.setItem('ide_workspace_path', 'G:\\More AI by Trier OS');
+    const ideLocalIds = Array.isArray(ideLocalModelIds) ? ideLocalModelIds : ['test-2'];
+    const ideOnlineIds = Array.isArray(ideOnlineModelIds) ? ideOnlineModelIds : [];
     if (firstRunProfile) {
       localStorage.removeItem('ide_local_model_ids');
       localStorage.removeItem('ide_online_model_ids');
     } else {
-      localStorage.setItem('ide_local_model_ids', JSON.stringify(['test-2']));
-      localStorage.setItem('ide_online_model_ids', JSON.stringify([]));
+      localStorage.setItem('ide_local_model_ids', JSON.stringify(ideLocalIds));
+      localStorage.setItem('ide_online_model_ids', JSON.stringify(ideOnlineIds));
     }
-    localStorage.setItem('ide_mode', 'manual');
-    localStorage.setItem('ide_agent_submode', 'chat');
+    localStorage.setItem('ide_mode', ideMode ?? 'manual');
+    localStorage.setItem('ide_agent_submode', ideAgentSubMode ?? 'chat');
+    if (ideConductorModelId === null) localStorage.removeItem('ide_conductor_model_id');
+    else if (ideConductorModelId) localStorage.setItem('ide_conductor_model_id', ideConductorModelId);
     localStorage.setItem('coe_active', 'true');
     localStorage.setItem('coe_speak_replies', 'false');
     if (showStartupWelcome) {
@@ -253,6 +272,11 @@ export async function setupApp(page: Page, options: SetupAppOptions = {}) {
     forceOffline: options.forceOffline ?? false,
     initialTab: options.initialTab ?? null,
     showStartupWelcome: options.showStartupWelcome ?? false,
+    ideLocalModelIds: options.ideLocalModelIds ?? null,
+    ideOnlineModelIds: options.ideOnlineModelIds ?? null,
+    ideMode: options.ideMode ?? null,
+    ideAgentSubMode: options.ideAgentSubMode ?? null,
+    ideConductorModelId: options.ideConductorModelId,
   });
   // The app is a Vite-powered SPA; document lifecycle events can lag or stall
   // while large lazy chunks/assets finish compiling. The setup contract is:
@@ -270,7 +294,7 @@ export async function setupApp(page: Page, options: SetupAppOptions = {}) {
       timeout: options.expectStartupShellWithinMs,
     }).toBe(true);
   }
-  const appShellTimeoutMs = options.appShellTimeoutMs ?? 50000;
+  const appShellTimeoutMs = options.appShellTimeoutMs ?? 90000;
   await expect(page.locator('.app-shell')).toBeVisible({ timeout: appShellTimeoutMs });
   await expect(page.locator('#btn-manual')).toBeVisible({ timeout: appShellTimeoutMs });
   if (options.waitForWorkspace !== false) {

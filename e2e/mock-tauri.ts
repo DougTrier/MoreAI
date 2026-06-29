@@ -23,6 +23,7 @@ declare global {
     __MORE_AI_E2E_CMD_APPROVALS__?: Array<{ token: string; approved: boolean }>;
     __MORE_AI_E2E_PENDING_CMD_SESSION__?: { sessionId: string; command: string };
     __MORE_AI_E2E_CONDUCTOR_CALL__?: any;
+    __MORE_AI_E2E_LOCAL_STRESS_MODELS__?: boolean;
   }
 }
 
@@ -69,6 +70,29 @@ export function mockTauriIPC() {
   });
   const ideAuditModels = () => [
     e2eModel({
+      id: 'test-2',
+      display_name: 'Local Llama',
+      provider_type: 'ollama',
+      source_class: 'local_llm',
+      model_name: 'llama-3',
+      endpoint_url: 'http://127.0.0.1:11434',
+      cost_tier: 'free',
+      max_context_tokens: 8_192,
+      effective_context_tokens: 7_000,
+      role_badges: ['local', 'chat', 'code'],
+      use_case_tags: ['chat', 'code'],
+    }),
+    e2eModel({
+      id: 'qwen3-function-pro-ollama-missing',
+      display_name: 'Qwen3 4B Function Calling Pro',
+      provider_type: 'ollama',
+      source_class: 'local_llm',
+      model_name: 'Qwen3-4B-Function-Calling-Pro',
+      endpoint_url: 'http://127.0.0.1:11434',
+      role_badges: ['local', 'code', 'tools'],
+      use_case_tags: ['chat', 'code', 'tools'],
+    }),
+    e2eModel({
       id: 'deepseek-v4-pro-openrouter-free',
       display_name: 'DeepSeek V4 Pro (OpenRouter free)',
       provider_type: 'openrouter',
@@ -92,6 +116,32 @@ export function mockTauriIPC() {
       max_context_tokens: 128_000,
       effective_context_tokens: 108_000,
       role_badges: ['chat', 'code'],
+      use_case_tags: ['chat', 'code', 'tools'],
+    }),
+    e2eModel({
+      id: 'chat-only-review-openrouter-free',
+      display_name: 'Chat Only Review Model (OpenRouter free)',
+      provider_type: 'openrouter',
+      source_class: 'online_api',
+      model_name: 'mock/chat-only-review:free',
+      api_key_ref: 'openrouter_api_key',
+      cost_tier: 'free',
+      max_context_tokens: 32_000,
+      effective_context_tokens: 28_000,
+      role_badges: ['chat', 'review'],
+      use_case_tags: ['chat', 'code'],
+    }),
+    e2eModel({
+      id: 'read-only-tool-openrouter-free',
+      display_name: 'Read-Only Tool Model (OpenRouter free)',
+      provider_type: 'openrouter',
+      source_class: 'online_api',
+      model_name: 'mock/read-only-tool:free',
+      api_key_ref: 'openrouter_api_key',
+      cost_tier: 'free',
+      max_context_tokens: 64_000,
+      effective_context_tokens: 58_000,
+      role_badges: ['tools', 'read-only'],
       use_case_tags: ['chat', 'code', 'tools'],
     }),
     e2eModel({
@@ -120,6 +170,84 @@ export function mockTauriIPC() {
       use_case_tags: ['chat', 'code'],
     }),
   ];
+  const localStressModels = () => [
+    e2eModel({
+      id: 'qwen3-function-pro-ollama-missing',
+      display_name: 'Qwen3 4B Function Calling Pro',
+      provider_type: 'ollama',
+      source_class: 'local_llm',
+      model_name: 'Qwen3-4B-Function-Calling-Pro',
+      endpoint_url: 'http://127.0.0.1:11434',
+      role_badges: ['local', 'code', 'tools'],
+      use_case_tags: ['chat', 'code', 'tools'],
+    }),
+    e2eModel({
+      id: 'qwen3-function-pro-llamacpp',
+      display_name: 'Qwen3 4B Function Calling Pro llama.cpp',
+      provider_type: 'llama_cpp',
+      source_class: 'local_llm',
+      model_name: 'Qwen3-4B-Function-Calling-Pro',
+      role_badges: ['local', 'code', 'tools'],
+      use_case_tags: ['chat', 'code', 'tools'],
+    }),
+    e2eModel({
+      id: 'qwen3-empty-response',
+      display_name: 'Qwen3.5 9b',
+      provider_type: 'ollama',
+      source_class: 'local_llm',
+      model_name: 'qwen3.5:9b',
+      endpoint_url: 'http://127.0.0.1:11434',
+      role_badges: ['local', 'chat'],
+      use_case_tags: ['chat', 'code'],
+    }),
+    ...Array.from({ length: 18 }, (_, index) => e2eModel({
+      id: `stress-local-${index + 1}`,
+      display_name: [
+        'Phi3 medium',
+        'Qwen',
+        'Qwen2.5 14b-instruct-q6_K',
+        'Qwen2.5 7b-instruct-q6_K',
+        'Qwen2.5 Coder 14b',
+        'Qwen2.5 Coder 32b',
+        'Qwen3 14b',
+        'Qwopus3.6 27B Coder MTP Q3 K M',
+        'Step3.7 flash mtp BF16',
+        'llama 3.2 3b instruct',
+        'mmpoj F32',
+        'phi 3.5 mini instruct',
+        'qwen2.5 coder 7b instruct',
+        'qwen3.5 18b a3b reap coding heretic v0.i1 Q4_0',
+        'trim 3b',
+        'Mistral',
+        'Nomic Embed Text',
+        'Llava 13b',
+      ][index],
+      provider_type: index % 4 === 0 ? 'llama_cpp' : 'ollama',
+      source_class: 'local_llm',
+      model_name: [
+        'phi3:medium',
+        'qwen:latest',
+        'qwen2.5:14b-instruct-q6_K',
+        'qwen2.5:7b-instruct-q6_K',
+        'qwen2.5-coder:14b',
+        'qwen2.5-coder:32b',
+        'qwen3:14b',
+        'Qwopus3.6-27B-Coder-MTP-Q3_K_M',
+        'Step3.7-flash-mtp-BF16',
+        'llama-3.2-3b-instruct',
+        'mmpoj-F32',
+        'phi-3.5-mini-instruct',
+        'qwen2.5-coder-7b-instruct',
+        'qwen3.5-18b-a3b-reap-coding-heretic-v0.i1-Q4_0',
+        'trim:3b',
+        'mistral:latest',
+        'nomic-embed-text:latest',
+        'llava:13b',
+      ][index],
+      role_badges: ['local', 'chat'],
+      use_case_tags: ['chat', 'code'],
+    })),
+  ];
   const firstRunModels = (profile: FirstRunE2EProfile) => {
     if (profile === 'existing-ollama' || profile === 'returning-user') {
       return [e2eModel({
@@ -135,6 +263,7 @@ export function mockTauriIPC() {
   };
   const modelRows = () => {
     if (Array.isArray(window.__MORE_AI_E2E_MODEL_MATRIX__)) return window.__MORE_AI_E2E_MODEL_MATRIX__!;
+    if (window.__MORE_AI_E2E_LOCAL_STRESS_MODELS__) return localStressModels();
     if (window.__MORE_AI_E2E_IDE_AUDIT__) return ideAuditModels();
     const profile = firstRunProfile();
     if (profile) return firstRunModels(profile);
@@ -362,7 +491,10 @@ export function mockTauriIPC() {
   };
   const emitPromptStream = (sessionId: string, modelIds: string[], prompt: string) => {
     const wantsPlan = /Swarm Execution Planner|exactly \d+ branches|parallel branches/i.test(prompt);
-    const body = wantsPlan
+    const wantsAbsoluteFileApply = /ide-audit-chat-auto-apply-absolute-path/i.test(prompt);
+    const body = wantsAbsoluteFileApply
+      ? '[FILE: G:\\More AI by Trier OS\\Baseball.html]\n```html\n<!doctype html><title>Baseball</title><h1>Baseball Rules</h1>\n```\n'
+      : wantsPlan
       ? JSON.stringify({
           goal: 'Mock safe no-money swarm plan',
           branches: [
@@ -573,8 +705,123 @@ export function mockTauriIPC() {
         return modelRows().map(profileForModel);
       case 'get_model_cap_profile':
         return profileForModel(modelRows().find(m => m.id === args?.modelId) ?? modelRows()[0]);
+      case 'probe_ollama_model_generation':
+        if (/Qwen3-4B-Function-Calling-Pro/i.test(String(args?.modelName ?? ''))) {
+          return {
+            ok: false,
+            message: 'Ollama returned HTTP 404 Not Found: {"error":"model \\"Qwen3-4B-Function-Calling-Pro\\" not found"}',
+            response_preview: null,
+            latency_ms: 18,
+          };
+        }
+        if (/qwen3\.5:9b/i.test(String(args?.modelName ?? ''))) {
+          return {
+            ok: false,
+            message: 'Ollama responded but returned no text.',
+            response_preview: '',
+            latency_ms: 22,
+          };
+        }
+        return {
+          ok: true,
+          message: 'Mock local model generation probe passed.',
+          response_preview: 'IDE_OK',
+          latency_ms: 12,
+        };
       case 'get_ide_model_tool_readiness': {
         const model = modelRows().find(m => m.id === args?.modelId) ?? modelRows()[0];
+        if (model.id === 'qwen3-function-pro-ollama-missing') {
+          return {
+            model_id: model.id,
+            display_name: model.display_name,
+            model_name: model.model_name,
+            provider_type: model.provider_type,
+            source_class: model.source_class,
+            registry_profile_id: `local-profile:${model.id}`,
+            mode_label: 'Ollama tag missing',
+            ide_tool_mode: 'not_installed',
+            tool_calling_status: 'not_installed',
+            certification_level: 'not_installed',
+            can_start_agent: false,
+            can_write: false,
+            warning_required: true,
+            warning_title: 'Ollama model tag is not installed',
+            warning_message: 'More AI has this local model in the registry, but the running Ollama tag lookup cannot confirm the exact tag.',
+            evidence_label: 'Mock E2E live tags do not include Qwen3-4B-Function-Calling-Pro.',
+            evidence_notes: 'The frontend should keep this as an advisory local trial, not block Agent Mode.',
+            recommended_local_model: null,
+            recommended_online_model: {
+              model_id: 'deepseek-v4-pro-openrouter-free',
+              label: 'DeepSeek V4 Pro (OpenRouter free)',
+              reason: 'Free mocked online route for IDE Agent Mode coverage.',
+            },
+            fallback_action_label: 'Switch to Chat Coding',
+          };
+        }
+        if (model.id === 'chat-only-review-openrouter-free') {
+          return {
+            model_id: model.id,
+            display_name: model.display_name,
+            model_name: model.model_name,
+            provider_type: model.provider_type,
+            source_class: model.source_class,
+            registry_profile_id: null,
+            mode_label: 'Chat Coding Only',
+            ide_tool_mode: 'chat_only',
+            tool_calling_status: 'mock_chat_only',
+            certification_level: 'chat_only',
+            can_start_agent: false,
+            can_write: false,
+            warning_required: true,
+            warning_title: 'Chat Coding model selected',
+            warning_message: 'This model can draft and review code but is not certified for IDE tool calls.',
+            evidence_label: 'Mock E2E readiness marks this model as chat-only.',
+            evidence_notes: 'It should be routed as a companion when a primary tool agent is available.',
+            recommended_local_model: {
+              model_id: 'test-2',
+              label: 'Local Llama',
+              reason: 'Local mocked fallback model for primary Agent Mode coverage.',
+            },
+            recommended_online_model: {
+              model_id: 'deepseek-v4-pro-openrouter-free',
+              label: 'DeepSeek V4 Pro (OpenRouter free)',
+              reason: 'Free mocked online route for IDE Agent Mode coverage.',
+            },
+            fallback_action_label: 'Switch to Chat Coding',
+          };
+        }
+        if (model.id === 'read-only-tool-openrouter-free') {
+          return {
+            model_id: model.id,
+            display_name: model.display_name,
+            model_name: model.model_name,
+            provider_type: model.provider_type,
+            source_class: model.source_class,
+            registry_profile_id: null,
+            mode_label: 'Read-Only Tool Agent',
+            ide_tool_mode: 'native_tool_calling',
+            tool_calling_status: 'mock_read_only_tools',
+            certification_level: 'read_only_tool_agent',
+            can_start_agent: true,
+            can_write: false,
+            warning_required: true,
+            warning_title: 'Read-only IDE tool route',
+            warning_message: 'This model can use IDE inspection tools but cannot write files in this route.',
+            evidence_label: 'Mock E2E readiness allows read-only Agent Mode.',
+            evidence_notes: 'Write Files should be downgraded for the primary agent without moving companions out of Chat Coding.',
+            recommended_local_model: {
+              model_id: 'test-2',
+              label: 'Local Llama',
+              reason: 'Local mocked fallback model for write-capable Agent Mode coverage.',
+            },
+            recommended_online_model: {
+              model_id: 'deepseek-v4-pro-openrouter-free',
+              label: 'DeepSeek V4 Pro (OpenRouter free)',
+              reason: 'Free mocked online route for write-capable Agent Mode coverage.',
+            },
+            fallback_action_label: 'Switch to Chat Coding',
+          };
+        }
         return {
           model_id: model.id,
           display_name: model.display_name,
@@ -1409,6 +1656,7 @@ export function mockTauriIPC() {
         const created = window.__MORE_AI_E2E_CREATED_FILES__ ?? [];
         return [
           { name: 'src', path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\src`, is_dir: true, size: null },
+          { name: 'README.md', path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\README.md`, is_dir: false, size: 1024 },
           { name: 'package.json', path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\package.json`, is_dir: false, size: 2048 },
           ...created.map(name => ({
             name,
@@ -1418,10 +1666,43 @@ export function mockTauriIPC() {
           })),
         ];
       }
-      case 'read_file_content':
+      case 'collect_workspace_context':
+        return [
+          {
+            name: 'README.md',
+            path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\README.md`,
+            size: 1024,
+            content: '# More AI IDE Audit\n\nThis markdown file exists so Playwright can verify the preview pane.\n',
+          },
+          {
+            name: 'package.json',
+            path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\package.json`,
+            size: 2048,
+            content: '{ "name": "tauri-app", "version": "1.0.9", "scripts": { "typecheck": "tsc --noEmit" } }',
+          },
+          {
+            name: 'IdeWorkspace.tsx',
+            path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\src\\components\\IdeWorkspace.tsx`,
+            size: 4096,
+            content: 'export const phase15Mock = true;\\nexport function IdeWorkspace() { return null; }\\n',
+          },
+        ];
+      case 'read_file_content': {
+        const targetPath = String(args?.path ?? args?.filePath ?? args?.relativePath ?? '');
+        if (/README\.md$/i.test(targetPath)) {
+          return '# More AI IDE Audit\n\nThis markdown file exists so Playwright can verify the preview pane.\n';
+        }
+        if (/package\.json$/i.test(targetPath)) {
+          return '{\n  "name": "tauri-app",\n  "version": "1.0.9"\n}\n';
+        }
         return 'export const phase15Mock = true;\n';
+      }
       case 'write_file_content': {
-        const rel = String(args?.relativePath ?? args?.targetPath ?? '').split(/[\\/]/).pop();
+        const targetPath = String(args?.relativePath ?? args?.targetPath ?? '');
+        if (/^[a-zA-Z]:[\\/]/.test(targetPath) || targetPath.startsWith('\\\\')) {
+          throw new Error(`Security violation: expected a workspace-relative file path, got ${targetPath}`);
+        }
+        const rel = targetPath.split(/[\\/]/).pop();
         if (rel) {
           window.__MORE_AI_E2E_CREATED_FILES__ = Array.from(new Set([
             ...(window.__MORE_AI_E2E_CREATED_FILES__ ?? []),
@@ -1434,7 +1715,56 @@ export function mockTauriIPC() {
       case 'rename_file':
         return null;
       case 'list_workspace_tree':
-        return 'src/\npackage.json\n';
+        return 'src/\nREADME.md\npackage.json\n';
+      case 'execute_terminal_command_session':
+        return `mock terminal output for: ${args?.command ?? ''}`;
+      case 'cancel_terminal_command':
+      case 'kernel_cancel_all_sessions':
+        recordInvoke(cmd, args, []);
+        return cmd === 'kernel_cancel_all_sessions' ? 1 : null;
+      case 'get_git_status':
+        return {
+          is_repo: true,
+          branch: 'codex-remediation',
+          uncommitted_changes: true,
+          dirty_count: 1,
+          staged_count: 0,
+          unstaged_count: 1,
+          untracked_count: 0,
+          conflict_count: 0,
+          changed_files: [
+            {
+              path: 'src/components/IdeWorkspace.tsx',
+              index_status: ' ',
+              worktree_status: 'M',
+              bucket: 'unstaged',
+            },
+          ],
+        };
+      case 'git_list_branches':
+        return [
+          { name: 'codex-remediation', current: true },
+          { name: 'main', current: false },
+        ];
+      case 'git_file_diff':
+        return 'diff --git a/src/components/IdeWorkspace.tsx b/src/components/IdeWorkspace.tsx\\n+export const phase15Mock = true;\\n';
+      case 'git_stage_file':
+        return `Staged ${args?.path ?? 'file'}`;
+      case 'git_unstage_file':
+        return `Unstaged ${args?.path ?? 'file'}`;
+      case 'git_discard_file':
+        return `Discarded ${args?.path ?? 'file'}`;
+      case 'git_commit_staged':
+        return '70df27d39c50b12a23db4b05a4a076a8f23f0a73';
+      case 'git_switch_branch':
+        return `Switched to ${args?.branch ?? 'branch'}`;
+      case 'git_create_branch':
+        return `Created ${args?.branch ?? 'branch'}`;
+      case 'list_session_tools':
+        return [];
+      case 'revoke_session_tool':
+      case 'test_session_tool':
+        return cmd === 'test_session_tool' ? 'mock session tool passed' : null;
       case 'auto_start_lsp':
       case 'index_workspace':
       case 'set_approved_orchestrate_workspace':
@@ -1504,6 +1834,60 @@ export function mockTauriIPC() {
           }), 140);
           return null;
         }
+        if (/ide-audit-partial-error-after-write/i.test(prompt)) {
+          const callId = 'mock-write-file-before-error';
+          const fileName = 'Golf.html';
+          setTimeout(() => emitMockEvent('agent:text_chunk', {
+            session_id: sessionId,
+            text: 'Writing the requested file before validating the final response. ',
+          }), 20);
+          setTimeout(() => emitMockEvent('agent:tool_call', {
+            session_id: sessionId,
+            call_id: callId,
+            tool_name: 'write_file',
+            tool_input_json: JSON.stringify({ path: fileName, content: '<!doctype html><title>Golf</title>' }),
+          }), 40);
+          setTimeout(() => {
+            window.__MORE_AI_E2E_CREATED_FILES__ = Array.from(new Set([
+              ...(window.__MORE_AI_E2E_CREATED_FILES__ ?? []),
+              fileName,
+            ]));
+            emitMockEvent('agent:tool_result', {
+              session_id: sessionId,
+              call_id: callId,
+              result_preview: `Wrote ${fileName}`,
+              truncated: false,
+              is_error: false,
+            });
+          }, 80);
+          setTimeout(() => emitMockEvent('agent:error', {
+            session_id: sessionId,
+            message: 'Ollama native chat HTTP 400 Bad Request: Value looks like object, but cannot find closing symbol',
+          }), 130);
+          return null;
+        }
+        if (/routing-matrix-agent-plain-html/i.test(prompt)) {
+          setTimeout(() => emitMockEvent('agent:text_chunk', {
+            session_id: sessionId,
+            text:
+              'I will create the requested page.\n\n' +
+              '```html\n' +
+              '<!DOCTYPE html>\n' +
+              '<html lang="en">\n' +
+              '<head><meta charset="UTF-8"><title>Basketball</title></head>\n' +
+              '<body><main><h1>Basketball Rules</h1><p>A polished basketball guide.</p></main></body>\n' +
+              '</html>\n' +
+              '```\n',
+          }), 20);
+          setTimeout(() => emitMockEvent('agent:done', {
+            session_id: sessionId,
+            tool_calls_made: 0,
+            turns_made: 1,
+            total_input_tokens: 80,
+            total_output_tokens: 120,
+          }), 80);
+          return null;
+        }
         setTimeout(() => emitMockEvent('agent:text_chunk', {
           session_id: sessionId,
           text: 'Mock agent started and is waiting for a safe checkpoint. ',
@@ -1557,6 +1941,9 @@ export function mockTauriIPC() {
         window.__MORE_AI_E2E_PENDING_CMD_SESSION__ = undefined;
         return null;
       }
+      case 'respond_to_write_confirm':
+      case 'respond_to_tool_approval':
+        return null;
       case 'execute_conductor_session':
         assertNoMoneySafeModels(cmd, args);
         window.__MORE_AI_E2E_CONDUCTOR_CALL__ = args;
@@ -1592,6 +1979,8 @@ export function mockTauriIPC() {
           status: 'completed',
         };
       case 'cancel_agent_loop':
+        recordInvoke(cmd, args, []);
+        return null;
       case 'inject_agent_message':
         return null;
       case 'get_model_domain_profile':

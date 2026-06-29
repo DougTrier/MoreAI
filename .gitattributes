@@ -1,0 +1,2 @@
+# Keep SQLx migration checksums stable across Windows and Git clients.
+src-tauri/migrations/*.sql text eol=lf

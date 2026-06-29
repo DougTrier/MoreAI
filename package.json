@@ -1,7 +1,7 @@
 {
   "name": "tauri-app",
   "private": true,
-  "version": "1.0.8",
+  "version": "1.10.0",
   "type": "module",
   "scripts": {
     "dev": "node scripts/clear-dev-ports.cjs",
@@ -56,6 +56,7 @@
     "test:external-apps": "node scripts/test_external_apps_contract.cjs",
     "test:offline-export": "node scripts/test_offline_export_contract.cjs",
     "test:curated-model-manifest": "node scripts/test_curated_model_manifest_contract.cjs",
+    "test:governance-pack": "node scripts/test_governance_pack_contract.cjs",
     "test:runtime-dependencies": "node scripts/test_runtime_dependency_contract.cjs",
     "test:enterprise-secret-redaction": "node scripts/test_enterprise_secret_redaction_contract.cjs",
     "test:local-model-inventory": "node scripts/test_local_model_inventory_contract.cjs",
@@ -77,6 +78,8 @@
     "e2e:first-run-onboarding": "playwright test e2e/first-run-onboarding.spec.ts",
     "e2e:dugbee-first-experience": "playwright test --config=playwright.full-traversal.config.ts e2e/dugbee-first-experience.spec.ts",
     "e2e:model-selection": "playwright test e2e/model-selection-matrix.spec.ts",
+    "e2e:ide-complete-audit": "playwright test ide-complete-audit.spec.ts",
+    "e2e:ide-model-routing": "playwright test ide-model-routing-matrix.spec.ts",
     "e2e:ide-release-blockers": "playwright test e2e/ide-release-blockers.spec.ts",
     "e2e:ide-world-class": "playwright test e2e/ide-world-class-layout.spec.ts",
     "e2e:full-traversal": "playwright test --config=playwright.full-traversal.config.ts full-ui-traversal.spec.ts",

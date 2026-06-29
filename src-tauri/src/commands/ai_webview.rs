@@ -11,13 +11,14 @@
 
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tauri::webview::PageLoadEvent;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 use url::Url;
 use uuid::Uuid;
 
 const WEBVIEW_LABEL: &str = "ai-webview-browser";
+const WEBVIEW_TAB_LABEL_PREFIX: &str = "ai-webview-browser-tab-";
 const COE_DOCK_ELEMENT_ID: &str = "more-ai-coe-webview-dock";
 const COE_DOCK_SCRIPT: &str = r#"(function() {
     try {
@@ -71,6 +72,7 @@ pub enum ControlState {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WebviewStatus {
+    pub tab_id: Option<String>,
     pub current_url: String,
     pub title: String,
     pub is_loading: bool,
@@ -82,6 +84,7 @@ pub struct WebviewStatus {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WebviewNavigationEvent {
+    pub tab_id: Option<String>,
     pub url: String,
     pub title: String,
     pub is_https: bool,
@@ -89,11 +92,13 @@ pub struct WebviewNavigationEvent {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WebviewTitleEvent {
+    pub tab_id: Option<String>,
     pub title: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WebviewPageLoadedEvent {
+    pub tab_id: Option<String>,
     pub url: String,
     pub title: String,
     pub is_https: bool,
@@ -124,7 +129,12 @@ impl AiWebViewState {
     }
 
     fn snapshot(&self) -> WebviewStatus {
+        self.snapshot_for_tab(None)
+    }
+
+    fn snapshot_for_tab(&self, tab_id: Option<String>) -> WebviewStatus {
         WebviewStatus {
+            tab_id,
             current_url: self.current_url.clone(),
             title: self.title.clone(),
             is_loading: self.is_loading,
@@ -140,6 +150,58 @@ pub type SharedAiWebViewState = Arc<Mutex<AiWebViewState>>;
 
 pub fn new_shared_state() -> SharedAiWebViewState {
     Arc::new(Mutex::new(AiWebViewState::new()))
+}
+
+fn normalize_tab_id(tab_id: Option<&str>) -> Option<String> {
+    let raw = tab_id?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+
+    let mut sanitized = String::with_capacity(raw.len().min(64));
+    for ch in raw.chars().take(64) {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            sanitized.push(ch);
+        } else {
+            sanitized.push('-');
+        }
+    }
+
+    if sanitized.is_empty() {
+        None
+    } else {
+        Some(sanitized)
+    }
+}
+
+fn webview_label_for_tab(tab_id: Option<&str>) -> String {
+    normalize_tab_id(tab_id)
+        .map(|id| format!("{WEBVIEW_TAB_LABEL_PREFIX}{id}"))
+        .unwrap_or_else(|| WEBVIEW_LABEL.to_string())
+}
+
+fn hide_inactive_browser_windows(app: &AppHandle, active_label: &str) {
+    for (label, window) in app.webview_windows() {
+        let is_ai_browser = label == WEBVIEW_LABEL || label.starts_with(WEBVIEW_TAB_LABEL_PREFIX);
+        if is_ai_browser && label != active_label {
+            let _ = window.hide();
+        }
+    }
+}
+
+fn show_active_browser_window(
+    app: &AppHandle,
+    label: &str,
+    browser: &tauri::WebviewWindow,
+) -> Result<(), String> {
+    hide_inactive_browser_windows(app, label);
+    browser
+        .show()
+        .map_err(|e| format!("Failed to show AI WebView window: {e}"))?;
+    browser
+        .set_focus()
+        .map_err(|e| format!("Failed to focus AI WebView window: {e}"))?;
+    Ok(())
 }
 
 pub fn normalize_url(raw: &str) -> Result<Url, String> {
@@ -188,11 +250,12 @@ fn inject_coe_dock(window: &tauri::WebviewWindow) {
     let _ = window.eval(COE_DOCK_SCRIPT);
 }
 
-fn emit_navigation(app: &AppHandle, url: &Url, title: impl Into<String>) {
+fn emit_navigation(app: &AppHandle, url: &Url, title: impl Into<String>, tab_id: Option<&str>) {
     let title = title.into();
     let _ = app.emit(
         "webview:navigation_committed",
         WebviewNavigationEvent {
+            tab_id: normalize_tab_id(tab_id),
             url: url.to_string(),
             title,
             is_https: url.scheme() == "https",
@@ -214,9 +277,13 @@ fn emit_navigation(app: &AppHandle, url: &Url, title: impl Into<String>) {
 pub fn ensure_browser_window(
     app: &AppHandle,
     initial_url: Url,
+    tab_id: Option<&str>,
 ) -> Result<tauri::WebviewWindow, String> {
+    let tab_id = normalize_tab_id(tab_id);
+    let label = webview_label_for_tab(tab_id.as_deref());
+
     // Return existing window without touching visibility.
-    if let Some(existing) = app.get_webview_window(WEBVIEW_LABEL) {
+    if let Some(existing) = app.get_webview_window(&label) {
         return Ok(existing);
     }
 
@@ -235,57 +302,113 @@ pub fn ensure_browser_window(
         .unwrap_or((120.0, 60.0));
 
     let app_for_nav = app.clone();
+    let app_for_new_window = app.clone();
     let app_for_title = app.clone();
     let app_for_load = app.clone();
+    let nav_tab_id = tab_id.clone();
+    let new_window_tab_id = tab_id.clone();
+    let title_tab_id = tab_id.clone();
+    let load_tab_id = tab_id.clone();
+    let label_for_new_window = label.clone();
 
-    WebviewWindowBuilder::new(
-        app,
-        WEBVIEW_LABEL,
-        WebviewUrl::External(initial_url.clone()),
-    )
-    .title("AI Web — More AI")
-    .inner_size(1120.0, 760.0)
-    .min_inner_size(900.0, 620.0)
-    .resizable(true)
-    .position(pop_x, pop_y) // beside the main window, not centered on top of it
-    .visible(false) // shown explicitly by webview_navigate
-    .on_navigation(move |url| {
-        if validate_url_policy(url).is_ok() {
-            emit_navigation(&app_for_nav, url, "Loading…");
-            true
-        } else {
-            let _ = app_for_nav.emit(
-                "webview:navigation_blocked",
-                WebviewNavigationEvent {
-                    url: url.to_string(),
-                    title: "Navigation blocked".to_string(),
-                    is_https: url.scheme() == "https",
+    WebviewWindowBuilder::new(app, &label, WebviewUrl::External(initial_url.clone()))
+        .title("AI Web — More AI")
+        .inner_size(1120.0, 760.0)
+        .min_inner_size(900.0, 620.0)
+        .resizable(true)
+        .position(pop_x, pop_y) // beside the main window, not centered on top of it
+        .visible(false) // shown explicitly by webview_navigate
+        .on_navigation(move |url| {
+            if validate_url_policy(url).is_ok() {
+                emit_navigation(&app_for_nav, url, "Loading...", nav_tab_id.as_deref());
+                true
+            } else {
+                let _ = app_for_nav.emit(
+                    "webview:navigation_blocked",
+                    WebviewNavigationEvent {
+                        tab_id: nav_tab_id.clone(),
+                        url: url.to_string(),
+                        title: "Navigation blocked".to_string(),
+                        is_https: url.scheme() == "https",
+                    },
+                );
+                false
+            }
+        })
+        .on_new_window(move |url, _features| {
+            if validate_url_policy(&url).is_err() {
+                let _ = app_for_new_window.emit(
+                    "webview:navigation_blocked",
+                    WebviewNavigationEvent {
+                        url: url.to_string(),
+                        tab_id: new_window_tab_id.clone(),
+                        title: "Navigation blocked".to_string(),
+                        is_https: url.scheme() == "https",
+                    },
+                );
+                return NewWindowResponse::Deny;
+            }
+
+            emit_navigation(
+                &app_for_new_window,
+                &url,
+                "Loading...",
+                new_window_tab_id.as_deref(),
+            );
+            if let Some(browser) = app_for_new_window.get_webview_window(&label_for_new_window) {
+                if let Err(err) = browser.navigate(url.clone()) {
+                    let _ = app_for_new_window.emit(
+                        "webview:navigation_blocked",
+                        WebviewNavigationEvent {
+                            url: url.to_string(),
+                            tab_id: new_window_tab_id.clone(),
+                            title: format!("New-window redirect failed: {err}"),
+                            is_https: url.scheme() == "https",
+                        },
+                    );
+                }
+            } else {
+                let _ = app_for_new_window.emit(
+                    "webview:navigation_blocked",
+                    WebviewNavigationEvent {
+                        url: url.to_string(),
+                        tab_id: new_window_tab_id.clone(),
+                        title: "Browser window missing".to_string(),
+                        is_https: url.scheme() == "https",
+                    },
+                );
+            }
+
+            NewWindowResponse::Deny
+        })
+        .on_document_title_changed(move |_window, title| {
+            let _ = app_for_title.emit(
+                "webview:title_changed",
+                WebviewTitleEvent {
+                    tab_id: title_tab_id.clone(),
+                    title,
                 },
             );
-            false
-        }
-    })
-    .on_document_title_changed(move |_window, title| {
-        let _ = app_for_title.emit("webview:title_changed", WebviewTitleEvent { title });
-    })
-    .on_page_load(move |window, payload| {
-        if matches!(payload.event(), PageLoadEvent::Finished) {
-            let url = window.url().unwrap_or_else(|_| payload.url().clone());
-            let title = window
-                .title()
-                .unwrap_or_else(|_| "Untitled page".to_string());
-            inject_coe_dock(&window);
-            let event = WebviewPageLoadedEvent {
-                url: url.to_string(),
-                title: title.clone(),
-                is_https: url.scheme() == "https",
-            };
-            let _ = app_for_load.emit("webview:page_loaded", event);
-            emit_navigation(&app_for_load, &url, title);
-        }
-    })
-    .build()
-    .map_err(|e| format!("Failed to create AI WebView window: {e}"))
+        })
+        .on_page_load(move |window, payload| {
+            if matches!(payload.event(), PageLoadEvent::Finished) {
+                let url = window.url().unwrap_or_else(|_| payload.url().clone());
+                let title = window
+                    .title()
+                    .unwrap_or_else(|_| "Untitled page".to_string());
+                inject_coe_dock(&window);
+                let event = WebviewPageLoadedEvent {
+                    tab_id: load_tab_id.clone(),
+                    url: url.to_string(),
+                    title: title.clone(),
+                    is_https: url.scheme() == "https",
+                };
+                let _ = app_for_load.emit("webview:page_loaded", event);
+                emit_navigation(&app_for_load, &url, title, load_tab_id.as_deref());
+            }
+        })
+        .build()
+        .map_err(|e| format!("Failed to create AI WebView window: {e}"))
 }
 
 #[tauri::command]
@@ -299,17 +422,19 @@ pub async fn webview_get_status(
 pub async fn webview_navigate(
     app: AppHandle,
     url: String,
+    tab_id: Option<String>,
     state: tauri::State<'_, SharedAiWebViewState>,
 ) -> Result<WebviewStatus, String> {
     let parsed = normalize_url(&url)?;
-    let browser = ensure_browser_window(&app, parsed.clone())?;
+    let normalized_tab_id = normalize_tab_id(tab_id.as_deref());
+    let label = webview_label_for_tab(normalized_tab_id.as_deref());
+    let browser = ensure_browser_window(&app, parsed.clone(), normalized_tab_id.as_deref())?;
     browser
         .navigate(parsed.clone())
         .map_err(|e| format!("Navigation failed: {e}"))?;
     // Show and focus the window here — webview_navigate is only called when the user
     // is actively on the AI Web tab, so showing is always correct at this point.
-    let _ = browser.show();
-    let _ = browser.set_focus();
+    show_active_browser_window(&app, &label, &browser)?;
 
     let mut guard = state.lock().await;
     guard.current_url = parsed.to_string();
@@ -317,57 +442,69 @@ pub async fn webview_navigate(
     guard.is_loading = true;
     guard.is_https = parsed.scheme() == "https";
     guard.browser_window_created = true;
-    Ok(guard.snapshot())
+    Ok(guard.snapshot_for_tab(normalized_tab_id))
 }
 
 #[tauri::command]
 pub async fn webview_go_back(
     app: AppHandle,
+    tab_id: Option<String>,
     state: tauri::State<'_, SharedAiWebViewState>,
 ) -> Result<WebviewStatus, String> {
+    let normalized_tab_id = normalize_tab_id(tab_id.as_deref());
+    let label = webview_label_for_tab(normalized_tab_id.as_deref());
     let browser = app
-        .get_webview_window(WEBVIEW_LABEL)
+        .get_webview_window(&label)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+    show_active_browser_window(&app, &label, &browser)?;
     browser
         // Injects a static browser-history command; no user or AI input.
         .eval("history.back();")
         .map_err(|e| format!("Back navigation failed: {e}"))?;
     let mut guard = state.lock().await;
     guard.is_loading = true;
-    Ok(guard.snapshot())
+    Ok(guard.snapshot_for_tab(normalized_tab_id))
 }
 
 #[tauri::command]
 pub async fn webview_go_forward(
     app: AppHandle,
+    tab_id: Option<String>,
     state: tauri::State<'_, SharedAiWebViewState>,
 ) -> Result<WebviewStatus, String> {
+    let normalized_tab_id = normalize_tab_id(tab_id.as_deref());
+    let label = webview_label_for_tab(normalized_tab_id.as_deref());
     let browser = app
-        .get_webview_window(WEBVIEW_LABEL)
+        .get_webview_window(&label)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+    show_active_browser_window(&app, &label, &browser)?;
     browser
         // Injects a static browser-history command; no user or AI input.
         .eval("history.forward();")
         .map_err(|e| format!("Forward navigation failed: {e}"))?;
     let mut guard = state.lock().await;
     guard.is_loading = true;
-    Ok(guard.snapshot())
+    Ok(guard.snapshot_for_tab(normalized_tab_id))
 }
 
 #[tauri::command]
 pub async fn webview_reload(
     app: AppHandle,
+    tab_id: Option<String>,
     state: tauri::State<'_, SharedAiWebViewState>,
 ) -> Result<WebviewStatus, String> {
+    let normalized_tab_id = normalize_tab_id(tab_id.as_deref());
+    let label = webview_label_for_tab(normalized_tab_id.as_deref());
     let browser = app
-        .get_webview_window(WEBVIEW_LABEL)
+        .get_webview_window(&label)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
+    show_active_browser_window(&app, &label, &browser)?;
     browser
         .reload()
         .map_err(|e| format!("Reload failed: {e}"))?;
     let mut guard = state.lock().await;
     guard.is_loading = true;
-    Ok(guard.snapshot())
+    Ok(guard.snapshot_for_tab(normalized_tab_id))
 }
 
 /// Programmatically hide the AI WebView pop-out window.
@@ -376,8 +513,19 @@ pub async fn webview_reload(
 ///
 /// Always returns Ok — callers must not rely on errors to detect visibility state.
 #[tauri::command]
-pub async fn webview_hide_browser(app: AppHandle) -> Result<(), String> {
-    if let Some(w) = app.get_webview_window(WEBVIEW_LABEL) {
+pub async fn webview_hide_browser(app: AppHandle, tab_id: Option<String>) -> Result<(), String> {
+    if tab_id.as_deref().is_none() {
+        for (label, window) in app.webview_windows() {
+            if label == WEBVIEW_LABEL || label.starts_with(WEBVIEW_TAB_LABEL_PREFIX) {
+                let _ = window.hide();
+            }
+        }
+        return Ok(());
+    }
+
+    let normalized_tab_id = normalize_tab_id(tab_id.as_deref());
+    let label = webview_label_for_tab(normalized_tab_id.as_deref());
+    if let Some(w) = app.get_webview_window(&label) {
         let _ = w.hide(); // ignore error — window may already be hidden
     }
     Ok(())
@@ -386,13 +534,13 @@ pub async fn webview_hide_browser(app: AppHandle) -> Result<(), String> {
 /// Programmatically show and focus the AI WebView pop-out window.
 /// No-op if the window was never opened.
 #[tauri::command]
-pub async fn webview_show_browser(app: AppHandle) -> Result<(), String> {
-    if let Some(w) = app.get_webview_window(WEBVIEW_LABEL) {
-        w.show()
-            .map_err(|e| format!("Failed to show AI WebView window: {e}"))?;
-        w.set_focus()
-            .map_err(|e| format!("Failed to focus AI WebView window: {e}"))?;
-    }
+pub async fn webview_show_browser(app: AppHandle, tab_id: Option<String>) -> Result<(), String> {
+    let normalized_tab_id = normalize_tab_id(tab_id.as_deref());
+    let label = webview_label_for_tab(normalized_tab_id.as_deref());
+    let Some(w) = app.get_webview_window(&label) else {
+        return Err("AI WebView is not open yet.".to_string());
+    };
+    show_active_browser_window(&app, &label, &w)?;
     Ok(())
 }
 
@@ -658,9 +806,12 @@ pub struct InteractiveElementsResult {
 pub async fn webview_find_elements(
     app: AppHandle,
     selector: String,
+    tab_id: Option<String>,
 ) -> Result<Vec<ElementInfo>, String> {
+    let normalized_tab_id = normalize_tab_id(tab_id.as_deref());
+    let label = webview_label_for_tab(normalized_tab_id.as_deref());
     let browser = app
-        .get_webview_window(WEBVIEW_LABEL)
+        .get_webview_window(&label)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
 
     let selector_json = serde_json::to_string(&selector).unwrap_or_default();
@@ -707,9 +858,14 @@ pub async fn webview_find_elements(
 
 /// Get all visible text content from the page, stripped of scripts and styles.
 #[tauri::command]
-pub async fn webview_get_page_text(app: AppHandle) -> Result<PageTextResult, String> {
+pub async fn webview_get_page_text(
+    app: AppHandle,
+    tab_id: Option<String>,
+) -> Result<PageTextResult, String> {
+    let normalized_tab_id = normalize_tab_id(tab_id.as_deref());
+    let label = webview_label_for_tab(normalized_tab_id.as_deref());
     let browser = app
-        .get_webview_window(WEBVIEW_LABEL)
+        .get_webview_window(&label)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
 
     let js = r#"(function() {
@@ -780,7 +936,7 @@ pub async fn webview_get_page_text(app: AppHandle) -> Result<PageTextResult, Str
 /// Opens the browser window if not already open.
 pub async fn agent_webview_navigate(app: &AppHandle, url: &str) -> Result<String, String> {
     let parsed = normalize_url(url)?;
-    let browser = ensure_browser_window(app, parsed.clone())?;
+    let browser = ensure_browser_window(app, parsed.clone(), None)?;
     browser
         .navigate(parsed.clone())
         .map_err(|e| format!("Navigation failed: {e}"))?;
@@ -900,9 +1056,14 @@ pub async fn webview_screenshot(_app: AppHandle) -> Result<String, String> {
 
 /// Return all interactive elements visible in the viewport.
 #[tauri::command]
-pub async fn webview_get_interactive_elements(app: AppHandle) -> Result<String, String> {
+pub async fn webview_get_interactive_elements(
+    app: AppHandle,
+    tab_id: Option<String>,
+) -> Result<String, String> {
+    let normalized_tab_id = normalize_tab_id(tab_id.as_deref());
+    let label = webview_label_for_tab(normalized_tab_id.as_deref());
     let browser = app
-        .get_webview_window(WEBVIEW_LABEL)
+        .get_webview_window(&label)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
 
     let js = r#"(function() {
@@ -950,12 +1111,15 @@ pub async fn webview_execute_script(
     app: AppHandle,
     script: String,
     developer_mode: bool,
+    tab_id: Option<String>,
 ) -> Result<String, String> {
     if !developer_mode {
         return Err("webview_execute_script requires developer_mode=true. This prevents agents from injecting arbitrary scripts without user awareness.".to_string());
     }
+    let normalized_tab_id = normalize_tab_id(tab_id.as_deref());
+    let label = webview_label_for_tab(normalized_tab_id.as_deref());
     let browser = app
-        .get_webview_window(WEBVIEW_LABEL)
+        .get_webview_window(&label)
         .ok_or_else(|| "AI WebView is not open yet.".to_string())?;
     // script is user/developer supplied and not sanitized; developer_mode=true is the explicit allowlist gate.
     eval_get_result(&app, &browser, &script).await

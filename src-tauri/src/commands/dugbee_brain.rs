@@ -3705,7 +3705,7 @@ pub async fn dugbee_start_local_brain(
     match brain_id.as_str() {
         "bitnet" => {
             // Reuse the existing BitNet server command — idempotent if already running
-            crate::commands::bitnet_server::start_bitnet_server(app, None, None).await
+            crate::commands::bitnet_server::start_bitnet_server(app, None, None, None).await
         }
         id if is_ollama_brain_id(id) => {
             // Ollama manages its own process; if the model appeared in /api/tags it's

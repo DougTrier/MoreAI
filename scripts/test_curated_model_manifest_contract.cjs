@@ -113,6 +113,16 @@ assert.equal(
   'DeepSeek Coder V2 should remain visible as fallback-capable for IDE work',
 );
 assert.equal(
+  byId.get('granite4.1-8b').tool_calling_status,
+  'more_ai_tested',
+  'Granite 4.1 8B must be surfaced as the tested local IDE Agent recommendation',
+);
+assert.equal(
+  byId.get('granite4.1-8b').capability_matrix.native_tool_calling.confidence,
+  'more_ai_tested',
+  'Granite 4.1 8B native tool calling must carry More AI tested confidence',
+);
+assert.equal(
   byId.get('flux1-schnell').capability_matrix.image_generation.status,
   'supported',
   'FLUX.1 Schnell must remain classified as image generation',
@@ -121,6 +131,11 @@ assert.equal(
   byId.get('cogvideox-5b').capability_matrix.video_generation.status,
   'supported',
   'CogVideoX must remain classified as video generation',
+);
+assert.equal(
+  byId.get('wan2.2-ti2v-5b').capability_matrix.video_generation.status,
+  'supported',
+  'Wan 2.2 TI2V 5B must be classified as the modern beginner video recommendation',
 );
 assert.equal(
   byId.get('musicgen-small').capability_matrix.music_generation.status,
@@ -133,6 +148,10 @@ assert.match(tauriConf, /model_manifest\.fallback\.json/, 'Tauri config must bun
 
 const releaseScript = read('scripts/build-release.ps1');
 assert.match(releaseScript, /model_manifest\.fallback\.json/, 'release build must include the fallback manifest');
+
+const beginnerSeedMigration = read('src-tauri/migrations/0318_seed_beginner_local_model_recommendations.sql');
+assert.match(beginnerSeedMigration, /granite4\.1-8b/, 'beginner seed migration must insert Granite 4.1 8B');
+assert.match(beginnerSeedMigration, /wan2\.2-ti2v-5b/, 'beginner seed migration must insert Wan 2.2 TI2V 5B');
 
 const rust = read('src-tauri/src/commands/catalogue.rs');
 assert.match(rust, /struct ManifestModelMeta/, 'catalogue backend must define manifest metadata');

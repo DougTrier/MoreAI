@@ -725,7 +725,7 @@ async fn ensure_bitnet_for_colosseum(
         Some(local_name)
     };
 
-    crate::commands::bitnet_server::start_bitnet_server(app.clone(), local_name, None).await
+    crate::commands::bitnet_server::start_bitnet_server(app.clone(), local_name, None, None).await
 }
 
 async fn call_ollama(endpoint_url: &str, model_name: &str, prompt: &str) -> Result<String, String> {

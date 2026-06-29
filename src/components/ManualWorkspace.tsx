@@ -18,7 +18,8 @@ async function loadManualBody(lang: string): Promise<Record<string, string>> {
   if (MANUAL_BODIES[lang]) return MANUAL_BODIES[lang];
   try {
     const mod = await import(`../i18n/manual_body_${lang}.json`);
-    MANUAL_BODIES[lang] = mod.default ?? mod;
+    const body = mod.default ?? mod;
+    MANUAL_BODIES[lang] = lang === 'en' ? body : { ...(await loadManualBody('en')), ...body };
   } catch {
     MANUAL_BODIES[lang] = lang === 'en' ? {} : await loadManualBody('en');
   }

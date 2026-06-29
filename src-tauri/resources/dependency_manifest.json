@@ -79,22 +79,7 @@
       "setup_action": "start_bee_tts_server",
       "repair_action": "start_bee_tts_server",
       "license_notes": "Voice engine and model licenses vary by selected voice asset.",
-      "missing_user_message": "Start or repair DugBee Local TTS so the polished voice is available before fallback speech."
-    },
-    {
-      "id": "web_speech_fallback",
-      "label": "Browser Speech Fallback",
-      "kind": "voice_fallback",
-      "category": "voice",
-      "ownership_mode": "host_platform",
-      "ownership_label": "Host platform fallback",
-      "bundled": true,
-      "managed": false,
-      "required_for": ["emergency TTS fallback"],
-      "setup_action": null,
-      "repair_action": null,
-      "license_notes": "Uses the OS/browser speech synthesis voices available to the WebView.",
-      "missing_user_message": "No setup action is needed; this fallback is only used when local TTS is unavailable."
+      "missing_user_message": "Start or repair DugBee Local TTS so polished spoken replies are available."
     },
     {
       "id": "ffmpeg_media_tools",

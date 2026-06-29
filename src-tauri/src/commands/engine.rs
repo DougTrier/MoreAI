@@ -1192,6 +1192,42 @@ pub async fn execute_prompt(
     // A cancel_model(session_id:effective_id) call between the session token
     // registration and the per-model token registration found no per-model token
     // and silently no-op'd. Fix: all token registrations happen in ONE lock scope.
+    let llama_cpp_model_names: Vec<String> = models_to_run
+        .iter()
+        .filter(|m| matches!(m.provider_type.as_str(), "llama_cpp" | "bitnet"))
+        .map(|m| m.model_name.clone())
+        .collect();
+    if let Some(local_name) = llama_cpp_model_names.first() {
+        if llama_cpp_model_names.len() > 1 {
+            emit_exec_trace(
+                &app,
+                "Managed llama.cpp startup requested for multiple local GGUF models; More AI will start the first selected model for this run.",
+            );
+        }
+        if let Err(e) = crate::commands::bitnet_server::start_bitnet_server(
+            app.clone(),
+            Some(local_name.clone()),
+            None,
+            None,
+        )
+        .await
+        {
+            let msg = format!("llama.cpp local runtime could not start for '{local_name}': {e}");
+            emit_exec_trace(&app, &msg);
+            return Err(msg);
+        }
+        let actual_endpoint = format!(
+            "http://127.0.0.1:{}/v1",
+            crate::commands::bitnet_server::actual_port()
+        );
+        for model in models_to_run
+            .iter_mut()
+            .filter(|m| matches!(m.provider_type.as_str(), "llama_cpp" | "bitnet"))
+        {
+            model.endpoint_url = actual_endpoint.clone();
+        }
+    }
+
     let cancel_token = CancellationToken::new();
 
     // 4. Spawn independent Tokio tasks

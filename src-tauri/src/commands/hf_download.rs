@@ -148,6 +148,10 @@ pub async fn download_bitnet_gguf(
         .await
         .unwrap_or_default();
     let hf_token: Option<String> = if raw.is_empty() { None } else { Some(raw) };
+    let has_hf_token = hf_token
+        .as_ref()
+        .map(|token| !token.trim().is_empty())
+        .unwrap_or(false);
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(7200))
@@ -171,10 +175,7 @@ pub async fn download_bitnet_gguf(
     // 401/403 = invalid/missing token; 404 = valid token but license not yet accepted
     // HF returns 404 (not 403) for gated repos to mask their existence from non-authorised callers
     if matches!(resp.status().as_u16(), 401 | 403 | 404) {
-        let msg = format!(
-            "Gated model — accept the license at huggingface.co/{} then add your HF token in Settings → Services → HuggingFace Token.",
-            hf_repo
-        );
+        let msg = hf_auth_error_message(&hf_repo, None, has_hf_token);
         emit(&msg, 0.0, false, Some(msg.clone()));
         return Err(msg);
     }
@@ -253,10 +254,7 @@ pub async fn download_bitnet_gguf(
     })?;
 
     if matches!(dl_resp.status().as_u16(), 401 | 403 | 404) {
-        let msg = format!(
-            "Gated model — accept the license at huggingface.co/{} then add your HF token in Settings → Services → HuggingFace Token.",
-            hf_repo
-        );
+        let msg = hf_auth_error_message(&hf_repo, Some(&target.rfilename), has_hf_token);
         emit(&msg, 0.0, false, Some(msg.clone()));
         return Err(msg);
     }
@@ -422,6 +420,27 @@ fn emit_error(app: &AppHandle, model_id: &str, msg: String) {
     );
 }
 
+fn hf_auth_error_message(repo_id: &str, filename: Option<&str>, has_token: bool) -> String {
+    if has_token {
+        if let Some(file) = filename {
+            format!(
+                "Hugging Face rejected the saved token for '{}' while downloading '{}'. Open https://huggingface.co/{} with the same account, accept any model terms, confirm the token has read access, then retry.",
+                repo_id, file, repo_id
+            )
+        } else {
+            format!(
+                "Hugging Face rejected the saved token for '{}'. Open https://huggingface.co/{} with the same account, accept any model terms, confirm the token has read access, then retry.",
+                repo_id, repo_id
+            )
+        }
+    } else {
+        format!(
+            "'{}' requires a Hugging Face token. Save it in Settings -> Services -> HuggingFace Access Token, then retry.",
+            repo_id
+        )
+    }
+}
+
 // ── Command ───────────────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -436,6 +455,10 @@ pub async fn download_hf_model(
         .await
         .unwrap_or_default();
     let hf_token: Option<String> = if raw.is_empty() { None } else { Some(raw) };
+    let has_hf_token = hf_token
+        .as_ref()
+        .map(|token| !token.trim().is_empty())
+        .unwrap_or(false);
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(7200))
         .user_agent("MoreAI/1.0 (HuggingFace downloader)")
@@ -455,10 +478,7 @@ pub async fn download_hf_model(
         .map_err(|e| format!("Cannot reach Hugging Face: {}", e))?;
 
     if resp.status() == 401 || resp.status() == 403 {
-        let msg = format!(
-            "'{}' is a gated model. Accept the license on huggingface.co and add your HF token in Settings → Services.",
-            repo_id
-        );
+        let msg = hf_auth_error_message(&repo_id, None, has_hf_token);
         emit_error(&app, &model_id, msg.clone());
         return Err(msg);
     }
@@ -557,10 +577,7 @@ pub async fn download_hf_model(
         })?;
 
         if dl_resp.status() == 401 || dl_resp.status() == 403 {
-            let msg = format!(
-                "'{}' requires a Hugging Face token. Add it in Settings → Services.",
-                repo_id
-            );
+            let msg = hf_auth_error_message(&repo_id, Some(&file.rfilename), has_hf_token);
             emit_error(&app, &model_id, msg.clone());
             return Err(msg);
         }
