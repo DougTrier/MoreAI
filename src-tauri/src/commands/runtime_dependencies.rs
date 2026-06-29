@@ -330,15 +330,25 @@ async fn resolve_dependency_status(
             };
         }
         "playwright_browsers" => {
-            detected_path = find_resource_path(app, "playwright_browsers.zip");
+            let bundled_zip = find_resource_path(app, "playwright_browsers.zip");
+            let supplemental_dir = app
+                .path()
+                .app_data_dir()
+                .ok()
+                .map(|p| p.join("playwright_browsers"))
+                .filter(|p| p.exists());
+            detected_path = bundled_zip.clone().or(supplemental_dir.clone());
             installed = detected_path.is_some();
             status = if installed {
                 "ready".into()
             } else {
                 "missing".into()
             };
-            details = if installed {
+            details = if bundled_zip.is_some() {
                 "Bundled browser automation runtime is available for offline bridge checks.".into()
+            } else if supplemental_dir.is_some() {
+                "Supplemental browser automation runtime is installed in the More AI app data folder."
+                    .into()
             } else {
                 entry.missing_user_message.clone()
             };
