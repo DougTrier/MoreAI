@@ -124,25 +124,43 @@ fn copy_exact(input: &mut File, output: &mut File, mut remaining: u64) -> io::Re
 }
 
 fn expand_archive(zip_path: &Path, destination: &Path) -> Result<(), String> {
+    if !zip_path.exists() {
+        return Err(format!(
+            "Temporary supplemental payload zip was not created: {}",
+            zip_path.display()
+        ));
+    }
+
+    let command = format!(
+        "Expand-Archive -LiteralPath {} -DestinationPath {} -Force",
+        powershell_single_quoted_path(zip_path),
+        powershell_single_quoted_path(destination)
+    );
+
     let status = Command::new("powershell.exe")
         .arg("-NoProfile")
         .arg("-ExecutionPolicy")
         .arg("Bypass")
         .arg("-Command")
-        .arg("Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force")
-        .arg(zip_path)
-        .arg(destination)
+        .arg(&command)
         .status()
         .map_err(|err| format!("Could not start PowerShell extraction: {err}"))?;
 
     if !status.success() {
         return Err(format!(
-            "PowerShell extraction exited with code {:?}",
-            status.code()
+            "PowerShell extraction exited with code {:?} while expanding {} to {}",
+            status.code(),
+            zip_path.display(),
+            destination.display()
         ));
     }
 
     Ok(())
+}
+
+fn powershell_single_quoted_path(path: &Path) -> String {
+    let escaped = path.as_os_str().to_string_lossy().replace('\'', "''");
+    format!("'{escaped}'")
 }
 
 #[cfg(windows)]

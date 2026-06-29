@@ -146,7 +146,9 @@ assert.match(supplementalScript, /supplemental_stub\.rs/, 'supplemental builder 
 assert.match(supplementalScript, /supplemental_payload\.zip/, 'supplemental builder must append a single payload zip to the installer stub');
 assert.match(supplementalScript, /MOREAI_SUPP_V1!!/, 'supplemental builder must append a trailer marker for payload extraction');
 assert.match(supplementalStub, /env::current_exe\(\)/, 'supplemental stub must extract the payload from its own EXE');
-assert.match(supplementalStub, /Expand-Archive -LiteralPath \$args\[0\] -DestinationPath \$args\[1\] -Force/, 'supplemental stub must expand the appended payload zip without internet access');
+assert.doesNotMatch(supplementalStub, /LiteralPath \$args\[0\]/, 'supplemental stub must not rely on PowerShell $args for payload extraction paths');
+assert.match(supplementalStub, /powershell_single_quoted_path/, 'supplemental stub must quote extraction paths before passing them to PowerShell');
+assert.match(supplementalStub, /Expand-Archive -LiteralPath \{\} -DestinationPath \{\} -Force/, 'supplemental stub must expand the appended payload zip without internet access');
 assert.match(supplementalStub, /install_supplemental\.ps1/, 'supplemental stub must run the staged supplemental installer script');
 assert.match(supplementalScript, /%USERPROFILE%\\\.more_ai\\bitnet_engine/, 'supplemental README must document the BitNet install location');
 assert.match(supplementalScript, /%APPDATA%\\com\.trieross\.more-ai\\playwright_browsers/, 'supplemental README must document the Playwright install location');
