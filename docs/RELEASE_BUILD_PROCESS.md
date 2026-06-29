@@ -6,7 +6,7 @@ Owner: Doug Trier / Trier OS
 
 Last updated: 2026-06-29
 
-Applies to: More AI by Trier OS v1.10.0 Windows NSIS EXE CUDA IDE rebuilds and prior v1.0.9 Windows NSIS EXE security rebuilds
+Applies to: More AI by Trier OS v1.10.0 Windows NSIS EXE local-runtime rebuilds and prior v1.0.9 Windows NSIS EXE security rebuilds
 
 ## Release Goal
 
@@ -51,8 +51,8 @@ Optional resources are bundled when present:
 
 | Resource | Behavior |
 |---|---|
-| `src-tauri\resources\bitnet_engine` | Bundled llama.cpp/BitNet server engine. When CUDA DLLs are present locally, the installer includes CUDA-capable NVIDIA support without committing the oversized DLLs to normal Git. |
-| `src-tauri\resources\playwright_browsers.zip` | Optional offline browser automation support for AI WebView/browser agent workflows. The CUDA NSIS installer skips this by default to stay under NSIS payload limits; pass `-IncludePlaywrightBrowsers` only for a separate browser-automation package. |
+| `src-tauri\resources\bitnet_engine` | Source folder for the bundled llama.cpp/BitNet server engine. The release script stages a default CPU/Vulkan-safe engine bundle. The oversized CUDA DLLs are opt-in with `-IncludeCudaBitnet` only for a separate package because Python + music + CUDA exceeds NSIS payload limits. |
+| `src-tauri\resources\playwright_browsers.zip` | Optional offline browser automation support for AI WebView/browser agent workflows. The NSIS installer skips this by default to stay under payload limits; pass `-IncludePlaywrightBrowsers` only for a separate browser-automation package. |
 | `src-tauri\resources\MicrosoftEdgeWebView2RuntimeInstallerX64.exe` | Optional explicit WebView2 installer resource. |
 | `src-tauri\resources\MicrosoftEdgeWebview2Setup.exe` | Optional explicit WebView2 setup resource. |
 | `src-tauri\resources\ffmpeg.exe` or `src-tauri\resources\ffmpeg` | Optional standalone FFmpeg binary. |
@@ -75,7 +75,7 @@ In release builds, Music Studio should use `python_music_env.zip`. Debug builds 
 ## What Is Not Bundled By Default
 
 The base installer does not bundle every large AI model weight. That is intentional.
-Ollama is packaged as a managed external runtime, not as a bundled More AI engine. More AI can discover and guide Ollama setup, while llama.cpp / BitNet when `src-tauri\resources\bitnet_engine\llama-server.exe` is available is treated as the bundled local runtime path. If the CUDA llama.cpp DLLs are present in that folder during release packaging, NVIDIA systems can use GPU offload without a separate runtime download.
+Ollama is packaged as a managed external runtime, not as a bundled More AI engine. More AI can discover and guide Ollama setup, while llama.cpp / BitNet when `src-tauri\resources\bitnet_engine\llama-server.exe` is available is treated as the bundled local runtime path. If CUDA llama.cpp DLLs are installed beside that engine, NVIDIA systems can use GPU offload; the default NSIS EXE does not carry the full CUDA DLL payload because it exceeds the installer compiler limit.
 
 Not bundled by default:
 
@@ -221,7 +221,7 @@ Installed voice acceptance must prove the packaged Bee TTS path, not a source ch
 
 Before running high-risk smoke commands, review `AV_SAFE_VERIFICATION_RUNBOOK.md`. The command-safety problem to avoid is malformed or insufficiently checked Codex-launched command lines. Do not count any antivirus-blocked, interrupted, quarantined, or malformed-command run as passing evidence. When automated smoke is unsafe, use `DUGBEE_TTS_LIVE_ACCEPTANCE_CHECKLIST.md` for manual DugBee/TTS acceptance evidence.
 
-## Current v1.10.0 CUDA IDE Rebuild Target
+## Current v1.10.0 Local IDE Rebuild Target
 
 The v1.10.0 installer is the current target for the local-runtime and IDE-routing rebuild. It should be built with:
 
@@ -229,9 +229,9 @@ The v1.10.0 installer is the current target for the local-runtime and IDE-routin
 .\scripts\build-release.ps1 -UseExistingRuntimeZips
 ```
 
-The NSIS EXE is the intended GitHub release upload. Large CUDA runtime DLLs remain local release inputs and should not be committed to normal Git history.
+The NSIS EXE is the intended GitHub release upload. Large CUDA runtime DLLs remain local optional release inputs and should not be committed to normal Git history.
 
-The CUDA-capable installer intentionally keeps `playwright_browsers.zip` out of the default EXE payload. Browser automation can still use guided setup or a separate browser pack; the app, Python runtimes, FFmpeg, DugBee resources, and llama.cpp/BitNet CUDA runtime stay bundled.
+The default installer intentionally keeps `playwright_browsers.zip` and the oversized CUDA BitNet DLLs out of the EXE payload. Browser automation and CUDA acceleration can still use guided setup or separate release packs; the app, Python runtimes, FFmpeg, DugBee resources, and llama.cpp/BitNet runtime stay bundled.
 
 ## Previous v1.0.9 Security Rebuild Artifact
 

@@ -24,7 +24,8 @@ param(
     [switch]$PythonOnly,
     [switch]$MusicOnly,
     [switch]$UseExistingRuntimeZips,
-    [switch]$IncludePlaywrightBrowsers
+    [switch]$IncludePlaywrightBrowsers,
+    [switch]$IncludeCudaBitnet
 )
 
 # Use Continue so native exe stderr does not throw in PS5.1
@@ -226,7 +227,7 @@ if ($UseExistingRuntimeZips) {
         $playwrightMode = if ($IncludePlaywrightBrowsers) {
             "will be bundled"
         } else {
-            "available; skipped by default to keep the NSIS CUDA installer under payload limits"
+            "available; skipped by default to keep the NSIS installer under payload limits"
         }
         Write-Host "      playwright_browsers.zip present ($(Get-SizeMB $PlaywrightZipOut) MB) - $playwrightMode." -ForegroundColor Green
     } else {
@@ -512,6 +513,48 @@ if (-not (Test-Path $BitNetExe)) {
     Write-Host "[6/7] BitNet engine already cached (${SizeMB} MB)." -ForegroundColor Green
 }
 
+$BitNetBundleSource = $null
+$BitNetStagingDir = "$Root\src-tauri\target\release\release-resources\bitnet_engine"
+$CudaBitNetDlls = @("ggml-cuda.dll", "cublas64_12.dll", "cublasLt64_12.dll", "cudart64_12.dll")
+if (Test-Path $BitNetExe) {
+    $stagingParent = Split-Path -Parent $BitNetStagingDir
+    New-Item -ItemType Directory -Force -Path $stagingParent | Out-Null
+    if (Test-Path $BitNetStagingDir) {
+        Remove-Item -LiteralPath $BitNetStagingDir -Recurse -Force
+    }
+    New-Item -ItemType Directory -Force -Path $BitNetStagingDir | Out-Null
+
+    $bitnetRoot = (Resolve-Path -LiteralPath $BitNetDir).Path
+    $copiedBytes = [int64]0
+    $skippedCudaBytes = [int64]0
+    $copiedCount = 0
+    $skippedCudaCount = 0
+    $bitnetFiles = Get-ChildItem -LiteralPath $BitNetDir -Recurse -File
+    foreach ($bitnetFile in $bitnetFiles) {
+        $relative = $bitnetFile.FullName.Substring($bitnetRoot.Length)
+        while ($relative.StartsWith("\") -or $relative.StartsWith("/")) {
+            $relative = $relative.Substring(1)
+        }
+        if ((-not $IncludeCudaBitnet) -and ($CudaBitNetDlls -contains $bitnetFile.Name)) {
+            $skippedCudaBytes += [int64]$bitnetFile.Length
+            $skippedCudaCount += 1
+        } else {
+            $destPath = Join-Path $BitNetStagingDir $relative
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destPath) | Out-Null
+            Copy-Item -LiteralPath $bitnetFile.FullName -Destination $destPath -Force
+            $copiedBytes += [int64]$bitnetFile.Length
+            $copiedCount += 1
+        }
+    }
+    $BitNetBundleSource = "target/release/release-resources/bitnet_engine"
+    $copiedMB = [math]::Round($copiedBytes / 1MB, 1)
+    Write-Host "      Staged BitNet release engine ($copiedCount files, ${copiedMB} MB)." -ForegroundColor Green
+    if ($skippedCudaCount -gt 0) {
+        $skippedMB = [math]::Round($skippedCudaBytes / 1MB, 1)
+        Write-Host "      Skipped CUDA BitNet DLLs by default ($skippedCudaCount files, ${skippedMB} MB). Use -IncludeCudaBitnet only for a separate oversized CUDA package." -ForegroundColor Yellow
+    }
+}
+
 # -- Step 7: Run Tauri build with resources injected via --config ------------
 # tauri.conf.json does NOT reference python_env.zip or bitnet_engine (so dev
 # mode never needs them). Write config to a temp file — PS5.1 strips quotes
@@ -520,7 +563,7 @@ Write-Host "[7/7] Running tauri build (injecting bundled resources)..." -Foregro
 Set-Location $Root
 $TempConfig = "$env:TEMP\tauri-release-config.json"
 
-$hasBitNet     = Test-Path $BitNetExe
+$hasBitNet     = ($null -ne $BitNetBundleSource)
 $hasPlaywright = $IncludePlaywrightBrowsers -and (Test-Path $PlaywrightZipOut)
 
 $resources = @{}
@@ -550,7 +593,7 @@ Add-BundleResource "resources/model_manifest.fallback.json" "model_manifest.fall
 Add-BundleResource "resources/dependency_manifest.json" "dependency_manifest.json" $true
 Add-BundleResource "resources/bee_templates.json" "bee_templates.json" $true
 Add-BundleResource "resources/shell_skills.json" "shell_skills.json" $true
-if ($hasBitNet)     { Add-BundleResource "resources/bitnet_engine" "bitnet_engine" $false }
+if ($hasBitNet)     { Add-BundleResource $BitNetBundleSource "bitnet_engine" $false }
 if ($hasPlaywright) { Add-BundleResource "resources/playwright_browsers.zip" "playwright_browsers.zip" $false }
 if ((-not $IncludePlaywrightBrowsers) -and (Test-Path $PlaywrightZipOut)) {
     Write-Host "      Optional release resource skipped by default: resources/playwright_browsers.zip. Use -IncludePlaywrightBrowsers for a separate offline browser-automation package." -ForegroundColor Yellow
