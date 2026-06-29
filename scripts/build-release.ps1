@@ -12,12 +12,13 @@
 #   6. Runs tauri build with release resources injected via --config
 #      and packages the selected Windows installer profile
 #
-# The standard NSIS installer is self-contained for core app runtimes.
-# The FullOffline profile also includes Playwright browser assets and the
-# CUDA-capable BitNet/llama.cpp runtime payload.
+# The Application NSIS installer is self-contained for core app runtimes.
+# The Supplemental EXE carries optional heavyweight local acceleration/browser
+# payloads: Playwright browser assets and NVIDIA CUDA BitNet/llama.cpp DLLs.
+# The FullOffline profile is preserved for diagnostics only after v1.10 testing
+# showed that a ~2.3 GB MSI can fail on another Windows machine.
 #
-# The standard profile keeps heavyweight GPU/browser payloads out of NSIS.
-# The FullOffline profile is the large "everything included" installer path.
+# Application keeps heavyweight GPU/browser payloads out of the main installer.
 # ============================================================
 
 param(
@@ -27,7 +28,7 @@ param(
     [switch]$UseExistingRuntimeZips,
     [switch]$IncludePlaywrightBrowsers,
     [switch]$IncludeCudaBitnet,
-    [ValidateSet("Standard", "FullOffline")]
+    [ValidateSet("Standard", "Application", "Supplemental", "FullOffline")]
     [string]$PackageProfile = "Standard",
     [string]$BundleTargets = ""
 )
@@ -156,9 +157,18 @@ function Ensure-EmbeddedPip {
 New-Item -ItemType Directory -Force -Path $Cache | Out-Null
 New-Item -ItemType Directory -Force -Path $ResourceDir | Out-Null
 
+$IsApplicationProfile = $PackageProfile -eq "Application" -or $PackageProfile -eq "Standard"
+$IsSupplementalProfile = $PackageProfile -eq "Supplemental"
 $IsFullOfflineProfile = $PackageProfile -eq "FullOffline"
 $EffectiveIncludePlaywrightBrowsers = $IncludePlaywrightBrowsers -or $IsFullOfflineProfile
 $EffectiveIncludeCudaBitnet = $IncludeCudaBitnet -or $IsFullOfflineProfile
+
+if ($IsSupplementalProfile) {
+    Write-Host "Release package profile: Supplemental" -ForegroundColor Cyan
+    Write-Host "Building More AI Supplemental only: NVIDIA CUDA BitNet DLLs and Playwright browsers." -ForegroundColor Cyan
+    & "$PSScriptRoot\build-supplemental-installer.ps1"
+    exit $LASTEXITCODE
+}
 
 if ([string]::IsNullOrWhiteSpace($BundleTargets)) {
     $ResolvedBundleTargets = if ($IsFullOfflineProfile) { "msi" } else { "nsis" }
@@ -179,8 +189,11 @@ if ($IsFullOfflineProfile -and $ResolvedBundleTargets -ne "msi") {
 
 Write-Host "Release package profile: $PackageProfile" -ForegroundColor Cyan
 Write-Host "Bundle targets: $ResolvedBundleTargets" -ForegroundColor Cyan
+if ($IsApplicationProfile) {
+    Write-Host "Application profile builds the main More AI Application installer without Playwright/CUDA supplemental payloads." -ForegroundColor Cyan
+}
 if ($IsFullOfflineProfile) {
-    Write-Host "FullOffline includes Playwright browsers and NVIDIA CUDA BitNet runtime files." -ForegroundColor Cyan
+    Write-Host "FullOffline includes Playwright browsers and NVIDIA CUDA BitNet runtime files. This profile is diagnostic only; prefer Application + Supplemental." -ForegroundColor Yellow
 }
 
 function Convert-FullOfflineWixSource {
@@ -800,6 +813,26 @@ Write-Host ""
 Write-Host "Build complete. Installer artifacts:" -ForegroundColor Green
 $BundleDir = Join-Path $Root "src-tauri\target\release\bundle"
 if (Test-Path $BundleDir) {
+    if ($IsApplicationProfile) {
+        $tauriConfigPath = Join-Path $Root "src-tauri\tauri.conf.json"
+        $tauriConfig = Get-Content -LiteralPath $tauriConfigPath -Raw | ConvertFrom-Json
+        $version = [string]$tauriConfig.version
+        $sourceInstaller = Join-Path $BundleDir "nsis\More AI by Trier OS_$version`_x64-setup.exe"
+        $applicationInstaller = Join-Path $BundleDir "nsis\More AI Application_$version`_x64-setup.exe"
+        if (Test-Path $sourceInstaller) {
+            if (Test-Path $applicationInstaller) {
+                Remove-Item -LiteralPath $applicationInstaller -Force
+            }
+            try {
+                New-Item -ItemType HardLink -Path $applicationInstaller -Target $sourceInstaller | Out-Null
+                Write-Host "  Application installer alias: $applicationInstaller" -ForegroundColor Green
+            } catch {
+                Copy-Item -LiteralPath $sourceInstaller -Destination $applicationInstaller -Force
+                Write-Host "  Application installer copy: $applicationInstaller" -ForegroundColor Green
+            }
+        }
+    }
+
     Get-ChildItem $BundleDir -Recurse -Include "*.msi","*.exe" | ForEach-Object {
         Write-Host "  $($_.FullName)  ($([math]::Round($_.Length/1MB,0)) MB)"
     }
@@ -871,8 +904,9 @@ if (Test-Path $BundleDir) {
         bundle_dir = $BundleDir
         package_profile = $PackageProfile
         bundle_targets = $ResolvedBundleTargets
-        recommended_installer = if ($IsFullOfflineProfile) { "msi_full_offline_candidate" } else { "nsis_exe" }
-        msi_release_status = if ($IsFullOfflineProfile) { "full_offline_candidate_pending_installed_validation" } else { "blocked_pending_visual_and_launch_validation" }
+        recommended_installer = if ($IsFullOfflineProfile) { "msi_full_offline_diagnostic_only" } elseif ($IsApplicationProfile) { "more_ai_application_nsis_exe" } else { "nsis_exe" }
+        supplemental_installer = if ($IsApplicationProfile) { "build with .\scripts\build-release.ps1 -PackageProfile Supplemental" } else { $null }
+        msi_release_status = if ($IsFullOfflineProfile) { "diagnostic_only_failed_external_install_validation" } else { "not_primary_release_path" }
         artifacts = $artifactRows
     }
     $artifactManifestPath = Join-Path $BundleDir "release-artifacts.json"
