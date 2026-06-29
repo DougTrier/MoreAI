@@ -3188,13 +3188,17 @@ function AppInner() {
       <ResizeSizeIndicator />
 
       {/* ── Savings proof popup (opens from SavingsMeter badge click) ── */}
-      {savingsModalOpen && (
+      {savingsModalOpen && typeof document !== 'undefined' && createPortal(
         <div
           className="savings-modal-overlay"
+          data-testid="savings-proof-modal"
           onClick={() => setSavingsModalOpen(false)}
         >
           <div
             className="savings-modal-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-label="AI Work Ledger Savings Proof"
             onClick={e => e.stopPropagation()}
           >
             <div className="savings-modal-head">
@@ -3213,7 +3217,8 @@ function AppInner() {
               </Suspense>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ── COE info modal — portalled to body so it clears all panel stacking contexts ── */}

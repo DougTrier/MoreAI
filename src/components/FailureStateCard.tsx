@@ -14,11 +14,12 @@ interface Props {
 export default function FailureStateCard({ modelName, error, onRetry, onDismiss }: Props) {
   const { t } = useTranslation();
   const c = classifyError(error);
+  const icon = c.category === 'loading' ? '...' : c.category === 'cancelled' ? '-' : 'x';
 
   return (
     <div className={`failure-card failure-card--${c.category}`}>
       <div className="failure-card-header">
-        <span className="failure-card-icon">✕</span>
+        <span className="failure-card-icon">{icon}</span>
         <span className="failure-card-title">{c.label}</span>
         {onDismiss && (
           <button className="failure-card-close" onClick={onDismiss} aria-label={t('failcard.dismissAriaLabel', 'Dismiss')}>✕</button>

@@ -288,6 +288,120 @@ function listen<T = unknown>(event: string, handler: (event: TauriEventPayload<T
     });
 }
 
+type LlamaCppLoadLane = 'gpu' | 'cpu' | 'hybrid' | 'unknown';
+type LlamaCppLoadPreference = 'auto' | 'gpu' | 'cpu' | 'hybrid' | 'low_memory';
+
+interface LlamaCppLaunchProfileEvent {
+  runtime: string;
+  load_preference: string;
+  load_lane: LlamaCppLoadLane;
+  gpu_requested: boolean;
+  offload_layers: number;
+  params_b?: number | null;
+  model_size_mb: number;
+  model_name?: string | null;
+  model_stem?: string | null;
+  model_path?: string | null;
+  gpu_name?: string | null;
+  vram_total_mb: number;
+  vram_available_mb: number;
+  engine_has_gpu_backend: boolean;
+  warning?: string | null;
+}
+
+const LLAMA_CPP_LOAD_PREFERENCE_KEY = 'llama_cpp_load_preference';
+
+const LLAMA_CPP_LOAD_PREFERENCE_OPTIONS: Array<{ value: LlamaCppLoadPreference; label: string; title: string }> = [
+  { value: 'auto', label: 'Auto', title: 'More AI chooses the safest lane for this model and hardware.' },
+  { value: 'gpu', label: 'GPU / VRAM', title: 'Request GPU offload for llama.cpp models.' },
+  { value: 'cpu', label: 'CPU / RAM', title: 'Force CPU/RAM mode. Slower, but preserves VRAM for other workloads.' },
+  { value: 'hybrid', label: 'Hybrid', title: 'Prefer GPU offload while allowing system RAM fallback.' },
+  { value: 'low_memory', label: 'Low memory', title: 'Avoid GPU offload and use the most conservative local lane.' },
+];
+
+function normalizeLlamaCppLoadPreference(value?: string | null): LlamaCppLoadPreference {
+  switch ((value ?? '').trim().toLowerCase()) {
+    case 'gpu':
+    case 'vram':
+    case 'gpu_vram':
+      return 'gpu';
+    case 'cpu':
+    case 'ram':
+    case 'cpu_ram':
+      return 'cpu';
+    case 'hybrid':
+    case 'gpu_ram':
+    case 'gpu+ram':
+      return 'hybrid';
+    case 'low_memory':
+    case 'low-memory':
+    case 'lowmemory':
+      return 'low_memory';
+    default:
+      return 'auto';
+  }
+}
+
+function normalizeModelIdentity(value?: string | null): string {
+  return (value ?? '')
+    .toLowerCase()
+    .replace(/\.gguf$/, '')
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+function basenameWithoutExtension(path?: string | null): string {
+  if (!path) return '';
+  const normalized = path.replace(/\\/g, '/');
+  const file = normalized.split('/').pop() ?? normalized;
+  return file.replace(/\.gguf$/i, '');
+}
+
+function llamaCppProfileKeys(profile: LlamaCppLaunchProfileEvent): string[] {
+  return [
+    profile.model_name,
+    profile.model_stem,
+    basenameWithoutExtension(profile.model_path),
+    profile.model_path,
+  ]
+    .map(normalizeModelIdentity)
+    .filter(Boolean);
+}
+
+function modelIdentityKeys(model: ModelRecord): string[] {
+  return [
+    model.model_name,
+    model.display_name,
+    basenameWithoutExtension(model.model_name),
+  ]
+    .map(normalizeModelIdentity)
+    .filter(Boolean);
+}
+
+function llamaCppModelSizeLabel(profile: LlamaCppLaunchProfileEvent): string {
+  if (typeof profile.params_b === 'number') return `${profile.params_b.toFixed(1)}B`;
+  if (profile.model_size_mb > 0) return `${(profile.model_size_mb / 1024).toFixed(1)} GB`;
+  return 'unknown size';
+}
+
+function llamaCppLaneLabel(profile: LlamaCppLaunchProfileEvent): string {
+  if (profile.load_lane === 'gpu') return 'GPU';
+  if (profile.load_lane === 'hybrid') return 'HYBRID';
+  if (profile.load_lane === 'cpu') return 'CPU';
+  return 'LANE?';
+}
+
+function llamaCppLaneTitle(profile: LlamaCppLaunchProfileEvent): string {
+  const vram = profile.vram_total_mb > 0
+    ? `${(profile.vram_available_mb / 1024).toFixed(1)} / ${(profile.vram_total_mb / 1024).toFixed(1)} GB VRAM available`
+    : 'VRAM unknown';
+  const gpu = profile.gpu_name ? `GPU: ${profile.gpu_name}` : 'GPU: not detected';
+  const offload = profile.offload_layers > 0
+    ? `Offload: ${profile.offload_layers} layers requested`
+    : 'Offload: none';
+  const warning = profile.warning ? `\n${profile.warning}` : '';
+  return `Runtime: ${profile.runtime}\nLoad lane: ${llamaCppLaneLabel(profile)} (${profile.load_preference})\nModel size: ${llamaCppModelSizeLabel(profile)}\n${gpu}\n${vram}\n${offload}${warning}`;
+}
+
 interface ContextFile {
   name: string;
   path: string;
@@ -421,6 +535,7 @@ export interface ParsedFileWrite {
   content: string;
   applied: boolean;
   inferred?: boolean; // true = path was guessed from language/active file, not explicit [FILE:]
+  applyError?: string;
 }
 
 export interface IdeMessage {
@@ -449,7 +564,19 @@ interface AgentMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  modelId?: string;
+  modelName?: string;
+  agentRole?: string;
   toolCalls?: AgentToolCall[];
+  fileWrites?: ParsedFileWrite[];
+}
+
+type FileWriteSource = 'ide' | 'agent';
+
+interface PendingFileWriteItem extends ParsedFileWrite {
+  msgId: string;
+  fileIdx: number;
+  source: FileWriteSource;
 }
 
 type CenterView = 'editor' | 'agent' | 'tools' | 'plugins';
@@ -623,6 +750,53 @@ function modelHasUncertainIdeToolCalling(modelName: string): boolean {
   return getModelToolCallingWarning(modelName) !== null;
 }
 
+function shouldRunOllamaGenerationProbe(model: ModelRecord): boolean {
+  return model.provider_type === 'ollama';
+}
+
+function localModelInstallProofMessage(model: ModelRecord): string {
+  if (model.provider_type === 'llama_cpp' || isBitNet(model.model_name)) {
+    return 'Ready for IDE selection (local llama.cpp model record is installed).';
+  }
+  return 'Ready for IDE selection (local model record is installed).';
+}
+
+function ideReadinessCanTrialLocalAgent(readiness: IdeModelToolReadiness | undefined, model: ModelRecord | undefined): boolean {
+  const nonRunnableStates = new Set(['not_installed', 'missing', 'unavailable', 'unsupported', 'not_applicable']);
+  const mode = readiness?.ide_tool_mode ?? '';
+  const status = readiness?.tool_calling_status ?? '';
+  const level = readiness?.certification_level ?? '';
+  return Boolean(
+    readiness
+    && model?.source_class === 'local_llm'
+    && mode !== 'chat_only'
+    && level !== 'chat_only'
+    && !nonRunnableStates.has(mode)
+    && !nonRunnableStates.has(status)
+    && !nonRunnableStates.has(level),
+  );
+}
+
+function ideReadinessCanAttemptAgent(readiness: IdeModelToolReadiness | undefined, model: ModelRecord | undefined): boolean {
+  return Boolean(readiness?.can_start_agent || ideReadinessCanTrialLocalAgent(readiness, model));
+}
+
+function ideReadinessAllowsWrite(readiness: IdeModelToolReadiness | undefined, model: ModelRecord | undefined): boolean {
+  if (!readiness) return true;
+  return Boolean(readiness.can_write || ideReadinessCanTrialLocalAgent(readiness, model));
+}
+
+function summarizeAgentToolProgress(messages: AgentMessage[]) {
+  const toolCalls = messages.flatMap(msg => msg.toolCalls ?? []);
+  const successfulToolCalls = toolCalls.filter(tc => !tc.is_error && tc.result !== undefined);
+  const successfulWrites = successfulToolCalls.filter(tc => tc.tool_name === 'write_file');
+  return {
+    toolCalls: toolCalls.length,
+    successfulToolCalls: successfulToolCalls.length,
+    successfulWrites: successfulWrites.length,
+  };
+}
+
 function renderMarkdownPreviewLine(line: string, index: number): React.ReactNode {
   const heading = /^(#{1,4})\s+(.+)$/.exec(line);
   if (heading) {
@@ -648,7 +822,9 @@ function renderMarkdownPreviewLine(line: string, index: number): React.ReactNode
 }
 
 function formatAgentMessageForCopy(msg: AgentMessage): string {
-  const name = msg.role === 'user' ? 'You' : 'Agent';
+  const name = msg.role === 'user'
+    ? 'You'
+    : `${msg.modelName ?? msg.modelId ?? 'Agent'}${msg.agentRole ? ` - ${msg.agentRole}` : ''}`;
   const toolDetails = (msg.toolCalls ?? []).length > 0
     ? `\n\nTool Calls:\n\n${(msg.toolCalls ?? []).map((tc, index) => formatAgentToolCallForCopy(tc, index)).join('\n\n')}`
     : '';
@@ -955,6 +1131,84 @@ function parseFileWrites(text: string, activeFilePath?: string): Omit<ParsedFile
   }
 
   return results;
+}
+
+function inferRequestedFilePathFromText(text: string): string | null {
+  const ext = 'html|htm|css|js|jsx|ts|tsx|json|md|txt|py|rs|go|java|cs|cpp|c|yaml|yml|toml|sql|ps1|sh';
+  const patterns = [
+    new RegExp(`\\b(?:called|named|save(?:d)? as|write|create|make|build)\\s+["'\`]?([A-Za-z0-9][A-Za-z0-9 _./\\\\-]{0,120}\\.(?:${ext}))["'\`]?`, 'i'),
+    new RegExp(`["'\`]([A-Za-z0-9][A-Za-z0-9 _./\\\\-]{0,120}\\.(?:${ext}))["'\`]`, 'i'),
+    new RegExp(`\\b([A-Za-z0-9][A-Za-z0-9_.\\\\/-]{0,120}\\.(?:${ext}))\\b`, 'i'),
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(text);
+    if (!match?.[1]) continue;
+    const candidate = match[1]
+      .trim()
+      .replace(/^(?:a|an|the)\s+/i, '')
+      .replace(/^["'`]+|["'`]+$/g, '')
+      .replace(/[.,;:)\]}]+$/g, '')
+      .replace(/\\/g, '/');
+    if (!candidate || candidate.includes('..') || /^[a-z][a-z0-9+.-]*:/i.test(candidate)) continue;
+    return candidate;
+  }
+  return null;
+}
+
+function applyRequestedPathToInferredWrites(
+  writes: Omit<ParsedFileWrite, 'applied'>[],
+  requestedFilePath: string | null,
+): Omit<ParsedFileWrite, 'applied'>[] {
+  if (!requestedFilePath) return writes;
+  let used = false;
+  return writes.map((fw) => {
+    if (used) return fw;
+    const inferredOutputName = /^output(?:-\d+)?\.[a-z0-9]+$/i.test(fw.path);
+    if (!fw.inferred && !inferredOutputName) return fw;
+    used = true;
+    return { ...fw, path: requestedFilePath, inferred: true };
+  });
+}
+
+function normalizeWorkspaceRelativeFilePath(filePath: string, workspacePath: string): string {
+  const rawPath = filePath.trim().replace(/^["']|["']$/g, '');
+  if (!rawPath) throw new Error('File path is empty.');
+  if (rawPath.includes('\0')) throw new Error('File path contains an invalid character.');
+
+  const workspace = workspacePath.replace(/\\/g, '/').replace(/\/+$/, '');
+  let normalizedPath = rawPath.replace(/\\/g, '/');
+  if (/^file:\/+/i.test(normalizedPath)) {
+    normalizedPath = normalizedPath.replace(/^file:\/+/i, '');
+    if (/^[a-zA-Z]\//.test(normalizedPath)) {
+      normalizedPath = `${normalizedPath[0]}:/${normalizedPath.slice(2)}`;
+    }
+  }
+
+  const isWindowsAbsolute = /^[a-zA-Z]:\//.test(normalizedPath);
+  const isUncPath = normalizedPath.startsWith('//');
+  const isUnixAbsolute = normalizedPath.startsWith('/');
+  let relativePath = normalizedPath;
+
+  if (isWindowsAbsolute) {
+    if (!normalizedPath.toLowerCase().startsWith(`${workspace.toLowerCase()}/`)) {
+      throw new Error(`Absolute path is outside the active workspace: ${rawPath}`);
+    }
+    relativePath = normalizedPath.slice(workspace.length + 1);
+  } else if (isUncPath || isUnixAbsolute) {
+    throw new Error(`Absolute paths are not allowed for IDE file writes: ${rawPath}`);
+  }
+
+  relativePath = relativePath.replace(/^\.\/+/, '').replace(/^\/+/, '');
+  const parts = relativePath.split('/').filter(Boolean);
+  if (parts.length === 0) throw new Error('File path is empty.');
+  if (parts.some(part => part === '..')) {
+    throw new Error(`Parent-directory segments are not allowed: ${rawPath}`);
+  }
+  if (/^[a-zA-Z]:/.test(parts[0])) {
+    throw new Error(`Drive-qualified paths must be inside the active workspace: ${rawPath}`);
+  }
+
+  return parts.join('/');
 }
 
 function stripFileBlocks(text: string): string {
@@ -1357,10 +1611,48 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     try { return new Set<string>(JSON.parse(localStorage.getItem('ide_online_model_ids') ?? '[]')); }
     catch { return new Set<string>(); }
   });
+  const [llamaCppLaunchProfiles, setLlamaCppLaunchProfiles] = useState<Record<string, LlamaCppLaunchProfileEvent>>({});
+  const [llamaCppLoadPreference, setLlamaCppLoadPreference] = useState<LlamaCppLoadPreference>('auto');
   const [localConflictMsg, setLocalConflictMsg] = useState<string | null>(null);
   const [localModelProbeStatus, setLocalModelProbeStatus] = useState<Record<string, LocalModelProbeState>>({});
 
+  useEffect(() => {
+    invoke<string>('get_app_config_value', { key: LLAMA_CPP_LOAD_PREFERENCE_KEY })
+      .then(value => setLlamaCppLoadPreference(normalizeLlamaCppLoadPreference(value)))
+      .catch(() => setLlamaCppLoadPreference('auto'));
+  }, []);
+
+  useEffect(() => {
+    const launchProfileP = listen<LlamaCppLaunchProfileEvent>('bitnet:launch_profile', (event) => {
+      const profile = event.payload;
+      const keys = llamaCppProfileKeys(profile);
+      if (keys.length === 0) return;
+      setLlamaCppLaunchProfiles(prev => {
+        const next = { ...prev };
+        for (const key of keys) next[key] = profile;
+        return next;
+      });
+    });
+    return () => { launchProfileP.then(fn => fn()); };
+  }, []);
+
+  const handleLlamaCppLoadPreferenceChange = (next: LlamaCppLoadPreference) => {
+    setLlamaCppLoadPreference(next);
+    invoke('set_app_config_value', { key: LLAMA_CPP_LOAD_PREFERENCE_KEY, value: next })
+      .catch(error => console.error('Failed to save llama.cpp load preference', error));
+  };
+
   const probeLocalModelForIde = useCallback(async (model: ModelRecord): Promise<boolean> => {
+    if (!shouldRunOllamaGenerationProbe(model)) {
+      setLocalModelProbeStatus(prev => ({
+        ...prev,
+        [model.id]: {
+          status: 'ready',
+          message: localModelInstallProofMessage(model),
+        },
+      }));
+      return true;
+    }
     setLocalModelProbeStatus(prev => ({
       ...prev,
       [model.id]: { status: 'checking', message: 'Checking local generation...' },
@@ -1380,7 +1672,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         },
       }));
       if (!result.ok) {
-        setLocalConflictMsg(`${model.display_name} is installed but failed a tiny IDE generation probe. ${result.message} Re-pull or repair this model before using it for IDE work.`);
+        setLocalConflictMsg(`${model.display_name} failed an optional background IDE generation probe. ${result.message} More AI will keep it selected and report a runtime failure only if the actual job cannot use it.`);
       }
       return result.ok;
     } catch (error) {
@@ -1389,7 +1681,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         ...prev,
         [model.id]: { status: 'failed', message },
       }));
-      setLocalConflictMsg(`${model.display_name} could not be checked for IDE generation readiness. ${message}`);
+      setLocalConflictMsg(`${model.display_name} could not be checked by the optional background IDE generation probe. ${message} More AI will keep it selected and report a runtime failure only if the actual job cannot use it.`);
       return false;
     }
   }, []);
@@ -1400,9 +1692,8 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       if (conflict) { setLocalConflictMsg(localConflictMessage(conflict)); return; }
       const model = modelsRef.current.find(m => m.id === id);
       const existingProbe = localModelProbeStatus[id];
-      if (model && existingProbe?.status !== 'ready') {
-        const ok = await probeLocalModelForIde(model);
-        if (!ok) return;
+      if (model && existingProbe?.status !== 'ready' && existingProbe?.status !== 'checking') {
+        void probeLocalModelForIde(model);
       }
     }
     setSelectedLocalIdeIds(prev => {
@@ -1551,6 +1842,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [swarmCreateOpen, setSwarmCreateOpen] = useState(false);
   const [swarmNameInput, setSwarmNameInput] = useState('');
   const [swarmSaveError, setSwarmSaveError] = useState<string | null>(null);
+  const [swarmSavePreview, setSwarmSavePreview] = useState<string | null>(null);
   const swarmBtnRef = useRef<HTMLButtonElement>(null);
   const swarmDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -1839,11 +2131,90 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     } catch (e) { console.error('loadSwarm failed', e); }
   };
 
+  const buildCurrentSwarmMembers = async (): Promise<{
+    members: { model_id: string; instance_count: number; sort_order: number }[];
+    preview: string;
+  }> => {
+    const selectedIds = activeIdeModelIds.filter(id => allModels.some(model => model.id === id));
+    if (selectedIds.length === 0) {
+      throw new Error('Select at least one model before saving a swarm.');
+    }
+
+    if (ideMode !== 'manual' || agentSubMode !== 'agent') {
+      return {
+        members: selectedIds.map((id, i) => ({ model_id: id, instance_count: ideInstanceCounts[id] ?? 1, sort_order: i })),
+        preview: `Chat Coding swarm: all ${selectedIds.length} selected model${selectedIds.length === 1 ? '' : 's'} will answer in parallel.`,
+      };
+    }
+
+    let readinessById: Record<string, IdeModelToolReadiness> = {};
+    try {
+      const readinessEntries = await Promise.all(selectedIds.map(async id => {
+        const readiness = selectedIdeReadiness[id]
+          ?? await invoke<IdeModelToolReadiness>('get_ide_model_tool_readiness', { modelId: id });
+        return [id, readiness] as const;
+      }));
+      readinessById = Object.fromEntries(readinessEntries);
+      setSelectedIdeReadiness(prev => ({ ...prev, ...readinessById }));
+    } catch (e: any) {
+      throw new Error(`Could not verify selected model tool readiness before saving this Agent swarm: ${String(e)}`);
+    }
+
+    const primaryId = selectedIds.find(id => {
+      const model = allModels.find(m => m.id === id);
+      return !chatOnlyModelIdsForRouting.has(id) && ideReadinessCanAttemptAgent(readinessById[id], model);
+    });
+    if (!primaryId) {
+      const reasons = selectedIds.map(id => {
+        const model = allModels.find(m => m.id === id);
+        const readiness = readinessById[id];
+        const label = model?.display_name ?? id;
+        const detail = readiness
+          ? readiness.mode_label || readiness.warning_title || readiness.certification_level
+          : 'readiness unknown';
+        return `${label}: ${detail}`;
+      }).join('; ');
+      throw new Error(`This Agent swarm has no runnable tool agent. Add a verified/local tool agent such as Granite 4.1 8B, or switch to Chat Coding before saving. ${reasons}`);
+    }
+
+    const companionIds = selectedIds.filter(id => id !== primaryId);
+    const primaryName = allModels.find(m => m.id === primaryId)?.display_name ?? primaryId;
+    const companionNames = companionIds.map(id => allModels.find(m => m.id === id)?.display_name ?? id);
+    const orderedIds = [primaryId, ...companionIds];
+    return {
+      members: orderedIds.map((id, i) => ({ model_id: id, instance_count: ideInstanceCounts[id] ?? 1, sort_order: i })),
+      preview: companionIds.length > 0
+        ? `Agent swarm: ${primaryName} is the primary tool agent. ${companionNames.join(', ')} ${companionIds.length === 1 ? 'runs' : 'run'} as Chat Coding companion${companionIds.length === 1 ? '' : 's'}.`
+        : `Agent swarm: ${primaryName} is the primary tool agent.`,
+    };
+  };
+
+  const openCreateSwarmDialog = async () => {
+    setSwarmSaveError(null);
+    setSwarmSavePreview(null);
+    setSwarmNameInput('');
+    try {
+      const { preview } = await buildCurrentSwarmMembers();
+      setSwarmSavePreview(preview);
+    } catch (e: any) {
+      setSwarmSaveError(String(e?.message ?? e));
+    }
+    setSwarmCreateOpen(true);
+  };
+
   const saveNewSwarm = async () => {
     setSwarmSaveError(null);
     const name = swarmNameInput.trim();
     if (!name) { setSwarmSaveError('Name is required'); return; }
-    const members = activeIdeModels.map((m, i) => ({ model_id: m.id, instance_count: ideInstanceCounts[m.id] ?? 1, sort_order: i }));
+    let members: { model_id: string; instance_count: number; sort_order: number }[] = [];
+    try {
+      const result = await buildCurrentSwarmMembers();
+      members = result.members;
+      setSwarmSavePreview(result.preview);
+    } catch (e: any) {
+      setSwarmSaveError(String(e?.message ?? e));
+      return;
+    }
     try {
       const saved = await invoke<SwarmPresetSummary>('save_swarm_preset', { name, members });
       setActiveSwarmId(saved.id);
@@ -1851,18 +2222,30 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       setLoadedSwarmSnapshot(members.map(m => ({ modelId: m.model_id, instanceCount: m.instance_count })));
       setSwarmCreateOpen(false);
       setSwarmNameInput('');
+      setSwarmSavePreview(null);
       fetchSwarms();
     } catch (e: any) { setSwarmSaveError(String(e)); }
   };
 
   const updateCurrentSwarm = async () => {
     if (!activeSwarmId) return;
-    const members = activeIdeModels.map((m, i) => ({ model_id: m.id, instance_count: ideInstanceCounts[m.id] ?? 1, sort_order: i }));
+    let members: { model_id: string; instance_count: number; sort_order: number }[] = [];
+    try {
+      const result = await buildCurrentSwarmMembers();
+      members = result.members;
+      setSwarmSavePreview(result.preview);
+    } catch (e: any) {
+      setAgentRunNotice({ kind: 'error', text: String(e?.message ?? e) });
+      return;
+    }
     try {
       await invoke('update_swarm_preset', { id: activeSwarmId, members });
       setLoadedSwarmSnapshot(members.map(m => ({ modelId: m.model_id, instanceCount: m.instance_count })));
       fetchSwarms();
-    } catch (e) { console.error('updateCurrentSwarm failed', e); }
+    } catch (e) {
+      console.error('updateCurrentSwarm failed', e);
+      setAgentRunNotice({ kind: 'error', text: `Could not update swarm preset: ${String(e)}` });
+    }
   };
 
   const deleteSwarm = async (presetId: string) => {
@@ -2017,9 +2400,8 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [agentSubMode, setAgentSubMode] = useState<'chat' | 'agent'>(
     () => (localStorage.getItem('ide_agent_submode') as 'chat' | 'agent' | null) ?? 'chat',
   );
-  // B4-3: Write-mode always starts disabled — must be explicitly enabled each session.
-  // Never restored from localStorage; safety-first default.
-  const [agentAllowWrite, setAgentAllowWrite] = useState(false);
+  // Coding is the default IDE path. Audit mode is the explicit read-only path.
+  const [agentAllowWrite, setAgentAllowWrite] = useState(true);
   const [agentAllowTerminal, setAgentAllowTerminal] = useState(() => localStorage.getItem('agent_allow_terminal') === 'true');
   // 0 = unlimited (Rust clamps to HARD_MAX_TURNS = 5000)
   const [agentMaxToolCalls, setAgentMaxToolCalls] = useState<number>(() => {
@@ -2031,10 +2413,13 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   });
   const agentMessagesRef = useRef<AgentMessage[]>(agentMessages);
   const agentToolNamesByCallIdRef = useRef<Map<string, string>>(new Map());
+  const agentSuccessfulToolCallCountRef = useRef(0);
+  const agentSuccessfulWriteCountRef = useRef(0);
   const [agentRunning, setAgentRunning] = useState(false);
   const [agentRunNotice, setAgentRunNotice] = useState<{ kind: 'done' | 'error'; text: string } | null>(null);
   const [chatOnlyModelPrompt, setChatOnlyModelPrompt] = useState<ChatOnlyModelPrompt | null>(null);
   const [ideToolReadinessWarning, setIdeToolReadinessWarning] = useState<IdeModelToolReadiness | null>(null);
+  const [selectedIdeReadiness, setSelectedIdeReadiness] = useState<Record<string, IdeModelToolReadiness>>({});
   const ideToolReadinessOverrideRef = useRef<string | null>(null);
   const [agentInterruptCheckpoint, setAgentInterruptCheckpoint] = useState<CoeAgentInterruptCheckpoint | null>(null);
   const agentInterruptCheckpointRef = useRef<CoeAgentInterruptCheckpoint | null>(agentInterruptCheckpoint);
@@ -2176,9 +2561,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [tooltipStep, setTooltipStep] = useState<number>(0); // 0=hidden; 1/2/3=steps
   const firstAgentDoneRef = useRef(false);
 
-  // ── AI-and-Me Phase 4: Agent personas ────────────────────────────────────────
-  type AgentPersona = 'none' | 'auditor' | 'architect' | 'refactor' | 'explainer';
-  const [agentPersona, setAgentPersona] = useState<AgentPersona>(() => (localStorage.getItem('agent_persona') as AgentPersona) || 'none');
+  // ── Agent focus ──────────────────────────────────────────────────────────────
+  type AgentPersona = 'none' | 'auditor';
+  const [agentPersona, setAgentPersona] = useState<AgentPersona>('none');
 
   // ── AI-and-Me Phase 4D: Mouse hover context ──────────────────────────────────
   const [hoverContextEnabled, setHoverContextEnabled] = useState<boolean>(() => localStorage.getItem('hover_context_enabled') === 'true');
@@ -2209,6 +2594,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('ide_center_view', centerView); }, [centerView]);
   useEffect(() => { localStorage.setItem('ide_tool_inspector_open', String(toolInspectorOpen)); }, [toolInspectorOpen]);
   useEffect(() => { localStorage.setItem('ide_workspace_health_open', String(workspaceHealthOpen)); }, [workspaceHealthOpen]);
+  useEffect(() => { localStorage.removeItem('agent_persona'); }, []);
 
   const toggleToolCallExpanded = (msgId: string, callId: string) => {
     setAgentMessages(prev => prev.map(m =>
@@ -2329,6 +2715,12 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [isLoadingFile, setIsLoadingFile] = useState(false);
   const [isLoadingFolder, setIsLoadingFolder] = useState(false);
+
+  useEffect(() => {
+    if (ideMode === 'manual' && centerView === 'editor' && !activeFile) {
+      setCenterView('agent');
+    }
+  }, [activeFile, agentSubMode, centerView, ideMode]);
 
   const IMAGE_EXTENSIONS = new Set(['png','jpg','jpeg','gif','webp','bmp','svg','ico','tiff','tif','avif']);
   const isImageFile = (name: string) => IMAGE_EXTENSIONS.has(name.split('.').pop()?.toLowerCase() ?? '');
@@ -2640,6 +3032,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [hardStopBusy, setHardStopBusy] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
+  const noAutoApplySessionIdsRef = useRef<Set<string>>(new Set());
   const [allModels, setAllModels] = useState<ModelRecord[]>([]);
   const modelsRef = useRef<ModelRecord[]>([]);
   const [ideOllamaPullStatus, setIdeOllamaPullStatus] = useState<string | null>(null);
@@ -2662,6 +3055,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [projectFileCount, setProjectFileCount] = useState(0);
   const [ideSaved, setIdeSaved] = useState(false);
   const [agentSaved, setAgentSaved] = useState(false);
+  const [newSessionConfirmArmed, setNewSessionConfirmArmed] = useState(false);
 
   // Persistent conversation ID — links all turns in swarm_messages DB (survives restarts)
   const [ideConversationId, setIdeConversationId] = useState<string>(() => {
@@ -2675,6 +3069,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   ideConversationIdRef.current = ideConversationId;
 
   const startNewIdeConversation = () => {
+    setNewSessionConfirmArmed(false);
     const fresh = crypto.randomUUID();
     localStorage.setItem('ide_conversation_id', fresh);
     setIdeConversationId(fresh);
@@ -2688,6 +3083,12 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     agentInterruptedSessionsRef.current.clear();
     setAgentInterruptCheckpoint(null);
   };
+
+  useEffect(() => {
+    if (!newSessionConfirmArmed) return;
+    const timer = window.setTimeout(() => setNewSessionConfirmArmed(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [newSessionConfirmArmed]);
 
   // Conversation history for multi-turn context (kept as fallback for first turn)
   const ideHistoryRef = useRef<{ role: string; content: string }[]>([]);
@@ -3754,7 +4155,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       if (prev.has(id)) return;
       const model = allModels.find(m => m.id === id);
       if (!model) return;
-      if (model.provider_type === 'ollama' || model.source_class === 'local_llm') {
+      if (shouldRunOllamaGenerationProbe(model)) {
         if (model.model_name) {
           invoke('prewarm_ollama_model', { modelName: model.model_name }).catch(() => {});
         }
@@ -3883,6 +4284,15 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => { localStorage.setItem('agent_allow_write', String(agentAllowWrite)); }, [agentAllowWrite]);
   useEffect(() => { localStorage.setItem('agent_allow_terminal', String(agentAllowTerminal)); }, [agentAllowTerminal]);
   useEffect(() => { localStorage.setItem('agent_max_tool_calls', String(agentMaxToolCalls)); }, [agentMaxToolCalls]);
+  useEffect(() => {
+    if (agentPersona === 'auditor') {
+      setAgentAllowWrite(false);
+      setAgentPerFileConfirm(true);
+      setPlanFirst(true);
+    } else {
+      setAgentAllowWrite(true);
+    }
+  }, [agentPersona]);
   useEffect(() => { localStorage.setItem('ide_inline_autocomplete_enabled', String(inlineAutocompleteEnabled)); }, [inlineAutocompleteEnabled]);
   useEffect(() => {
     autoApproveCommandsRef.current = autoApproveCommands;
@@ -4110,18 +4520,29 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   // IMPORTANT: only process when IDE tab is the active tab.
   // Chat also fires swarm:activated; without this guard it would pollute the IDE model bar.
   useEffect(() => {
-    const resolveOllaGpuTags = (tags: Set<string>, current: ModelRecord[]) => {
-      const localIds = new Set<string>();
-      const seenNames = new Set<string>();
+    const resolveOllaGpuLaneCounts = (tags: string[], current: ModelRecord[]) => {
+      const counts = new Map<string, number>();
+      const byName = new Map<string, ModelRecord>();
       for (const m of current) {
-        if (m.source_class === 'local_llm' && tags.has(m.model_name) && !seenNames.has(m.model_name)) {
-          seenNames.add(m.model_name);
-          localIds.add(m.id);
+        if (m.source_class === 'local_llm' && !byName.has(m.model_name)) {
+          byName.set(m.model_name, m);
         }
       }
-      return localIds;
+      for (const tag of tags) {
+        const model = byName.get(tag);
+        if (model) counts.set(model.id, (counts.get(model.id) ?? 0) + 1);
+      }
+      return counts;
     };
-    const pendingGpuTagsRef = { current: new Set<string>() };
+    const countModelIdLanes = (ids: string[] = []) => {
+      const counts = new Map<string, number>();
+      ids.filter(Boolean).forEach(id => counts.set(id, (counts.get(id) ?? 0) + 1));
+      return counts;
+    };
+    const mergeLaneCounts = (target: Map<string, number>, source: Map<string, number>) => {
+      source.forEach((count, id) => target.set(id, (target.get(id) ?? 0) + count));
+    };
+    const pendingGpuTagsRef = { current: [] as string[] };
 
     const activatedP = listen<{ gpu_lanes: string[]; ram_lanes: string[]; llama_cpp_lane_model_ids?: string[]; api_lane_model_ids: string[] }>('swarm:activated', async (e) => {
       // Only apply swarm to IDE model bar when the IDE tab is currently active.
@@ -4135,36 +4556,50 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         setAllModels(enabled);
       } catch { /* fall back to current list */ }
       const current = modelsRef.current;
-      const ollaTags = new Set([...conf.gpu_lanes, ...conf.ram_lanes]);
-      pendingGpuTagsRef.current = ollaTags;
-      const localIds = resolveOllaGpuTags(ollaTags, current);
-      for (const id of conf.llama_cpp_lane_model_ids ?? []) localIds.add(id);
-      const onlineIds = new Set<string>(conf.api_lane_model_ids ?? []);
+      const ollaLaneTags = [...conf.gpu_lanes, ...conf.ram_lanes].filter(Boolean);
+      pendingGpuTagsRef.current = ollaLaneTags;
+      const localLaneCounts = resolveOllaGpuLaneCounts(ollaLaneTags, current);
+      mergeLaneCounts(localLaneCounts, countModelIdLanes(conf.llama_cpp_lane_model_ids ?? []));
+      const onlineLaneCounts = countModelIdLanes(conf.api_lane_model_ids ?? []);
+      const localIds = new Set<string>(localLaneCounts.keys());
+      const onlineIds = new Set<string>(onlineLaneCounts.keys());
       swarmModelIdsRef.current = { local: localIds, online: onlineIds };
       setSwarmActiveModelIds(new Set([...localIds, ...onlineIds]));
       setSelectedLocalIdeIds(prev => new Set([...prev, ...localIds]));
       setSelectedIdeOnlineIds(prev => new Set([...prev, ...onlineIds]));
+      setIdeInstanceCounts(prev => {
+        const next = { ...prev };
+        localLaneCounts.forEach((count, id) => { next[id] = Math.max(1, Math.min(3, count)); });
+        onlineLaneCounts.forEach((count, id) => { next[id] = Math.max(1, Math.min(8, count)); });
+        return next;
+      });
     });
 
     const downloadsCompleteP = listen('swarm:downloads_complete', async () => {
       if (!isActiveTabRef.current) return;
-      if (pendingGpuTagsRef.current.size === 0) return;
+      if (pendingGpuTagsRef.current.length === 0) return;
       try {
         const fresh = await invoke<ModelRecord[]>('list_models');
         const enabled = filterSelectableModels(fresh);
         modelsRef.current = enabled;
         setAllModels(enabled);
-        const newIds = resolveOllaGpuTags(pendingGpuTagsRef.current, enabled);
+        const newLaneCounts = resolveOllaGpuLaneCounts(pendingGpuTagsRef.current, enabled);
+        const newIds = new Set(newLaneCounts.keys());
         if (newIds.size > 0) {
           swarmModelIdsRef.current.local = new Set([...swarmModelIdsRef.current.local, ...newIds]);
           setSwarmActiveModelIds(prev => new Set([...prev, ...newIds]));
           setSelectedLocalIdeIds(prev => new Set([...prev, ...newIds]));
+          setIdeInstanceCounts(prev => {
+            const next = { ...prev };
+            newLaneCounts.forEach((count, id) => { next[id] = Math.max(1, Math.min(3, count)); });
+            return next;
+          });
         }
       } catch { /* ignore */ }
     });
 
     const stoppedP = listen('swarm:stopped', () => {
-      pendingGpuTagsRef.current = new Set();
+      pendingGpuTagsRef.current = [];
       const { local, online } = swarmModelIdsRef.current;
       setSelectedLocalIdeIds(prev => { const n = new Set(prev); local.forEach(id => n.delete(id)); return n; });
       setSelectedIdeOnlineIds(prev => { const n = new Set(prev); online.forEach(id => n.delete(id)); return n; });
@@ -4259,6 +4694,42 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     ...allModels.filter(m => selectedIdeOnlineIds.has(m.id)),
     ...(selectedIdePeerId ? allModels.filter(m => m.id === selectedIdePeerId) : []),
   ];
+  const activeIdeAssistantCount = activeIdeModels.reduce(
+    (sum, model) => sum + Math.max(1, ideInstanceCounts[model.id] ?? 1),
+    0,
+  );
+  const getLlamaCppLaunchProfile = (model: ModelRecord): LlamaCppLaunchProfileEvent | null => {
+    if (model.provider_type !== 'llama_cpp' && !isBitNet(model.model_name)) return null;
+    const keys = modelIdentityKeys(model);
+    for (const key of keys) {
+      const profile = llamaCppLaunchProfiles[key];
+      if (profile) return profile;
+    }
+    return null;
+  };
+
+  useEffect(() => {
+    if (activeIdeModelIds.length === 0 || (ideMode === 'manual' && agentSubMode === 'chat')) return;
+    let cancelled = false;
+    const ids = activeIdeModelIds;
+    Promise.all(
+      ids.map(id =>
+        invoke<IdeModelToolReadiness>('get_ide_model_tool_readiness', { modelId: id })
+          .then(readiness => ({ id, readiness }))
+          .catch(() => null)
+      ),
+    ).then(results => {
+      if (cancelled) return;
+      setSelectedIdeReadiness(prev => {
+        const next = { ...prev };
+        results.forEach(result => {
+          if (result) next[result.id] = result.readiness;
+        });
+        return next;
+      });
+    });
+    return () => { cancelled = true; };
+  }, [activeIdeModelIds.join(','), agentSubMode, ideMode]);
 
   // ── Orchestra / Conductor split ──
   // conductorModelId is EXPLICITLY chosen by the user via the conductor selector.
@@ -4276,6 +4747,15 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const isConductorMode = conductorModelId !== null;
   const orchestraIds = activeIdeModelIds.filter(id => id !== conductorModelId);
   const isOrchestra = isConductorMode && orchestraIds.length > 0;
+  const chatOnlyModelIdsForRouting = new Set(readChatOnlyModelIds());
+  const primaryAgentModelId = ideMode === 'manual' && agentSubMode === 'agent'
+    ? activeIdeModelIds.find(id =>
+        !chatOnlyModelIdsForRouting.has(id)
+        && (selectedIdeReadiness[id]
+          ? ideReadinessCanAttemptAgent(selectedIdeReadiness[id], allModels.find(m => m.id === id))
+          : true)
+      ) ?? null
+    : null;
 
   // Expand orchestra model IDs to include per-instance variants
   const orchestraModels = isOrchestra
@@ -4517,29 +4997,22 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const ensureSelectedLocalModelsReady = useCallback(async (): Promise<boolean> => {
     for (const id of selectedLocalIdeIds) {
       const model = allModels.find(m => m.id === id);
-      if (!model || (model.provider_type !== 'ollama' && model.source_class !== 'local_llm')) {
+      if (!model || model.source_class !== 'local_llm') {
         continue;
       }
       const current = localModelProbeStatus[id];
-      if (current?.status === 'failed') {
-        setSelectedLocalIdeIds(prev => {
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
-        setSendError(`${model.display_name} was removed from this IDE run because its local generation probe failed. ${current.message}`);
-        return false;
-      }
-      if (current?.status !== 'ready') {
-        const ok = await probeLocalModelForIde(model);
-        if (!ok) {
-          setSelectedLocalIdeIds(prev => {
-            const next = new Set(prev);
-            next.delete(id);
-            return next;
-          });
-          return false;
+      if (!shouldRunOllamaGenerationProbe(model)) {
+        if (current?.status !== 'ready') {
+          void probeLocalModelForIde(model);
         }
+        continue;
+      }
+      if (current?.status === 'failed') {
+        setLocalConflictMsg(`${model.display_name} has a failed background readiness probe. ${current.message} More AI will still start this job and only stop if the actual runtime call fails.`);
+        continue;
+      }
+      if (current?.status !== 'ready' && current?.status !== 'checking') {
+        void probeLocalModelForIde(model);
       }
     }
     return true;
@@ -4871,25 +5344,63 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         : undefined;
       const parsed = parseFileWrites(responseText, activeRelative);
       const wp = workspacePathRef.current;
+      const pendingWrites: ParsedFileWrite[] = parsed.map(fw => {
+        if (!wp) return { ...fw, applied: false };
+        try {
+          return {
+            ...fw,
+            path: normalizeWorkspaceRelativeFilePath(fw.path, wp),
+            applied: false,
+            applyError: undefined,
+          };
+        } catch (e) {
+          return {
+            ...fw,
+            applied: false,
+            applyError: e instanceof Error ? e.message : String(e),
+          };
+        }
+      });
 
-      if (parsed.length > 0 && autoApplyRef.current && wp) {
-        // Auto-apply: write all files to disk immediately, no clicking needed
-        Promise.all(
-          parsed.map(fw =>
-            invoke('write_file_content', { workspacePath: wp, relativePath: fw.path, content: fw.content })
-              .catch(e => console.error('Auto-apply failed:', fw.path, e))
-          )
-        ).then(() => refreshWorkspaceTree('auto-applied IDE file block'))
-          .catch(console.error);
+      if (pendingWrites.length > 0 && autoApplyRef.current && !noAutoApplySessionIdsRef.current.has(sid) && wp) {
         setIdeMessages(prev => prev.map(m =>
           m.id === `${sid}:${mid}`
-            ? { ...m, streaming: false, fileWrites: parsed.map(fw => ({ ...fw, applied: true })) }
+            ? { ...m, streaming: false, fileWrites: pendingWrites }
             : m
         ));
+        void (async () => {
+          const updated = [...pendingWrites];
+          let successCount = 0;
+
+          for (let i = 0; i < updated.length; i += 1) {
+            const fw = updated[i];
+            if (fw.applyError) continue;
+            try {
+              await invoke('write_file_content', { workspacePath: wp, relativePath: fw.path, content: fw.content });
+              updated[i] = { ...fw, applied: true, applyError: undefined };
+              successCount += 1;
+            } catch (e) {
+              const message = e instanceof Error ? e.message : String(e);
+              updated[i] = { ...fw, applied: false, applyError: message };
+              console.error('Auto-apply failed:', fw.path, e);
+            }
+          }
+
+          setIdeMessages(prev => prev.map(m =>
+            m.id === `${sid}:${mid}` ? { ...m, fileWrites: updated } : m
+          ));
+          if (successCount > 0) {
+            await refreshWorkspaceTree('auto-applied IDE file block');
+          }
+          const failed = updated.find(fw => fw.applyError && !fw.applied);
+          if (failed) {
+            setSendError(`Auto Apply could not write ${failed.path}: ${failed.applyError}`);
+          }
+        })();
       } else {
         setIdeMessages(prev => prev.map(m =>
           m.id === `${sid}:${mid}`
-            ? { ...m, streaming: false, ...(parsed.length > 0 ? { fileWrites: parsed.map(fw => ({ ...fw, applied: false })) } : {}) }
+            ? { ...m, streaming: false, ...(pendingWrites.length > 0 ? { fileWrites: pendingWrites } : {}) }
             : m
         ));
       }
@@ -4914,6 +5425,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         setIsExecuting(false);
         setActiveSessionId(null);
         activeSessionIdRef.current = null;
+        noAutoApplySessionIdsRef.current.delete(sid);
         // Auto-continue if toggled on and multi-model
         if (autoContinueRef.current && modelIds.length > 1) {
           setTimeout(() => handleContinueIde(), 800);
@@ -4960,6 +5472,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     setIsExecuting(false);
     setActiveSessionId(null);
     activeSessionIdRef.current = null;
+    noAutoApplySessionIdsRef.current.delete(sid);
   };
 
   const handleHardStopAgents = async () => {
@@ -5009,6 +5522,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       setActiveSessionId(null);
       activeSessionIdRef.current = null;
       activeSessionModelIds.current = [];
+      noAutoApplySessionIdsRef.current.clear();
       setOrchestraLiveAssignments(prev => prev.map(a => ({
         ...a,
         status: a.status === 'done' ? a.status : 'error',
@@ -5111,38 +5625,56 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
   const handleSendPrompt = async () => handleSendIdePrompt(promptText);
 
-  const handleApplyFile = async (msgId: string, fileIdx: number, filePath: string, content: string) => {
+  const collectPendingFileWrites = (): PendingFileWriteItem[] => [
+    ...ideMessages.flatMap(m =>
+      (m.fileWrites ?? []).map((fw, i) => ({ source: 'ide' as const, msgId: m.id, fileIdx: i, ...fw }))
+    ),
+    ...agentMessages.flatMap(m =>
+      (m.fileWrites ?? []).map((fw, i) => ({ source: 'agent' as const, msgId: m.id, fileIdx: i, ...fw }))
+    ),
+  ];
+
+  const handleApplyFile = async (
+    msgId: string,
+    fileIdx: number,
+    filePath: string,
+    content: string,
+    source: FileWriteSource = 'ide',
+  ) => {
     if (!workspacePath) return;
-    try {
-      // If the agent gave an absolute path inside the workspace, make it relative
-      let relativePath = filePath;
-      const normalizedWorkspace = workspacePath.replace(/\\/g, '/').replace(/\/$/, '');
-      const normalizedFile = filePath.replace(/\\/g, '/');
-      if (normalizedFile.toLowerCase().startsWith(normalizedWorkspace.toLowerCase() + '/')) {
-        relativePath = normalizedFile.slice(normalizedWorkspace.length + 1);
-      }
-      await invoke('write_file_content', { workspacePath, relativePath, content });
-      setIdeMessages(prev => prev.map(m => {
+    const updateFileWrite = (next: Partial<ParsedFileWrite>) => {
+      const updateMessage = (m: { id: string; fileWrites?: ParsedFileWrite[] }) => {
         if (m.id !== msgId || !m.fileWrites) return m;
         const updated = [...m.fileWrites];
-        updated[fileIdx] = { ...updated[fileIdx], applied: true };
+        updated[fileIdx] = { ...updated[fileIdx], ...next };
         return { ...m, fileWrites: updated };
-      }));
+      };
+      if (source === 'agent') {
+        setAgentMessages(prev => prev.map(m => updateMessage(m) as AgentMessage));
+      } else {
+        setIdeMessages(prev => prev.map(m => updateMessage(m) as IdeMessage));
+      }
+    };
+    let relativePath = filePath;
+    try {
+      relativePath = normalizeWorkspaceRelativeFilePath(filePath, workspacePath);
+      await invoke('write_file_content', { workspacePath, relativePath, content });
+      updateFileWrite({ path: relativePath, applied: true, applyError: undefined });
       await refreshWorkspaceTree('manual file apply');
-      if (activeFile && activeFile.path.replace(/\\/g, '/').endsWith(filePath.replace(/\\/g, '/'))) {
+      if (activeFile && activeFile.path.replace(/\\/g, '/').endsWith(relativePath.replace(/\\/g, '/'))) {
         handleFileSelect(activeFile);
       }
     } catch (e) {
-      alert('Failed to write file: ' + e);
+      const message = e instanceof Error ? e.message : String(e);
+      setSendError(`Failed to write ${relativePath}: ${message}`);
+      updateFileWrite({ path: relativePath, applied: false, applyError: message });
     }
   };
 
   const handleApplyAllPending = async () => {
-    const pending = ideMessages.flatMap(m =>
-      (m.fileWrites ?? []).map((fw, i) => ({ msgId: m.id, fileIdx: i, ...fw }))
-    ).filter(fw => !fw.applied);
+    const pending = collectPendingFileWrites().filter(fw => !fw.applied);
     for (const fw of pending) {
-      await handleApplyFile(fw.msgId, fw.fileIdx, fw.path, fw.content);
+      await handleApplyFile(fw.msgId, fw.fileIdx, fw.path, fw.content, fw.source);
     }
   };
 
@@ -5872,24 +6404,61 @@ Rules:
     if (!workspacePath) { setSendError('Open a workspace folder first.'); return; }
     if (activeIdeModelIds.length === 0) { setSendError('Select at least one model in the model bar.'); return; }
     if (!(await ensureSelectedLocalModelsReady())) return;
-    const modelId = activeIdeModelIds[0];
-    const runModelName = allModels.find(m => m.id === modelId)?.model_name ?? '';
-    const runModelLabel = runModelName || allModels.find(m => m.id === modelId)?.display_name || modelId;
+    const chatOnlyModelIds = new Set(readChatOnlyModelIds());
+    let readinessById: Record<string, IdeModelToolReadiness> = {};
+    if (!agentRunning) {
+      try {
+        const readinessEntries = await Promise.all(activeIdeModelIds.map(async id => {
+          const readiness = selectedIdeReadiness[id]
+            ?? await invoke<IdeModelToolReadiness>('get_ide_model_tool_readiness', { modelId: id });
+          return [id, readiness] as const;
+        }));
+        readinessById = Object.fromEntries(readinessEntries);
+        setSelectedIdeReadiness(prev => ({ ...prev, ...readinessById }));
+      } catch (e: any) {
+        setSendError(`Could not verify IDE tool readiness for the selected models: ${String(e)}`);
+        return;
+      }
+    }
 
-    if (!agentRunning && readChatOnlyModelIds().includes(modelId)) {
-      setChatOnlyModelPrompt({
-        modelId,
-        modelName: runModelLabel,
-        reason: 'marked',
-        message: `${runModelLabel} is marked as Chat Coding only from a previous failed Agent Mode test.`,
-      });
+    const modelId = agentRunning
+      ? activeIdeModelIds[0]
+      : activeIdeModelIds.find(id =>
+          !chatOnlyModelIds.has(id) && ideReadinessCanAttemptAgent(readinessById[id], allModels.find(m => m.id === id))
+        ) ?? null;
+    if (!modelId) {
+      const fallbackId = activeIdeModelIds[0];
+      const fallbackModel = allModels.find(m => m.id === fallbackId);
+      const fallbackLabel = fallbackModel?.model_name || fallbackModel?.display_name || fallbackId;
+      const fallbackReadiness = fallbackId ? readinessById[fallbackId] : null;
+      if (fallbackReadiness) {
+        setIdeToolReadinessWarning(fallbackReadiness);
+      }
+      if (fallbackId && chatOnlyModelIds.has(fallbackId)) {
+        setChatOnlyModelPrompt({
+          modelId: fallbackId,
+          modelName: fallbackLabel,
+          reason: 'marked',
+          message: `${fallbackLabel} is marked as Chat Coding only from a previous failed Agent Mode test.`,
+        });
+      }
       setAgentRunNotice({
         kind: 'error',
-        text: `${runModelLabel} is marked Chat Coding only. You can switch to Chat Coding or clear the marker and test Agent Mode again.`,
+        text: 'No selected model can start Agent Mode. Add a tool-capable model or switch to Chat Coding for this team.',
       });
-      setSendError(null);
+      setSendError('No selected model can start Agent Mode. Add a tool-capable model or switch to Chat Coding for this team.');
       return;
     }
+    const agentCompanionModelIds = agentRunning ? [] : activeIdeModelIds.filter(id => id !== modelId);
+    const runModel = allModels.find(m => m.id === modelId);
+    const runModelName = allModels.find(m => m.id === modelId)?.model_name ?? '';
+    const runModelLabel = runModelName || runModel?.display_name || modelId;
+    const primaryReadiness = !agentRunning ? readinessById[modelId] : undefined;
+    const primaryReadinessAllowsWrite = ideReadinessAllowsWrite(primaryReadiness, runModel);
+    const effectiveAgentAllowWrite = agentRunning || !primaryReadiness
+      ? agentAllowWrite
+      : agentAllowWrite && primaryReadinessAllowsWrite;
+    const primaryWriteDowngraded = !agentRunning && agentAllowWrite && primaryReadiness ? !primaryReadinessAllowsWrite : false;
 
     // ── B1-3: Large context confirmation (> 50K estimated tokens) ─────────
     if (!skipLargeContextCheck && !agentRunning) {
@@ -5903,24 +6472,21 @@ Rules:
 
     const userText = promptText.trim();
     if (!agentRunning) {
-      let readiness: IdeModelToolReadiness;
-      try {
-        readiness = await invoke<IdeModelToolReadiness>('get_ide_model_tool_readiness', { modelId });
-      } catch (e: any) {
-        setSendError(`Could not verify IDE tool readiness for this model: ${String(e)}`);
+      const readiness = primaryReadiness;
+      if (!readiness) {
+        setSendError('Could not verify IDE tool readiness for the primary tool agent.');
         return;
       }
       const warningKey = buildIdeToolReadinessWarningKey(readiness);
-      const canContinueWithCurrentMode = readiness.can_start_agent && (!agentAllowWrite || readiness.can_write);
-      const mustStopForReadiness = readiness.warning_required || !readiness.can_start_agent || (agentAllowWrite && !readiness.can_write);
-      if (mustStopForReadiness && (ideToolReadinessOverrideRef.current !== warningKey || !canContinueWithCurrentMode)) {
+      const mustStopForReadiness = !ideReadinessCanAttemptAgent(readiness, runModel);
+      if (mustStopForReadiness && ideToolReadinessOverrideRef.current !== warningKey) {
         ideToolReadinessOverrideRef.current = null;
         setIdeToolReadinessWarning(readiness);
         setSendError(null);
         return;
       }
       ideToolReadinessOverrideRef.current = null;
-      setIdeToolReadinessWarning(null);
+      setIdeToolReadinessWarning(readiness.warning_required ? readiness : null);
     }
     const interruptCheckpointForRun = agentInterruptCheckpoint?.status === 'checkpointed'
       ? agentInterruptCheckpoint
@@ -5935,8 +6501,124 @@ Rules:
     }
     setPromptText('');
     setSendError(null);
-    setAgentRunNotice(null);
+    setAgentRunNotice(primaryWriteDowngraded
+      ? {
+          kind: 'done',
+          text: `${runModel?.display_name ?? runModelLabel} can use IDE tools but not file writes in this route, so the primary tool agent will run read-only while companions stay in Chat Coding.`,
+        }
+      : null);
     setChatOnlyModelPrompt(null);
+
+    const startAgentChatCompanions = async () => {
+      if (agentCompanionModelIds.length === 0) return;
+      const companionSessionId = 'agent_companion_' + crypto.randomUUID();
+      const primaryName = runModel?.display_name ?? runModelLabel;
+      const companionModels = agentCompanionModelIds
+        .map(id => allModels.find(m => m.id === id))
+        .filter((m): m is ModelRecord => Boolean(m));
+      const companionNames = companionModels.map(m => m.display_name).join(', ');
+      const companionPrompt =
+        `You are a Chat Coding companion in More AI IDE Agent Mode.\n` +
+        `Primary tool agent: ${primaryName}.\n` +
+        `Chat Coding companions: ${companionNames || 'none'}.\n\n` +
+        `You cannot call IDE tools or directly edit files in this companion run. ` +
+        `Review, draft, point out risks, and write concise Coordination Notes so the user can reconcile your output with the primary tool agent. ` +
+        `Do not claim you changed files. Avoid [FILE:] blocks unless the user explicitly asked for a draft file.\n\n` +
+        `Task:\n${agentExecutionText}`;
+      try {
+        const [workspaceSysPrompt, challenge, hydratedContextFiles] = await Promise.all([
+          buildWorkspaceSystemPrompt(),
+          invoke<{ nonce: string; antigravity_hash: string; expires_at: string }>(
+            'issue_antigravity_challenge', { sessionId: companionSessionId }
+          ),
+          contextFiles.length > 0 ? hydrateContextFilesForSend(contextFiles) : Promise.resolve(null),
+        ]);
+        const complianceBlock = 'ANTIGRAVITY_COMPLIANCE:' + JSON.stringify({
+          acknowledged: true,
+          nonce: challenge.nonce,
+          antigravity_hash: challenge.antigravity_hash,
+          session_id: companionSessionId,
+          timestamp: new Date().toISOString(),
+        });
+        const companionInstanceEntries = agentCompanionModelIds
+          .map(id => ({ id, count: ideInstanceCounts[id] ?? 1 }))
+          .filter(entry => entry.count > 1);
+        const companionModelInstances = companionInstanceEntries.length > 0 ? companionInstanceEntries : null;
+        const companionExpandedModelIds = agentCompanionModelIds.flatMap(mid => {
+          const count = ideInstanceCounts[mid] ?? 1;
+          const base = allModels.find(m => m.id === mid);
+          if (count > 1) {
+            return Array.from({ length: count }, (_, i) => ({
+              effectiveId: `${mid}:${i + 1}`,
+              displayName: `${base?.display_name ?? mid} #${i + 1}`,
+            }));
+          }
+          return [{ effectiveId: mid, displayName: base?.display_name ?? mid }];
+        });
+        const historySnapshot = ideHistoryRef.current.slice(-6);
+        ideHistoryRef.current.push({ role: 'user', content: `Agent Mode companion review:\n${agentExecutionText}` });
+        ideCurrentResponsesRef.current = new Map();
+        activeSessionModelIds.current = companionExpandedModelIds.map(e => e.effectiveId);
+        noAutoApplySessionIdsRef.current.add(companionSessionId);
+        setIdeMessages(prev => [
+          ...prev,
+          {
+            id: `${companionSessionId}:user`,
+            role: 'user',
+            content: `Agent Mode companion review:\n${userText}`,
+            streaming: false,
+          },
+          ...companionExpandedModelIds.map(({ effectiveId, displayName }) => ({
+            id: `${companionSessionId}:${effectiveId}`,
+            role: 'assistant' as const,
+            modelId: effectiveId,
+            modelName: displayName,
+            content: '',
+            streaming: true,
+          })),
+        ]);
+        setActiveSessionId(companionSessionId);
+        activeSessionIdRef.current = companionSessionId;
+        setIsExecuting(true);
+        await invoke('execute_prompt', {
+          input: {
+            prompt: companionPrompt,
+            model_ids: agentCompanionModelIds,
+            model_instances: companionModelInstances,
+            context_files: hydratedContextFiles,
+            images: null,
+            session_id: companionSessionId,
+            compliance_block: complianceBlock,
+            history: historySnapshot.length > 0 ? historySnapshot : null,
+            conversation_id: ideConversationIdRef.current,
+            system_prompt_override: workspaceSysPrompt ?? null,
+            per_model_system_prompts: null,
+            history_depth_override: companionModels.some(m => m.source_class === 'local_llm') ? 20 : null,
+          }
+        });
+        setAgentRunNotice({
+          kind: 'done',
+          text: `${primaryName} is the primary tool agent. ${companionNames} ${agentCompanionModelIds.length === 1 ? 'is' : 'are'} running as Chat Coding companion${agentCompanionModelIds.length === 1 ? '' : 's'}.`,
+        });
+      } catch (e) {
+        noAutoApplySessionIdsRef.current.delete(companionSessionId);
+        if (activeSessionIdRef.current === companionSessionId) {
+          setIsExecuting(false);
+          setActiveSessionId(null);
+          activeSessionIdRef.current = null;
+          activeSessionModelIds.current = [];
+        }
+        setIdeMessages(prev => prev.map(m =>
+          m.id.startsWith(`${companionSessionId}:`)
+            ? { ...m, streaming: false, error: `Companion Chat Coding failed: ${String(e)}` }
+            : m
+        ));
+        setAgentRunNotice({
+          kind: 'error',
+          text: `Companion Chat Coding failed, but the primary tool agent can still run: ${String(e)}`,
+        });
+      }
+    };
 
     // B2-2: Auto-detect audit/review prompts → enable Plan First for this send only
     // FAIL-04: Do NOT call setPlanFirst(true) — that persists to localStorage and sticks
@@ -5981,6 +6663,8 @@ Rules:
     }
 
     // ── New run (or continuation) path ────────────────────────────────────
+    void startAgentChatCompanions();
+
     const sessionId = 'agent_' + crypto.randomUUID();
     agentSessionIdRef.current = sessionId;
     setLastAgentSessionId(sessionId);
@@ -6001,6 +6685,8 @@ Rules:
     setPlanAwaitingApproval(false);
     setAgentRunning(true);
     agentToolNamesByCallIdRef.current.clear();
+    agentSuccessfulToolCallCountRef.current = 0;
+    agentSuccessfulWriteCountRef.current = 0;
 
     // Add a visual run-separator if continuing a prior session
     const shouldUseAgentContinuation = agentContinuationRef.current !== null && isExplicitAgentContinuationPrompt(userText);
@@ -6019,7 +6705,15 @@ Rules:
         ? [{ id: crypto.randomUUID(), role: 'user' as const, text: '─── continuing ───', toolCalls: [] }]
         : []),
       { id: crypto.randomUUID(), role: 'user' as const, text: userText, toolCalls: [] },
-      { id: asstMsgId, role: 'assistant' as const, text: '', toolCalls: [] },
+      {
+        id: asstMsgId,
+        role: 'assistant' as const,
+        text: '',
+        modelId,
+        modelName: runModel?.display_name ?? runModelName ?? modelId,
+        agentRole: agentCompanionModelIds.length > 0 ? 'Primary Tool Agent' : 'Tool Agent',
+        toolCalls: [],
+      },
     ]);
 
     // B1-1: Capture model name for cost calculation
@@ -6040,9 +6734,45 @@ Rules:
 
     // Subscribe to events BEFORE invoke so no events are missed
     let cleanup: () => void = () => {};
+    let assistantTextForRun = '';
+    const buildAgentPlainTextFileWrites = (): ParsedFileWrite[] => {
+      const assistantText = assistantTextForRun || agentMessagesRef.current.find(m => m.id === asstMsgId)?.text || '';
+      if (!assistantText.trim()) return [];
+      const activeRelative = activeFile
+        ? activeFile.path.replace(/\\/g, '/').replace((workspacePathRef.current ?? '').replace(/\\/g, '/') + '/', '')
+        : undefined;
+      const requestedPath = inferRequestedFilePathFromText(userText) ?? inferRequestedFilePathFromText(assistantText);
+      let parsed = applyRequestedPathToInferredWrites(parseFileWrites(assistantText, activeRelative), requestedPath);
+      if (parsed.length === 0 && requestedPath) {
+        const bareHtml = assistantText.match(/<!doctype html[\s\S]*?<\/html>/i)
+          ?? assistantText.match(/<html[\s\S]*?<\/html>/i);
+        if (bareHtml?.[0]) {
+          parsed = [{ path: requestedPath, content: bareHtml[0].trim(), inferred: true }];
+        }
+      }
+      const wp = workspacePathRef.current ?? workspacePath;
+      return parsed.map(fw => {
+        if (!wp) return { ...fw, applied: false };
+        try {
+          return {
+            ...fw,
+            path: normalizeWorkspaceRelativeFilePath(fw.path, wp),
+            applied: false,
+            applyError: undefined,
+          };
+        } catch (e) {
+          return {
+            ...fw,
+            applied: false,
+            applyError: e instanceof Error ? e.message : String(e),
+          };
+        }
+      });
+    };
     const [onText, onCall, onResult, onDone, onError, onStats, onSnapshot, onInjected, onBacktrack, onDivergence, onRetro, onWriteConfirm, onThinking, onCmdApproval] = await Promise.all([
       listen<{ session_id: string; text: string }>('agent:text_chunk', ev => {
         if (ev.payload.session_id !== sessionId) return;
+        assistantTextForRun += ev.payload.text;
         // 2-A: Accumulate text for intent narration (last sentence before a tool call)
         lastTextBeforeToolRef.current += ev.payload.text;
         setAgentMessages(prev => prev.map(m =>
@@ -6099,6 +6829,12 @@ Rules:
             ),
           } : m
         ));
+        if (!ev.payload.is_error) {
+          agentSuccessfulToolCallCountRef.current += 1;
+          if (toolName === 'write_file') {
+            agentSuccessfulWriteCountRef.current += 1;
+          }
+        }
         if (!ev.payload.is_error && toolName === 'write_file') {
           void refreshWorkspaceTree('agent write_file');
         }
@@ -6133,19 +6869,74 @@ Rules:
         {
           const completedToolCalls = agentMessagesRef.current.flatMap(m => m.toolCalls ?? []);
           const editCount = completedToolCalls.filter(tc => tc.tool_name === 'write_file' && !tc.is_error).length;
+          const plainTextFallbackWrites = ev.payload.tool_calls_made === 0 ? buildAgentPlainTextFileWrites() : [];
+          const validPlainTextFallbackWrites = plainTextFallbackWrites.filter(fw => !fw.applyError);
           recordModelCompetency(runModelName || agentModelName || modelId, {
             toolCalls: ev.payload.tool_calls_made,
-            edits: editCount,
+            edits: editCount + validPlainTextFallbackWrites.length,
             error: false,
-            stoppedEarly: ev.payload.tool_calls_made === 0 && agentAllowWrite,
+            stoppedEarly: ev.payload.tool_calls_made === 0 && effectiveAgentAllowWrite && validPlainTextFallbackWrites.length === 0,
           });
+          if (plainTextFallbackWrites.length > 0) {
+            setAgentMessages(prev => prev.map(m =>
+              m.id === asstMsgId ? { ...m, fileWrites: plainTextFallbackWrites } : m
+            ));
+            const fileText = plainTextFallbackWrites.length === 1 ? '1 file' : `${plainTextFallbackWrites.length} files`;
+            if (effectiveAgentAllowWrite && !agentPerFileConfirm && workspacePath) {
+              setAgentRunNotice({
+                kind: 'done',
+                text: `Agent returned ${fileText} as text instead of calling write_file. More AI is saving it now.`,
+              });
+              void (async () => {
+                const updated = [...plainTextFallbackWrites];
+                let successCount = 0;
+                for (let i = 0; i < updated.length; i += 1) {
+                  const fw = updated[i];
+                  if (fw.applyError) continue;
+                  try {
+                    await invoke('write_file_content', { workspacePath, relativePath: fw.path, content: fw.content });
+                    updated[i] = { ...fw, applied: true, applyError: undefined };
+                    successCount += 1;
+                  } catch (e) {
+                    const message = e instanceof Error ? e.message : String(e);
+                    updated[i] = { ...fw, applied: false, applyError: message };
+                  }
+                }
+                setAgentMessages(prev => prev.map(m =>
+                  m.id === asstMsgId ? { ...m, fileWrites: updated } : m
+                ));
+                if (successCount > 0) {
+                  await refreshWorkspaceTree('agent plain-text file fallback');
+                }
+                const failed = updated.find(fw => fw.applyError && !fw.applied);
+                if (failed) {
+                  setSendError(`Agent text fallback could not write ${failed.path}: ${failed.applyError}`);
+                }
+                setAgentRunNotice({
+                  kind: successCount > 0 ? 'done' : 'error',
+                  text: successCount > 0
+                    ? `Agent returned code without tool calls, so More AI saved ${successCount === 1 ? '1 file' : `${successCount} files`} from the response.`
+                    : `Agent returned file content without tool calls, but More AI could not save it. Review the queued file below.`,
+                });
+              })();
+            } else {
+              setAgentRunNotice({
+                kind: 'done',
+                text: effectiveAgentAllowWrite
+                  ? `Agent returned ${fileText} as text instead of calling write_file. Confirm writes is on, so it is queued for review below.`
+                  : `Agent returned ${fileText} as text instead of calling write_file. Write files is off, so it is queued for review below.`,
+              });
+            }
+          } else {
+            setAgentRunNotice({ kind: 'done', text: `Agent finished: ${ev.payload.tool_calls_made} tool calls across ${ev.payload.turns_made} turns.` });
+          }
+          if (shouldPlanFirst && ev.payload.tool_calls_made === 0 && plainTextFallbackWrites.length === 0) {
+            setPlanAwaitingApproval(true);
+          }
         }
         // B2-1: If this was a plan-first run with no tool calls → show Proceed/Edit buttons
-        setAgentRunNotice({ kind: 'done', text: `Agent finished: ${ev.payload.tool_calls_made} tool calls across ${ev.payload.turns_made} turns.` });
+        setSendError(null);
         setChatOnlyModelPrompt(null);
-        if (shouldPlanFirst && ev.payload.tool_calls_made === 0) {
-          setPlanAwaitingApproval(true);
-        }
         // 1-B: Refresh sync history after session ends
         if (workspacePath) {
           void refreshWorkspaceTree('agent done');
@@ -6201,22 +6992,45 @@ Rules:
           return;
         }
         const parsedAgentError = parseTrierError(ev.payload.message);
-        setSendError(ev.payload.message);
+        const messageProgress = summarizeAgentToolProgress(agentMessagesRef.current);
+        const progress = {
+          toolCalls: Math.max(messageProgress.toolCalls, agentToolCallCountRef.current),
+          successfulToolCalls: Math.max(messageProgress.successfulToolCalls, agentSuccessfulToolCallCountRef.current),
+          successfulWrites: Math.max(messageProgress.successfulWrites, agentSuccessfulWriteCountRef.current),
+        };
         setAgentRunning(false);
-        setAgentRunNotice({ kind: 'error', text: `Agent failed: ${parsedAgentError.message}` });
-        setChatOnlyModelPrompt({
-          modelId,
-          modelName: runModelName || agentModelName || modelId,
-          reason: 'failure',
-          message: parsedAgentError.message,
-        });
+        if (progress.successfulToolCalls > 0) {
+          const writeText = progress.successfulWrites === 1
+            ? '1 file'
+            : `${progress.successfulWrites} files`;
+          const toolText = progress.successfulToolCalls === 1
+            ? '1 tool call'
+            : `${progress.successfulToolCalls} tool calls`;
+          setSendError(null);
+          setAgentRunNotice({
+            kind: 'done',
+            text: progress.successfulWrites > 0
+              ? `Agent wrote ${writeText}, then hit a recoverable model response issue. The workspace was refreshed. Detail: ${parsedAgentError.message}`
+              : `Agent completed ${toolText}, then hit a recoverable model response issue. Detail: ${parsedAgentError.message}`,
+          });
+          setChatOnlyModelPrompt(null);
+        } else {
+          setSendError(ev.payload.message);
+          setAgentRunNotice({ kind: 'error', text: `Agent failed: ${parsedAgentError.message}` });
+          setChatOnlyModelPrompt({
+            modelId,
+            modelName: runModelName || agentModelName || modelId,
+            reason: 'failure',
+            message: parsedAgentError.message,
+          });
+        }
         recordModelCompetency(runModelName || agentModelName || modelId, {
           toolCalls: agentToolCallCountRef.current,
-          edits: agentMessagesRef.current.flatMap(m => m.toolCalls ?? []).filter(tc => tc.tool_name === 'write_file' && !tc.is_error).length,
-          error: true,
-          stoppedEarly: true,
+          edits: progress.successfulWrites,
+          error: progress.successfulToolCalls === 0,
+          stoppedEarly: progress.successfulToolCalls === 0,
         });
-        void refreshWorkspaceTree('agent error');
+        void refreshWorkspaceTree(progress.successfulToolCalls > 0 ? 'agent recoverable error' : 'agent error');
         appendAgentRunTrace({
           sessionId,
           kind: 'error',
@@ -6327,12 +7141,9 @@ Rules:
       // O1-3: Build user_context_hint from current cognitive load level
       const userContextHint = saturationLevel !== 'normal' ? saturationLevel : null;
 
-      // 4-C-1: Build persona system prompt prefix when persona is active
+      // Build the optional read-only audit prompt when the user explicitly chooses Audit.
       const personaHints: Record<string, string> = {
-        auditor:   '[PERSONA: Auditor] You are in Auditor mode. Prioritize security bugs and correctness issues. Always call get_diagnostics and git_diff early. Produce a structured report with ## 🔴 Critical / ## 🟡 Warnings / ## 💡 Suggestions sections.',
-        architect: '[PERSONA: Architect] You are in Architect mode. Focus on structure, patterns, coupling, and scalability. Produce architecture diagrams in ASCII/text. Identify architectural risks.',
-        refactor:  '[PERSONA: Refactor] You are in Refactor mode. Hunt for dead code, redundancy, and cleanup opportunities. Every suggestion must show a before/after diff. Do not change logic, only improve clarity and structure.',
-        explainer: '[PERSONA: Explainer] You are in Explainer mode. Explain the code in plain language suitable for onboarding. Prioritize readability over technical depth. Avoid jargon. No destructive tool calls.',
+        auditor: '[MODE: Audit] You are in read-only IDE audit mode. Prioritize security bugs and correctness issues. Call diagnostics and diff tools early. Do not write files. Produce a structured report with Critical, Warnings, and Suggestions sections.',
       };
       const personaPrefix = agentPersona !== 'none' ? (personaHints[agentPersona] ?? null) : null;
 
@@ -6368,6 +7179,17 @@ Rules:
           ? `${effectiveSystemPrompt}\n\n${memoryNote}`
           : memoryNote;
       }
+      if (agentCompanionModelIds.length > 0) {
+        const companionNames = agentCompanionModelIds
+          .map(id => allModels.find(m => m.id === id)?.display_name ?? id)
+          .join(', ');
+        const companionNote =
+          `[Team routing: You are the primary IDE tool agent. Chat Coding companion${agentCompanionModelIds.length === 1 ? '' : 's'} (${companionNames}) ` +
+          `are reviewing the same task in parallel without tool access. Keep your changes grounded, summarize what you changed, and leave enough detail for the user to reconcile companion notes.]`;
+        effectiveSystemPrompt = effectiveSystemPrompt
+          ? `${effectiveSystemPrompt}\n\n${companionNote}`
+          : companionNote;
+      }
       const recentVisualEvidence = visualEvidenceItems.slice(-3);
       if (recentVisualEvidence.length > 0) {
         const evidenceNote = [
@@ -6391,14 +7213,14 @@ Rules:
           system_prompt:         effectiveSystemPrompt,
           history:               continuationMessages ? null : history,
           continuation_messages: continuationMessages,
-          allow_write:           agentAllowWrite,
+          allow_write:           effectiveAgentAllowWrite,
           allow_terminal:        agentAllowTerminal,
           max_tool_calls:        scaledBudget,
           coe_active:            coeActive,
           plan_first:            shouldPlanFirst,
           user_context_hint:     userContextHint,
           domain_trust_hint:     domainTrustHint,
-          per_file_confirm:      agentAllowWrite && agentPerFileConfirm,
+          per_file_confirm:      effectiveAgentAllowWrite && agentPerFileConfirm,
         },
       });
     } catch (e: any) {
@@ -6886,7 +7708,10 @@ Rules:
       '',
     ].filter(Boolean);
     for (const [msgIndex, msg] of agentMessages.entries()) {
-      lines.push(`## ${msgIndex + 1}. ${msg.role === 'user' ? 'You' : 'Agent'}`);
+      const speaker = msg.role === 'user'
+        ? 'You'
+        : `${msg.modelName ?? msg.modelId ?? 'Agent'}${msg.agentRole ? ` - ${msg.agentRole}` : ''}`;
+      lines.push(`## ${msgIndex + 1}. ${speaker}`);
       lines.push('');
       lines.push(msg.text || '(no text)');
       if ((msg.toolCalls ?? []).length > 0) {
@@ -7596,6 +8421,22 @@ Rules:
     );
   };
 
+  const canLoadAgentRepairPrompt =
+    agentRunNotice?.kind === 'error'
+    && (agentMessages.length > 0 || agentToolCallCount > 0 || agentRunTrace.length > 0);
+
+  const loadAgentRepairPrompt = () => {
+    const failure = agentRunNotice?.text || sendError || 'Agent run failed.';
+    setPromptText(`Repair the last Agent Mode run and continue from the last safe checkpoint.\n\nFailure:\n${failure}\n\nPlease inspect the current workspace state, preserve any completed file writes, and continue with the smallest safe next step.`);
+    setCenterView('agent');
+    setAgentSubMode('agent');
+    setAgentRunNotice({
+      kind: 'done',
+      text: 'Repair prompt loaded in the Agent Console. Review it, then press Run Agent.',
+    });
+    setTimeout(() => promptTextareaRef.current?.focus(), 0);
+  };
+
   const renderAgentConsole = (compact = false) => (
     <section className={`ide-agent-console${compact ? ' ide-agent-console--compact' : ''}`}>
       <div className="ide-agent-console-header">
@@ -7639,14 +8480,11 @@ Rules:
             )}
           </div>
           <div className="ide-agent-run-notice__actions">
-            {agentRunNotice.kind === 'error' && (
+            {canLoadAgentRepairPrompt && (
               <button
-                onClick={() => {
-                  setPromptText(`Repair the failed agent run and continue from the last safe checkpoint. Failure: ${agentRunNotice.text}`);
-                  setCenterView('agent');
-                }}
+                onClick={loadAgentRepairPrompt}
               >
-                Repair and Continue
+                Load Repair Prompt
               </button>
             )}
             {chatOnlyModelPrompt && agentRunNotice.kind === 'error' && (
@@ -7683,6 +8521,17 @@ Rules:
         </div>
       )}
 
+      {sendError && (
+        <div className="ide-agent-run-notice ide-agent-run-notice--error">
+          <div className="ide-agent-run-notice__copy">
+            <span>{sendError}</span>
+          </div>
+          <div className="ide-agent-run-notice__actions">
+            <button type="button" onClick={() => setSendError(null)}>Dismiss</button>
+          </div>
+        </div>
+      )}
+
       <div className="ide-agent-split">
         <div className="ide-agent-pane ide-agent-pane--conversation">
           <div className="ide-agent-pane-header">
@@ -7695,10 +8544,13 @@ Rules:
             ) : (
               agentMessages.map(msg => {
                 const noisyToolDump = msg.role === 'assistant' && looksLikeNoisyPrintedToolDump(msg.text);
+                const speakerLabel = msg.role === 'user'
+                  ? 'YOU'
+                  : `${msg.modelName ?? msg.modelId ?? 'AGENT'}${msg.agentRole ? ` - ${msg.agentRole}` : ''}`;
                 return (
                   <article key={msg.id} className={`ide-agent-console-message ${msg.role}`}>
                     <div className="ide-agent-console-message-head">
-                      <span>{msg.role === 'user' ? 'YOU' : 'AGENT'}</span>
+                      <span>{speakerLabel}</span>
                       <div className="ide-agent-message-head-actions">
                         {(msg.toolCalls ?? []).length > 0 && <span>{(msg.toolCalls ?? []).length} tool calls below</span>}
                         <button className="ide-agent-message-copy" onClick={() => copyAgentMessage(msg)}>Copy</button>
@@ -7710,6 +8562,11 @@ Rules:
                       </div>
                     )}
                     <div className="ide-agent-console-text">{msg.text || (agentRunning && msg.role === 'assistant' ? 'Working...' : '(no text)')}</div>
+                    {!agentRunning && msg.fileWrites && msg.fileWrites.length > 0 && (
+                      <div className="ide-agent-file-queued">
+                        {msg.fileWrites.length} file{msg.fileWrites.length === 1 ? '' : 's'} queued below
+                      </div>
+                    )}
                   </article>
                 );
               })
@@ -7739,7 +8596,11 @@ Rules:
               agentMessages.map(msg => (
                 (msg.toolCalls ?? []).length === 0 ? null : (
                   <div key={`tools-${msg.id}`} className="ide-agent-tool-message-group">
-                    <div className="ide-agent-tool-message-label">{msg.role === 'user' ? 'User turn' : 'Agent turn'}</div>
+                    <div className="ide-agent-tool-message-label">
+                      {msg.role === 'user'
+                        ? 'User turn'
+                        : `${msg.modelName ?? msg.modelId ?? 'Agent'}${msg.agentRole ? ` - ${msg.agentRole}` : ''}`}
+                    </div>
                     {groupToolCalls(msg.toolCalls ?? [], msg.id).map((item, index) => renderAgentToolItem(msg, item, index))}
                   </div>
                 )
@@ -7759,6 +8620,8 @@ Rules:
             ))}
           </div>
           <textarea
+            ref={promptTextareaRef}
+            className="ide-prompt-textarea ide-agent-prompt-textarea"
             value={promptText}
             onChange={e => setPromptText(e.target.value)}
             placeholder="Ask the agent to work on this project..."
@@ -7773,6 +8636,7 @@ Rules:
           <div className="ide-agent-console-run-row">
             <button
               className="ide-btn-hard-stop"
+              data-testid="ide-hard-stop-all"
               onClick={handleHardStopAgents}
               disabled={hardStopBusy || !hasHardStopTarget}
             >
@@ -7788,6 +8652,178 @@ Rules:
           </div>
         </div>
       )}
+    </section>
+  );
+
+  const renderPendingFileWrites = () => {
+    const pending = collectPendingFileWrites();
+    const unapplied = pending.filter(fw => !fw.applied);
+    if (pending.length === 0) return null;
+    return (
+      <div className="ide-pending-writes ide-pending-writes--center">
+        <div className="ide-pending-writes-header">
+          <span>{t('idews.filesToApply', 'Files to Apply')}</span>
+          <div className="ide-pending-writes-header-actions">
+            {autoApply && <span className="ide-pending-writes-auto">AUTO</span>}
+            {unapplied.length > 1 && !autoApply && (
+              <button className="ide-btn-apply-all" onClick={handleApplyAllPending} disabled={!workspacePath} title={t('idews.applyAllTitle', `Write all ${unapplied.length} pending files to disk at once`)}>
+                {t('idews.applyAll', 'Apply All')} ({unapplied.length})
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="ide-pending-writes-list">
+          {pending.map((fw, idx) => (
+            <div key={idx} className={`ide-pending-write-row${fw.applied ? ' applied' : ''}${fw.applyError ? ' error' : ''}`}>
+              {fw.inferred && !fw.applied ? (
+                <input
+                  className="ide-pending-write-path-input"
+                  defaultValue={fw.path}
+                  placeholder="relative/path/to/file.ts"
+                  onBlur={e => { fw.path = e.target.value.trim() || fw.path; }}
+                  onChange={e => { fw.path = e.target.value; }}
+                  title="Edit path before applying - relative to workspace root"
+                />
+              ) : (
+                <span className="ide-pending-write-path" title={fw.path}>
+                  {fw.applied ? '✓ ' : ''}{fw.path}
+                </span>
+              )}
+              <button
+                className="ide-btn-apply-file"
+                onClick={() => handleApplyFile(fw.msgId, fw.fileIdx, fw.path, fw.content, fw.source)}
+                disabled={fw.applied || !workspacePath}
+                title={fw.applied ? 'Already written to disk' : `Write to ${fw.path}`}
+              >
+                {fw.applied ? t('idews.applied', 'Applied') : fw.applyError ? 'Retry' : fw.inferred ? 'Save' : t('idews.apply', 'Apply')}
+              </button>
+              {fw.applyError && (
+                <span className="ide-pending-write-error" title={fw.applyError}>
+                  {fw.applyError}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const renderChatCodingConsole = () => (
+    <section className="ide-agent-console ide-agent-console--chat">
+      <div className="ide-agent-console-header">
+        <div>
+          <h3>Chat Coding Console</h3>
+          <p>
+            {activeIdeModels.length > 0
+              ? activeIdeModels.map(m => m.display_name).join(', ')
+              : 'Choose one or more coding models above.'}
+          </p>
+        </div>
+        <div className="ide-agent-console-actions">
+          <button className={`ide-agent-mode-chip${autoApply ? ' on' : ''}`} onClick={toggleAutoApply}>
+            Auto Apply
+          </button>
+          <DebugContextButton attached={debugContextAttached} onAttach={() => setDebugContextAttached(true)} onDetach={() => setDebugContextAttached(false)} />
+        </div>
+      </div>
+
+      {sendError && (
+        <div className="ide-agent-run-notice ide-agent-run-notice--error">
+          <div className="ide-agent-run-notice__copy">
+            <span>{sendError}</span>
+          </div>
+          <div className="ide-agent-run-notice__actions">
+            <button type="button" onClick={() => setSendError(null)}>Dismiss</button>
+          </div>
+        </div>
+      )}
+
+      <div className="ide-agent-split ide-agent-split--chat">
+        <div className="ide-agent-pane ide-agent-pane--conversation">
+          <div className="ide-agent-pane-header">
+            <span>Chat Coding Conversation</span>
+            <small>{ideMessages.length} messages</small>
+          </div>
+          <div className="ide-agent-message-list ide-agent-message-list--conversation">
+            {ideMessages.length === 0 ? (
+              <div className="ide-agent-console-empty">Ask the selected coding model to explain, draft, or create files. File writes appear below before they are applied.</div>
+            ) : (
+              ideMessages.map(msg => (
+                <article key={msg.id} className={`ide-agent-console-message ${msg.role === 'user' ? 'user' : 'assistant'}`}>
+                  <div className="ide-agent-console-message-head">
+                    <span>{msg.role === 'user' ? 'YOU' : (msg.modelName ?? msg.modelId ?? 'AI')}</span>
+                    {msg.fileWrites && msg.fileWrites.length > 0 && (
+                      <div className="ide-agent-message-head-actions">
+                        <span>{msg.fileWrites.length} file{msg.fileWrites.length === 1 ? '' : 's'} queued</span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="ide-agent-console-text">
+                    {msg.streaming ? msg.content : stripFileBlocks(msg.content)}
+                    {msg.streaming && !msg.content && <span className="ide-typing-cursor">▌</span>}
+                    {msg.error && <p className="ide-chat-console-error">Error: {msg.error}</p>}
+                  </div>
+                </article>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      {renderPendingFileWrites()}
+
+      <div className="ide-agent-console-input">
+        <div className="ide-agent-reference-chips" aria-label="Chat coding prompt references">
+          {IDE_REFERENCE_TOKENS.map(token => (
+            <button key={token} type="button" onClick={() => insertPromptReferenceToken(token)}>
+              {token}
+            </button>
+          ))}
+        </div>
+        <textarea
+          ref={promptTextareaRef}
+          className="ide-prompt-textarea ide-agent-prompt-textarea"
+          value={promptText}
+          onChange={e => setPromptText(e.target.value)}
+          placeholder="Ask Chat Coding to work on this project..."
+          rows={3}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              handleSendPrompt();
+            }
+          }}
+        />
+        <div className="ide-agent-console-run-row">
+          <button
+            className="ide-btn-hard-stop"
+            data-testid="ide-hard-stop-all"
+            onClick={handleHardStopAgents}
+            disabled={hardStopBusy || !hasHardStopTarget}
+          >
+            {hardStopBusy ? 'Stopping...' : 'Hard Stop All'}
+          </button>
+          <div className="ide-chat-console-actions">
+            {ideMessages.length > 0 && activeIdeModelIds.length >= 2 && !isExecuting && (
+              <button className="ide-btn-continue" onClick={handleContinueIde}>
+                Continue
+              </button>
+            )}
+            {isExecuting ? (
+              <button className="ide-btn-cancel" onClick={handleCancelIde}>Stop</button>
+            ) : (
+              <button
+                className="ide-btn-primary"
+                onClick={handleSendPrompt}
+                disabled={isSending || !promptText.trim() || (boundaryEval?.is_valid === false)}
+              >
+                {isSending ? 'Sending...' : 'Send'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
     </section>
   );
 
@@ -8525,7 +9561,7 @@ Rules:
           <span className="ide-model-band-title">LLM Coding Model</span>
           <span className="ide-model-band-summary">
             {activeIdeModels.length > 0
-              ? `${activeIdeModels.length} selected: ${activeIdeModels.map(m => m.display_name).join(', ')}`
+              ? `${activeIdeModels.length} selected${activeIdeAssistantCount !== activeIdeModels.length ? ` / ${activeIdeAssistantCount} assistants` : ''}: ${activeIdeModels.map(m => m.display_name).join(', ')}`
               : 'No coding model selected'}
           </span>
           <button className="ide-model-band-command-btn" onClick={() => setCommandPaletteOpen(true)} title="Command palette (Ctrl+Shift+P)">
@@ -8996,10 +10032,19 @@ Rules:
           {activeIdeModels.map(m => {
             const isLocal = m.source_class?.startsWith('local_') || false;
             const srcKey = isLocal ? 'local' : m.source_class === 'online_api' ? 'api' : 'peer';
+            const llamaCppProfile = getLlamaCppLaunchProfile(m);
             return (
               <span key={m.id} className={`model-pill model-pill--${srcKey}`}>
                 <ModelRouteBadge model={m} />
                 {m.display_name}
+                {llamaCppProfile && (
+                  <span
+                    className={`model-pill-load model-pill-load--${llamaCppProfile.load_lane}`}
+                    title={llamaCppLaneTitle(llamaCppProfile)}
+                  >
+                    {llamaCppLaneLabel(llamaCppProfile)}
+                  </span>
+                )}
                 {srcKey !== 'peer' && (
                   <span className="model-pill-instances" title="Parallel instances — run this model N times per prompt">
                     <button className="model-pill-inst-btn" onClick={e => { e.stopPropagation(); adjustIdeInstanceCount(m.id, -1); }} disabled={isExecuting || (ideInstanceCounts[m.id] ?? 1) <= 1}>▼</button>
@@ -9011,6 +10056,22 @@ Rules:
               </span>
             );
           })}
+          {activeIdeModels.some(m => m.provider_type === 'llama_cpp' || isBitNet(m.model_name)) && (
+            <label className="model-pill-load-pref" title="Controls how More AI asks llama.cpp models to load on the next start or model switch.">
+              <span>Load</span>
+              <select
+                value={llamaCppLoadPreference}
+                onChange={e => handleLlamaCppLoadPreferenceChange(e.target.value as LlamaCppLoadPreference)}
+                disabled={isExecuting}
+              >
+                {LLAMA_CPP_LOAD_PREFERENCE_OPTIONS.map(option => (
+                  <option key={option.value} value={option.value} title={option.title}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {activeIdeModels.length >= 2 && (
             <span style={{ fontSize: 11, color: 'var(--color-text-dim)', alignSelf: 'center', marginLeft: 4 }}>⚡ Parallel</span>
           )}
@@ -9038,7 +10099,7 @@ Rules:
               className="ide-model-bar-btn"
               style={{ marginLeft: 8, fontSize: 11, padding: '2px 8px', background: 'rgba(91,110,245,0.15)', borderColor: 'rgba(91,110,245,0.4)', color: 'var(--color-accent)' }}
               title="Save this model lineup as a named swarm preset"
-              onClick={() => { setSwarmCreateOpen(true); setSwarmNameInput(''); setSwarmSaveError(null); }}
+              onClick={openCreateSwarmDialog}
               disabled={isExecuting}
             >
               + Create Swarm
@@ -9060,6 +10121,11 @@ Rules:
             <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
               {activeIdeModels.length} model{activeIdeModels.length !== 1 ? 's' : ''} will be saved: {activeIdeModels.map(m => m.display_name).join(', ')}
             </div>
+            {swarmSavePreview && (
+              <div style={{ fontSize: 12, color: 'var(--color-success)', lineHeight: 1.45, border: '1px solid rgba(34,197,94,0.35)', background: 'rgba(34,197,94,0.08)', borderRadius: 6, padding: '8px 10px' }}>
+                {swarmSavePreview}
+              </div>
+            )}
             <input
               autoFocus
               type="text"
@@ -9423,7 +10489,7 @@ Rules:
                   : '.more_ai/tools'}
           </div>
         </div>
-        {centerView === 'agent' ? renderAgentConsole() : centerView === 'tools' ? renderToolsPage() : centerView === 'plugins' ? renderPluginsPage() : activeFile ? (
+        {centerView === 'agent' ? (ideMode === 'manual' && agentSubMode === 'chat' ? renderChatCodingConsole() : renderAgentConsole()) : centerView === 'tools' ? renderToolsPage() : centerView === 'plugins' ? renderPluginsPage() : activeFile ? (
           <>
             <div className="ide-editor-tabs">
               <div className="ide-editor-tab active">
@@ -9835,12 +10901,20 @@ Rules:
               <div className="ide-mode-toggle" style={{ marginBottom: 0 }}>
                 <button
                   className={`ide-mode-btn${agentSubMode === 'chat' ? ' ide-mode-btn--active' : ''}`}
-                  onClick={() => setAgentSubMode('chat')}
+                  onClick={() => {
+                    setAgentSubMode('chat');
+                    setCenterView('agent');
+                    setTimeout(() => promptTextareaRef.current?.focus(), 0);
+                  }}
                   title="Chat — all models respond in parallel"
                 >💬 Chat</button>
                 <button
                   className={`ide-mode-btn${agentSubMode === 'agent' ? ' ide-mode-btn--active' : ''}`}
-                  onClick={() => setAgentSubMode('agent')}
+                  onClick={() => {
+                    setAgentSubMode('agent');
+                    setCenterView('agent');
+                    setTimeout(() => promptTextareaRef.current?.focus(), 0);
+                  }}
                   title="Agent — model uses tools to read/write files and search code"
                 >🔧 Agent</button>
               </div>
@@ -9886,24 +10960,20 @@ Rules:
                     <option value={0}>Unlimited</option>
                   </select>
                 </label>
-                {/* 4-C-1: Agent persona selector */}
+                {/* Audit is the only special focus; normal IDE Agent mode is code-first. */}
                 <div className={`ide-persona-selector${agentPersona !== 'none' ? ' ide-persona-selector--active' : ''}`}>
-                  <span className="ide-persona-label">Persona</span>
+                  <span className="ide-persona-label">Mode</span>
                   <select
                     className="ide-persona-select"
                     value={agentPersona}
                     onChange={e => {
                       const v = e.target.value as AgentPersona;
                       setAgentPersona(v);
-                      localStorage.setItem('agent_persona', v);
                     }}
-                    title="Agent persona — changes focus and output style"
+                    title="Agent mode. None is normal coding; Audit is read-only review."
                   >
                     <option value="none">— none —</option>
-                    <option value="auditor">🔍 Auditor</option>
-                    <option value="architect">🏗 Architect</option>
-                    <option value="refactor">✏ Refactor</option>
-                    <option value="explainer">📖 Explainer</option>
+                    <option value="auditor">Audit (read-only)</option>
                   </select>
                 </div>
                 {/* 2-D: Per-file write confirm toggle (only visible when write mode is on) */}
@@ -9968,92 +11038,144 @@ Rules:
                 )}
               </div>
             )}
+            {ideMode === 'manual' && activeIdeModels.length > 0 && (
+              <div className="ide-routing-note" data-testid="ide-routing-note">
+                {agentSubMode === 'chat'
+                  ? activeIdeModels.length > 1
+                    ? `Chat Coding will send this prompt to all ${activeIdeModels.length} selected models in parallel: ${activeIdeModels.map(m => m.display_name).join(', ')}.`
+                    : `Chat Coding will use ${activeIdeModels[0]?.display_name ?? 'the selected model'}.`
+                  : activeIdeModels.length > 1
+                    ? primaryAgentModelId
+                      ? `Agent Mode uses one primary tool agent: ${allModels.find(m => m.id === primaryAgentModelId)?.display_name ?? 'the selected tool-capable model'}. Other selected models run as Chat Coding companions. Use Conductor to run a coordinated multi-tool-agent swarm.`
+                      : 'Agent Mode needs one runnable tool agent. The selected models can stay as Chat Coding companions, but they cannot start an Agent swarm by themselves.'
+                    : (() => {
+                        const onlyModel = activeIdeModels[0];
+                        const readiness = onlyModel ? selectedIdeReadiness[onlyModel.id] : undefined;
+                        const canAttempt = onlyModel
+                          ? !chatOnlyModelIdsForRouting.has(onlyModel.id) && (!readiness || ideReadinessCanAttemptAgent(readiness, onlyModel))
+                          : false;
+                        return canAttempt
+                          ? `Agent Mode will use ${onlyModel?.display_name ?? 'the selected model'} as the primary tool agent.`
+                          : `${onlyModel?.display_name ?? 'The selected model'} cannot start Agent Mode in this route. Use Chat Coding or choose a verified tool agent.`;
+                      })()}
+                {agentSubMode === 'agent' && activeIdeModels.length > 1 && (
+                  <div className="ide-routing-note__roles">
+                    {activeIdeModels.map(model => {
+                      const readiness = selectedIdeReadiness[model.id];
+                      const isPrimary = model.id === primaryAgentModelId;
+                      const isMarkedChatOnly = chatOnlyModelIdsForRouting.has(model.id);
+                      const role = isPrimary
+                        ? 'Primary Tool Agent'
+                        : isMarkedChatOnly || (readiness && !ideReadinessCanAttemptAgent(readiness, model))
+                          ? 'Chat Coding Companion'
+                          : 'Chat Coding Companion';
+                      const detail = isPrimary
+                        ? readiness && agentAllowWrite && !ideReadinessAllowsWrite(readiness, model)
+                          ? `${readiness.mode_label} - read-only tools`
+                          : (readiness?.mode_label ?? 'Checking tool route')
+                        : isMarkedChatOnly
+                          ? 'remembered chat-only'
+                          : readiness && !ideReadinessCanAttemptAgent(readiness, model)
+                            ? 'not tool-capable in this mode'
+                            : 'reviews and drafts without tools';
+                      return (
+                        <span
+                          key={model.id}
+                          className={`ide-routing-role-chip${isPrimary ? ' ide-routing-role-chip--tool' : ' ide-routing-role-chip--chat'}`}
+                          title={`${model.display_name}: ${detail}`}
+                        >
+                          {model.display_name}: {role}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+            {ideMode === 'conductor' && isConductorMode && (
+              <div className="ide-routing-note" data-testid="ide-routing-note">
+                {orchestraIds.length > 0
+                  ? `Conductor will coordinate ${orchestraIds.length} selected worker${orchestraIds.length === 1 ? '' : 's'} for tool-capable swarm coding: ${orchestraIds.map(id => allModels.find(m => m.id === id)?.display_name ?? id).join(', ')}.`
+                  : 'Conductor needs at least one selected worker model for mixed local/API tool swarm coding.'}
+              </div>
+            )}
           </div>
         )}
 
         {/* ── Agent live stats bar ── */}
-        {ideMode === 'manual' && agentSubMode === 'agent' && ideToolReadinessWarning && (
-          <div className="ide-tool-readiness-banner" data-testid="ide-agent-tool-readiness-warning">
-            <div className="ide-tool-readiness-banner__body">
-              <div className="ide-tool-readiness-banner__title">
-                {ideToolReadinessWarning.warning_title}
-                <span>{ideToolReadinessWarning.mode_label}</span>
-              </div>
-              <p>{ideToolReadinessWarning.warning_message}</p>
-              <p className="ide-tool-readiness-banner__evidence">
-                {ideToolReadinessWarning.evidence_label}
-                {ideToolReadinessWarning.evidence_notes ? ` ${ideToolReadinessWarning.evidence_notes}` : ''}
-              </p>
-              {ideOllamaPullStatus && (
-                <p className="ide-tool-readiness-banner__evidence">
-                  {ideOllamaPullStatus}
-                </p>
-              )}
-              {(ideToolReadinessWarning.recommended_local_model || ideToolReadinessWarning.recommended_online_model) && (
-                <div className="ide-tool-readiness-banner__suggestions">
-                  {ideToolReadinessWarning.recommended_local_model && (
-                    <span>Local: {ideToolReadinessWarning.recommended_local_model.label} - {ideToolReadinessWarning.recommended_local_model.reason}</span>
-                  )}
-                  {ideToolReadinessWarning.recommended_online_model && (
-                    <span>Online: {ideToolReadinessWarning.recommended_online_model.label} - {ideToolReadinessWarning.recommended_online_model.reason}</span>
-                  )}
+        {ideMode === 'manual' && agentSubMode === 'agent' && ideToolReadinessWarning && (() => {
+          const warningModel = allModels.find(m => m.id === ideToolReadinessWarning.model_id);
+          const canAttemptWarningModel = ideReadinessCanAttemptAgent(ideToolReadinessWarning, warningModel);
+          const warningAllowsWrite = ideReadinessAllowsWrite(ideToolReadinessWarning, warningModel);
+          return (
+            <div
+              className={`ide-tool-readiness-banner${canAttemptWarningModel ? ' ide-tool-readiness-banner--advisory' : ''}`}
+              data-testid="ide-agent-tool-readiness-warning"
+            >
+              <div className="ide-tool-readiness-banner__body">
+                <div className="ide-tool-readiness-banner__title">
+                  {ideToolReadinessWarning.warning_title}
+                  <span>{ideToolReadinessWarning.mode_label}</span>
                 </div>
-              )}
+                <p>
+                  {canAttemptWarningModel
+                    ? 'More AI will try this selected local model. If the runtime fails, the real failure will appear in the Agent Console.'
+                    : ideToolReadinessWarning.warning_message}
+                </p>
+                {ideOllamaPullStatus && (
+                  <p className="ide-tool-readiness-banner__evidence">{ideOllamaPullStatus}</p>
+                )}
+                <details className="ide-tool-readiness-banner__details">
+                  <summary>Details</summary>
+                  <p>{ideToolReadinessWarning.warning_message}</p>
+                  <p>
+                    {ideToolReadinessWarning.evidence_label}
+                    {ideToolReadinessWarning.evidence_notes ? ` ${ideToolReadinessWarning.evidence_notes}` : ''}
+                  </p>
+                </details>
+              </div>
+              <div className="ide-tool-readiness-banner__actions">
+                {!canAttemptWarningModel && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAgentSubMode('chat');
+                      setIdeToolReadinessWarning(null);
+                      promptTextareaRef.current?.focus();
+                    }}
+                  >
+                    {ideToolReadinessWarning.fallback_action_label || 'Switch to Chat Coding'}
+                  </button>
+                )}
+                {agentAllowWrite && !warningAllowsWrite && (
+                  <button type="button" onClick={() => setAgentAllowWrite(false)}>
+                    Turn Off Write Files
+                  </button>
+                )}
+                {ideToolReadinessWarning.certification_level === 'not_installed'
+                  && ideToolReadinessWarning.provider_type === 'ollama'
+                  && ideToolReadinessWarning.model_name && (
+                  <button
+                    type="button"
+                    className="ide-tool-readiness-banner__continue"
+                    onClick={() => {
+                      setIdeOllamaPullStatus(`Starting Ollama pull for ${ideToolReadinessWarning.model_name}...`);
+                      invoke('pull_ollama_model_queue', { models: [ideToolReadinessWarning.model_name] })
+                        .catch(error => {
+                          setIdeOllamaPullStatus(`Pull failed for ${ideToolReadinessWarning.model_name}: ${String(error)}`);
+                        });
+                    }}
+                  >
+                    Pull Tag
+                  </button>
+                )}
+                <button type="button" onClick={() => setIdeToolReadinessWarning(null)}>
+                  Dismiss
+                </button>
+              </div>
             </div>
-            <div className="ide-tool-readiness-banner__actions">
-              <button
-                type="button"
-                onClick={() => {
-                  setAgentSubMode('chat');
-                  setIdeToolReadinessWarning(null);
-                  promptTextareaRef.current?.focus();
-                }}
-              >
-                {ideToolReadinessWarning.fallback_action_label || 'Switch to Chat Coding'}
-              </button>
-              {agentAllowWrite && !ideToolReadinessWarning.can_write && (
-                <button type="button" onClick={() => setAgentAllowWrite(false)}>
-                  Turn Off Write Files
-                </button>
-              )}
-              {ideToolReadinessWarning.certification_level === 'not_installed'
-                && ideToolReadinessWarning.provider_type === 'ollama'
-                && ideToolReadinessWarning.model_name && (
-                <button
-                  type="button"
-                  className="ide-tool-readiness-banner__continue"
-                  onClick={() => {
-                    setIdeOllamaPullStatus(`Starting Ollama pull for ${ideToolReadinessWarning.model_name}...`);
-                    invoke('pull_ollama_model_queue', { models: [ideToolReadinessWarning.model_name] })
-                      .catch(error => {
-                        setIdeOllamaPullStatus(`Pull failed for ${ideToolReadinessWarning.model_name}: ${String(error)}`);
-                      });
-                  }}
-                >
-                  Pull Exact Tag
-                </button>
-              )}
-              {ideToolReadinessWarning.can_start_agent && (!agentAllowWrite || ideToolReadinessWarning.can_write) && (
-                <button
-                  type="button"
-                  className="ide-tool-readiness-banner__continue"
-                  onClick={() => {
-                    ideToolReadinessOverrideRef.current = buildIdeToolReadinessWarningKey(ideToolReadinessWarning);
-                    setIdeToolReadinessWarning(null);
-                    setTimeout(() => handleSendAgentLoop(false), 0);
-                  }}
-                >
-                  {ideToolReadinessWarning.certification_level === 'guarded_tool_fallback'
-                    ? 'Continue With Guarded Fallback'
-                    : ideToolReadinessWarning.certification_level === 'unverified_agent_trial'
-                      || ideToolReadinessWarning.certification_level === 'source_reported_unverified'
-                    ? 'Test In Agent Mode'
-                    : 'Continue Read-Only'}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {ideMode === 'manual' && agentSubMode === 'agent' && (agentRunning || agentTurnCount > 0) && (
           <div className="ide-agent-stats-bar">
@@ -10498,11 +11620,16 @@ Rules:
               </button>
               <button
                 className="ide-chat-export-btn"
-                onClick={() => { if (window.confirm('Start a new IDE conversation? Current session history will be archived in the DB.')) startNewIdeConversation(); }}
-                title="New Session — clears the visible conversation and starts a fresh context window. Previous turns are saved in the DB."
+                onClick={() => {
+                  if (newSessionConfirmArmed) startNewIdeConversation();
+                  else setNewSessionConfirmArmed(true);
+                }}
+                title={newSessionConfirmArmed
+                  ? 'Click again to archive the visible session and start fresh.'
+                  : 'New Session - clears the visible conversation and starts a fresh context window. Previous turns are saved in the DB.'}
                 style={{ borderColor: 'rgba(248,113,113,0.35)', color: '#f87171' }}
               >
-                + New
+                {newSessionConfirmArmed ? 'Confirm New' : '+ New'}
               </button>
             </div>
           )}
@@ -11180,7 +12307,17 @@ Rules:
         {rightTab === 'ai' && <div className="ide-prompt-history" ref={ideScrollRef}>
 
           {/* ── Agent mode history ── */}
-          {ideMode === 'manual' && agentSubMode === 'agent' && centerView === 'agent' ? (
+          {ideMode === 'manual' && agentSubMode === 'chat' && centerView === 'agent' ? (
+            <div className="ide-agent-empty-state ide-agent-empty-state--compact">
+              <div className="ide-agent-empty-header">
+                <span className="ide-agent-empty-icon">AI</span>
+                <span className="ide-agent-empty-title">Chat Coding Console is open in the center panel.</span>
+              </div>
+              <p className="ide-agent-empty-subtitle">
+                Use this rail for model selection, context scope, pending files, and workspace health.
+              </p>
+            </div>
+          ) : ideMode === 'manual' && agentSubMode === 'agent' && centerView === 'agent' ? (
             <div className="ide-agent-empty-state ide-agent-empty-state--compact">
               <div className="ide-agent-empty-header">
                 <span className="ide-agent-empty-icon">A</span>
@@ -11254,8 +12391,7 @@ Rules:
                       ))}
                     </div>
                     <p className="ide-agent-empty-tip">
-                      💡 Use <strong>Claude Sonnet</strong> or <strong>GPT-4o</strong> for best agent results.
-                      Enable <strong>Write files</strong> above to let the agent modify code.
+                      💡 Use a verified tool model for best agent results. Write files is on for coding by default; choose Audit for read-only review.
                     </p>
                   </>
                 )}
@@ -11266,7 +12402,10 @@ Rules:
                   {msg.role === 'user' ? (
                     <div className="ai-model-badge ide-user-badge">YOU</div>
                   ) : (
-                    <div className="ai-model-badge">🔧 {allModels.find(m => m.id === activeIdeModelIds[0])?.display_name ?? 'Agent'}</div>
+                    <div className="ai-model-badge">
+                      {msg.modelName ?? msg.modelId ?? allModels.find(m => m.id === activeIdeModelIds[0])?.display_name ?? 'Agent'}
+                      {msg.agentRole ? ` - ${msg.agentRole}` : ''}
+                    </div>
                   )}
                   {msg.text && (() => {
                     // C6-2: If message is an audit report, render as structured report card
@@ -11568,7 +12707,7 @@ Rules:
           )} {/* end agent/chat branch */}
         </div>} {/* end ide-prompt-history / rightTab=ai */}
 
-        {rightTab === 'ai' && centerView === 'editor' && <div className="ide-prompt-input-area" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+        {rightTab === 'ai' && centerView === 'editor' && String(ideMode) !== 'manual' && <div className="ide-prompt-input-area" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
 
           {/* ── Context Scope Controls (Phase 2 — ROADMAP) ── */}
           <div className="ide-context-scope-bar">
@@ -11705,10 +12844,8 @@ Rules:
           )}
 
           {/* ── Pending File Writes ── */}
-          {(() => {
-            const pending = ideMessages.flatMap(m =>
-              (m.fileWrites ?? []).map((fw, i) => ({ msgId: m.id, fileIdx: i, ...fw }))
-            );
+            {(() => {
+              const pending = collectPendingFileWrites();
             const unapplied = pending.filter(fw => !fw.applied);
             if (pending.length === 0) return null;
             return (
@@ -11726,7 +12863,7 @@ Rules:
                 </div>
                 <div className="ide-pending-writes-list">
                   {pending.map((fw, idx) => (
-                    <div key={idx} className={`ide-pending-write-row${fw.applied ? ' applied' : ''}`}>
+                    <div key={idx} className={`ide-pending-write-row${fw.applied ? ' applied' : ''}${fw.applyError ? ' error' : ''}`}>
                       {fw.inferred && !fw.applied ? (
                         // Inferred path from chat-only model — show editable input
                         <input
@@ -11743,14 +12880,19 @@ Rules:
                           {fw.applied ? '✓ ' : ''}{fw.path}
                         </span>
                       )}
-                      <button
-                        className="ide-btn-apply-file"
-                        onClick={() => handleApplyFile(fw.msgId, fw.fileIdx, fw.path, fw.content)}
+                        <button
+                          className="ide-btn-apply-file"
+                        onClick={() => handleApplyFile(fw.msgId, fw.fileIdx, fw.path, fw.content, fw.source)}
                         disabled={fw.applied || !workspacePath}
                         title={fw.applied ? 'Already written to disk' : `Write to ${fw.path}`}
                       >
-                        {fw.applied ? t('idews.applied', 'Applied') : fw.inferred ? '💾 Save' : t('idews.apply', 'Apply')}
+                        {fw.applied ? t('idews.applied', 'Applied') : fw.applyError ? 'Retry' : fw.inferred ? '💾 Save' : t('idews.apply', 'Apply')}
                       </button>
+                      {fw.applyError && (
+                        <span className="ide-pending-write-error" title={fw.applyError}>
+                          {fw.applyError}
+                        </span>
+                      )}
                     </div>
                   ))}
                 </div>

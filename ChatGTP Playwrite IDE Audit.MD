@@ -25,6 +25,37 @@ Live model evidence:
 - Installed `granite4.1:8b` through local Ollama. It returned a native `tool_calls` payload for a fake `write_file` tool and then wrote `F:\Agent IDE test\granite_ide_chat_probe.txt` with `GRANITE_IDE_CHAT_OK`.
 - No DeepSeek environment key name was available in this shell. `OPENAI_API_KEY` was available, so I used `gpt-5.5` for one tiny API tool-call smoke. It wrote `F:\Agent IDE test\openai_api_tool_probe.txt` with `OPENAI_IDE_TOOL_OK`.
 
+## Model Routing Matrix Pass - 2026-06-28
+
+Goal tested: prove local Chat Coding models and API coding models can be selected together, either manually or through a swarm/tool route.
+
+Results:
+
+- Manual Chat Coding local+API: passed in mocked UI. `execute_prompt` receives both `test-2` local and `deepseek-v4-flash-openrouter-free` API model ids.
+- Manual Agent/tool Coding local+API: passed in mocked UI. Agent Mode chooses one primary tool agent and routes every other selected model as a Chat Coding companion/reviewer, so non-tool models still participate without being misrepresented as tool-call agents.
+- Manual Agent/tool Coding with a non-tool model: passed in mocked UI. A deliberately chat-only OpenRouter fixture is moved to Chat Coding companion while `test-2` remains the primary tool agent.
+- Manual Agent/tool Coding with chat-only selected first: passed in mocked UI. The chat-only model no longer blocks a later tool-capable model from starting Agent Mode.
+- Manual Agent/tool Coding with Write Files on and a read-only tool primary: passed in mocked UI. The primary starts with read-only tools and the companion stays in Chat Coding instead of forcing the entire team to Chat Coding.
+- Conductor mixed local+API tool swarm: passed in mocked UI. `execute_conductor_session` receives `deepseek-v4-pro-openrouter-free` as conductor and both local/API worker ids.
+- Live provider-boundary local Chat Coding: passed with `granite4.1:8b`, artifact `F:\Agent IDE test\local_chat_probe_response.md`.
+- Live provider-boundary local tool-call coding: passed with `granite4.1:8b`, artifact `F:\Agent IDE test\local_tool_probe.txt`.
+- Live provider-boundary API Chat Coding: passed with OpenAI `gpt-5.5`, artifact `F:\Agent IDE test\openai_chat_probe_response.md`.
+- Live provider-boundary API tool-call coding: passed with OpenAI `gpt-5.5`, artifact `F:\Agent IDE test\openai_tool_probe.txt`.
+- Live mixed local+API proofs: passed for manual-chat-style parallel provider calls and conductor-style tool-worker mix.
+- DeepSeek V4 Flash/Pro live test: skipped because no DeepSeek key environment name was available to this shell.
+
+Evidence files:
+
+```text
+F:\Agent IDE test\live_ide_model_matrix_summary.json
+scripts\live_ide_model_matrix_smoke.cjs
+e2e\ide-model-routing-matrix.spec.ts
+```
+
+Important UX decision:
+
+Manual Agent Mode does not run multiple selected models as independent tool agents. It runs one eligible primary tool agent and launches the other selected models as Chat Coding companions with review/draft instructions and no automatic file writes. A chat-only model cannot block a tool-capable selected model from starting. If the primary tool route is read-only while Write Files is on, the app downgrades only that primary run to read-only tools instead of moving the whole team to Chat Coding. For coordinated mixed local/API multi-tool-agent work, the proven path is Conductor mode. The UI now says that directly in the Agent controls.
+
 ## Verification Run
 
 Passed:
@@ -34,12 +65,16 @@ node scripts\test_coe_ide_contract.cjs
 node scripts\test_ide_release_blockers_contract.cjs
 node scripts\test_monaco_editor_contract.cjs
 .\node_modules\.bin\playwright.cmd test ide-complete-audit.spec.ts ide-release-blockers.spec.ts ide-world-class-layout.spec.ts --reporter=list --workers=1
+.\node_modules\.bin\playwright.cmd test ide-model-routing-matrix.spec.ts ide-complete-audit.spec.ts ide-release-blockers.spec.ts ide-world-class-layout.spec.ts --reporter=list --workers=1
+node scripts\live_ide_model_matrix_smoke.cjs --out "F:\Agent IDE test"
+.\node_modules\.bin\tsc.cmd --noEmit
+npm run lint
 ```
 
 Final Playwright result:
 
 ```text
-10 passed
+16 passed
 ```
 
 Local model smoke:
@@ -56,6 +91,7 @@ Online API live smoke:
 ```text
 DeepSeek: skipped because no DeepSeek key name was available to this shell.
 OpenAI gpt-5.5: passed native tool-call smoke and wrote OPENAI_IDE_TOOL_OK.
+OpenAI gpt-5.5: passed Chat Coding file-block smoke and wrote API_CHAT_OK.
 ```
 
 ## Playwright Coverage Added
@@ -73,6 +109,7 @@ e2e/mock-tauri.ts
 e2e/helpers.ts
 e2e/ide-release-blockers.spec.ts
 e2e/ide-world-class-layout.spec.ts
+e2e/ide-model-routing-matrix.spec.ts
 ```
 
 The mock harness now covers IDE commands needed by the audit traversal: workspace context collection, terminal execution/cancel, Git status/diff/stage actions, session tools, write confirmation, command approval, and Hard Stop IPC.
@@ -151,3 +188,4 @@ Status: fixed. `e2e:ide-complete-audit` was added to `package.json`; local verif
 2. Run the DeepSeek V4 Flash/Pro live smoke once a DeepSeek key is available to the test boundary.
 3. Repair or re-pull `bitnet-b1.58-2b:latest`, or keep it blocked from IDE placement until its generation probe passes.
 4. Repair the local global npm shim (`npm run ...` currently fails looking for `npm-cli.js`); CI should still use its own clean Node/npm install.
+5. Consider a future true multi-agent manual tool mode only if we want multiple independent tool agents without using Conductor; today that route is explicitly Conductor.

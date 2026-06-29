@@ -2,7 +2,7 @@
 
 export type ErrorCategory =
   | 'timeout' | 'auth' | 'rate_limit' | 'network'
-  | 'not_found' | 'server_error' | 'cancelled' | 'unknown';
+  | 'not_found' | 'loading' | 'server_error' | 'cancelled' | 'unknown';
 
 export interface ClassifiedError {
   category: ErrorCategory;
@@ -35,6 +35,10 @@ export function classifyError(raw: string): ClassifiedError {
     return { category: 'not_found', label: 'Model not found', detail: raw, retryable: false,
       suggestion: 'This model may not be installed. Pull it from the Model Registry or Settings → Services.' };
   }
+  if (msg.includes('loading model') || msg.includes('unavailable_error')) {
+    return { category: 'loading', label: 'Model is still loading', detail: raw, retryable: true,
+      suggestion: 'The local runtime is loading this model into RAM or VRAM. Wait a moment, then retry. Large GGUF models can take a minute or more the first time.' };
+  }
   if (msg.includes('500') || msg.includes('502') || msg.includes('503') || msg.includes('server error') || msg.includes('internal error')) {
     return { category: 'server_error', label: 'Server error', detail: raw, retryable: true,
       suggestion: 'The provider returned a server error. Retry in a moment.' };
@@ -46,4 +50,3 @@ export function classifyError(raw: string): ClassifiedError {
   return { category: 'unknown', label: 'Request failed', detail: raw, retryable: true,
     suggestion: 'An unexpected error occurred. Retry or attach Debug Context for more detail.' };
 }
-

@@ -3,8 +3,9 @@
 // bee.rs — The Bee Bot: Phase B1 + OS Skills command layer
 // =========================================================
 // Provides keyword-matching canned response lookup (template tier), conversation
-// logging, and event logging. Phase B1 ships with Web Speech API TTS on the frontend
-// and template-matching in Rust. Phase B3 replaces the matching layer with BitNet —
+// logging, and event logging. DugBee speech output is local Bee TTS only; the
+// browser/WebView speech-synthesis fallback is intentionally disabled so host
+// voices cannot impersonate DugBee. Phase B3 replaces the matching layer with BitNet —
 // the command signatures and return types here are stable throughout all phases.
 //
 // DugBee OS & Info Skills (Phase D1) run BEFORE template matching:

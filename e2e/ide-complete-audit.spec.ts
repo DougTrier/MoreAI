@@ -6,6 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { setupApp } from './helpers';
 
 const SAFE_IDE_MODEL_IDS = [
+  'test-2',
   'deepseek-v4-pro-openrouter-free',
   'deepseek-v4-flash-openrouter-free',
   'qwen-code-free-openrouter',

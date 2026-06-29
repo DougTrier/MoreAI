@@ -275,12 +275,6 @@ async fn resolve_dependency_status(
                 entry.missing_user_message.clone()
             };
         }
-        "web_speech_fallback" => {
-            installed = true;
-            status = "ready".into();
-            details =
-                "Browser/OS speech fallback is available when local TTS cannot be used.".into();
-        }
         "ffmpeg_media_tools" => {
             detected_path = find_resource_path(app, "ffmpeg")
                 .or_else(|| find_resource_path(app, "ffmpeg.exe"))

@@ -8,6 +8,7 @@ const read = (...parts) => fs.readFileSync(path.join(root, ...parts), 'utf8');
 const readJson = (...parts) => JSON.parse(read(...parts));
 
 const settings = read('src', 'components', 'SettingsWorkspace.tsx');
+const settingsCss = read('src', 'components', 'SettingsWorkspace.css');
 const packageJson = readJson('package.json');
 
 assert.equal(
@@ -78,6 +79,31 @@ assert.match(settings, /data-testid="model-setup-offline-fallback"/, 'Offline se
 assert.match(settings, /data-testid="model-setup-import-gguf"/, 'Existing local GGUF import must be exposed from inventory');
 assert.match(settings, /data-testid="model-setup-cancel-action"/, 'Cancelable model setup actions must be represented');
 assert.match(settings, /data-testid="model-setup-retry-action"/, 'Retry model setup actions must be represented');
+assert.match(settings, /data-testid="model-setup-busy-detail"/, 'Busy setup cards must explain the active step near the clicked action');
+assert.match(settings, /data-testid="model-setup-progress"/, 'Model setup downloads must show visible progress immediately after the user starts one');
+assert.match(settings, /downloadProgressIsKnown/, 'Model setup progress must distinguish known percent from backend-started downloads');
+assert.match(settings, /Starting Hugging Face download/, 'Hugging Face downloads must show a started state before file-level progress arrives');
+assert.match(settings, /Starting local model download/, 'Ollama/local downloads must show a started state before percent progress arrives');
+assert.match(settings, /data-testid="model-setup-error-detail"/, 'Failed downloads must leave a clear visible error on the recommendation card');
+assert.match(settings, /Download did not finish/, 'Failed download messages must use direct user-facing language');
+assert.match(settingsCss, /pull-progress-bar-fill--indeterminate/, 'Progress bars must support an indeterminate active-download state');
+assert.match(settings, /setupBeginnerRecommendationLabel/, 'Beginner setup cards must use job-focused labels instead of raw catalogue names');
+assert.match(settings, /IDE Agent recommendation/, 'IDE setup must label the primary beginner recommendation as an IDE Agent recommendation');
+assert.match(settings, /setupBusyActionLabel\(entry, isBusy, progress\)/, 'Setup buttons must use specific busy labels instead of a generic Working state');
+assert.match(settings, /markCatalogueSetupComplete\(category, entry, modelId\)/, 'Successful setup must clear card-level pull state even if final progress events are missed');
+assert.match(settings, /BEGINNER_RECOMMENDATION_PRIORITY/, 'Beginner setup must keep an explicit curated model priority list');
+assert.match(settings, /granite4\.1-8b/, 'Beginner IDE/code setup must prioritize Granite 4.1 8B for local Agent coding');
+assert.match(settings, /sortCatalogueForBeginnerRecommendations/, 'Catalogue rows must be sorted for beginner hardware recommendations before setup cards select defaults');
+assert.match(settings, /more_ai_tested/, 'Beginner ranking must account for More AI tested local tool-call evidence');
+assert.match(settings, /catalogueRecommendationAvailability/, 'Recommendation cards must detect installed or registered local models before offering setup');
+assert.match(settings, /data-testid="model-setup-already-installed"/, 'Recommendation cards must label already-owned models beside the hardware fit badge');
+assert.match(settings, /You have this model already/, 'Already-owned recommendations must use plain user-facing language');
+assert.match(settings, /!recommendationAvailability\.available && \(/, 'Setup buttons must be hidden when the recommended model is already available locally');
+assert.match(settings, /existingAvailability\.available/, 'The setup handler must guard against stale clicks on already-owned recommendations');
+assert.match(settings, /data-testid="local-llm-runtime-grid"/, 'Local LLM runtime cards must be grouped in a stable resource grid');
+assert.match(settingsCss, /\.local-llm-runtime-grid[\s\S]*grid-template-columns: minmax\(360px, 1fr\) minmax\(360px, 1fr\)/, 'Local LLM lower cards must use two independent columns on desktop');
+assert.match(settingsCss, /\.local-llm-runtime-column[\s\S]*flex-direction: column/, 'Local LLM lower cards must stack independently inside each column');
+assert.doesNotMatch(settings, /setup command finished/, 'Beginner setup status must not expose implementation-shaped command language');
 assert.match(settings, /does not expose a safe pause\/cancel control yet/, 'Unsupported pause/cancel must be truthful, not simulated');
 assert.match(settings, /No download, model import, runtime repair, or hosted provider setup starts/, 'Setup Center must require explicit user action');
 

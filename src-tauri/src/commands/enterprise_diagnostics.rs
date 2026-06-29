@@ -98,7 +98,7 @@ pub async fn export_enterprise_diagnostic_bundle(app: tauri::AppHandle) -> Resul
                 "category": "sidecars",
                 "status": sidecar_status,
                 "whatFailed": sidecar_failure,
-                "whatStillWorks": "Text responses and unrelated sidecars can continue; Web Speech may be used as TTS fallback when available.",
+                "whatStillWorks": "Text responses and unrelated sidecars can continue; DugBee speech stays silent until local Bee TTS is repaired.",
                 "nextStep": "Review runtimeDependencies, Bee TTS diagnostics, Python runtime trust rules, and sidecar auth/token status."
             }
         ],

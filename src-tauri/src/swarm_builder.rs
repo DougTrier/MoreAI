@@ -1308,6 +1308,7 @@ pub async fn activate_easy_swarm(
                 app.clone(),
                 Some(row.model_name),
                 Some(computed_ctx),
+                None,
             )
             .await;
         }

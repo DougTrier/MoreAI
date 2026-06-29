@@ -112,8 +112,15 @@ assert.ok(workspaceSource.includes('webview_execute_script'), 'AIWebViewWorkspac
 assert.ok(workspaceSource.includes('AI_WEBVIEW_OPEN_EVENT'), 'AIWebViewWorkspace must listen for DugBee web shortcut open events');
 assert.ok(workspaceSource.includes('consumeQueuedAiWebViewOpen'), 'AIWebViewWorkspace must consume queued DugBee web shortcut requests after tab switching');
 assert.ok(workspaceSource.includes('webview_navigate'), 'AIWebViewWorkspace must route DugBee web shortcuts through the WebView2 navigation bridge');
+assert.ok(workspaceSource.includes('tabId: targetTabId'), 'AIWebViewWorkspace must navigate the selected UI tab, not every tab');
+assert.ok(workspaceSource.includes('webview_show_browser'), 'AIWebViewWorkspace must reveal the matching WebView2 window when a tab is selected');
+assert.ok(workspaceSource.includes('payload.tab_id ?? activeTabId'), 'AIWebViewWorkspace must apply browser events to the event tab id');
 
 assert.ok(rustSource.includes('more-ai-coe-webview-dock'), 'Rust WebView must inject the mini COE dock into the pop-out');
+assert.ok(rustSource.includes('.on_new_window'), 'Rust WebView must intercept target=_blank/window.open requests from the pop-out');
+assert.ok(rustSource.includes('NewWindowResponse::Deny'), 'Rust WebView must deny unmanaged extra browser windows after redirecting allowed links');
+assert.ok(rustSource.includes('WEBVIEW_TAB_LABEL_PREFIX'), 'Rust WebView must create stable per-tab browser labels');
+assert.ok(rustSource.includes('webview_label_for_tab'), 'Rust WebView commands must resolve a window label from the tab id');
 assert.ok(rustSource.includes('createTreeWalker'), 'Rust page text extraction must walk visible text nodes');
 assert.ok(rustSource.includes('input,textarea,select'), 'Rust page text extraction must exclude form controls');
 assert.ok(rustSource.includes('password|passcode|card|cc-|credit|payment|billing|token|secret'), 'Rust inspection must filter sensitive fields');

@@ -6,6 +6,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { setupApp } from './helpers';
 
 const SAFE_IDE_MODEL_IDS = [
+  'test-2',
   'deepseek-v4-pro-openrouter-free',
   'deepseek-v4-flash-openrouter-free',
   'qwen-code-free-openrouter',
@@ -22,21 +23,23 @@ async function setupIdeAudit(page: Page) {
   await setupApp(page, { waitForWorkspace: false, initialTab: 'ide', appShellTimeoutMs: 120000 });
 }
 
-async function openIde(page: Page, mode: 'manual' | 'conductor' = 'manual') {
-  await page.evaluate((ideMode) => {
+async function openIde(page: Page, mode: 'manual' | 'conductor' = 'manual', selectedOnlineIds: string[] = [], autoApply = false) {
+  await page.evaluate(({ ideMode, onlineIds, autoApplyFiles }) => {
     localStorage.setItem('ide_mode', ideMode);
     localStorage.setItem('ide_first_run_complete', 'true');
     localStorage.setItem('ide_first_agent_complete', 'true');
     localStorage.setItem('ide_workspace_path', 'G:\\More AI by Trier OS');
     localStorage.setItem('ide_local_model_ids', JSON.stringify([]));
-    localStorage.setItem('ide_online_model_ids', JSON.stringify([]));
+    localStorage.setItem('ide_online_model_ids', JSON.stringify(onlineIds));
+    localStorage.setItem('ide_auto_apply', autoApplyFiles ? '1' : '0');
     if (ideMode === 'conductor') {
       localStorage.setItem('ide_conductor_model_id', 'deepseek-v4-pro-openrouter-free');
     } else {
       localStorage.removeItem('ide_conductor_model_id');
       localStorage.setItem('ide_agent_submode', 'chat');
+      localStorage.setItem('ide_center_view', 'agent');
     }
-  }, mode);
+  }, { ideMode: mode, onlineIds: selectedOnlineIds, autoApplyFiles: autoApply });
   await expect(page.getByTestId('ide-workspace')).toBeVisible({ timeout: 120000 });
   await expect(page.locator('.workspace-loading')).toBeHidden({ timeout: 120000 });
 }
@@ -148,6 +151,47 @@ test.describe('IDE release blockers', () => {
     await expect(page.locator('.ide-tree')).toContainText('cow-pacman.html', { timeout: 5000 });
     const createdFiles = await page.evaluate(() => (window as any).__MORE_AI_E2E_CREATED_FILES__);
     expect(createdFiles).toContain('cow-pacman.html');
+  });
+
+  test('Chat Coding auto-apply normalizes absolute workspace paths before marking applied', async ({ page }) => {
+    await setupIdeAudit(page);
+    await openIde(page, 'manual', ['deepseek-v4-flash-openrouter-free'], true);
+
+    await page.locator('.ide-center-view-tab', { hasText: 'Agent' }).click();
+    await page.locator('.ide-agent-console .ide-prompt-textarea').fill('[ide-audit-chat-auto-apply-absolute-path] create the baseball page');
+    await page.locator('.ide-agent-console .ide-btn-primary', { hasText: /^Send$/ }).click();
+
+    await expect.poll(async () => {
+      const log = await page.evaluate(() => (window as any).__MORE_AI_E2E_INVOKE_LOG__ ?? []);
+      return log.filter((entry: any) => entry.cmd === 'execute_prompt').length;
+    }, { timeout: 5000 }).toBeGreaterThan(0);
+
+    await expect(page.locator('.ide-tree')).toContainText('Baseball.html', { timeout: 5000 });
+    await expect(page.locator('.ide-pending-writes--center')).toContainText('Baseball.html', { timeout: 5000 });
+    await expect(page.locator('.ide-pending-writes--center')).toContainText(/Applied/i, { timeout: 5000 });
+    await expect(page.locator('.ide-pending-writes--center')).not.toContainText(/Security violation|could not write/i);
+
+    const createdFiles = await page.evaluate(() => (window as any).__MORE_AI_E2E_CREATED_FILES__);
+    expect(createdFiles).toContain('Baseball.html');
+  });
+
+  test('Agent write_file success followed by model response error is recoverable, not failed', async ({ page }) => {
+    await setupIdeAudit(page);
+    await openIde(page, 'manual');
+
+    await page.locator('.ide-agent-submode-bar .ide-mode-btn', { hasText: /Agent/i }).click();
+    await page.locator('.ide-center-view-tab', { hasText: 'Agent' }).click();
+    await page.locator('label.ide-agent-perm-label', { hasText: 'Write files' }).locator('input').check();
+
+    await page.getByPlaceholder('Ask the agent to work on this project...').fill('[ide-audit-partial-error-after-write] create Golf.html then simulate a malformed final response');
+    await page.locator('.ide-agent-console .ide-btn-primary', { hasText: /Run Agent/i }).click();
+    await continueGuardedFallbackIfShown(page);
+
+    await expect(page.locator('.ide-tree')).toContainText('Golf.html', { timeout: 5000 });
+    await expect(page.locator('.ide-agent-run-notice')).toContainText(/Agent wrote 1 file/i, { timeout: 5000 });
+    await expect(page.locator('.ide-agent-run-notice')).toContainText(/recoverable model response issue/i);
+    await expect(page.locator('.ide-agent-run-notice')).not.toContainText(/Agent failed/i);
+    await expect(page.getByRole('button', { name: /Use Chat Coding/i })).toBeHidden();
   });
 
   test('Hard Stop cancels an active long-running agent run', async ({ page }) => {

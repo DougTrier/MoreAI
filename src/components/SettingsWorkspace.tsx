@@ -207,6 +207,102 @@ const CATEGORY_ICONS: Record<string, string> = {
   'Music Generation':  '🎵',
 };
 
+const BEGINNER_RECOMMENDATION_PRIORITY: Record<string, string[]> = {
+  'Code Creation': ['granite4.1-8b', 'deepseek-coder-v2-16b', 'qwen2.5-coder-7b'],
+  'Chat Models': ['gemma3-12b', 'gemma3-12b-q4km', 'llama31-8b', 'llama3.1-8b', 'mistral-nemo'],
+  'Document Creation': ['gemma3-12b', 'gemma3-12b-q4km', 'llama31-8b', 'llama3.1-8b', 'mistral-nemo', 'mistral-7b'],
+  'Image Generation': ['flux1-schnell', 'flux1-dev', 'sdxl-base', 'dreamshaper-xl'],
+  'Video Generation': ['wan2.2-ti2v-5b', 'wan2.1-t2v-1.3b', 'cogvideox-5b', 'ltx-video'],
+  'Music Generation': ['musicgen-small'],
+};
+
+const beginnerCapabilityScore = (entry: CatalogueModel): number => {
+  const capability = entry.category === 'Code Creation'
+    ? entry.capability_matrix?.native_tool_calling
+    : entry.category === 'Document Creation'
+      ? entry.capability_matrix?.document_chat
+      : entry.category === 'Image Generation'
+        ? entry.capability_matrix?.image_generation
+        : entry.category === 'Video Generation'
+          ? entry.capability_matrix?.video_generation
+          : entry.category === 'Music Generation'
+            ? entry.capability_matrix?.music_generation
+            : entry.capability_matrix?.chat;
+  const statusScore: Record<string, number> = {
+    supported: 80,
+    verified: 80,
+    source_reported: 55,
+    fallback: 45,
+    limited: 25,
+    unknown: 0,
+    unsupported: -80,
+  };
+  const confidenceScore: Record<string, number> = {
+    more_ai_tested: 70,
+    operator_observed: 50,
+    curated: 30,
+    provider_reported: 20,
+    unverified: -15,
+  };
+  return (statusScore[capability?.status ?? 'unknown'] ?? 0)
+    + (confidenceScore[capability?.confidence ?? 'unknown'] ?? 0);
+};
+
+const beginnerHardwareScore = (entry: CatalogueModel): number => {
+  const recommendedVram = entry.recommended_vram_mb ?? entry.minimum_vram_mb ?? 0;
+  const recommendedRam = entry.recommended_ram_mb ?? entry.minimum_ram_mb ?? 0;
+  let score = 0;
+  if (recommendedVram === 0) score += 35;
+  else if (recommendedVram <= 12288) score += 45;
+  else if (recommendedVram <= 16384) score += 38;
+  else if (recommendedVram <= 24576) score -= 15;
+  else score -= 70;
+  if (recommendedRam <= 16384) score += 25;
+  else if (recommendedRam <= 32768) score += 12;
+  else if (recommendedRam <= 65536) score -= 8;
+  else score -= 35;
+  return score;
+};
+
+const beginnerPriorityScore = (entry: CatalogueModel): number => {
+  const priority = BEGINNER_RECOMMENDATION_PRIORITY[entry.category] ?? [];
+  const index = priority.indexOf(entry.id);
+  return index >= 0 ? 1000 - (index * 60) : 0;
+};
+
+const beginnerCatalogueScore = (entry: CatalogueModel): number => {
+  const modeScore = entry.category === 'Code Creation'
+    ? entry.ide_tool_mode === 'native_tool_calling'
+      ? 140
+      : entry.ide_tool_mode === 'printed_tool_fallback'
+        ? 65
+        : entry.ide_tool_mode === 'chat_only'
+          ? -140
+          : 0
+    : 0;
+  const qualityScore = entry.quality_tier === 'advanced'
+    ? 35
+    : entry.quality_tier === 'balanced'
+      ? 25
+      : entry.quality_tier === 'starter'
+        ? 8
+        : 0;
+  return beginnerPriorityScore(entry)
+    + beginnerCapabilityScore(entry)
+    + beginnerHardwareScore(entry)
+    + modeScore
+    + qualityScore
+    + (entry.pinned ? 30 : 0)
+    + Math.min(35, Math.log10(Math.max(1, entry.downloads)) * 7);
+};
+
+const sortCatalogueForBeginnerRecommendations = (models: CatalogueModel[]): CatalogueModel[] =>
+  [...models].sort((a, b) => {
+    const score = beginnerCatalogueScore(b) - beginnerCatalogueScore(a);
+    if (score !== 0) return score;
+    return a.label.localeCompare(b.label);
+  });
+
 type ModelSetupIntent =
   | 'chat'
   | 'code'
@@ -677,6 +773,93 @@ const setupFirstRunEstimate = (entry: CatalogueModel, fit?: ModelHardwareFitResu
   return 'Large download; expect 30+ minutes on slower connections.';
 };
 
+const setupBeginnerRecommendationLabel = (category: string, intent: ModelSetupIntent): string => {
+  if (intent === 'ide' && category === 'Code Creation') return 'IDE Agent recommendation';
+  if (intent === 'ide' && category === 'Chat Models') return 'IDE Chat companion';
+  if (intent === 'swarm' && category === 'Code Creation') return 'Swarm coding recommendation';
+  if (intent === 'swarm' && category === 'Chat Models') return 'Swarm chat recommendation';
+  if (category === 'Code Creation') return 'Code recommendation';
+  if (category === 'Chat Models') return 'Chat recommendation';
+  return `${category.replace(' Models', '').replace(' Generation', '')} recommendation`;
+};
+
+const setupRecommendationDisplayLabel = (
+  category: string,
+  intent: ModelSetupIntent,
+  uxMode: 'beginner' | 'advanced',
+  entry: CatalogueModel,
+): string => uxMode === 'beginner'
+  ? setupBeginnerRecommendationLabel(category, intent)
+  : entry.label;
+
+const setupBusyActionLabel = (
+  entry: CatalogueModel,
+  isBusy: boolean,
+  progress: number | null | undefined,
+): string => {
+  if (!isBusy) return entry.source === 'huggingface' ? 'Download Model' : 'Setup Local Model';
+  if (progress != null) return entry.source === 'huggingface' ? 'Downloading...' : 'Downloading...';
+  return 'Setting up...';
+};
+
+const setupBusyDetailText = (
+  entry: CatalogueModel,
+  progress: number | null | undefined,
+  setupCenterStatus: string,
+  isPrimaryActionBusy: boolean,
+): string => {
+  if (progress != null) {
+    return entry.source === 'huggingface'
+      ? 'Downloading model files. More AI will register the model when the download finishes.'
+      : 'Downloading the local model. More AI will register and test it when the pull finishes.';
+  }
+  if (isPrimaryActionBusy && setupCenterStatus.trim()) return setupCenterStatus;
+  return 'Finishing setup and refreshing local model inventory.';
+};
+
+const clampDownloadPercent = (value: number | null | undefined): number => {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(100, value as number));
+};
+
+const downloadProgressIsKnown = (
+  source: CatalogueModel['source'],
+  progress: number | null | undefined,
+  pullProgress?: PullProgress | null,
+  hfProgress?: HfProgress | null,
+): boolean => {
+  if (source === 'huggingface') {
+    return Boolean(
+      hfProgress?.done
+      || (hfProgress?.total_bytes ?? 0) > 0
+      || (hfProgress?.bytes_downloaded ?? 0) > 0
+      || clampDownloadPercent(progress) > 0,
+    );
+  }
+  return pullProgress?.percent != null || Boolean(pullProgress?.done);
+};
+
+const downloadProgressStatusLabel = (
+  entry: CatalogueModel,
+  pullProgress?: PullProgress | null,
+  hfProgress?: HfProgress | null,
+): string => {
+  if (entry.source === 'huggingface') {
+    if (hfProgress?.filename) {
+      const suffix = hfProgress.file_count > 0
+        ? ` (${hfProgress.file_index}/${hfProgress.file_count})`
+        : '';
+      return `Downloading ${hfProgress.filename}${suffix}`;
+    }
+    return 'Starting Hugging Face download';
+  }
+  return pullProgress?.status || 'Starting local model download';
+};
+
+const downloadProgressPctLabel = (known: boolean, progress: number | null | undefined): string => (
+  known ? `${clampDownloadPercent(progress).toFixed(1)}%` : 'starting'
+);
+
 const CAPABILITY_MODE_ORDER = [
   'chat',
   'code_chat',
@@ -802,6 +985,126 @@ const setupAssetMatchesIntent = (asset: LocalInventoryAsset, intent: ModelSetupI
   return false;
 };
 
+type CatalogueAvailabilityKind = 'none' | 'registered' | 'installed' | 'local_asset';
+
+interface CatalogueAvailability {
+  available: boolean;
+  kind: CatalogueAvailabilityKind;
+  label: string;
+  detail: string;
+}
+
+const normalizeModelLookupToken = (value?: string | null): string => (
+  (value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\\/g, '/')
+    .replace(/\.gguf$/i, '')
+    .replace(/[:_\s]+/g, '-')
+    .replace(/[^a-z0-9./-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+);
+
+const normalizeOllamaTag = (value?: string | null): string => (
+  (value ?? '').trim().toLowerCase()
+);
+
+const compactOllamaTag = (value?: string | null): string => {
+  const normalized = normalizeOllamaTag(value);
+  return normalized.endsWith(':latest') ? normalized.slice(0, -7) : normalized;
+};
+
+const catalogueModelAliases = (entry: CatalogueModel): string[] => {
+  const aliases = [
+    entry.id,
+    entry.label,
+    entry.ollama_name,
+    entry.hf_repo,
+    entry.hf_repo?.split('/').pop(),
+    entry.ollama_name?.replace(':', '-'),
+  ]
+    .map(normalizeModelLookupToken)
+    .filter(alias => alias.length >= 4);
+  return Array.from(new Set(aliases));
+};
+
+const catalogueLookupMatches = (value: string | null | undefined, aliases: string[]): boolean => {
+  const candidate = normalizeModelLookupToken(value);
+  if (!candidate) return false;
+  return aliases.some(alias => (
+    candidate === alias
+    || candidate.endsWith(`/${alias}`)
+    || candidate.includes(`/${alias}/`)
+    || candidate.includes(`${alias}.`)
+  ));
+};
+
+const catalogueRecommendationAvailability = (
+  entry: CatalogueModel,
+  installedModels: OllamaLocalModel[],
+  registeredModels: ModelRecord[],
+  localAssets: LocalInventoryAsset[],
+): CatalogueAvailability => {
+  const exactOllamaTags = [
+    entry.ollama_name,
+    entry.source === 'ollama' ? entry.id : null,
+  ]
+    .map(compactOllamaTag)
+    .filter(Boolean);
+  const aliases = catalogueModelAliases(entry);
+  const localProviders = new Set(['ollama', 'llama_cpp', 'lm_studio', 'local_diffusion']);
+  const registered = registeredModels.some(model => {
+    const isLocal = model.source_class?.startsWith('local') || localProviders.has(model.provider_type);
+    if (!isLocal || !model.enabled) return false;
+    const modelTag = compactOllamaTag(model.model_name);
+    if (model.provider_type === 'ollama' && exactOllamaTags.includes(modelTag)) return true;
+    return catalogueLookupMatches(model.model_name, aliases) || catalogueLookupMatches(model.display_name, aliases);
+  });
+  if (registered) {
+    return {
+      available: true,
+      kind: 'registered',
+      label: 'You have this model already',
+      detail: `${entry.label} is already installed and registered in More AI.`,
+    };
+  }
+
+  const installed = installedModels.some(model => {
+    const modelTag = compactOllamaTag(model.name);
+    return exactOllamaTags.includes(modelTag) || catalogueLookupMatches(model.name, aliases);
+  });
+  if (installed) {
+    return {
+      available: true,
+      kind: 'installed',
+      label: 'You have this model already',
+      detail: `${entry.label} is already installed locally. If it is not in the picker yet, add it from the local model list below.`,
+    };
+  }
+
+  const matchingAsset = localAssets.some(asset => (
+    catalogueLookupMatches(asset.filename, aliases)
+    || catalogueLookupMatches(asset.path, aliases)
+    || catalogueLookupMatches(asset.id, aliases)
+  ));
+  if (matchingAsset) {
+    return {
+      available: true,
+      kind: 'local_asset',
+      label: 'You have this model already',
+      detail: `${entry.label} was found in your local model folders. Import or register it from the matching local files area instead of downloading it again.`,
+    };
+  }
+
+  return {
+    available: false,
+    kind: 'none',
+    label: '',
+    detail: '',
+  };
+};
+
 function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab: string) => void; gpuVram?: { name: string; dedicated_mb: number; source: string }[] }) {
   const { t } = useTranslation();
   // catalogue is loaded from DB — keyed by category name
@@ -834,6 +1137,9 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
       for (const m of all) {
         if (!grouped[m.category]) grouped[m.category] = [];
         grouped[m.category].push(m);
+      }
+      for (const category of Object.keys(grouped)) {
+        grouped[category] = sortCatalogueForBeginnerRecommendations(grouped[category]);
       }
       setCatalogue(grouped);
       setRegistryRefreshRuns(refreshRuns);
@@ -1511,9 +1817,22 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
         }
         return;
       }
+      const eventCat = activePullCategory.current[p.model]
+        ?? Object.keys(catalogue).find(c => catalogue[c].some(m => m.id === p.model || m.ollama_name === p.model));
+      if (eventCat) {
+        const entry = catalogue[eventCat]?.find(m => m.id === p.model || m.ollama_name === p.model);
+        const label = entry?.label ?? p.model;
+        if (p.error) {
+          setSetupCenterStatus(`${label} download failed: ${p.error}`);
+        } else if (p.done) {
+          setSetupCenterStatus(`${label} download finished. Refreshing model inventory.`);
+        } else if (p.status) {
+          const percentLabel = p.percent != null ? ` ${clampDownloadPercent(p.percent).toFixed(1)}%.` : '.';
+          setSetupCenterStatus(`${label}: ${p.status}${percentLabel}`);
+        }
+      }
       setStates(prev => {
-        const cat = activePullCategory.current[p.model]
-          ?? Object.keys(catalogue).find(c => catalogue[c].some(m => m.id === p.model));
+        const cat = eventCat;
         if (!cat) return prev;
         if (p.done || p.error) delete activePullCategory.current[p.model];
         return {
@@ -1528,8 +1847,23 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
   useEffect(() => {
     const unlisten = listen<HfProgress>('hf:download_progress', event => {
       const p = event.payload;
+      const eventCat = Object.keys(catalogue).find(c => catalogue[c].some(m => m.id === p.model_id));
+      if (eventCat) {
+        const entry = catalogue[eventCat]?.find(m => m.id === p.model_id);
+        const label = entry?.label ?? p.model_id;
+        if (p.error) {
+          setSetupCenterStatus(`${label} download failed: ${p.error}`);
+        } else if (p.done) {
+          setSetupCenterStatus(`${label} download finished. Refreshing model inventory.`);
+        } else if (p.filename) {
+          const fileLabel = p.file_count > 0 ? `${p.filename} (${p.file_index}/${p.file_count})` : p.filename;
+          setSetupCenterStatus(`${label}: downloading ${fileLabel} ${clampDownloadPercent(p.percent).toFixed(1)}%.`);
+        } else {
+          setSetupCenterStatus(`${label}: starting Hugging Face download.`);
+        }
+      }
       setStates(prev => {
-        const cat = Object.keys(catalogue).find(c => catalogue[c].some(m => m.id === p.model_id));
+        const cat = eventCat;
         if (!cat) return prev;
         return {
           ...prev,
@@ -1608,9 +1942,7 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
   };
 
   const verifyModelSourceBeforeInstall = async (category: string, entry: CatalogueModel): Promise<CatalogueSourceVerificationResult | null> => {
-    const displayLabel = localModelUxMode === 'beginner'
-      ? `${category.replace(' Models', '').replace(' Generation', '')} recommendation`
-      : entry.label;
+    const displayLabel = setupRecommendationDisplayLabel(category, setupIntent, localModelUxMode, entry);
     setSetupCenterStatus(`Verifying source, license, stale-link status, and download metadata for ${displayLabel}.`);
     try {
       const verification = await invoke<CatalogueSourceVerificationResult>('verify_catalogue_model_source', {
@@ -1669,11 +2001,59 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     await loadCatalogue();
   };
 
+  const markCatalogueSetupComplete = useCallback((category: string, entry: CatalogueModel, modelId: string) => {
+    const modelName = entry.source === 'ollama' ? (entry.ollama_name ?? modelId) : modelId;
+    setStates(prev => {
+      const current = prev[category];
+      if (!current) return prev;
+      if (entry.source === 'huggingface') {
+        return {
+          ...prev,
+          [category]: {
+            ...current,
+            isPulling: false,
+            error: null,
+            hfProgress: current.hfProgress
+              ? { ...current.hfProgress, percent: 100, done: true, error: null }
+              : {
+                  model_id: modelId,
+                  filename: '',
+                  file_index: 1,
+                  file_count: 1,
+                  bytes_downloaded: 0,
+                  total_bytes: 0,
+                  percent: 100,
+                  done: true,
+                  error: null,
+                },
+          },
+        };
+      }
+      return {
+        ...prev,
+        [category]: {
+          ...current,
+          isPulling: false,
+          error: null,
+          progress: current.progress
+            ? { ...current.progress, percent: 100, done: true, error: null }
+            : {
+                model: modelName,
+                status: 'Complete',
+                total: null,
+                completed: null,
+                percent: 100,
+                done: true,
+                error: null,
+              },
+        },
+      };
+    });
+  }, []);
+
   const confirmModelInstallApproval = (category: string, entry: CatalogueModel, verification?: CatalogueSourceVerificationResult | null): boolean => {
     const sourceStatus = sourceVerificationStatus(entry, verification);
-    const displayLabel = localModelUxMode === 'beginner'
-      ? `${category.replace(' Models', '').replace(' Generation', '')} recommendation`
-      : entry.label;
+    const displayLabel = setupRecommendationDisplayLabel(category, setupIntent, localModelUxMode, entry);
     const downloadSize = entry.download_size_bytes ? formatOfflineBytes(entry.download_size_bytes) : 'unknown';
     const diskUse = entry.installed_size_bytes
       ? formatOfflineBytes(entry.installed_size_bytes)
@@ -1733,15 +2113,15 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     }
   };
 
-  const handleDownload = async (category: string) => {
+  const handleDownload = async (category: string): Promise<boolean> => {
     const models = catalogue[category] ?? [];
     const modelId = states[category]?.selectedModel;
     const entry = models.find(m => m.id === modelId);
-    if (!entry) return;
-    if (!(await confirmHardwareFit(category, entry))) return;
+    if (!entry) return false;
+    if (!(await confirmHardwareFit(category, entry))) return false;
     const sourceVerification = await verifyModelSourceBeforeInstall(category, entry);
-    if (!sourceVerification) return;
-    if (!confirmModelInstallApproval(category, entry, sourceVerification)) return;
+    if (!sourceVerification) return false;
+    if (!confirmModelInstallApproval(category, entry, sourceVerification)) return false;
 
     // VRAM check for music models — warn before a multi-GB download that won't run
     if (category === 'Music Generation' && modelId && gpuVram.length > 0) {
@@ -1754,18 +2134,35 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
         const proceed = window.confirm(
           `⚠ VRAM Warning\n\n${entry.label} requires ~${requiredGb} GB VRAM but your GPU (${bestGpu.name}) only has ~${userGb} GB.\n\nGeneration will likely fail with an out-of-memory error.\n\nDownload anyway?`
         );
-        if (!proceed) return;
+        if (!proceed) return false;
       }
     }
 
     if (entry.source === 'huggingface') {
-      if (!entry.hf_repo) return;
+      if (!entry.hf_repo) return false;
       setStates(prev => ({
         ...prev,
-        [category]: { ...prev[category], isPulling: true, hfProgress: null, error: null },
+        [category]: {
+          ...prev[category],
+          isPulling: true,
+          hfProgress: {
+            model_id: modelId,
+            filename: '',
+            file_index: 0,
+            file_count: 0,
+            bytes_downloaded: 0,
+            total_bytes: 0,
+            percent: 0,
+            done: false,
+            error: null,
+          },
+          error: null,
+        },
       }));
+      setSetupCenterStatus(`Downloading ${entry.label}. This can take a while for large model files.`);
       try {
         await invoke('download_hf_model', { repoId: entry.hf_repo, modelId });
+        setSetupCenterStatus(`${entry.label} downloaded. Registering safe local routes now.`);
         // Register the model in the AI registry so it appears in the Chat dropdowns
         const sourceClass =
           category === 'Image Generation' ? 'local_image' :
@@ -1806,13 +2203,17 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
           }));
         }
         await runPostInstallRegistryActions(category, entry);
+        markCatalogueSetupComplete(category, entry, modelId);
+        setSetupCenterStatus(`${entry.label} is ready. Model inventory has been refreshed.`);
+        return true;
       } catch (e: unknown) {
         setStates(prev => ({
           ...prev,
           [category]: { ...prev[category], isPulling: false, error: String(e) },
         }));
+        setSetupCenterStatus(`Setup needs attention: ${String(e)}`);
+        return false;
       }
-      return;
     }
 
     // Ollama pull
@@ -1820,11 +2221,26 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     activePullCategory.current[ollamaName] = category;
     setStates(prev => ({
       ...prev,
-      [category]: { ...prev[category], isPulling: true, progress: null, error: null },
+      [category]: {
+        ...prev[category],
+        isPulling: true,
+        progress: {
+          model: ollamaName,
+          status: 'Starting local model download',
+          total: null,
+          completed: null,
+          percent: null,
+          done: false,
+          error: null,
+        },
+        error: null,
+      },
     }));
+    setSetupCenterStatus(`Downloading ${entry.label}. More AI will register and test it when the download finishes.`);
 
     try {
       await invoke('pull_ollama_model', { modelName: ollamaName });
+      setSetupCenterStatus(`${entry.label} downloaded. Registering safe local routes now.`);
       refreshInstalled();
       try {
         if (modelCanRegisterAfterInstall(category, entry)) {
@@ -1856,12 +2272,18 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
         console.warn('Auto-register failed:', regErr);
       }
       await runPostInstallRegistryActions(category, entry);
+      delete activePullCategory.current[ollamaName];
+      markCatalogueSetupComplete(category, entry, modelId);
+      setSetupCenterStatus(`${entry.label} is ready. Model inventory has been refreshed.`);
+      return true;
     } catch (e: unknown) {
       delete activePullCategory.current[ollamaName];
       setStates(prev => ({
         ...prev,
         [category]: { ...prev[category], isPulling: false, error: String(e) },
       }));
+      setSetupCenterStatus(`Setup needs attention: ${String(e)}`);
+      return false;
     }
   };
 
@@ -1871,19 +2293,31 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
     const entry = models.find(m => m.id === modelId) ?? models[0];
     if (!entry) return;
 
+    const existingAvailability = catalogueRecommendationAvailability(
+      entry,
+      installedModels,
+      registeredModels,
+      bootstrapStatus?.inventory.assets ?? [],
+    );
+    if (existingAvailability.available) {
+      setSetupCenterStatus(existingAvailability.detail);
+      return;
+    }
+
     if (!isOnline) {
       setSetupCenterStatus('Online downloads are unavailable. Use Offline Installer Export or import an existing local GGUF/checkpoint.');
       return;
     }
 
     const busyKey = `catalog:${category}`;
+    const displayLabel = setupRecommendationDisplayLabel(category, setupIntent, localModelUxMode, entry);
     setSetupActionBusy(busyKey);
-    setSetupCenterStatus(`Preparing ${entry.label} for ${category.toLowerCase()}...`);
+    setSetupCenterStatus(`Preparing ${displayLabel}.`);
     try {
       if (entry.source === 'ollama') {
         let status = await invoke<string>('check_ollama_status').catch(() => 'not_installed');
         if (status === 'not_installed') {
-          setSetupCenterStatus('Installing the managed external Ollama runtime, then More AI will pull the selected model.');
+          setSetupCenterStatus('Installing the local model runtime, then More AI will download the selected model.');
           if (!confirmOllamaExternalDownload()) {
             throw new Error('Ollama install canceled before external download.');
           }
@@ -1892,19 +2326,20 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
           status = await invoke<string>('check_ollama_status').catch(() => 'installed_not_running');
         }
         if (status === 'installed_not_running') {
-          setSetupCenterStatus('Starting Ollama, then More AI will pull the selected model.');
+          setSetupCenterStatus('Starting the local model runtime, then More AI will download the selected model.');
           await invoke('launch_ollama');
           await new Promise(resolve => setTimeout(resolve, 3000));
         }
         setOllamaStatus('running');
       }
 
-      await handleDownload(category);
+      const completed = await handleDownload(category);
+      if (!completed) return;
       await refreshInstalled();
       await refreshRegistered();
       await refreshBootstrapStatus();
       await loadConfiguredProviders();
-      setSetupCenterStatus(`${entry.label} setup command finished. Model inventory is refreshing now.`);
+      setSetupCenterStatus(`${displayLabel} is ready. You can use it from Chat or the IDE model picker.`);
     } catch (e) {
       setSetupCenterStatus(`Setup needs attention: ${String(e)}`);
     } finally {
@@ -2175,18 +2610,49 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
               const hardwareFit = hardwareFitByKey[catalogueFitKey(category, entry)];
               const busyKey = `catalog:${category}`;
               const isBusy = setupActionBusy === busyKey || !!st?.isPulling;
+              const isPrimaryActionBusy = setupActionBusy === busyKey;
               const progress = entry.source === 'huggingface' ? st?.hfProgress?.percent : st?.progress?.percent;
+              const progressKnown = downloadProgressIsKnown(entry.source, progress, st?.progress, st?.hfProgress);
+              const progressWidth = progressKnown ? clampDownloadPercent(progress) : 34;
+              const progressLabel = downloadProgressStatusLabel(entry, st?.progress, st?.hfProgress);
               const canCancel = !!st?.isPulling;
-              const setupDisplayLabel = localModelUxMode === 'beginner'
-                ? `${category.replace(' Models', '').replace(' Generation', '')} recommendation`
-                : entry.label;
+              const setupDisplayLabel = setupRecommendationDisplayLabel(category, setupIntent, localModelUxMode, entry);
+              const recommendationAvailability = catalogueRecommendationAvailability(
+                entry,
+                installedModels,
+                registeredModels,
+                bootstrapStatus?.inventory.assets ?? [],
+              );
+              const busyDetail = isBusy
+                ? setupBusyDetailText(entry, progress, setupCenterStatus, isPrimaryActionBusy)
+                : '';
               return (
                 <div key={category} data-testid="model-setup-recommendation" data-setup-category={category} style={starterTrackStyle}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', marginBottom: 6 }}>
                     <div style={{ fontSize: 11, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>{category}</div>
-                    <span data-testid="model-setup-hardware-fit" style={{ borderRadius: 999, padding: '2px 7px', fontSize: 10, fontWeight: 700, textTransform: 'uppercase', ...fitChipStyle(hardwareFit?.fit) }}>
-                      {hardwareFit?.fit ?? 'checking'}
-                    </span>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                      <span data-testid="model-setup-hardware-fit" style={{ borderRadius: 999, padding: '2px 7px', fontSize: 10, fontWeight: 700, textTransform: 'uppercase', ...fitChipStyle(hardwareFit?.fit) }}>
+                        {hardwareFit?.fit ?? 'checking'}
+                      </span>
+                      {recommendationAvailability.available && (
+                        <span
+                          data-testid="model-setup-already-installed"
+                          title={recommendationAvailability.detail}
+                          style={{
+                            borderRadius: 999,
+                            padding: '2px 7px',
+                            fontSize: 10,
+                            fontWeight: 800,
+                            color: 'var(--color-success)',
+                            background: 'rgba(52,211,153,0.10)',
+                            border: '1px solid rgba(52,211,153,0.30)',
+                            textTransform: 'uppercase',
+                          }}
+                        >
+                          You have this model already
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div style={{ fontSize: 14, color: 'var(--color-text-primary)', fontWeight: 800 }}>{setupDisplayLabel}</div>
                   <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45, marginTop: 7 }}>
@@ -2236,33 +2702,61 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                       <div><strong>First-run time:</strong> {setupFirstRunEstimate(entry, hardwareFit)}</div>
                     </div>
                   </details>
-                  {isBusy && progress != null && (
-                    <div style={{ marginTop: 10 }}>
+                  {isBusy && (
+                    <div style={{ marginTop: 10 }} data-testid="model-setup-progress">
                       <div className="pull-progress-bar-track">
-                        <div className="pull-progress-bar-fill" style={{ width: `${progress ?? 0}%` }} />
+                        <div
+                          className={`pull-progress-bar-fill${progressKnown ? '' : ' pull-progress-bar-fill--indeterminate'}`}
+                          style={{ width: `${progressWidth}%` }}
+                        />
                       </div>
                       <div className="pull-progress-status">
-                        <span>{entry.source === 'huggingface' ? 'Downloading Hugging Face files' : 'Pulling Ollama model'}</span>
-                        <span className="pull-progress-pct">{progress.toFixed(1)}%</span>
+                        <span>{progressLabel}</span>
+                        <span className="pull-progress-pct">{downloadProgressPctLabel(progressKnown, progress)}</span>
                       </div>
                     </div>
                   )}
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
-                    <button
-                      className="btn-download"
-                      data-testid="model-setup-primary-action"
-                      onClick={() => handleSetupCatalogueRecommendation(category)}
-                      disabled={isBusy || (!isOnline && (entry.download_size_bytes ?? 0) > 0)}
-                      style={{ padding: '7px 12px', fontSize: 12 }}
+                  {isBusy && (
+                    <div className="local-model-setup-status" data-testid="model-setup-busy-detail">
+                      {busyDetail}
+                    </div>
+                  )}
+                  {recommendationAvailability.available && (
+                    <div
+                      className="local-model-setup-status"
+                      data-testid="model-setup-already-installed-detail"
+                      style={{
+                        borderColor: 'rgba(52,211,153,0.30)',
+                        background: 'rgba(52,211,153,0.08)',
+                        color: 'var(--color-text-primary)',
+                      }}
                     >
-                      {isBusy ? 'Working...' : entry.source === 'huggingface' ? 'Download Model' : 'Setup Local Model'}
-                    </button>
+                      {recommendationAvailability.detail}
+                    </div>
+                  )}
+                  {st?.error && !recommendationAvailability.available && (
+                    <div className="local-model-setup-status local-model-setup-status--error" data-testid="model-setup-error-detail">
+                      <strong>Download did not finish.</strong> {st.error}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+                    {!recommendationAvailability.available && (
+                      <button
+                        className="btn-download"
+                        data-testid="model-setup-primary-action"
+                        onClick={() => handleSetupCatalogueRecommendation(category)}
+                        disabled={isBusy || (!isOnline && (entry.download_size_bytes ?? 0) > 0)}
+                        style={{ padding: '7px 12px', fontSize: 12 }}
+                      >
+                        {setupBusyActionLabel(entry, isBusy, progress)}
+                      </button>
+                    )}
                     {canCancel && (
                       <button className="btn-secondary" data-testid="model-setup-cancel-action" onClick={() => handleCancelCategoryDownload(category)} style={{ padding: '7px 12px', fontSize: 12 }}>
                         Cancel
                       </button>
                     )}
-                    {st?.error && (
+                    {st?.error && !recommendationAvailability.available && (
                       <button className="btn-secondary" data-testid="model-setup-retry-action" onClick={() => handleSetupCatalogueRecommendation(category)} disabled={isBusy} style={{ padding: '7px 12px', fontSize: 12 }}>
                         Retry
                       </button>
@@ -3353,8 +3847,10 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
         </div>
       </div>
 
-      {/* Download Location */}
-      <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20 }}>
+      <div className="local-llm-runtime-grid" data-testid="local-llm-runtime-grid">
+        <div className="local-llm-runtime-column">
+          {/* Download Location */}
+          <div className="gov-card" style={{ maxWidth: 680, marginBottom: 20 }}>
         <div className="gov-card-header">
           <h3>{t('settings.downloadLocation', 'Download Location')}</h3>
         </div>
@@ -3419,10 +3915,6 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
             </div>
           )}
         </div>
-      </div>
-
-      <div style={{ marginBottom: 20, maxWidth: 680 }}>
-        <BitNetModelBrowser />
       </div>
 
       {/* ── Installed Models ── */}
@@ -3525,6 +4017,12 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
             </div>
           )}
         </div>
+          </div>
+        </div>
+
+        <div className="local-llm-runtime-column">
+          <BitNetModelBrowser />
+        </div>
       </div>
 
       {catalogueLoading ? (
@@ -3541,6 +4039,14 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
             const catRefreshResult = refreshResult[cat];
             const lastRefreshed = models.find(m => m.last_refreshed)?.last_refreshed;
             const hardwareFit = entry ? hardwareFitByKey[catalogueFitKey(cat, entry)] : undefined;
+            const activeProgress = isHF ? st.hfProgress?.percent : p?.percent;
+            const activeProgressKnown = entry
+              ? downloadProgressIsKnown(entry.source, activeProgress, p, st.hfProgress)
+              : false;
+            const activeProgressWidth = activeProgressKnown ? clampDownloadPercent(activeProgress) : 34;
+            const activeProgressLabel = entry
+              ? downloadProgressStatusLabel(entry, p, st.hfProgress)
+              : 'Starting local model download';
 
             return (
               <div key={cat} className="model-category-card">
@@ -3771,14 +4277,17 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                     <div className="model-category-note">{t(`settings.catNote.${cat.replace(/ /g, '_')}`, CATEGORY_NOTES[cat])}</div>
                   )}
 
-                  {st.isPulling && p && !isHF && (
+                  {st.isPulling && !isHF && (
                     <div>
                       <div className="pull-progress-bar-track">
-                        <div className="pull-progress-bar-fill" style={{ width: `${p.percent ?? 0}%` }} />
+                        <div
+                          className={`pull-progress-bar-fill${activeProgressKnown ? '' : ' pull-progress-bar-fill--indeterminate'}`}
+                          style={{ width: `${activeProgressWidth}%` }}
+                        />
                       </div>
                       <div className="pull-progress-status">
-                        <span>{p.status}</span>
-                        {p.percent != null && <span className="pull-progress-pct">{p.percent.toFixed(1)}%</span>}
+                        <span>{activeProgressLabel}</span>
+                        <span className="pull-progress-pct">{downloadProgressPctLabel(activeProgressKnown, activeProgress)}</span>
                       </div>
                       {modelsPath && (
                         <div style={{ marginTop: 4, fontSize: 11, color: 'var(--color-text-dim)', fontFamily: 'var(--font-mono)', wordBreak: 'break-all' }}>
@@ -3788,24 +4297,23 @@ function ModelDownloaderPanel({ onNavigate, gpuVram = [] }: { onNavigate?: (tab:
                     </div>
                   )}
 
-                  {st.isPulling && st.hfProgress && isHF && (
+                  {st.isPulling && isHF && (
                     <div>
                       <div className="pull-progress-bar-track">
-                        <div className="pull-progress-bar-fill" style={{ width: `${st.hfProgress.percent}%` }} />
+                        <div
+                          className={`pull-progress-bar-fill${activeProgressKnown ? '' : ' pull-progress-bar-fill--indeterminate'}`}
+                          style={{ width: `${activeProgressWidth}%` }}
+                        />
                       </div>
                       <div className="pull-progress-status">
-                        <span>
-                          {st.hfProgress.filename
-                            ? `${st.hfProgress.filename} (${st.hfProgress.file_index}/${st.hfProgress.file_count})`
-                            : `File ${st.hfProgress.file_index} of ${st.hfProgress.file_count}`}
-                        </span>
-                        <span className="pull-progress-pct">{st.hfProgress.percent.toFixed(1)}%</span>
+                        <span>{activeProgressLabel}</span>
+                        <span className="pull-progress-pct">{downloadProgressPctLabel(activeProgressKnown, activeProgress)}</span>
                       </div>
-                      {st.hfProgress.total_bytes > 0 && (
+                      {(st.hfProgress?.total_bytes ?? 0) > 0 && (
                         <div style={{ marginTop: 4, fontSize: 11, color: 'var(--color-text-dim)' }}>
-                          {(st.hfProgress.bytes_downloaded / 1_073_741_824).toFixed(2)} GB
+                          {((st.hfProgress?.bytes_downloaded ?? 0) / 1_073_741_824).toFixed(2)} GB
                           {' / '}
-                          {(st.hfProgress.total_bytes / 1_073_741_824).toFixed(2)} GB
+                          {((st.hfProgress?.total_bytes ?? 0) / 1_073_741_824).toFixed(2)} GB
                         </div>
                       )}
                     </div>
@@ -4659,7 +5167,7 @@ function ServicesPanel() {
           {t('settings.hfToken', 'HuggingFace Access Token')}
         </h3>
         <p style={{ fontSize: 12, color: 'var(--color-text-dim)', margin: '0 0 12px' }}>
-          Required for gated models (FLUX.1-dev, SD 3.5 Medium, etc.). Create a token at huggingface.co → Settings → Access Tokens.
+          Required for gated or license-restricted Hugging Face models. Use a read token from the same account that accepted the model terms on the model page.
         </p>
         {hfHint && (
           <p style={{ fontSize: 12, color: 'var(--color-text-secondary)', margin: '0 0 10px' }}>
@@ -4694,7 +5202,7 @@ function ServicesPanel() {
           )}
         </div>
         {hfSaved && (
-          <p style={{ fontSize: 12, color: 'var(--color-success)', margin: '8px 0 0' }}>{t('settings.tokenSaved', '✓ Token saved securely.')}</p>
+          <p style={{ fontSize: 12, color: 'var(--color-success)', margin: '8px 0 0' }}>{t('settings.tokenSaved', '✓ Token saved securely. If a model still fails, open its Hugging Face page and accept terms with this same account.')}</p>
         )}
       </div>
 
