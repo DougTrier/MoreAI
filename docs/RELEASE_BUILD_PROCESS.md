@@ -6,7 +6,7 @@ Owner: Doug Trier / Trier OS
 
 Last updated: 2026-06-29
 
-Applies to: More AI by Trier OS v1.10.0 Windows NSIS EXE local-runtime rebuilds and prior v1.0.9 Windows NSIS EXE security rebuilds
+Applies to: More AI by Trier OS v1.10.0 Windows Standard NSIS builds, FullOffline MSI candidate builds, and prior v1.0.9 Windows NSIS EXE security rebuilds
 
 ## Release Goal
 
@@ -51,8 +51,8 @@ Optional resources are bundled when present:
 
 | Resource | Behavior |
 |---|---|
-| `src-tauri\resources\bitnet_engine` | Source folder for the bundled llama.cpp/BitNet server engine. The release script stages a default CPU/Vulkan-safe engine bundle. The oversized CUDA DLLs are opt-in with `-IncludeCudaBitnet` only for a separate package because Python + music + CUDA exceeds NSIS payload limits. |
-| `src-tauri\resources\playwright_browsers.zip` | Optional offline browser automation support for AI WebView/browser agent workflows. The NSIS installer skips this by default to stay under payload limits; pass `-IncludePlaywrightBrowsers` only for a separate browser-automation package. |
+| `src-tauri\resources\bitnet_engine` | Source folder for the bundled llama.cpp/BitNet server engine. Standard builds stage the CPU/Vulkan-safe runtime. FullOffline builds stage the complete folder, including NVIDIA CUDA DLLs, and package it as `bitnet_engine.zip`. |
+| `src-tauri\resources\playwright_browsers.zip` | Optional offline browser automation support for AI WebView/browser agent workflows. Standard builds skip this by default; FullOffline builds include it automatically. |
 | `src-tauri\resources\MicrosoftEdgeWebView2RuntimeInstallerX64.exe` | Optional explicit WebView2 installer resource. |
 | `src-tauri\resources\MicrosoftEdgeWebview2Setup.exe` | Optional explicit WebView2 setup resource. |
 | `src-tauri\resources\ffmpeg.exe` or `src-tauri\resources\ffmpeg` | Optional standalone FFmpeg binary. |
@@ -75,7 +75,7 @@ In release builds, Music Studio should use `python_music_env.zip`. Debug builds 
 ## What Is Not Bundled By Default
 
 The base installer does not bundle every large AI model weight. That is intentional.
-Ollama is packaged as a managed external runtime, not as a bundled More AI engine. More AI can discover and guide Ollama setup, while llama.cpp / BitNet when `src-tauri\resources\bitnet_engine\llama-server.exe` is available is treated as the bundled local runtime path. If CUDA llama.cpp DLLs are installed beside that engine, NVIDIA systems can use GPU offload; the default NSIS EXE does not carry the full CUDA DLL payload because it exceeds the installer compiler limit.
+Ollama is packaged as a managed external runtime, not as a bundled More AI engine. More AI can discover and guide Ollama setup, while llama.cpp / BitNet when `src-tauri\resources\bitnet_engine\llama-server.exe` is available is treated as the bundled local runtime path. If CUDA llama.cpp DLLs are installed beside that engine, NVIDIA systems can use GPU offload. The Standard NSIS profile keeps the CUDA payload out of the EXE; the FullOffline MSI candidate includes the CUDA-capable BitNet runtime as `bitnet_engine.zip`.
 
 Not bundled by default:
 
@@ -121,9 +121,49 @@ Set-Location "G:\More AI by Trier OS"
 
 This mode still requires both runtime zips and still injects the release resources into Tauri. It is faster because it does not reinstall the Python wheelhouses.
 
+## Package Profiles
+
+The release script supports two packaging profiles.
+
+### Standard Profile
+
+Standard is the default profile:
+
+```powershell
+.\scripts\build-release.ps1 -UseExistingRuntimeZips
+```
+
+Standard produces the normal NSIS installer. It includes the app shell, Python runtimes, music runtime, FFmpeg when present, the Tauri embedded WebView2 bootstrapper, governance/resources, and the default BitNet/llama.cpp runtime. It intentionally skips Playwright browsers and oversized NVIDIA CUDA BitNet DLLs unless explicitly requested.
+
+### FullOffline Profile
+
+FullOffline is the large self-contained installer candidate:
+
+```powershell
+.\scripts\build-release.ps1 -UseExistingRuntimeZips -PackageProfile FullOffline
+```
+
+FullOffline defaults to the MSI bundle target and includes:
+
+- `python_env.zip`
+- `python_music_env.zip`
+- `playwright_browsers.zip`
+- Full BitNet/llama.cpp runtime compressed as `bitnet_engine.zip`, including NVIDIA CUDA payload files when they are present in `src-tauri\resources\bitnet_engine`
+- FFmpeg when present
+- Tauri embedded WebView2 bootstrapper
+- Governance, model registry, dependency manifest, DugBee, and shell skill resources
+
+FullOffline still does not bundle large AI model weights. Models such as Granite 4.1 8B remain guided downloads or user-imported assets after install.
+
+The FullOffline MSI is built as one installer with multiple embedded CAB streams. Tauri still generates the WiX source, but `build-release.ps1` rewrites the generated WiX media layout so the BitNet/CUDA zip, Python runtime, music runtime, and browser automation payloads live in separate embedded CABs. This avoids the single-CAB payload limit without requiring a separate Burn bootstrapper for v1.10.
+
+Do not force FullOffline to NSIS. NSIS and single-CAB MSI packaging both fail on the complete offline payload. Use the default command above so the split-CAB MSI path runs.
+
+The FullOffline MSI is a candidate path until installed-build validation, branding review, and 100%, 125%, and 150% Windows scaling checks pass cleanly. It is the right path when the release goal is "install and go" for local runtimes, browser automation, and NVIDIA BitNet acceleration.
+
 ## Installer Output Locations
 
-After a successful release build, the supported NSIS EXE is written under the Tauri release bundle folder:
+After a successful release build, installers are written under the Tauri release bundle folder:
 
 ```text
 G:\More AI by Trier OS\src-tauri\target\release\bundle
@@ -135,13 +175,20 @@ Current v1.10.0 installer locations:
 G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI by Trier OS_1.10.0_x64-setup.exe
 ```
 
+FullOffline MSI candidate location:
+
+```text
+G:\More AI by Trier OS\src-tauri\target\release\bundle\msi\More AI by Trier OS_1.10.0_x64_en-US.msi
+```
+
 Future versioned builds should follow the same pattern:
 
 ```text
 src-tauri\target\release\bundle\nsis\More AI by Trier OS_<version>_x64-setup.exe
+src-tauri\target\release\bundle\msi\More AI by Trier OS_<version>_x64_en-US.msi
 ```
 
-NSIS EXE is the recommended installer for public/private tester downloads. MSI is blocked as a primary release artifact until installed-build validation, branding review, and 100%, 125%, and 150% Windows scaling checks pass cleanly.
+Standard NSIS remains the lean public/private tester download. FullOffline MSI is the large all-in candidate for testing the self-contained package path before making it the primary public artifact.
 
 ## Installer Branding Requirement
 
@@ -204,6 +251,13 @@ Set-Location "G:\More AI by Trier OS"
 .\scripts\build-release.ps1 -UseExistingRuntimeZips
 ```
 
+FullOffline candidate verification should use:
+
+```powershell
+Set-Location "G:\More AI by Trier OS"
+.\scripts\build-release.ps1 -UseExistingRuntimeZips -PackageProfile FullOffline
+```
+
 Additional release candidates should also run the broader app gates when time allows:
 
 ```powershell
@@ -229,9 +283,13 @@ The v1.10.0 installer is the current target for the local-runtime and IDE-routin
 .\scripts\build-release.ps1 -UseExistingRuntimeZips
 ```
 
-The NSIS EXE is the intended GitHub release upload. Large CUDA runtime DLLs remain local optional release inputs and should not be committed to normal Git history.
+For the full self-contained installer candidate, use:
 
-The default installer intentionally keeps `playwright_browsers.zip` and the oversized CUDA BitNet DLLs out of the EXE payload. Browser automation and CUDA acceleration can still use guided setup or separate release packs; the app, Python runtimes, FFmpeg, DugBee resources, and llama.cpp/BitNet runtime stay bundled.
+```powershell
+.\scripts\build-release.ps1 -UseExistingRuntimeZips -PackageProfile FullOffline
+```
+
+The Standard NSIS EXE remains the lean upload path. The FullOffline MSI candidate is the all-in local runtime package: Python, music runtime, FFmpeg, DugBee resources, Playwright browser assets, and CUDA-capable BitNet/llama.cpp runtime. It is produced through split embedded CABs because the complete payload is too large for the default single-CAB MSI/NSIS paths. Large model weights remain guided downloads or imports.
 
 ## Previous v1.0.9 Security Rebuild Artifact
 
