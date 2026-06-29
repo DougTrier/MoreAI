@@ -4,9 +4,9 @@ Status: current release packaging runbook
 
 Owner: Doug Trier / Trier OS
 
-Last updated: 2026-06-10
+Last updated: 2026-06-29
 
-Applies to: More AI by Trier OS v1.0.9 Windows NSIS EXE security rebuilds and prior v1.0.8 Windows MSI and NSIS EXE builds
+Applies to: More AI by Trier OS v1.10.0 Windows NSIS EXE CUDA IDE rebuilds and prior v1.0.9 Windows NSIS EXE security rebuilds
 
 ## Release Goal
 
@@ -51,7 +51,7 @@ Optional resources are bundled when present:
 
 | Resource | Behavior |
 |---|---|
-| `src-tauri\resources\bitnet_engine` | Bundled llama.cpp/BitNet server engine when the script can resolve a Windows binary. |
+| `src-tauri\resources\bitnet_engine` | Bundled llama.cpp/BitNet server engine. When CUDA DLLs are present locally, the installer includes CUDA-capable NVIDIA support without committing the oversized DLLs to normal Git. |
 | `src-tauri\resources\playwright_browsers.zip` | Offline browser automation support for AI WebView/browser agent workflows. |
 | `src-tauri\resources\MicrosoftEdgeWebView2RuntimeInstallerX64.exe` | Optional explicit WebView2 installer resource. |
 | `src-tauri\resources\MicrosoftEdgeWebview2Setup.exe` | Optional explicit WebView2 setup resource. |
@@ -75,7 +75,7 @@ In release builds, Music Studio should use `python_music_env.zip`. Debug builds 
 ## What Is Not Bundled By Default
 
 The base installer does not bundle every large AI model weight. That is intentional.
-Ollama is packaged as a managed external runtime, not as a bundled More AI engine. More AI can discover and guide Ollama setup, while llama.cpp / BitNet when `src-tauri\resources\bitnet_engine\llama-server.exe` is available is treated as the bundled CPU-safe local runtime path.
+Ollama is packaged as a managed external runtime, not as a bundled More AI engine. More AI can discover and guide Ollama setup, while llama.cpp / BitNet when `src-tauri\resources\bitnet_engine\llama-server.exe` is available is treated as the bundled local runtime path. If the CUDA llama.cpp DLLs are present in that folder during release packaging, NVIDIA systems can use GPU offload without a separate runtime download.
 
 Not bundled by default:
 
@@ -129,11 +129,11 @@ After a successful release build, the MSI and EXE are written under the Tauri re
 G:\More AI by Trier OS\src-tauri\target\release\bundle
 ```
 
-Current v1.0.9 installer locations:
+Current v1.10.0 installer locations:
 
 ```text
-G:\More AI by Trier OS\src-tauri\target\release\bundle\msi\More AI by Trier OS_1.0.9_x64_en-US.msi
-G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI by Trier OS_1.0.9_x64-setup.exe
+G:\More AI by Trier OS\src-tauri\target\release\bundle\msi\More AI by Trier OS_1.10.0_x64_en-US.msi
+G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI by Trier OS_1.10.0_x64-setup.exe
 ```
 
 Future versioned builds should follow the same pattern:
@@ -223,7 +223,17 @@ Installed voice acceptance must prove the packaged Bee TTS path, not a source ch
 
 Before running high-risk smoke commands, review `AV_SAFE_VERIFICATION_RUNBOOK.md`. The command-safety problem to avoid is malformed or insufficiently checked Codex-launched command lines. Do not count any antivirus-blocked, interrupted, quarantined, or malformed-command run as passing evidence. When automated smoke is unsafe, use `DUGBEE_TTS_LIVE_ACCEPTANCE_CHECKLIST.md` for manual DugBee/TTS acceptance evidence.
 
-## Current v1.0.9 Security Rebuild Artifact
+## Current v1.10.0 CUDA IDE Rebuild Target
+
+The v1.10.0 installer is the current target for the local-runtime and IDE-routing rebuild. It should be built with:
+
+```powershell
+.\scripts\build-release.ps1 -UseExistingRuntimeZips
+```
+
+The NSIS EXE is the intended GitHub release upload. Large CUDA runtime DLLs remain local release inputs and should not be committed to normal Git history.
+
+## Previous v1.0.9 Security Rebuild Artifact
 
 Built on 2026-06-28 using `.\scripts\build-release.ps1 -UseExistingRuntimeZips` after the vendored `lopdf` nesting guard security remediation. Only the NSIS EXE is intended for GitHub release upload for this rebuild.
 

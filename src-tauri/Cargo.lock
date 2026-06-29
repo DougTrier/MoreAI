@@ -6695,7 +6695,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-app"
-version = "1.0.9"
+version = "1.10.0"
 dependencies = [
  "aes-gcm",
  "argon2",

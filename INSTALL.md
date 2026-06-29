@@ -9,7 +9,7 @@
 Download the latest **NSIS EXE installer** from the [GitHub Releases](https://github.com/DougTrier/MoreAI/releases) page.
 
 ```
-More AI by Trier OS_1.0.9_x64-setup.exe
+More AI by Trier OS_1.10.0_x64-setup.exe
 ```
 
 Run the installer — no administrator rights required. Installs to your user profile. The installer bundles:
@@ -19,11 +19,11 @@ Run the installer — no administrator rights required. Installs to your user pr
 - All pip packages for all servers pre-installed (torch CPU, TTS, fastapi, transformers, etc.)
 - Music generation runtime (`python_music_env.zip`)
 - FFmpeg binary
-- BitNet engine binary
+- llama.cpp / BitNet engine binary, including CUDA support when packaged
 - Governance pack files
 
 **No internet connection required after install**, except for:
-- AI model weights (downloaded on first use — hardware-specific, too large to bundle)
+- AI model weights such as Granite 4.1 8B (downloaded on first use — hardware-specific, too large to bundle)
 - PyTorch CUDA upgrade (offered during onboarding if an NVIDIA GPU is detected)
 - P2P Collaborate peer discovery (requires outbound WebSocket to Nostr relay servers)
 
