@@ -123,7 +123,7 @@ This mode still requires both runtime zips and still injects the release resourc
 
 ## Installer Output Locations
 
-After a successful release build, the MSI and EXE are written under the Tauri release bundle folder:
+After a successful release build, the supported NSIS EXE is written under the Tauri release bundle folder:
 
 ```text
 G:\More AI by Trier OS\src-tauri\target\release\bundle
@@ -132,14 +132,12 @@ G:\More AI by Trier OS\src-tauri\target\release\bundle
 Current v1.10.0 installer locations:
 
 ```text
-G:\More AI by Trier OS\src-tauri\target\release\bundle\msi\More AI by Trier OS_1.10.0_x64_en-US.msi
 G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI by Trier OS_1.10.0_x64-setup.exe
 ```
 
 Future versioned builds should follow the same pattern:
 
 ```text
-src-tauri\target\release\bundle\msi\More AI by Trier OS_<version>_x64_en-US.msi
 src-tauri\target\release\bundle\nsis\More AI by Trier OS_<version>_x64-setup.exe
 ```
 
@@ -163,7 +161,7 @@ Before shipping a release:
 
 - The `.exe` installer file must show the More AI icon in Windows Explorer.
 - The `.msi` installer must use More AI branding where Windows Installer allows it.
-- Opening either installer must show More AI by Trier OS branding and More AI logo artwork, not the default Tauri, NSIS, Wix, or Windows placeholder visuals.
+- Opening the `.exe` installer must show More AI by Trier OS branding and More AI logo artwork, not the default Tauri, NSIS, or Windows placeholder visuals.
 - If the More AI logo changes, regenerate `src-tauri\icons\icon.ico`, the PNG icon set, and the installer BMP artwork before building the release.
 - The branding files must be checked as part of release verification before hashes are recorded.
 
@@ -185,7 +183,7 @@ src-tauri\resources\python_music_env.zip
 scripts\python-release\manifests\music.installed.json
 ```
 
-After that, run the full release build or the faster `-UseExistingRuntimeZips` build to produce MSI/EXE installers.
+After that, run the full release build or the faster `-UseExistingRuntimeZips` build to produce the NSIS EXE installer.
 
 ## Verification Commands
 

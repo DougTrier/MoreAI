@@ -10,8 +10,9 @@
 #   4. Zips to src-tauri/resources/python_env.zip
 #   5. Verifies / refreshes optional managed runtimes
 #   6. Runs tauri build with release resources injected via --config
+#      and packages the supported NSIS EXE installer
 #
-# The resulting MSI/EXE installer is self-contained:
+# The resulting NSIS EXE installer is self-contained:
 # users need no internet after install except to download AI model weights.
 #
 # PyTorch CUDA upgrade happens at onboarding if NVIDIA GPU detected -
@@ -560,7 +561,7 @@ $resJson = ($resources.Keys | ForEach-Object { "`"$_`":`"$($resources[$_])`"" })
 $configJson = "{`"bundle`":{`"resources`":{$resJson}}}"
 [System.IO.File]::WriteAllText($TempConfig, $configJson, (New-Object System.Text.UTF8Encoding $false))
 
-npx tauri build --config $TempConfig
+npx tauri build --bundles nsis --config $TempConfig
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Tauri build failed" -ForegroundColor Red; exit 1
 }
