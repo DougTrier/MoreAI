@@ -26,7 +26,7 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command as TokioCmd;
@@ -46,6 +46,10 @@ const LARGE_CPP_FILE_FALLBACK_MB: u64 = 5_500;
 const LLAMA_CPP_GPU_OFFLOAD_LAYERS: u32 = 999;
 const LLAMA_CPP_CHAT_READY_TIMEOUT_SECS: u64 = 180;
 const LLAMA_CPP_LOAD_PREFERENCE_KEY: &str = "llama_cpp_load_preference";
+const BITNET_ENGINE_ZIP_NAME: &str = "bitnet_engine.zip";
+const MAX_ENGINE_ARCHIVE_ENTRIES: usize = 1_000;
+const MAX_ENGINE_ENTRY_UNCOMPRESSED_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_ENGINE_ARCHIVE_UNCOMPRESSED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 // AUDIT-CRIT-017 fix: replaced std::sync::Mutex statics with lock-free atomics
 // and std::sync::RwLock to eliminate the risk of blocking Tokio worker threads.
@@ -81,6 +85,10 @@ fn server_exe() -> PathBuf {
     engine_dir().join(SERVER_EXE_NAME)
 }
 
+fn engine_resource_stamp_file() -> PathBuf {
+    engine_dir().join(".more_ai_bitnet_engine_resource_stamp")
+}
+
 /// Locates the source directory holding the bundled llama-server binary.
 ///
 /// Lookup order:
@@ -112,15 +120,85 @@ fn bundled_engine_dir(app: &AppHandle) -> Option<PathBuf> {
     None
 }
 
-/// Returns the path to the llama-server binary in the bundle/resources directory.
-fn bundled_engine_path(app: &AppHandle) -> Option<PathBuf> {
-    bundled_engine_dir(app).map(|d| d.join(SERVER_EXE_NAME))
+fn bundled_engine_zip_path(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(res) = app.path().resource_dir() {
+        let p = res.join(BITNET_ENGINE_ZIP_NAME);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    #[cfg(debug_assertions)]
+    {
+        let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join(BITNET_ENGINE_ZIP_NAME);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    None
 }
 
-/// Copy all files from the bundled `bitnet_engine/` resource into the local
-/// install directory (`~/.more_ai/bitnet_engine/`). Called automatically when
-/// the user first starts the engine in a production build.
+fn bundled_engine_available(app: &AppHandle) -> bool {
+    bundled_engine_dir(app).is_some() || bundled_engine_zip_path(app).is_some()
+}
+
+fn resource_stamp(path: &Path, prefix: &str) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    Some(format!("{prefix}:{}:{modified}", meta.len()))
+}
+
+fn bundled_engine_stamp(app: &AppHandle) -> Option<String> {
+    if let Some(zip_path) = bundled_engine_zip_path(app) {
+        return resource_stamp(&zip_path, "zip");
+    }
+    let dir = bundled_engine_dir(app)?;
+    let mut file_count = 0_u64;
+    let mut total_bytes = 0_u64;
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                file_count += 1;
+                total_bytes = total_bytes.saturating_add(meta.len());
+            }
+        }
+    }
+    Some(format!("dir:{file_count}:{total_bytes}"))
+}
+
+fn extracted_engine_matches_bundle(app: &AppHandle) -> bool {
+    if !server_exe().exists() {
+        return false;
+    }
+    let Some(expected) = bundled_engine_stamp(app) else {
+        return true;
+    };
+    std::fs::read_to_string(engine_resource_stamp_file())
+        .map(|stored| stored.trim() == expected)
+        .unwrap_or(false)
+}
+
+/// Copy the bundled BitNet engine resource into the local install directory
+/// (`~/.more_ai/bitnet_engine/`). Full offline installers use a compressed
+/// `bitnet_engine.zip`; standard builds may still ship the loose resource dir.
 fn extract_bundled_engine(app: &AppHandle) -> Result<(), String> {
+    if let Some(zip_path) = bundled_engine_zip_path(app) {
+        if zip_path.exists() {
+            let dest_dir = engine_dir();
+            std::fs::create_dir_all(&dest_dir)
+                .map_err(|e| format!("Cannot create engine directory: {e}"))?;
+            extract_bundled_engine_zip(&zip_path, &dest_dir)?;
+            finalize_extracted_engine(app)?;
+            return Ok(());
+        }
+    }
+
     let src_dir = bundled_engine_dir(app)
         .ok_or_else(|| "No bundled engine found in resources. Run scripts/build-release.ps1 (or scripts/download-bitnet-engine.ps1 for dev) to download the engine binary.".to_string())?;
     if !src_dir.exists() {
@@ -144,6 +222,84 @@ fn extract_bundled_engine(app: &AppHandle) -> Result<(), String> {
         })?;
     }
 
+    finalize_extracted_engine(app)
+}
+
+fn extract_bundled_engine_zip(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
+    let archive_file = std::fs::File::open(zip_path)
+        .map_err(|e| format!("Cannot open bundled BitNet engine archive: {e}"))?;
+    let mut archive = zip::ZipArchive::new(archive_file)
+        .map_err(|e| format!("Cannot read bundled BitNet engine archive: {e}"))?;
+
+    if archive.len() > MAX_ENGINE_ARCHIVE_ENTRIES {
+        return Err(format!(
+            "Bundled BitNet engine archive has too many files: {}",
+            archive.len()
+        ));
+    }
+
+    let mut total_uncompressed = 0u64;
+    for idx in 0..archive.len() {
+        let mut entry = archive
+            .by_index(idx)
+            .map_err(|e| format!("Cannot read bundled BitNet engine archive entry {idx}: {e}"))?;
+        let entry_size = entry.size();
+        if entry_size > MAX_ENGINE_ENTRY_UNCOMPRESSED_BYTES {
+            return Err(format!(
+                "Bundled BitNet engine archive entry is too large: {}",
+                entry.name()
+            ));
+        }
+        total_uncompressed = total_uncompressed
+            .checked_add(entry_size)
+            .ok_or_else(|| "Bundled BitNet engine archive is too large.".to_string())?;
+        if total_uncompressed > MAX_ENGINE_ARCHIVE_UNCOMPRESSED_BYTES {
+            return Err(
+                "Bundled BitNet engine archive exceeds the release size guard.".to_string(),
+            );
+        }
+
+        let Some(enclosed_name) = entry.enclosed_name() else {
+            return Err(format!(
+                "Bundled BitNet engine archive contains an unsafe path: {}",
+                entry.name()
+            ));
+        };
+        let out_path = dest_dir.join(enclosed_name);
+
+        if entry.is_dir() {
+            std::fs::create_dir_all(&out_path)
+                .map_err(|e| format!("Cannot create BitNet engine directory: {e}"))?;
+            continue;
+        }
+
+        if let Some(parent) = out_path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Cannot create BitNet engine directory: {e}"))?;
+        }
+        let mut out_file = std::fs::File::create(&out_path)
+            .map_err(|e| format!("Cannot extract {}: {e}", entry.name()))?;
+        let copied = std::io::copy(&mut entry, &mut out_file)
+            .map_err(|e| format!("Cannot extract {}: {e}", entry.name()))?;
+        if copied > MAX_ENGINE_ENTRY_UNCOMPRESSED_BYTES {
+            return Err(format!(
+                "Bundled BitNet engine archive entry expanded too large: {}",
+                entry.name()
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+fn finalize_extracted_engine(app: &AppHandle) -> Result<(), String> {
+    if !server_exe().exists() {
+        return Err(format!(
+            "Bundled BitNet engine extraction did not create {}.",
+            SERVER_EXE_NAME
+        ));
+    }
+
     #[cfg(not(target_os = "windows"))]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -161,6 +317,10 @@ fn extract_bundled_engine(app: &AppHandle) -> Result<(), String> {
     // Otherwise write a "bundled" marker so the update checker has a baseline.
     if !version_file().exists() {
         let _ = write_version_file("bundled");
+    }
+
+    if let Some(stamp) = bundled_engine_stamp(app) {
+        let _ = std::fs::write(engine_resource_stamp_file(), stamp);
     }
 
     Ok(())
@@ -675,7 +835,7 @@ pub struct BitNetEngineStatus {
 
 #[tauri::command]
 pub fn get_bitnet_engine_status(app: AppHandle) -> BitNetEngineStatus {
-    let installed = server_exe().exists() || bundled_engine_path(&app).is_some();
+    let installed = server_exe().exists() || bundled_engine_available(&app);
     let running = ENGINE_PID.load(Ordering::SeqCst) != 0;
     BitNetEngineStatus {
         installed,
@@ -703,10 +863,10 @@ pub fn get_bitnet_engine_status(app: AppHandle) -> BitNetEngineStatus {
 /// Called automatically on app startup and on BitNet panel mount.
 /// The Tauri command variant is also callable from the frontend.
 pub async fn ensure_engine_available(app: &AppHandle) -> Result<(), String> {
-    if server_exe().exists() {
+    if server_exe().exists() && extracted_engine_matches_bundle(app) {
         return Ok(());
     }
-    if bundled_engine_path(app).is_some() {
+    if bundled_engine_available(app) {
         emit_log(app, "[BitNet] Extracting bundled engine on first launch…");
         extract_bundled_engine(app)?;
         emit_log(app, "[BitNet] Engine ready.");
@@ -1486,8 +1646,9 @@ pub async fn start_bitnet_server(
     USER_STOPPED.store(false, Ordering::Relaxed);
     let _start_guard = start_lock().lock().await;
 
-    // Auto-extract from bundled resources if the local binary isn't present yet
-    if !server_exe().exists() {
+    // Auto-extract from bundled resources if the local binary is missing or
+    // the packaged engine changed since the last extraction.
+    if !server_exe().exists() || !extracted_engine_matches_bundle(&app) {
         // ── Auto-heal: engine landed in models/bitnet/ instead of bitnet_engine/ ──
         // This happens when a previous download step put everything in one dir.
         // Silently relocate the binary + all non-GGUF files to the correct path.
@@ -1538,8 +1699,8 @@ pub async fn start_bitnet_server(
             }
         }
 
-        if !server_exe().exists() {
-            if bundled_engine_path(&app).is_some() {
+        if !server_exe().exists() || !extracted_engine_matches_bundle(&app) {
+            if bundled_engine_available(&app) {
                 emit_log(&app, "[BitNet] Extracting bundled engine on first use…");
                 extract_bundled_engine(&app)
                     .map_err(|e| format!("Failed to extract bundled engine: {e}"))?;

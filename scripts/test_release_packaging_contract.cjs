@@ -19,6 +19,7 @@ const startupRs = read('src-tauri', 'src', 'startup.rs');
 const dbRs = read('src-tauri', 'src', 'db.rs');
 const dbHealthRs = read('src-tauri', 'src', 'commands', 'db_health.rs');
 const voiceRs = read('src-tauri', 'src', 'commands', 'voice.rs');
+const bitnetServerRs = read('src-tauri', 'src', 'commands', 'bitnet_server.rs');
 const voiceWorkspace = read('src', 'components', 'VoiceWorkspace.tsx');
 const voiceServer = read('voice_server.py');
 const installedStartupSmoke = read('scripts', 'test_installed_db_startup_smoke.ps1');
@@ -114,11 +115,30 @@ for (const optional of [
 assert.match(releaseScript, /release-resources-manifest\.json/, 'build-release must generate a release resource manifest');
 assert.match(releaseScript, /release-artifacts\.json/, 'build-release must generate release artifact hash/size manifest');
 assert.match(releaseScript, /Get-FileHash -LiteralPath \$_.FullName -Algorithm SHA256/, 'installer artifacts must get SHA-256 hashes after build');
-assert.match(releaseScript, /tauri build --bundles nsis --config \$TempConfig/, 'official release build must request only the supported NSIS bundle');
-assert.match(releaseScript, /IncludePlaywrightBrowsers/, 'Playwright browsers must stay optional so CUDA NSIS installers remain below payload limits');
-assert.match(releaseScript, /IncludeCudaBitnet/, 'CUDA BitNet DLLs must stay opt-in because Python plus music plus CUDA exceeds NSIS payload limits');
-assert.match(releaseScript, /recommended_installer = "nsis_exe"/, 'release artifact manifest must mark NSIS EXE as the current recommended installer');
-assert.match(releaseScript, /msi_release_status = "blocked_pending_visual_and_launch_validation"/, 'MSI status must stay blocked until validated');
+assert.match(releaseScript, /\[ValidateSet\("Standard", "FullOffline"\)\]/, 'build-release must expose standard and full-offline package profiles');
+assert.match(releaseScript, /\$ResolvedBundleTargets = if \(\$IsFullOfflineProfile\) \{ "msi" \} else \{ "nsis" \}/, 'FullOffline must default to MSI while Standard stays NSIS');
+assert.match(releaseScript, /FullOffline packages the oversized offline payload through split embedded CAB MSI packaging/, 'FullOffline must reject non-MSI targets so the oversized payload does not silently fall back to NSIS');
+assert.match(releaseScript, /\$EffectiveIncludePlaywrightBrowsers = \$IncludePlaywrightBrowsers -or \$IsFullOfflineProfile/, 'FullOffline must include Playwright browsers automatically');
+assert.match(releaseScript, /\$EffectiveIncludeCudaBitnet = \$IncludeCudaBitnet -or \$IsFullOfflineProfile/, 'FullOffline must include CUDA BitNet runtime files automatically');
+assert.match(releaseScript, /bitnet_engine\.zip/, 'FullOffline must compress the BitNet/CUDA runtime as a single bundled resource');
+assert.match(releaseScript, /Compress-Archive -Path "\$BitNetStagingDir\\\*" -DestinationPath \$BitNetZipBundleOut -CompressionLevel Optimal/, 'FullOffline BitNet runtime zip must be compressed before bundling');
+assert.match(releaseScript, /tauri build --bundles \$ResolvedBundleTargets --config \$TempConfig/, 'official release build must use the selected bundle target profile');
+assert.match(releaseScript, /function Convert-FullOfflineWixSource/, 'FullOffline must rewrite generated WiX source for split embedded CAB packaging');
+assert.match(releaseScript, /<Media Id="2" Cabinet="bitnet\.cab" EmbedCab="yes" \/>/, 'FullOffline WiX rewrite must put BitNet/CUDA payload in its own embedded CAB');
+assert.match(releaseScript, /<Media Id="3" Cabinet="python\.cab" EmbedCab="yes" \/>/, 'FullOffline WiX rewrite must put the main Python payload in its own embedded CAB');
+assert.match(releaseScript, /<Media Id="5" Cabinet="browser\.cab" EmbedCab="yes" \/>/, 'FullOffline WiX rewrite must put browser automation payloads in their own embedded CAB');
+assert.match(releaseScript, /Invoke-FullOfflineSplitCabMsi/, 'FullOffline build must link the split-CAB MSI after Tauri generates WiX source');
+assert.match(releaseScript, /Tauri MSI packaging failed on the oversized FullOffline payload; attempting split-CAB MSI packaging/, 'FullOffline must recover from Tauri single-CAB MSI payload failures');
+assert.match(releaseScript, /package_profile = \$PackageProfile/, 'release resource manifest must record the package profile');
+assert.match(releaseScript, /includes_playwright_browsers = \[bool\]\$hasPlaywright/, 'release resource manifest must record Playwright inclusion');
+assert.match(releaseScript, /includes_cuda_bitnet = \[bool\]\$EffectiveIncludeCudaBitnet/, 'release resource manifest must record CUDA BitNet inclusion');
+assert.match(releaseScript, /recommended_installer = if \(\$IsFullOfflineProfile\) \{ "msi_full_offline_candidate" \} else \{ "nsis_exe" \}/, 'release artifact manifest must distinguish standard and full-offline installer recommendations');
+assert.match(releaseScript, /msi_release_status = if \(\$IsFullOfflineProfile\) \{ "full_offline_candidate_pending_installed_validation" \} else \{ "blocked_pending_visual_and_launch_validation" \}/, 'MSI status must distinguish full-offline candidate validation from standard release blocking');
+assert.match(bitnetServerRs, /BITNET_ENGINE_ZIP_NAME/, 'BitNet server must know about the full-offline engine zip resource');
+assert.match(bitnetServerRs, /fn bundled_engine_zip_path/, 'BitNet server must locate the full-offline engine zip resource');
+assert.match(bitnetServerRs, /zip::ZipArchive/, 'BitNet server must extract the bundled engine zip without external tools');
+assert.match(bitnetServerRs, /entry\.enclosed_name\(\)/, 'BitNet zip extraction must reject unsafe archive paths');
+assert.match(bitnetServerRs, /extracted_engine_matches_bundle/, 'BitNet server must refresh extracted engines when packaged runtime resources change');
 
 assert.match(startupRs, /append_native_startup_log/, 'native startup log helper missing');
 assert.match(startupRs, /show_native_startup_recovery_dialog/, 'native startup recovery dialog helper missing');
@@ -165,8 +185,10 @@ assert.match(installedStartupSmoke, /Write-SmokeProgress/, 'installed startup sm
 assert.match(installedStartupSmoke, /Start-Process -FilePath \$ExePath -PassThru -WindowStyle Hidden/, 'installed startup smoke should launch the packaged app hidden because it collects marker evidence');
 assert.doesNotMatch(installedStartupSmoke, /WindowStyle Normal/, 'installed startup smoke must not force a visible app window from automation');
 
-assert.match(releaseProcess, /NSIS EXE is the recommended installer/i, 'release process must document NSIS as the recommended installer');
-assert.match(releaseProcess, /MSI .*blocked/i, 'release process must document MSI as blocked pending validation');
+assert.match(releaseProcess, /Standard profile[\s\S]*NSIS/i, 'release process must document the standard NSIS profile');
+assert.match(releaseProcess, /FullOffline profile[\s\S]*MSI/i, 'release process must document the full-offline MSI candidate');
+assert.match(releaseProcess, /bitnet_engine\.zip/i, 'release process must document the compressed full-offline BitNet runtime resource');
+assert.match(releaseProcess, /playwright_browsers\.zip/i, 'release process must document Playwright browser inclusion for full-offline builds');
 assert.match(releaseProcess, /src-tauri\\resources\\bee_server\.py/, 'release process must document Bee TTS packaged resource');
 assert.match(releaseProcess, /%USERPROFILE%\\\.more_ai\\bee/, 'release process must document Bee TTS writable voice asset root');
 assert.match(releaseProcess, /frontend-startup-ready\.json/, 'release process must document frontend startup readiness evidence');
@@ -196,4 +218,4 @@ for (const dir of ['src', path.join('src-tauri', 'src')]) {
 assert.match(engineeringSpec, /compiled EXE\/MSI builds must call the real Tauri commands/i, 'engineering spec must keep the no-mock compiled-build rule');
 assert.match(releaseProcess, /No mock or fake release paths/i, 'release process must document the no-mock/no-fake release rule');
 
-console.log('PASS: release packaging contract covers installer branding, NSIS recommendation/MSI block, WebView2 bootstrapper mode, resource injection, artifact manifests, and native startup recovery logging.');
+console.log('PASS: release packaging contract covers installer branding, standard/full-offline package profiles, WebView2 bootstrapper mode, resource injection, artifact manifests, and native startup recovery logging.');

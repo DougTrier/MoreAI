@@ -10,13 +10,14 @@
 #   4. Zips to src-tauri/resources/python_env.zip
 #   5. Verifies / refreshes optional managed runtimes
 #   6. Runs tauri build with release resources injected via --config
-#      and packages the supported NSIS EXE installer
+#      and packages the selected Windows installer profile
 #
-# The resulting NSIS EXE installer is self-contained:
-# users need no internet after install except to download AI model weights.
+# The standard NSIS installer is self-contained for core app runtimes.
+# The FullOffline profile also includes Playwright browser assets and the
+# CUDA-capable BitNet/llama.cpp runtime payload.
 #
-# PyTorch CUDA upgrade happens at onboarding if NVIDIA GPU detected -
-# that's intentional (hardware-specific, 2GB+, not practical to bundle).
+# The standard profile keeps heavyweight GPU/browser payloads out of NSIS.
+# The FullOffline profile is the large "everything included" installer path.
 # ============================================================
 
 param(
@@ -25,7 +26,10 @@ param(
     [switch]$MusicOnly,
     [switch]$UseExistingRuntimeZips,
     [switch]$IncludePlaywrightBrowsers,
-    [switch]$IncludeCudaBitnet
+    [switch]$IncludeCudaBitnet,
+    [ValidateSet("Standard", "FullOffline")]
+    [string]$PackageProfile = "Standard",
+    [string]$BundleTargets = ""
 )
 
 # Use Continue so native exe stderr does not throw in PS5.1
@@ -152,6 +156,153 @@ function Ensure-EmbeddedPip {
 New-Item -ItemType Directory -Force -Path $Cache | Out-Null
 New-Item -ItemType Directory -Force -Path $ResourceDir | Out-Null
 
+$IsFullOfflineProfile = $PackageProfile -eq "FullOffline"
+$EffectiveIncludePlaywrightBrowsers = $IncludePlaywrightBrowsers -or $IsFullOfflineProfile
+$EffectiveIncludeCudaBitnet = $IncludeCudaBitnet -or $IsFullOfflineProfile
+
+if ([string]::IsNullOrWhiteSpace($BundleTargets)) {
+    $ResolvedBundleTargets = if ($IsFullOfflineProfile) { "msi" } else { "nsis" }
+} else {
+    $ResolvedBundleTargets = $BundleTargets.Trim().ToLowerInvariant()
+}
+
+$AllowedBundleTargets = @("nsis", "msi", "msi,nsis")
+if ($AllowedBundleTargets -notcontains $ResolvedBundleTargets) {
+    Write-Host "Unsupported BundleTargets '$BundleTargets'. Allowed values: nsis, msi, msi,nsis." -ForegroundColor Red
+    exit 1
+}
+
+if ($IsFullOfflineProfile -and $ResolvedBundleTargets -ne "msi") {
+    Write-Host "FullOffline packages the oversized offline payload through split embedded CAB MSI packaging. Use BundleTargets 'msi' for this profile." -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Release package profile: $PackageProfile" -ForegroundColor Cyan
+Write-Host "Bundle targets: $ResolvedBundleTargets" -ForegroundColor Cyan
+if ($IsFullOfflineProfile) {
+    Write-Host "FullOffline includes Playwright browsers and NVIDIA CUDA BitNet runtime files." -ForegroundColor Cyan
+}
+
+function Convert-FullOfflineWixSource {
+    param(
+        [string]$SourcePath,
+        [string]$DestinationPath
+    )
+
+    if (-not (Test-Path $SourcePath)) {
+        throw "Generated WiX source is missing: $SourcePath"
+    }
+
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    $wxs = [System.IO.File]::ReadAllText($SourcePath)
+    $singleCab = '        <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />'
+    if ($wxs.IndexOf($singleCab, [StringComparison]::Ordinal) -lt 0) {
+        throw "Generated WiX source does not contain the expected single-CAB media row."
+    }
+
+    $splitCab = @(
+        '        <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />',
+        '        <Media Id="2" Cabinet="bitnet.cab" EmbedCab="yes" />',
+        '        <Media Id="3" Cabinet="python.cab" EmbedCab="yes" />',
+        '        <Media Id="4" Cabinet="music.cab" EmbedCab="yes" />',
+        '        <Media Id="5" Cabinet="browser.cab" EmbedCab="yes" />'
+    ) -join [Environment]::NewLine
+    $wxs = $wxs.Replace($singleCab, $splitCab)
+
+    $diskAssignments = @(
+        @{ Name = "bitnet_engine.zip"; DiskId = "2" },
+        @{ Name = "python_env.zip"; DiskId = "3" },
+        @{ Name = "python_music_env.zip"; DiskId = "4" },
+        @{ Name = "playwright_browsers.zip"; DiskId = "5" },
+        @{ Name = "ffmpeg.exe"; DiskId = "5" }
+    )
+
+    foreach ($assignment in $diskAssignments) {
+        $fileName = [regex]::Escape($assignment.Name)
+        $pattern = "(<File\b(?=[^>]*Source=""[^""]*$fileName"")(?=[^>]*(?:/>|>)))([^>]*)(/>)"
+        $diskId = $assignment.DiskId
+        if (-not ([regex]::IsMatch($wxs, $pattern))) {
+            throw "Unable to find WiX File row for $($assignment.Name)."
+        }
+        $wxs = [regex]::Replace(
+            $wxs,
+            $pattern,
+            {
+                param($match)
+                if ($match.Groups[2].Value -match '\bDiskId=') {
+                    return $match.Value
+                }
+                return $match.Groups[1].Value + $match.Groups[2].Value + ' DiskId="' + $diskId + '" ' + $match.Groups[3].Value
+            },
+            1
+        )
+        $verifyPattern = "<File\b(?=[^>]*Source=""[^""]*$fileName"")(?=[^>]*DiskId=""$diskId"")"
+        if (-not ([regex]::IsMatch($wxs, $verifyPattern))) {
+            throw "Unable to assign WiX DiskId $diskId to $($assignment.Name)."
+        }
+    }
+
+    [System.IO.File]::WriteAllText($DestinationPath, $wxs, $utf8NoBom)
+}
+
+function Invoke-FullOfflineSplitCabMsi {
+    param(
+        [DateTime]$BuildStartedAt
+    )
+
+    $tauriConfigPath = Join-Path $Root "src-tauri\tauri.conf.json"
+    $tauriConfig = Get-Content -LiteralPath $tauriConfigPath -Raw | ConvertFrom-Json
+    $productName = [string]$tauriConfig.productName
+    $productVersion = [string]$tauriConfig.version
+
+    $wixDir = Join-Path $Root "src-tauri\target\release\wix\x64"
+    $sourceWxs = Join-Path $wixDir "main.wxs"
+    $splitWxs = Join-Path $wixDir "main.fulloffline-splitcab.wxs"
+    $splitObj = Join-Path $wixDir "main.fulloffline-splitcab.wixobj"
+    $localeWxl = Join-Path $wixDir "locale.wxl"
+    $bundleMsiDir = Join-Path $Root "src-tauri\target\release\bundle\msi"
+    $finalMsi = Join-Path $bundleMsiDir "${productName}_${productVersion}_x64_en-US.msi"
+
+    if (-not (Test-Path $sourceWxs)) {
+        throw "Tauri did not generate the WiX source needed for FullOffline MSI packaging."
+    }
+    $sourceInfo = Get-Item -LiteralPath $sourceWxs
+    if ($sourceInfo.LastWriteTime -lt $BuildStartedAt.AddSeconds(-2)) {
+        throw "Generated WiX source is stale; refusing to package FullOffline MSI from an older build."
+    }
+    if (-not (Test-Path $localeWxl)) {
+        throw "Tauri did not generate the WiX locale file needed for FullOffline MSI packaging."
+    }
+
+    $wixToolDir = Join-Path $env:LOCALAPPDATA "tauri\WixTools314"
+    $candleExe = Join-Path $wixToolDir "candle.exe"
+    $lightExe = Join-Path $wixToolDir "light.exe"
+    if (-not (Test-Path $candleExe)) {
+        throw "WiX candle.exe is missing: $candleExe"
+    }
+    if (-not (Test-Path $lightExe)) {
+        throw "WiX light.exe is missing: $lightExe"
+    }
+
+    New-Item -ItemType Directory -Force -Path $bundleMsiDir | Out-Null
+    Convert-FullOfflineWixSource -SourcePath $sourceWxs -DestinationPath $splitWxs
+
+    Write-Host "      Building FullOffline split-CAB MSI..." -ForegroundColor Cyan
+    & $candleExe -nologo -arch x64 -ext WixUIExtension -out $splitObj $splitWxs
+    if ($LASTEXITCODE -ne 0) {
+        throw "WiX candle.exe failed while compiling FullOffline split-CAB MSI."
+    }
+
+    & $lightExe -nologo -spdb -ext WixUIExtension -cultures:en-us -loc $localeWxl -out $finalMsi $splitObj
+    if ($LASTEXITCODE -ne 0) {
+        throw "WiX light.exe failed while linking FullOffline split-CAB MSI."
+    }
+
+    $finalMB = [math]::Round((Get-Item -LiteralPath $finalMsi).Length / 1MB, 0)
+    Write-Host "      FullOffline split-CAB MSI ready (${finalMB} MB)." -ForegroundColor Green
+    return $finalMsi
+}
+
 if ($CleanPythonCache -and $UseExistingRuntimeZips) {
     Write-Host "CleanPythonCache cannot be used with UseExistingRuntimeZips." -ForegroundColor Red
     exit 1
@@ -224,7 +375,7 @@ if ($UseExistingRuntimeZips) {
     Write-Host "      python_env.zip present ($(Get-SizeMB $ZipOut) MB)." -ForegroundColor Green
     Write-Host "      python_music_env.zip present ($(Get-SizeMB $MusicZipOut) MB)." -ForegroundColor Green
     if (Test-Path $PlaywrightZipOut) {
-        $playwrightMode = if ($IncludePlaywrightBrowsers) {
+        $playwrightMode = if ($EffectiveIncludePlaywrightBrowsers) {
             "will be bundled"
         } else {
             "available; skipped by default to keep the NSIS installer under payload limits"
@@ -514,7 +665,9 @@ if (-not (Test-Path $BitNetExe)) {
 }
 
 $BitNetBundleSource = $null
+$BitNetBundleDestination = "bitnet_engine"
 $BitNetStagingDir = "$Root\src-tauri\target\release\release-resources\bitnet_engine"
+$BitNetZipBundleOut = "$Root\src-tauri\target\release\release-resources\bitnet_engine.zip"
 $CudaBitNetDlls = @("ggml-cuda.dll", "cublas64_12.dll", "cublasLt64_12.dll", "cudart64_12.dll")
 if (Test-Path $BitNetExe) {
     $stagingParent = Split-Path -Parent $BitNetStagingDir
@@ -535,7 +688,7 @@ if (Test-Path $BitNetExe) {
         while ($relative.StartsWith("\") -or $relative.StartsWith("/")) {
             $relative = $relative.Substring(1)
         }
-        if ((-not $IncludeCudaBitnet) -and ($CudaBitNetDlls -contains $bitnetFile.Name)) {
+        if ((-not $EffectiveIncludeCudaBitnet) -and ($CudaBitNetDlls -contains $bitnetFile.Name)) {
             $skippedCudaBytes += [int64]$bitnetFile.Length
             $skippedCudaCount += 1
         } else {
@@ -553,6 +706,17 @@ if (Test-Path $BitNetExe) {
         $skippedMB = [math]::Round($skippedCudaBytes / 1MB, 1)
         Write-Host "      Skipped CUDA BitNet DLLs by default ($skippedCudaCount files, ${skippedMB} MB). Use -IncludeCudaBitnet only for a separate oversized CUDA package." -ForegroundColor Yellow
     }
+    if ($IsFullOfflineProfile) {
+        if (Test-Path $BitNetZipBundleOut) {
+            Remove-Item -LiteralPath $BitNetZipBundleOut -Force
+        }
+        Write-Host "      Compressing FullOffline BitNet/CUDA runtime payload..." -ForegroundColor Cyan
+        Compress-Archive -Path "$BitNetStagingDir\*" -DestinationPath $BitNetZipBundleOut -CompressionLevel Optimal
+        $zipMB = [math]::Round((Get-Item -LiteralPath $BitNetZipBundleOut).Length / 1MB, 1)
+        $BitNetBundleSource = "target/release/release-resources/bitnet_engine.zip"
+        $BitNetBundleDestination = "bitnet_engine.zip"
+        Write-Host "      FullOffline BitNet runtime zip ready (${zipMB} MB)." -ForegroundColor Green
+    }
 }
 
 # -- Step 7: Run Tauri build with resources injected via --config ------------
@@ -564,7 +728,7 @@ Set-Location $Root
 $TempConfig = "$env:TEMP\tauri-release-config.json"
 
 $hasBitNet     = ($null -ne $BitNetBundleSource)
-$hasPlaywright = $IncludePlaywrightBrowsers -and (Test-Path $PlaywrightZipOut)
+$hasPlaywright = $EffectiveIncludePlaywrightBrowsers -and (Test-Path $PlaywrightZipOut)
 
 $resources = @{}
 
@@ -593,9 +757,9 @@ Add-BundleResource "resources/model_manifest.fallback.json" "model_manifest.fall
 Add-BundleResource "resources/dependency_manifest.json" "dependency_manifest.json" $true
 Add-BundleResource "resources/bee_templates.json" "bee_templates.json" $true
 Add-BundleResource "resources/shell_skills.json" "shell_skills.json" $true
-if ($hasBitNet)     { Add-BundleResource $BitNetBundleSource "bitnet_engine" $false }
+if ($hasBitNet)     { Add-BundleResource $BitNetBundleSource $BitNetBundleDestination $false }
 if ($hasPlaywright) { Add-BundleResource "resources/playwright_browsers.zip" "playwright_browsers.zip" $false }
-if ((-not $IncludePlaywrightBrowsers) -and (Test-Path $PlaywrightZipOut)) {
+if ((-not $EffectiveIncludePlaywrightBrowsers) -and (Test-Path $PlaywrightZipOut)) {
     Write-Host "      Optional release resource skipped by default: resources/playwright_browsers.zip. Use -IncludePlaywrightBrowsers for a separate offline browser-automation package." -ForegroundColor Yellow
 }
 Add-BundleResource "resources/MicrosoftEdgeWebView2RuntimeInstallerX64.exe" "MicrosoftEdgeWebView2RuntimeInstallerX64.exe" $false
@@ -613,9 +777,23 @@ $resJson = ($resources.Keys | ForEach-Object { "`"$_`":`"$($resources[$_])`"" })
 $configJson = "{`"bundle`":{`"resources`":{$resJson}}}"
 [System.IO.File]::WriteAllText($TempConfig, $configJson, (New-Object System.Text.UTF8Encoding $false))
 
-npx tauri build --bundles nsis --config $TempConfig
+$BuildStartedAt = Get-Date
+npx tauri build --bundles $ResolvedBundleTargets --config $TempConfig
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "Tauri build failed" -ForegroundColor Red; exit 1
+    if ($IsFullOfflineProfile -and $ResolvedBundleTargets -eq "msi") {
+        Write-Host "      Tauri MSI packaging failed on the oversized FullOffline payload; attempting split-CAB MSI packaging from the generated WiX source." -ForegroundColor Yellow
+    } else {
+        Write-Host "Tauri build failed" -ForegroundColor Red; exit 1
+    }
+}
+
+if ($IsFullOfflineProfile -and $ResolvedBundleTargets -eq "msi") {
+    try {
+        Invoke-FullOfflineSplitCabMsi -BuildStartedAt $BuildStartedAt | Out-Null
+    } catch {
+        Write-Host "FullOffline split-CAB MSI packaging failed: $_" -ForegroundColor Red
+        exit 1
+    }
 }
 
 Write-Host ""
@@ -662,6 +840,10 @@ if (Test-Path $BundleDir) {
     $resourceManifest = [ordered]@{
         generated_at = $GeneratedAt
         bundle_dir = $BundleDir
+        package_profile = $PackageProfile
+        bundle_targets = $ResolvedBundleTargets
+        includes_playwright_browsers = [bool]$hasPlaywright
+        includes_cuda_bitnet = [bool]$EffectiveIncludeCudaBitnet
         resources = @($resources.Keys | Sort-Object | ForEach-Object {
             New-ResourceManifestEntry -Source $_ -Destination $resources[$_]
         })
@@ -687,8 +869,10 @@ if (Test-Path $BundleDir) {
     $artifactManifest = [ordered]@{
         generated_at = $GeneratedAt
         bundle_dir = $BundleDir
-        recommended_installer = "nsis_exe"
-        msi_release_status = "blocked_pending_visual_and_launch_validation"
+        package_profile = $PackageProfile
+        bundle_targets = $ResolvedBundleTargets
+        recommended_installer = if ($IsFullOfflineProfile) { "msi_full_offline_candidate" } else { "nsis_exe" }
+        msi_release_status = if ($IsFullOfflineProfile) { "full_offline_candidate_pending_installed_validation" } else { "blocked_pending_visual_and_launch_validation" }
         artifacts = $artifactRows
     }
     $artifactManifestPath = Join-Path $BundleDir "release-artifacts.json"
