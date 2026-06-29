@@ -19,7 +19,7 @@ Run the installer — no administrator rights required. Installs to your user pr
 - All pip packages for all servers pre-installed (torch CPU, TTS, fastapi, transformers, etc.)
 - Music generation runtime (`python_music_env.zip`)
 - FFmpeg binary
-- llama.cpp / BitNet engine binary, including CUDA support when packaged
+- llama.cpp / BitNet engine binary (CPU/Vulkan-ready by default; CUDA DLL pack can be added separately)
 - Governance pack files
 
 **No internet connection required after install**, except for:
