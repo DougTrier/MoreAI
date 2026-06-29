@@ -52,7 +52,7 @@ Optional resources are bundled when present:
 | Resource | Behavior |
 |---|---|
 | `src-tauri\resources\bitnet_engine` | Bundled llama.cpp/BitNet server engine. When CUDA DLLs are present locally, the installer includes CUDA-capable NVIDIA support without committing the oversized DLLs to normal Git. |
-| `src-tauri\resources\playwright_browsers.zip` | Offline browser automation support for AI WebView/browser agent workflows. |
+| `src-tauri\resources\playwright_browsers.zip` | Optional offline browser automation support for AI WebView/browser agent workflows. The CUDA NSIS installer skips this by default to stay under NSIS payload limits; pass `-IncludePlaywrightBrowsers` only for a separate browser-automation package. |
 | `src-tauri\resources\MicrosoftEdgeWebView2RuntimeInstallerX64.exe` | Optional explicit WebView2 installer resource. |
 | `src-tauri\resources\MicrosoftEdgeWebview2Setup.exe` | Optional explicit WebView2 setup resource. |
 | `src-tauri\resources\ffmpeg.exe` or `src-tauri\resources\ffmpeg` | Optional standalone FFmpeg binary. |
@@ -230,6 +230,8 @@ The v1.10.0 installer is the current target for the local-runtime and IDE-routin
 ```
 
 The NSIS EXE is the intended GitHub release upload. Large CUDA runtime DLLs remain local release inputs and should not be committed to normal Git history.
+
+The CUDA-capable installer intentionally keeps `playwright_browsers.zip` out of the default EXE payload. Browser automation can still use guided setup or a separate browser pack; the app, Python runtimes, FFmpeg, DugBee resources, and llama.cpp/BitNet CUDA runtime stay bundled.
 
 ## Previous v1.0.9 Security Rebuild Artifact
 

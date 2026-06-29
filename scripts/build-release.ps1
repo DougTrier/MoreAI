@@ -23,7 +23,8 @@ param(
     [switch]$CleanPythonCache,
     [switch]$PythonOnly,
     [switch]$MusicOnly,
-    [switch]$UseExistingRuntimeZips
+    [switch]$UseExistingRuntimeZips,
+    [switch]$IncludePlaywrightBrowsers
 )
 
 # Use Continue so native exe stderr does not throw in PS5.1
@@ -222,7 +223,12 @@ if ($UseExistingRuntimeZips) {
     Write-Host "      python_env.zip present ($(Get-SizeMB $ZipOut) MB)." -ForegroundColor Green
     Write-Host "      python_music_env.zip present ($(Get-SizeMB $MusicZipOut) MB)." -ForegroundColor Green
     if (Test-Path $PlaywrightZipOut) {
-        Write-Host "      playwright_browsers.zip present ($(Get-SizeMB $PlaywrightZipOut) MB)." -ForegroundColor Green
+        $playwrightMode = if ($IncludePlaywrightBrowsers) {
+            "will be bundled"
+        } else {
+            "available; skipped by default to keep the NSIS CUDA installer under payload limits"
+        }
+        Write-Host "      playwright_browsers.zip present ($(Get-SizeMB $PlaywrightZipOut) MB) - $playwrightMode." -ForegroundColor Green
     } else {
         Write-Host "      WARNING: playwright_browsers.zip is missing; browser automation will require guided setup." -ForegroundColor Yellow
     }
@@ -515,7 +521,7 @@ Set-Location $Root
 $TempConfig = "$env:TEMP\tauri-release-config.json"
 
 $hasBitNet     = Test-Path $BitNetExe
-$hasPlaywright = Test-Path $PlaywrightZipOut
+$hasPlaywright = $IncludePlaywrightBrowsers -and (Test-Path $PlaywrightZipOut)
 
 $resources = @{}
 
@@ -546,6 +552,9 @@ Add-BundleResource "resources/bee_templates.json" "bee_templates.json" $true
 Add-BundleResource "resources/shell_skills.json" "shell_skills.json" $true
 if ($hasBitNet)     { Add-BundleResource "resources/bitnet_engine" "bitnet_engine" $false }
 if ($hasPlaywright) { Add-BundleResource "resources/playwright_browsers.zip" "playwright_browsers.zip" $false }
+if ((-not $IncludePlaywrightBrowsers) -and (Test-Path $PlaywrightZipOut)) {
+    Write-Host "      Optional release resource skipped by default: resources/playwright_browsers.zip. Use -IncludePlaywrightBrowsers for a separate offline browser-automation package." -ForegroundColor Yellow
+}
 Add-BundleResource "resources/MicrosoftEdgeWebView2RuntimeInstallerX64.exe" "MicrosoftEdgeWebView2RuntimeInstallerX64.exe" $false
 Add-BundleResource "resources/MicrosoftEdgeWebview2Setup.exe" "MicrosoftEdgeWebview2Setup.exe" $false
 Add-BundleResource "resources/ffmpeg" "ffmpeg" $false
