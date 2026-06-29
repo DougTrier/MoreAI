@@ -27,7 +27,7 @@ Run the installer — no administrator rights required. Installs to your user pr
 - PyTorch CUDA upgrade (offered during onboarding if an NVIDIA GPU is detected)
 - P2P Collaborate peer discovery (requires outbound WebSocket to Nostr relay servers)
 
-> **MSI note:** The MSI is built alongside the NSIS EXE but is not the recommended installer for most users. Use the EXE.
+> **MSI note:** The official release script currently packages the NSIS EXE only. MSI remains blocked until it has its own validation path.
 
 ---
 
@@ -47,7 +47,6 @@ npm install
 
 # Installer output:
 #   src-tauri/target/release/bundle/nsis/  ← use this
-#   src-tauri/target/release/bundle/msi/
 ```
 
 See [docs/RELEASE_BUILD_PROCESS.md](docs/RELEASE_BUILD_PROCESS.md) for full release build documentation.
