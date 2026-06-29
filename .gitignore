@@ -25,9 +25,20 @@ dist-ssr
 
 # Trier OS Specific Exclusions
 .env
+.dev-app-data/
 *.db
 *.db-shm
 *.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite-journal
+*.sqlite3-shm
+*.sqlite3-wal
+*.sqlite3-journal
+keys.meta
 
 # Developer scratch artifacts
 *.bak
