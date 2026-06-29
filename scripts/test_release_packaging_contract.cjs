@@ -115,6 +115,7 @@ assert.match(releaseScript, /release-resources-manifest\.json/, 'build-release m
 assert.match(releaseScript, /release-artifacts\.json/, 'build-release must generate release artifact hash/size manifest');
 assert.match(releaseScript, /Get-FileHash -LiteralPath \$_.FullName -Algorithm SHA256/, 'installer artifacts must get SHA-256 hashes after build');
 assert.match(releaseScript, /tauri build --bundles nsis --config \$TempConfig/, 'official release build must request only the supported NSIS bundle');
+assert.match(releaseScript, /IncludePlaywrightBrowsers/, 'Playwright browsers must stay optional so CUDA NSIS installers remain below payload limits');
 assert.match(releaseScript, /recommended_installer = "nsis_exe"/, 'release artifact manifest must mark NSIS EXE as the current recommended installer');
 assert.match(releaseScript, /msi_release_status = "blocked_pending_visual_and_launch_validation"/, 'MSI status must stay blocked until validated');
 
