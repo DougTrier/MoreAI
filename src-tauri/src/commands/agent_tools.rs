@@ -2290,7 +2290,11 @@ pub async fn execute_agent_loop(
     let is_anthropic = provider_type == "anthropic";
 
     // Build base URL
-    let base_url = resolve_base_url(&provider_type, &endpoint_url)?;
+    let mut base_url = if matches!(provider_type.as_str(), "llama_cpp" | "bitnet") {
+        String::new()
+    } else {
+        resolve_base_url(&provider_type, &endpoint_url)?
+    };
     if provider_type == "ollama" {
         crate::commands::ollama_server::ensure_ollama_running(&app).await?;
     }
@@ -2299,6 +2303,21 @@ pub async fn execute_agent_loop(
     // Only a connect timeout — no total timeout.  Streaming responses keep bytes
     // flowing for as long as the model is generating; a total timeout would abort
     // mid-stream on long audit / code-generation turns.
+    if matches!(provider_type.as_str(), "llama_cpp" | "bitnet") {
+        crate::commands::bitnet_server::start_bitnet_server(
+            app.clone(),
+            Some(model_name.clone()),
+            None,
+            None,
+        )
+        .await
+        .map_err(|e| format!("llama.cpp local runtime could not start for '{model_name}': {e}"))?;
+        base_url = format!(
+            "http://127.0.0.1:{}/v1",
+            crate::commands::bitnet_server::actual_port()
+        );
+    }
+
     let client = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(30))
         .build()

@@ -19,6 +19,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../i18n';
 import './WorkLedgerPanel.css';
@@ -143,9 +144,15 @@ function ProofModal({
     model_selection: '🎯',
   };
 
-  return (
-    <div className="wl-modal-overlay" onClick={onClose}>
-      <div className="wl-modal" onClick={e => e.stopPropagation()}>
+  const modal = (
+    <div className="wl-modal-overlay" data-testid="work-ledger-proof-modal" onClick={onClose}>
+      <div
+        className="wl-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Savings proof breakdown"
+        onClick={e => e.stopPropagation()}
+      >
         <div className="wl-modal__header">
           <h3 className="wl-modal__title">Savings Proof — How More AI saves you money</h3>
           <button className="wl-modal__close" onClick={onClose}>✕</button>
@@ -233,6 +240,8 @@ function ProofModal({
       </div>
     </div>
   );
+
+  return typeof document === 'undefined' ? modal : createPortal(modal, document.body);
 }
 
 // ─── Run Ledger Table ─────────────────────────────────────────────────────────

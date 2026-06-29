@@ -40,6 +40,7 @@ type ActionTier = 'read_only' | 'interactive' | 'form_fill' | 'transactional';
 type ControlState = 'user_control' | 'agent_queued' | 'agent_executing' | 'transferring';
 
 interface WebviewStatus {
+  tab_id?: string | null;
   current_url: string;
   title: string;
   is_loading: boolean;
@@ -50,9 +51,15 @@ interface WebviewStatus {
 }
 
 interface WebviewNavigationEvent {
+  tab_id?: string | null;
   url: string;
   title: string;
   is_https: boolean;
+}
+
+interface WebviewTitleEvent {
+  tab_id?: string | null;
+  title: string;
 }
 
 interface BrowserTab {
@@ -201,9 +208,9 @@ export default function AIWebViewWorkspace() {
     setBrowserWindowCreated(status.browser_window_created);
   }, []);
 
-  const updateActiveTab = useCallback((patch: Partial<BrowserTab>) => {
-    setTabs(prev => prev.map(tab => tab.id === activeTabId ? { ...tab, ...patch, lastActiveAt: Date.now() } : tab));
-  }, [activeTabId]);
+  const updateTabById = useCallback((id: string, patch: Partial<BrowserTab>) => {
+    setTabs(prev => prev.map(tab => tab.id === id ? { ...tab, ...patch, lastActiveAt: Date.now() } : tab));
+  }, []);
 
   const resetPageScopedCoePermissions = useCallback((reason: string) => {
     setInspectPermission('not_requested');
@@ -268,7 +275,7 @@ export default function AIWebViewWorkspace() {
 
     setCoeBusy(true);
     try {
-      const page = await invoke<PageTextResult>('webview_get_page_text');
+      const page = await invoke<PageTextResult>('webview_get_page_text', { tabId: activeTabId });
       const prompt = buildCoeWebViewSummaryPrompt(intent, coeWebSnapshot, page.text);
       const summary = [
         `Prepared COE page-summary prompt from ${page.word_count} approved visible words.`,
@@ -291,7 +298,7 @@ export default function AIWebViewWorkspace() {
     } finally {
       setCoeBusy(false);
     }
-  }, [coeWebSnapshot, pushFeed]);
+  }, [activeTabId, coeWebSnapshot, pushFeed]);
 
   const showWebViewGuideOverlay = useCallback(async () => {
     const inspectPolicy = canCoeInspectWebView(coeWebSnapshot);
@@ -314,7 +321,7 @@ export default function AIWebViewWorkspace() {
       return 'COE guide overlay shown';
     })()`;
     try {
-      await invoke<string>('webview_execute_script', { script, developerMode: true });
+      await invoke<string>('webview_execute_script', { script, developerMode: true, tabId: activeTabId });
       const message = 'COE guide overlay shown in the pop-out WebView. No page action was performed.';
       setCoeWebNotice(message);
       pushFeed('success', message);
@@ -323,7 +330,7 @@ export default function AIWebViewWorkspace() {
       setCoeWebNotice(message);
       pushFeed('error', message);
     }
-  }, [coeWebSnapshot, pushFeed]);
+  }, [activeTabId, coeWebSnapshot, pushFeed]);
 
   const prepareFormDraft = useCallback((intent = 'Draft form text for the current page.') => {
     const actionPolicy = canCoeActOnWebView(coeWebSnapshot);
@@ -337,21 +344,21 @@ export default function AIWebViewWorkspace() {
     return prompt;
   }, [coeWebSnapshot, pushFeed]);
 
-  const navigate = useCallback(async (target: string) => {
+  const navigate = useCallback(async (target: string, targetTabId = activeTabId) => {
     const trimmed = target.trim();
     if (!trimmed) return;
     resetPageScopedCoePermissions('COE WebView page permissions reset for the new navigation.');
     setLoading(true);
     pushFeed('info', `Navigate requested: ${trimmed}`);
     try {
-      const status = await invoke<WebviewStatus>('webview_navigate', { url: trimmed });
+      const status = await invoke<WebviewStatus>('webview_navigate', { url: trimmed, tabId: targetTabId });
       applyStatus(status);
-      updateActiveTab({ url: status.current_url || trimmed, title: status.title || trimmed });
+      updateTabById(targetTabId, { url: status.current_url || trimmed, title: status.title || trimmed });
     } catch (err) {
       setLoading(false);
       pushFeed('error', err instanceof Error ? err.message : String(err));
     }
-  }, [applyStatus, pushFeed, resetPageScopedCoePermissions, updateActiveTab]);
+  }, [activeTabId, applyStatus, pushFeed, resetPageScopedCoePermissions, updateTabById]);
 
   const openExternalRequest = useCallback((detail: AiWebViewOpenDetail) => {
     const target = detail.url?.trim();
@@ -381,38 +388,38 @@ export default function AIWebViewWorkspace() {
   const goBack = useCallback(async () => {
     setLoading(true);
     try {
-      const status = await invoke<WebviewStatus>('webview_go_back');
+      const status = await invoke<WebviewStatus>('webview_go_back', { tabId: activeTabId });
       applyStatus(status);
       pushFeed('info', 'Back navigation requested.');
     } catch (err) {
       setLoading(false);
       pushFeed('error', err instanceof Error ? err.message : String(err));
     }
-  }, [applyStatus, pushFeed]);
+  }, [activeTabId, applyStatus, pushFeed]);
 
   const goForward = useCallback(async () => {
     setLoading(true);
     try {
-      const status = await invoke<WebviewStatus>('webview_go_forward');
+      const status = await invoke<WebviewStatus>('webview_go_forward', { tabId: activeTabId });
       applyStatus(status);
       pushFeed('info', 'Forward navigation requested.');
     } catch (err) {
       setLoading(false);
       pushFeed('error', err instanceof Error ? err.message : String(err));
     }
-  }, [applyStatus, pushFeed]);
+  }, [activeTabId, applyStatus, pushFeed]);
 
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const status = await invoke<WebviewStatus>('webview_reload');
+      const status = await invoke<WebviewStatus>('webview_reload', { tabId: activeTabId });
       applyStatus(status);
       pushFeed('info', 'Reload requested.');
     } catch (err) {
       setLoading(false);
       pushFeed('error', err instanceof Error ? err.message : String(err));
     }
-  }, [applyStatus, pushFeed]);
+  }, [activeTabId, applyStatus, pushFeed]);
 
   const createTab = useCallback(() => {
     setTabs(prev => {
@@ -427,6 +434,7 @@ export default function AIWebViewWorkspace() {
       setTitle('AI WebView Home');
       setIsHttps(false);
       setLoading(false);
+      void invoke('webview_hide_browser', { tabId: null }).catch(() => undefined);
       pushFeed('info', 'Opened a new AI WebView tab.');
       return capped;
     });
@@ -435,6 +443,7 @@ export default function AIWebViewWorkspace() {
   const closeTab = useCallback((id: string) => {
     setTabs(prev => {
       if (prev.length === 1) return prev;
+      void invoke('webview_hide_browser', { tabId: id }).catch(() => undefined);
       const idx = prev.findIndex(t => t.id === id);
       const next = prev.filter(t => t.id !== id);
       if (activeTabId === id) {
@@ -444,7 +453,12 @@ export default function AIWebViewWorkspace() {
         setCurrentUrl(replacement.url);
         setTitle(replacement.title || 'AI WebView Home');
         setIsHttps(replacement.url.startsWith('https://'));
-        if (replacement.url) void navigate(replacement.url);
+        if (replacement.url) {
+          void invoke('webview_show_browser', { tabId: replacement.id })
+            .catch(() => navigate(replacement.url, replacement.id));
+        } else {
+          void invoke('webview_hide_browser', { tabId: null }).catch(() => undefined);
+        }
       }
       return next;
     });
@@ -457,7 +471,12 @@ export default function AIWebViewWorkspace() {
     setCurrentUrl(tab.url);
     setTitle(tab.title || 'AI WebView Home');
     setIsHttps(tab.url.startsWith('https://'));
-    if (tab.url) void navigate(tab.url);
+    if (tab.url) {
+      void invoke('webview_show_browser', { tabId: tab.id })
+        .catch(() => navigate(tab.url, tab.id));
+    } else {
+      void invoke('webview_hide_browser', { tabId: null }).catch(() => undefined);
+    }
   }, [navigate]);
 
   useEffect(() => {
@@ -610,38 +629,53 @@ export default function AIWebViewWorkspace() {
     Promise.all([
       listen<WebviewNavigationEvent>('webview:navigation_committed', event => {
         const payload = event.payload;
-        setCurrentUrl(payload.url);
-        setAddressDraft(payload.url);
-        setTitle(payload.title || payload.url);
-        setIsHttps(payload.is_https);
-        setLoading(true);
-        setBrowserWindowCreated(true);
-        updateActiveTab({ url: payload.url, title: payload.title || payload.url });
+        const eventTabId = payload.tab_id ?? activeTabId;
+        const nextTitle = payload.title || payload.url;
+        updateTabById(eventTabId, { url: payload.url, title: nextTitle });
+        if (!payload.tab_id || eventTabId === activeTabId) {
+          setCurrentUrl(payload.url);
+          setAddressDraft(payload.url);
+          setTitle(nextTitle);
+          setIsHttps(payload.is_https);
+          setLoading(true);
+          setBrowserWindowCreated(true);
+        }
       }),
       listen<WebviewNavigationEvent>('webview:page_loaded', event => {
         const payload = event.payload;
-        resetPageScopedCoePermissions('COE WebView page permissions reset because the pop-out loaded a page.');
-        setCurrentUrl(payload.url);
-        setAddressDraft(payload.url);
-        setTitle(payload.title || payload.url);
-        setIsHttps(payload.is_https);
-        setLoading(false);
-        setBrowserWindowCreated(true);
-        updateActiveTab({ url: payload.url, title: payload.title || payload.url });
-        pushFeed('success', `Loaded: ${payload.title || payload.url}`);
+        const eventTabId = payload.tab_id ?? activeTabId;
+        const nextTitle = payload.title || payload.url;
+        updateTabById(eventTabId, { url: payload.url, title: nextTitle });
+        if (!payload.tab_id || eventTabId === activeTabId) {
+          resetPageScopedCoePermissions('COE WebView page permissions reset because the pop-out loaded a page.');
+          setCurrentUrl(payload.url);
+          setAddressDraft(payload.url);
+          setTitle(nextTitle);
+          setIsHttps(payload.is_https);
+          setLoading(false);
+          setBrowserWindowCreated(true);
+          pushFeed('success', `Loaded: ${nextTitle}`);
+        }
         // COE-6-3: announce page load to DugBee
-        if (localStorage.getItem('coe_active') === 'true') {
+        if ((!payload.tab_id || eventTabId === activeTabId) && localStorage.getItem('coe_active') === 'true') {
           window.dispatchEvent(new CustomEvent('coe:web_navigated', {
             detail: { url: payload.url, title: payload.title || '', bridgeContext: COE_WEBVIEW_POP_OUT_CONTRACT.context }
           }));
         }
       }),
-      listen<{ title: string }>('webview:title_changed', event => {
-        setTitle(event.payload.title || 'Untitled page');
-        updateActiveTab({ title: event.payload.title || 'Untitled page' });
+      listen<WebviewTitleEvent>('webview:title_changed', event => {
+        const eventTabId = event.payload.tab_id ?? activeTabId;
+        const nextTitle = event.payload.title || 'Untitled page';
+        updateTabById(eventTabId, { title: nextTitle });
+        if (!event.payload.tab_id || eventTabId === activeTabId) {
+          setTitle(nextTitle);
+        }
       }),
       listen<WebviewNavigationEvent>('webview:navigation_blocked', event => {
-        setLoading(false);
+        const eventTabId = event.payload.tab_id ?? activeTabId;
+        if (!event.payload.tab_id || eventTabId === activeTabId) {
+          setLoading(false);
+        }
         pushFeed('warning', `Blocked navigation: ${event.payload.url}`);
       }),
     ]).then(listeners => {
@@ -653,7 +687,7 @@ export default function AIWebViewWorkspace() {
       disposed = true;
       unlisteners.forEach(fn => fn());
     };
-  }, [applyStatus, pushFeed, resetPageScopedCoePermissions, updateActiveTab]);
+  }, [activeTabId, applyStatus, pushFeed, resetPageScopedCoePermissions, updateTabById]);
 
   const inspectPolicy = canCoeInspectWebView(coeWebSnapshot);
   const actionPolicy = canCoeActOnWebView(coeWebSnapshot);

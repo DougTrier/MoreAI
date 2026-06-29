@@ -12,13 +12,15 @@
 // controls panel's left edge (hard boundary measured live from controlsRef).
 // Spring physics + sinusoidal wander keep motion organic and dreamy.
 //
-// TTS priority:
+// TTS boundary:
 //   1. Microsoft Edge Neural TTS via bee_server.py on port 7874 (premium, ~200ms)
 //   2. Piper TTS via bee_server.py on port 7874 (offline neural fallback)
-//   3. Web Speech API (browser fallback if server unreachable)
+// Browser/WebView speech synthesis is never allowed to impersonate DugBee.
+// If local TTS is unavailable, the UI reports the local voice failure and retries
+// the DugBee TTS service instead of handing speech to WebView.
 //
 // NOTE: tauri.conf.json must have http://127.0.0.1:* in connect-src and
-//       blob: in media-src or the fetch silently fails and falls to Web Speech.
+//       blob: in media-src so local DugBee TTS audio can be fetched and decoded.
 
 import { useState, useRef, useCallback, useEffect, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
@@ -68,7 +70,6 @@ import {
   classifyCoeVoiceDocumentRepeatRequest,
   coeSpeechModeForText,
   coeSpeechPauseMs,
-  coeSpeechRate,
   formatSpellingForSpeech,
   formatSpellingForTts,
   parseCoeSpeechMode,
@@ -1094,9 +1095,12 @@ const TTS_ECHO_SUPPRESSION_MS = 1400;
 const TTS_WARMUP_TEXT = 'DugBee voice warmup.';
 const TTS_ENGINE_RESPONSE_HEADER = 'X-More-AI-TTS-Engine';
 const DEFAULT_BEE_TTS_ENGINE_LABEL = 'DugBee Local TTS';
-const WEB_SPEECH_TTS_ENGINE_LABEL = 'Web Speech API';
+const LOCAL_TTS_UNAVAILABLE_ENGINE_LABEL = 'DugBee Local TTS unavailable';
 const BEE_TOP_LAYER_Z_INDEX = 2147483647;
 const MIN_TTS_AUDIO_BYTES = 64;
+const VOICE_ASR_MIC_RESET_MISS_THRESHOLD = 2;
+const VOICE_ASR_MIC_RESET_WINDOW_MS = 30_000;
+const VOICE_ASR_MIC_RESET_COOLDOWN_MS = 5_000;
 
 type TtsStartupStatus = 'warming' | 'ready' | 'fallback';
 type TtsWarmupOptions = { background?: boolean };
@@ -2099,6 +2103,39 @@ function shouldAcceptAutomaticVoiceTranscript(text: string): boolean {
     || isExplicitDugBeeVoiceCommand(text);
 }
 
+function isLikelyUsefulManualVoiceTranscript(text: string): boolean {
+  const normalized = normalizeAssistantDirectedVoiceText(text);
+  if (!normalized) return false;
+  if (shouldAcceptAutomaticVoiceTranscript(normalized)) return true;
+  if (/^(?:who|what|when|where|why|how|tell me|explain|summari[sz]e|help|can you|could you|would you|please|i want|i need|write|create|make|build|open|go|navigate|switch|turn|run|download|install|setup|show|find|search|read|say|use|try|check|give me)\b/.test(normalized)) {
+    return true;
+  }
+  return normalized.split(/\s+/).length >= 6;
+}
+
+function isZeroConfidenceSpeechResult(confidence: number | null): boolean {
+  return confidence != null && confidence <= 0.01;
+}
+
+function buildSpeechRecognitionMissMessage(
+  rawTranscript: string,
+  normalizedTranscript: string,
+  confidence: number | null,
+  deviceLabel?: string,
+): string {
+  const heard = (rawTranscript || normalizedTranscript).trim();
+  const confidenceText = confidence != null ? ` Confidence ${Math.round(confidence * 100)}%.` : '';
+  const deviceText = deviceLabel ? ` Active input: ${deviceLabel}.` : '';
+  if (isZeroConfidenceSpeechResult(confidence)) {
+    return heard
+      ? `Browser speech recognition guessed "${heard}" with 0% confidence, so More AI ignored it instead of treating it as what you said.${deviceText} Check the selected Windows input device or try push-to-talk once after switching microphones.`
+      : `Browser speech recognition returned a 0% confidence result, so More AI ignored it.${deviceText} Check the selected Windows input device or try push-to-talk once after switching microphones.`;
+  }
+  return heard
+    ? `Voice input heard "${heard}", but not a clear DugBee command. No action was run.${confidenceText}`
+    : 'Voice input heard speech, but not enough clear words to run a DugBee command. No action was run.';
+}
+
 function isLocalBrainOfflineNotice(text: string): boolean {
   return /\b(?:isn't|is not|isnt)\s+running\s+right\s+now\b/i.test(text)
     || /\b(?:bitnet|ollama|local brain|selected dugbee brain)\b[\s\S]{0,120}\b(?:not available|request failed|offline|connection refused|running right now)\b/i.test(text);
@@ -2378,10 +2415,6 @@ function generateSessionId(): string {
   return `bee-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-function isSpeechAvailable(): boolean {
-  return typeof window !== 'undefined' && 'speechSynthesis' in window;
-}
-
 const TTS_PRONUNCIATION_LEXICON_KEY = 'more_ai_tts_pronunciation_lexicon_v1';
 
 interface TtsPronunciationRule {
@@ -2562,6 +2595,7 @@ export default function BeeStrip() {
   // Track it directly so unavailable or denied mic input never looks like a dead button.
   const [voiceInputHealth, setVoiceInputHealth] = useState<VoiceInputHealth>('unknown');
   const [voiceInputIssue, setVoiceInputIssue] = useState('');
+  const lastVoiceAsrMissNoticeAtRef = useRef(0);
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory]         = useState<HistoryRow[]>([]);
   const [historyDrawerStyle, setHistoryDrawerStyle] = useState<CSSProperties>({});
@@ -2694,6 +2728,10 @@ export default function BeeStrip() {
   // null = mic hasn't fired no-speech yet this session.
   // Set when first no-speech fires; reset when the user actually speaks.
   const silenceStartRef  = useRef<number | null>(null);
+  const voiceInputDeviceLabelRef = useRef('');
+  const zeroConfidenceSpeechMissesRef = useRef({ count: 0, lastAt: 0 });
+  const voiceInputResetInFlightRef = useRef(false);
+  const voiceInputLastResetAtRef = useRef(0);
   // ── Conversation session state machine ────────────────────────────────────
   // Counts how many agent responses have arrived since the user last spoke.
   // Conversation mode itself stays enabled until the user turns it off.
@@ -3546,7 +3584,7 @@ export default function BeeStrip() {
 
   const markTtsStartupStatus = useCallback((status: TtsStartupStatus, engineLabel?: string) => {
     const nextEngineLabel = (engineLabel || '').trim()
-      || (status === 'fallback' ? WEB_SPEECH_TTS_ENGINE_LABEL : ttsEngineLabelRef.current)
+      || (status === 'fallback' ? LOCAL_TTS_UNAVAILABLE_ENGINE_LABEL : ttsEngineLabelRef.current)
       || DEFAULT_BEE_TTS_ENGINE_LABEL;
     if (status === 'ready') {
       ttsFallbackRetryStartedAtRef.current = null;
@@ -3650,7 +3688,7 @@ export default function BeeStrip() {
       }
       ttsReadyRef.current = false;
       if (!background) {
-        markTtsStartupStatus('fallback', WEB_SPEECH_TTS_ENGINE_LABEL);
+        markTtsStartupStatus('fallback', LOCAL_TTS_UNAVAILABLE_ENGINE_LABEL);
       }
       return false;
     })();
@@ -3719,14 +3757,14 @@ export default function BeeStrip() {
     return () => window.removeEventListener('dugbee:tts-retry-local', handleRetryLocalTts);
   }, [markTtsStartupStatus, startPremiumTtsWarmup]);
 
-  // ── TTS — Edge Neural (via bee_server) → Web Speech fallback ───────────────
+  // ── TTS — local Bee audio only (Edge Neural or Piper via bee_server) ────────
   //
   // SPEAKER ARBITRATION: this function is the single gateway for all TTS output.
   // It ALWAYS aborts any active speech recognizer before playing audio, so the
   // mic can never capture TTS speaker output and create a feedback loop.
   //
-  // AWAITABLE: both the Edge TTS and Web Speech paths now resolve a Promise only
-  // when audio playback is fully complete (not when it starts).  This means
+  // AWAITABLE: the local Bee TTS audio path resolves a Promise only when audio
+  // playback is fully complete (not when it starts). This means
   // callers that do `await speak(...)` block until the voice finishes speaking —
   // the mic reopen logic in bee:chat-response-ready therefore fires AFTER TTS ends,
   // with an additional 500 ms debounce from the speaking→idle useEffect.
@@ -4096,7 +4134,7 @@ export default function BeeStrip() {
           closeAudioContextQuietly(ctx);
           ttsStopRef.current = null;
           resolvePlayback();
-          throw decodeErr; // fall through to Web Speech
+          throw decodeErr;
         }
 
         await playbackDone; // wait until audio finishes or is stopped
@@ -4105,93 +4143,29 @@ export default function BeeStrip() {
         console.warn(
           '[BeeStrip] bee_server /speak did not return all requested audio buffers:',
           serverFailure || serverStatus || 'unknown failure',
-          '-- falling back to Web Speech',
+          '-- DugBee Local TTS is unavailable',
         );
-        emitTtsPlaybackStatus('fallback');
+        emitTtsPlaybackStatus('failed');
       }
     } catch (err) {
       if (speakTimeout !== null) window.clearTimeout(speakTimeout);
       const isAbortError = err instanceof DOMException && err.name === 'AbortError';
       if (isAbortError && !speakTimedOut) return;
       if (speakSeq !== ttsSpeakSeqRef.current) return;
-      console.warn('[BeeStrip] bee_server /speak failed:', err, '— falling back to Web Speech');
-      emitTtsPlaybackStatus('fallback');
+      console.warn('[BeeStrip] bee_server /speak failed:', err, '-- DugBee Local TTS is unavailable');
+      emitTtsPlaybackStatus('failed');
     }
 
-    // Web Speech API — last-resort fallback (only fires if server is unreachable)
+    // DugBee TTS is local-only. Browser/WebView speech synthesis must never
+    // impersonate DugBee, so stop here and surface the local voice failure.
     if (speakSeq !== ttsSpeakSeqRef.current) return;
     ttsReadyRef.current = false;
-    markTtsStartupStatus('fallback', WEB_SPEECH_TTS_ENGINE_LABEL);
-    if (!isSpeechAvailable()) {
-      setBeeState('happy');
-      setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 1200);
-      emitTtsPlaybackStatus('failed');
-      return;
-    }
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.rate   = coeSpeechRate(activeSpeechMode);
-    utter.pitch  = 1.0;
-    utter.volume = 0.9;
-      utter.onstart = () => {
-      if (speakSeq !== ttsSpeakSeqRef.current) return;
-      const estimatedSpeechMs = Math.min(30000, Math.max(1000, text.split(/\s+/).length * 360));
-      voiceOutputGuardUntilRef.current = Math.max(
-        voiceOutputGuardUntilRef.current,
-        Date.now() + estimatedSpeechMs + TTS_ECHO_SUPPRESSION_MS,
-      );
-      setBeeState('speaking');
-      voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_started');
-      markCoeFirstAudio();
-      if (allowBargeIn) startVoiceBargeInMonitor(text);
-    };
-    // Await completion so the mic never reopens while the utterance is playing
-    await new Promise<void>(resolve => {
-      ttsStopRef.current = () => {
-        stopVoiceBargeInMonitor();
-        window.speechSynthesis.cancel();
-        if (speakSeq === ttsSpeakSeqRef.current) {
-          setBeeState('idle');
-          voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_finished');
-          voiceOutputGuardUntilRef.current = Math.max(
-            voiceOutputGuardUntilRef.current,
-            Date.now() + TTS_ECHO_SUPPRESSION_MS,
-          );
-        }
-        emitTtsPlaybackStatus('stopped');
-        resolve();
-      };
-      utter.onend   = () => {
-        stopVoiceBargeInMonitor();
-        ttsStopRef.current = null;
-        if (speakSeq === ttsSpeakSeqRef.current) {
-          recordEnterpriseLastKnownGood(MORE_AI_LKG_TTS_KEY);
-          setBeeState('idle');
-          voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'tts_finished');
-          voiceOutputGuardUntilRef.current = Math.max(
-            voiceOutputGuardUntilRef.current,
-            Date.now() + TTS_ECHO_SUPPRESSION_MS,
-          );
-          emitTtsPlaybackStatus('completed');
-        }
-        resolve();
-      };
-      utter.onerror = () => {
-        stopVoiceBargeInMonitor();
-        ttsStopRef.current = null;
-        if (speakSeq === ttsSpeakSeqRef.current) {
-          setBeeState('idle');
-          voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'error');
-          voiceOutputGuardUntilRef.current = Math.max(
-            voiceOutputGuardUntilRef.current,
-            Date.now() + TTS_ECHO_SUPPRESSION_MS,
-          );
-        }
-        emitTtsPlaybackStatus('failed');
-        resolve();
-      };
-      window.speechSynthesis.speak(utter);
-    });
+    markTtsStartupStatus('fallback', LOCAL_TTS_UNAVAILABLE_ENGINE_LABEL);
+    stopVoiceBargeInMonitor();
+    ttsStopRef.current = null;
+    voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'error');
+    setBeeState('alert');
+    setTimeout(() => setBeeState(isMuted ? 'muted' : 'idle'), 1200);
   }, [isMuted, beePort, markTtsStartupStatus, startVoiceBargeInMonitor, stopVoiceBargeInMonitor, waitForPremiumTtsReady]);
 
   // Keep speakRef always pointing at the latest speak closure so that async
@@ -5514,7 +5488,7 @@ export default function BeeStrip() {
         }
       } else {
         ttsReadyRef.current = false;
-        markTtsStartupStatus('fallback', WEB_SPEECH_TTS_ENGINE_LABEL);
+        markTtsStartupStatus('fallback', LOCAL_TTS_UNAVAILABLE_ENGINE_LABEL);
         const cacheKey = buildLiveContextCacheKey(liveContextIntent, liveLocationContext);
         const cached = liveContextCacheRef.current.get(cacheKey);
         if (cached && cached.expiresAt > Date.now()) {
@@ -6377,7 +6351,7 @@ export default function BeeStrip() {
     } catch (err) {
       if (!isCurrentBeeRequest()) return;
       ttsReadyRef.current = false;
-      markTtsStartupStatus('fallback', WEB_SPEECH_TTS_ENGINE_LABEL);
+      markTtsStartupStatus('fallback', LOCAL_TTS_UNAVAILABLE_ENGINE_LABEL);
       console.error('[BeeStrip] bee_get_response error:', err);
       logBeeEvent('skill.failed', 'bee_get_response');
       setResponseText(t('bee.error', 'I hit a snag — try again in a moment.'));
@@ -6446,7 +6420,7 @@ export default function BeeStrip() {
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      setDiagData({ server: 'offline', last_error: msg || 'Connection refused — server not running', last_fallback_reason: 'bee_server.py not running — Web Speech fallback active' });
+      setDiagData({ server: 'offline', last_error: msg || 'Connection refused — server not running', last_fallback_reason: 'bee_server.py not running — DugBee Local TTS unavailable' });
     } finally {
       setDiagLoading(false);
     }
@@ -6777,6 +6751,138 @@ export default function BeeStrip() {
     setBeeState(prev => prev === 'listening' ? 'idle' : prev);
   }, [stopDiscoSynth]);
 
+  const resetBrowserSpeechRecognitionMic = useCallback(async (reason: string): Promise<boolean> => {
+    const now = Date.now();
+    if (voiceInputResetInFlightRef.current) return false;
+    if (now - voiceInputLastResetAtRef.current < VOICE_ASR_MIC_RESET_COOLDOWN_MS) return false;
+
+    voiceInputResetInFlightRef.current = true;
+    voiceInputLastResetAtRef.current = now;
+    stopListening();
+    await wait(150);
+
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('navigator.mediaDevices.getUserMedia is unavailable');
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const audioTrack = stream.getAudioTracks()[0] ?? stream.getTracks()[0];
+      const deviceLabel = audioTrack?.label?.trim() || '';
+      if (deviceLabel) voiceInputDeviceLabelRef.current = deviceLabel;
+      stream.getTracks().forEach(track => track.stop());
+
+      if (navigator.mediaDevices.enumerateDevices) {
+        try { await navigator.mediaDevices.enumerateDevices(); } catch { /* device refresh is best-effort */ }
+      }
+
+      zeroConfidenceSpeechMissesRef.current = { count: 0, lastAt: 0 };
+      silenceStartRef.current = null;
+      const resetMessage = deviceLabel
+        ? `More AI reset the browser microphone stream for ${deviceLabel}. Try DugBee again.`
+        : 'More AI reset the browser microphone stream. Try DugBee again.';
+      setVoiceInputHealth(getBrowserSpeechRecognitionCtor() ? 'ready' : 'unavailable');
+      setVoiceInputIssue(resetMessage);
+      appendVoiceLogEntry({
+        userText: 'Browser ASR mic stream reset',
+        answer: `${resetMessage} Trigger: ${reason}.`,
+        brainName: 'Voice input',
+        brainIcon: 'MIC',
+        kind: 'system',
+      });
+      window.setTimeout(() => {
+        setVoiceInputIssue(current => current === resetMessage ? '' : current);
+      }, 6500);
+
+      if (conversationModeRef.current) {
+        window.setTimeout(() => {
+          if (
+            conversationModeRef.current &&
+            !isListeningRef.current &&
+            !recognitionRef.current &&
+            Date.now() >= voiceOutputGuardUntilRef.current
+          ) {
+            startPTTRef.current?.();
+          }
+        }, 300);
+      }
+      return true;
+    } catch (error) {
+      const message = `More AI tried to reset the browser microphone stream but Windows/WebView did not reopen it: ${String(error)}`;
+      setVoiceInputHealth('degraded');
+      setVoiceInputIssue(message);
+      appendVoiceLogEntry({
+        userText: 'Browser ASR mic stream reset failed',
+        answer: message,
+        brainName: 'Voice input',
+        brainIcon: 'MIC',
+        kind: 'system',
+      });
+      return false;
+    } finally {
+      voiceInputResetInFlightRef.current = false;
+    }
+  }, [appendVoiceLogEntry, stopListening]);
+
+  const reportSpeechRecognitionMiss = useCallback((
+    rawTranscript: string,
+    normalizedTranscript: string,
+    confidence: number | null,
+  ) => {
+    const now = Date.now();
+    if (now - lastVoiceAsrMissNoticeAtRef.current < 2500) return;
+    lastVoiceAsrMissNoticeAtRef.current = now;
+    const heard = (rawTranscript || normalizedTranscript).trim();
+    const zeroConfidence = isZeroConfidenceSpeechResult(confidence);
+    const deviceLabel = voiceInputDeviceLabelRef.current.trim();
+    let message = buildSpeechRecognitionMissMessage(rawTranscript, normalizedTranscript, confidence, deviceLabel);
+    let pausedConversationMode = false;
+    let scheduledMicReset = false;
+    if (zeroConfidence) {
+      const streak = zeroConfidenceSpeechMissesRef.current;
+      const withinSameRun = now - streak.lastAt < VOICE_ASR_MIC_RESET_WINDOW_MS;
+      zeroConfidenceSpeechMissesRef.current = {
+        count: withinSameRun ? streak.count + 1 : 1,
+        lastAt: now,
+      };
+      if (zeroConfidenceSpeechMissesRef.current.count >= VOICE_ASR_MIC_RESET_MISS_THRESHOLD) {
+        scheduledMicReset = true;
+        message += ' More AI is resetting the browser microphone stream now, the same way toggling the Windows mic can clear a stale input path.';
+        window.setTimeout(() => {
+          void resetBrowserSpeechRecognitionMic('repeated zero-confidence SpeechRecognition guesses');
+        }, 250);
+      }
+      if (zeroConfidenceSpeechMissesRef.current.count >= 3 && conversationModeRef.current) {
+        pausedConversationMode = true;
+        setConversationMode(false);
+        message += ' Conversation mode was paused because the recognizer keeps returning zero-confidence guesses.';
+      }
+    } else {
+      zeroConfidenceSpeechMissesRef.current = { count: 0, lastAt: 0 };
+    }
+    setVoiceInputHealth('degraded');
+    setVoiceInputIssue(message);
+    setBeeState('alert');
+    setIntentLabel('voice:not understood');
+    setResponseText(message);
+    appendVoiceLogEntry({
+      userText: zeroConfidence
+        ? (heard ? `Recognizer guessed at 0%: ${heard}` : 'Recognizer returned 0% confidence')
+        : (heard ? `Heard: ${heard}` : 'Heard unclear speech'),
+      answer: zeroConfidence
+        ? `${message}${pausedConversationMode || scheduledMicReset ? '' : ' If this repeats, turn conversation mode off, check Windows Sound Settings input, then try one push-to-talk recording.'}`
+        : `${message} Try saying "DugBee, what time is it" again with the microphone closer, or check the selected Windows input device.`,
+      brainName: 'Voice input',
+      brainIcon: 'MIC',
+      kind: 'system',
+    });
+    window.setTimeout(() => {
+      setVoiceInputHealth(getBrowserSpeechRecognitionCtor() ? 'ready' : 'unavailable');
+      setVoiceInputIssue(current => current === message ? '' : current);
+      setBeeState(prev => prev === 'alert' ? (isMuted ? 'muted' : 'idle') : prev);
+    }, 6500);
+  }, [appendVoiceLogEntry, isMuted, resetBrowserSpeechRecognitionMic]);
+
   const startPTT = useCallback((opts?: { manual?: boolean }) => {
     const manual = opts?.manual === true;
     if (!manual && Date.now() < voiceOutputGuardUntilRef.current) return;
@@ -6807,7 +6913,7 @@ export default function BeeStrip() {
     stopListening();
 
     // ── Bluetooth microphone wake-up ──────────────────────────────────────────
-    // Web Speech API does NOT automatically switch a Bluetooth headset into its
+    // Browser SpeechRecognition does NOT automatically switch a Bluetooth headset into its
     // microphone profile (HFP/AG Audio). We call getUserMedia first — this forces
     // the OS/Bluetooth stack to activate the mic pipeline before SpeechRecognition
     // tries to open it. Without this, AirPods (and other BT headsets) correctly
@@ -6911,12 +7017,31 @@ export default function BeeStrip() {
           decisionReason: 'ambient_not_directed',
           confidence: finalConfidence,
         });
+        preserveVoiceInputIssue = true;
+        reportSpeechRecognitionMiss(rawTranscript, text, finalConfidence);
         silenceStartRef.current = Date.now();
         noSpeechRestart = true;
         try { rec.stop(); } catch { stopListening(); }
         return;
       }
+      if (manual && !isLikelyUsefulManualVoiceTranscript(text)) {
+        setIntentLabel('voice:not understood');
+        logDugBeeVoiceEvent({
+          eventType: 'speech_ignored',
+          rawTranscript,
+          normalizedTranscript: text,
+          alternatives: finalAlternatives,
+          accepted: false,
+          decisionReason: 'manual_unclear_asr',
+          confidence: finalConfidence,
+        });
+        preserveVoiceInputIssue = true;
+        reportSpeechRecognitionMiss(rawTranscript, text, finalConfidence);
+        try { rec.stop(); } catch { stopListening(); }
+        return;
+      }
       if (text) {
+        zeroConfidenceSpeechMissesRef.current = { count: 0, lastAt: 0 };
         voiceConversationStateRef.current = nextVoiceBargeInState(voiceConversationStateRef.current, 'speech_final');
         logDugBeeVoiceEvent({
           eventType: 'speech_accepted',
@@ -7006,7 +7131,7 @@ export default function BeeStrip() {
       recognitionRef.current = null;
       isListeningRef.current = false;
       setIsListening(false);
-      if (!endedWithBlockingError) {
+      if (!endedWithBlockingError && !preserveVoiceInputIssue) {
         setVoiceInputHealth(getBrowserSpeechRecognitionCtor() ? 'ready' : 'unavailable');
       }
       setBeeState(prev => prev === 'listening' ? 'idle' : prev);
@@ -7037,6 +7162,8 @@ export default function BeeStrip() {
               decisionReason: 'ambient_not_directed_interim_fallback',
               confidence: null,
             });
+            preserveVoiceInputIssue = true;
+            reportSpeechRecognitionMiss(fallbackRawText, fallbackText, null);
             silenceStartRef.current = Date.now();
             noSpeechRestart = true;
             return;
@@ -7098,6 +7225,8 @@ export default function BeeStrip() {
     if (navigator.mediaDevices?.getUserMedia) {
       navigator.mediaDevices.getUserMedia({ audio: true })
         .then(stream => {
+          const audioTrack = stream.getAudioTracks()[0] ?? stream.getTracks()[0];
+          if (audioTrack?.label) voiceInputDeviceLabelRef.current = audioTrack.label;
           // Stop all tracks immediately — we only needed the device activation
           stream.getTracks().forEach(t => t.stop());
           doStartRecognition();
@@ -7110,7 +7239,7 @@ export default function BeeStrip() {
     } else {
       doStartRecognition();
     }
-  }, [isMuted, stopListening, handleSubmit, hasActivePendingDugBeeReply, logDugBeeVoiceEvent, t]);
+  }, [isMuted, stopListening, handleSubmit, hasActivePendingDugBeeReply, logDugBeeVoiceEvent, reportSpeechRecognitionMiss, t]);
 
   // Keep ref current so the conv-mode auto-reopen can always call latest startPTT
   startPTTRef.current = startPTT;
@@ -7348,6 +7477,10 @@ export default function BeeStrip() {
     voiceInputHealth === 'degraded' ? t('bee.voiceInput.degraded', 'Voice issue') :
     voiceInputHealth === 'unknown' ? t('bee.voiceInput.checking', 'Checking mic') :
     '';
+  const voiceInputDiagTone =
+    voiceInputHealth === 'ready' || voiceInputHealth === 'listening' ? 'ok' :
+    voiceInputHealth === 'unknown' || voiceInputHealth === 'degraded' ? 'warn' :
+    'err';
   const voiceInputStatusVisible =
     isListening ||
     voiceInputHealth === 'unavailable' ||
@@ -7823,6 +7956,22 @@ export default function BeeStrip() {
                     </span>
                   </div>
                 )}
+                <div
+                  className={`bee-diag-row ${voiceInputDiagTone === 'err' ? 'bee-diag-row--error' : voiceInputDiagTone === 'warn' ? 'bee-diag-row--warn' : ''}`}
+                  data-testid="bee-asr-status"
+                  style={{ fontSize: '0.72rem' }}
+                >
+                  <span className="bee-diag-key">Speech input</span>
+                  <span className={`bee-diag-val bee-diag-val--${voiceInputDiagTone}`}>
+                    {beeVoiceContract.asr.statusLabel}: {voiceInputStatusLabel || voiceInputHealth}
+                  </span>
+                </div>
+                {voiceInputIssue && (
+                  <div className="bee-diag-row bee-diag-row--warn" data-testid="bee-asr-last-issue" style={{ fontSize: '0.72rem' }}>
+                    <span className="bee-diag-key">Last heard</span>
+                    <span className="bee-diag-val bee-diag-val--warn" style={{ wordBreak: 'break-word' }}>{voiceInputIssue}</span>
+                  </div>
+                )}
 
                 {diagLoading ? (
                   <div className="bee-diag-row">Loading…</div>
@@ -8135,7 +8284,7 @@ export default function BeeStrip() {
           </div>
           <div className="bee-voice-log__body">
             {voiceLog.map(ex => (
-              <div key={ex.id} className="bee-vex">
+              <div key={ex.id} className={`bee-vex${ex.kind === 'system' ? ' bee-vex--system' : ''}`}>
                 <div className="bee-vex__q">
                   <span className="bee-vex__role bee-vex__role--you">You</span>
                   <span className="bee-vex__text">{ex.userText}</span>

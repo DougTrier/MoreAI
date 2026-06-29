@@ -320,6 +320,120 @@ interface Attachment {
   dataUrl?: string;  // preview URL for images
 }
 
+type LlamaCppLoadLane = 'gpu' | 'cpu' | 'hybrid' | 'unknown';
+type LlamaCppLoadPreference = 'auto' | 'gpu' | 'cpu' | 'hybrid' | 'low_memory';
+
+interface LlamaCppLaunchProfileEvent {
+  runtime: string;
+  load_preference: string;
+  load_lane: LlamaCppLoadLane;
+  gpu_requested: boolean;
+  offload_layers: number;
+  params_b?: number | null;
+  model_size_mb: number;
+  model_name?: string | null;
+  model_stem?: string | null;
+  model_path?: string | null;
+  gpu_name?: string | null;
+  vram_total_mb: number;
+  vram_available_mb: number;
+  engine_has_gpu_backend: boolean;
+  warning?: string | null;
+}
+
+function normalizeModelIdentity(value?: string | null): string {
+  return (value ?? '')
+    .toLowerCase()
+    .replace(/\.gguf$/, '')
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+function basenameWithoutExtension(path?: string | null): string {
+  if (!path) return '';
+  const normalized = path.replace(/\\/g, '/');
+  const file = normalized.split('/').pop() ?? normalized;
+  return file.replace(/\.gguf$/i, '');
+}
+
+function llamaCppProfileKeys(profile: LlamaCppLaunchProfileEvent): string[] {
+  return [
+    profile.model_name,
+    profile.model_stem,
+    basenameWithoutExtension(profile.model_path),
+    profile.model_path,
+  ]
+    .map(normalizeModelIdentity)
+    .filter(Boolean);
+}
+
+function modelIdentityKeys(model: ModelRecord): string[] {
+  return [
+    model.model_name,
+    model.display_name,
+    basenameWithoutExtension(model.model_name),
+  ]
+    .map(normalizeModelIdentity)
+    .filter(Boolean);
+}
+
+function llamaCppModelSizeLabel(profile: LlamaCppLaunchProfileEvent): string {
+  if (typeof profile.params_b === 'number') return `${profile.params_b.toFixed(1)}B`;
+  if (profile.model_size_mb > 0) return `${(profile.model_size_mb / 1024).toFixed(1)} GB`;
+  return 'unknown size';
+}
+
+function llamaCppLaneLabel(profile: LlamaCppLaunchProfileEvent): string {
+  if (profile.load_lane === 'gpu') return 'GPU';
+  if (profile.load_lane === 'hybrid') return 'HYBRID';
+  if (profile.load_lane === 'cpu') return 'CPU';
+  return 'LANE?';
+}
+
+function llamaCppLaneTitle(profile: LlamaCppLaunchProfileEvent): string {
+  const vram = profile.vram_total_mb > 0
+    ? `${(profile.vram_available_mb / 1024).toFixed(1)} / ${(profile.vram_total_mb / 1024).toFixed(1)} GB VRAM available`
+    : 'VRAM unknown';
+  const gpu = profile.gpu_name ? `GPU: ${profile.gpu_name}` : 'GPU: not detected';
+  const offload = profile.offload_layers > 0
+    ? `Offload: ${profile.offload_layers} layers requested`
+    : 'Offload: none';
+  const warning = profile.warning ? `\n${profile.warning}` : '';
+  return `Runtime: ${profile.runtime}\nLoad lane: ${llamaCppLaneLabel(profile)} (${profile.load_preference})\nModel size: ${llamaCppModelSizeLabel(profile)}\n${gpu}\n${vram}\n${offload}${warning}`;
+}
+
+const LLAMA_CPP_LOAD_PREFERENCE_KEY = 'llama_cpp_load_preference';
+
+const LLAMA_CPP_LOAD_PREFERENCE_OPTIONS: Array<{ value: LlamaCppLoadPreference; label: string; title: string }> = [
+  { value: 'auto', label: 'Auto', title: 'More AI chooses the safest lane for this model and hardware.' },
+  { value: 'gpu', label: 'GPU / VRAM', title: 'Request GPU offload for llama.cpp models.' },
+  { value: 'cpu', label: 'CPU / RAM', title: 'Force CPU/RAM mode. Slower, but preserves VRAM for other workloads.' },
+  { value: 'hybrid', label: 'Hybrid', title: 'Prefer GPU offload while allowing system RAM fallback.' },
+  { value: 'low_memory', label: 'Low memory', title: 'Avoid GPU offload and use the most conservative local lane.' },
+];
+
+function normalizeLlamaCppLoadPreference(value?: string | null): LlamaCppLoadPreference {
+  switch ((value ?? '').trim().toLowerCase()) {
+    case 'gpu':
+    case 'vram':
+    case 'gpu_vram':
+      return 'gpu';
+    case 'cpu':
+    case 'ram':
+    case 'cpu_ram':
+      return 'cpu';
+    case 'hybrid':
+    case 'gpu_ram':
+    case 'gpu+ram':
+      return 'hybrid';
+    case 'low_memory':
+    case 'low-memory':
+    case 'lowmemory':
+      return 'low_memory';
+    default:
+      return 'auto';
+  }
+}
+
 // Replaces inline base64 images with a short placeholder before storing in
 // conversation history. Prevents multi-MB data URIs from being re-sent to
 // models on every subsequent turn, which causes Ollama/local models to hang.
@@ -666,6 +780,8 @@ export default function ChatWorkspace({
     pct_used?: number;
   }
   const [cppContextAlerts, setCppContextAlerts] = useState<CppContextAlert[]>([]);
+  const [llamaCppLaunchProfiles, setLlamaCppLaunchProfiles] = useState<Record<string, LlamaCppLaunchProfileEvent>>({});
+  const [llamaCppLoadPreference, setLlamaCppLoadPreference] = useState<LlamaCppLoadPreference>('auto');
 
   // ── Model bar state ──
   const [selectedLocalIds, setSelectedLocalIds] = useState<Set<string>>(() => {
@@ -739,6 +855,21 @@ export default function ChatWorkspace({
       closeAudioContextQuietly(beeAudioCtx.current);
     };
   }, []);
+
+  useEffect(() => {
+    invoke<string>('get_app_config_value', { key: LLAMA_CPP_LOAD_PREFERENCE_KEY })
+      .then(value => setLlamaCppLoadPreference(normalizeLlamaCppLoadPreference(value)))
+      .catch(() => setLlamaCppLoadPreference('auto'));
+  }, []);
+
+  const handleLlamaCppLoadPreferenceChange = (next: LlamaCppLoadPreference) => {
+    setLlamaCppLoadPreference(next);
+    invoke('set_app_config_value', { key: LLAMA_CPP_LOAD_PREFERENCE_KEY, value: next })
+      .catch(err => {
+        console.error('Failed to save llama.cpp load preference', err);
+      });
+  };
+
   const onlinePopoverRef = useRef<HTMLDivElement>(null);
   const openRouterPanelRef = useRef<HTMLDivElement>(null);
   const peerPopoverRef = useRef<HTMLDivElement>(null);
@@ -932,6 +1063,15 @@ export default function ChatWorkspace({
     icon: badge.icon,
     title: badge.tip,
   }));
+
+  const getLlamaCppLaunchProfile = (model: ModelRecord): LlamaCppLaunchProfileEvent | null => {
+    if (model.provider_type !== 'llama_cpp' && !isBitNet(model.model_name)) return null;
+    for (const key of modelIdentityKeys(model)) {
+      const profile = llamaCppLaunchProfiles[key];
+      if (profile) return profile;
+    }
+    return null;
+  };
 
   // `activeModelIds` is the deduped union of selected local, online API, and peer models.
   const activeModelIds: string[] = (() => {
@@ -1341,6 +1481,20 @@ export default function ChatWorkspace({
       }
     );
 
+    const launchProfileP = listen<LlamaCppLaunchProfileEvent>(
+      'bitnet:launch_profile',
+      (e) => {
+        const profile = e.payload;
+        const keys = llamaCppProfileKeys(profile);
+        if (keys.length === 0) return;
+        setLlamaCppLaunchProfiles(prev => {
+          const next = { ...prev };
+          for (const key of keys) next[key] = profile;
+          return next;
+        });
+      }
+    );
+
     return () => {
       activatedP.then(fn => fn());
       downloadsCompleteP.then(fn => fn());
@@ -1348,6 +1502,7 @@ export default function ChatWorkspace({
       replacedP.then(fn => fn());
       cppWarnP.then(fn => fn());
       cppExceedP.then(fn => fn());
+      launchProfileP.then(fn => fn());
     };
   }, []);
 
@@ -3914,6 +4069,7 @@ export default function ChatWorkspace({
               const isVideo = m.source_class === 'local_video';
               const isQualityOpen = videoQualityOpenId === m.id;
               const role = chainMode && !isVideo ? (chainRoles[m.id] ?? 'respond') : null;
+              const llamaCppProfile = getLlamaCppLaunchProfile(m);
               return (
                 <span key={m.id} className={`model-pill model-pill--${srcKey}${isVideo ? ' model-pill--video' : ''}${m.id === spokespersonModelId ? ' model-pill--spokesperson' : ''}`}>
                   <span className="model-pill-source">{srcLabel}</span>
@@ -3921,6 +4077,14 @@ export default function ChatWorkspace({
                     <span className="model-pill-spokesperson-badge" title="Voice Spokesperson — synthesizes all Chat responses and speaks back to you">🎤 Spokesperson</span>
                   )}
                   {m.display_name}
+                  {llamaCppProfile && (
+                    <span
+                      className={`model-pill-load model-pill-load--${llamaCppProfile.load_lane}`}
+                      title={llamaCppLaneTitle(llamaCppProfile)}
+                    >
+                      {llamaCppLaneLabel(llamaCppProfile)}
+                    </span>
+                  )}
                   {role && (
                     <button
                       className="model-pill-chain-role"
@@ -3958,6 +4122,22 @@ export default function ChatWorkspace({
                 </span>
               );
             })}
+            {activeModels.some(m => m.provider_type === 'llama_cpp' || isBitNet(m.model_name)) && (
+              <label className="model-pill-load-pref" title="Controls how More AI asks llama.cpp models to load on the next start or model switch.">
+                <span>Load</span>
+                <select
+                  value={llamaCppLoadPreference}
+                  onChange={e => handleLlamaCppLoadPreferenceChange(e.target.value as LlamaCppLoadPreference)}
+                  disabled={isExecuting}
+                >
+                  {LLAMA_CPP_LOAD_PREFERENCE_OPTIONS.map(option => (
+                    <option key={option.value} value={option.value} title={option.title}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {/* Swarm active badge */}
             {activeSwarmName && !swarmModified && (
               <span style={{ fontSize: 11, color: 'var(--color-success)', alignSelf: 'center', marginLeft: 6, fontWeight: 600 }}>

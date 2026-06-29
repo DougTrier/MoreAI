@@ -1712,6 +1712,13 @@
 }
 .bee-vex__q { background: rgba(255,255,255,0.02); }
 .bee-vex__a { background: rgba(249,115,22,0.04); }
+.bee-vex--system .bee-vex__q,
+.bee-vex--system .bee-vex__a {
+  background: rgba(246,173,85,0.08);
+}
+.bee-vex--system .bee-vex__a {
+  border-left: 2px solid rgba(246,173,85,0.55);
+}
 
 .bee-vex__role {
   font-size: 0.60rem;

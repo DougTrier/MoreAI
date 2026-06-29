@@ -766,6 +766,70 @@
   align-self: center;
 }
 
+.model-pill-load {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.35;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.10);
+  color: #cbd5e1;
+}
+
+.model-pill-load--gpu {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.14);
+  color: #34d399;
+}
+
+.model-pill-load--hybrid {
+  border-color: rgba(251, 191, 36, 0.50);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fbbf24;
+}
+
+.model-pill-load--cpu {
+  border-color: rgba(248, 113, 113, 0.48);
+  background: rgba(248, 113, 113, 0.13);
+  color: #fca5a5;
+}
+
+.model-pill-load-pref {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 18px;
+  border: 1px solid rgba(99, 102, 241, 0.32);
+  background: rgba(99, 102, 241, 0.10);
+  color: #c7d2fe;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.model-pill-load-pref select {
+  min-width: 92px;
+  background: rgba(5, 8, 22, 0.88);
+  border: 1px solid rgba(99, 102, 241, 0.45);
+  border-radius: 8px;
+  color: #e0e7ff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 20px 2px 6px;
+  outline: none;
+}
+
+.model-pill-load-pref select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .model-pill-remove {
   background: rgba(248, 113, 113, 0.10);
   border: 1px solid rgba(248, 113, 113, 0.30);

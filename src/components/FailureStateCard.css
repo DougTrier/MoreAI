@@ -18,6 +18,11 @@
   background: rgba(251, 191, 36, 0.07);
 }
 
+.failure-card--loading {
+  border-color: rgba(59, 130, 246, 0.42);
+  background: rgba(59, 130, 246, 0.07);
+}
+
 .failure-card--network {
   border-color: rgba(251, 191, 36, 0.4);
   background: rgba(251, 191, 36, 0.09);
@@ -65,6 +70,11 @@
 .failure-card--server_error .failure-card-icon {
   background: rgba(251, 191, 36, 0.2);
   color: var(--color-warning);
+}
+
+.failure-card--loading .failure-card-icon {
+  background: rgba(59, 130, 246, 0.18);
+  color: #93c5fd;
 }
 
 .failure-card--rate_limit .failure-card-icon {
@@ -151,4 +161,3 @@
   border-color: var(--color-accent);
   color: #fff;
 }
-

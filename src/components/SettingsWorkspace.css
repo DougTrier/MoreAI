@@ -134,6 +134,29 @@
   margin: 0 !important;
 }
 
+.settings-local-llm .local-llm-runtime-grid {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(360px, 1fr) minmax(360px, 1fr);
+  gap: 20px;
+  align-items: start;
+  width: 100%;
+}
+
+.settings-local-llm .local-llm-runtime-column {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.settings-local-llm .local-llm-runtime-column > .gov-card,
+.settings-local-llm .local-llm-runtime-column > .bnb-container {
+  max-width: none !important;
+  width: 100%;
+  margin: 0 !important;
+}
+
 .settings-local-llm .gov-card {
   max-width: none !important;
   border-radius: 10px;
@@ -311,6 +334,24 @@
   color: var(--color-warning);
   font-size: 12px;
   line-height: 1.45;
+}
+
+.settings-local-llm .local-model-setup-status {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(96, 165, 250, 0.24);
+  border-radius: 8px;
+  background: rgba(59, 130, 246, 0.08);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.settings-local-llm .local-model-setup-status--error {
+  border-color: rgba(248, 113, 113, 0.34);
+  background: rgba(248, 113, 113, 0.09);
+  color: var(--color-text-primary);
 }
 
 .settings-local-llm .local-model-mode-toggle {
@@ -542,6 +583,7 @@
 
 @media (max-width: 1280px) {
   .settings-local-llm,
+  .settings-local-llm .local-llm-runtime-grid,
   .settings-local-llm .model-downloader,
   .settings-local-llm [data-testid="model-setup-recommendations"] {
     grid-template-columns: 1fr !important;
@@ -974,6 +1016,17 @@
   background: linear-gradient(90deg, var(--color-accent), #8b5cf6);
   border-radius: 2px;
   transition: width 0.3s ease;
+}
+
+.pull-progress-bar-fill--indeterminate {
+  min-width: 30%;
+  background: linear-gradient(90deg, transparent, var(--color-accent), #8b5cf6, transparent);
+  animation: pullProgressIndeterminate 1.15s ease-in-out infinite;
+}
+
+@keyframes pullProgressIndeterminate {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(330%); }
 }
 
 .pull-progress-status {

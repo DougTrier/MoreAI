@@ -40,7 +40,7 @@ export default defineConfig({
       ...noMoneyEnv,
     },
     url: 'http://localhost:1420',
-    reuseExistingServer: false,
+    reuseExistingServer: process.env.MORE_AI_REUSE_EXISTING_SERVER === '1',
     timeout: 120 * 1000,
   },
 });

@@ -91,6 +91,18 @@ test.describe('Automated UI Regression Expansion', () => {
     await expect(page.getByTestId('model-setup-center')).toBeVisible();
     const localLlmWidth = await page.getByTestId('settings-local-llm').evaluate(el => el.getBoundingClientRect().width);
     expect(localLlmWidth).toBeGreaterThan(900);
+    const runtimeGrid = page.getByTestId('local-llm-runtime-grid');
+    await expect(runtimeGrid).toBeVisible();
+    const runtimeColumnBoxes = await page
+      .locator('[data-testid="local-llm-runtime-grid"] > .local-llm-runtime-column')
+      .evaluateAll(els => els.map(el => {
+        const rect = el.getBoundingClientRect();
+        return { y: rect.y, width: rect.width };
+      }));
+    expect(runtimeColumnBoxes).toHaveLength(2);
+    expect(Math.abs(runtimeColumnBoxes[0].y - runtimeColumnBoxes[1].y)).toBeLessThan(4);
+    expect(runtimeColumnBoxes[0].width).toBeGreaterThan(300);
+    expect(runtimeColumnBoxes[1].width).toBeGreaterThan(300);
 
     await page.locator('.app-cat-pill', { hasText: 'AI Colosseum' }).first().click();
     await expect(page.getByText('Put your AI agents to the test - see which ones think, adapt, and win under real pressure')).toBeVisible({ timeout: 5000 });
