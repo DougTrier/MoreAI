@@ -94,7 +94,7 @@ test.describe('IDE local/API model routing matrix', () => {
       conductorId: null,
     });
 
-    await expect(page.getByTestId('ide-routing-note')).toContainText(/Agent Mode uses one primary tool agent/i);
+    await expect(page.getByTestId('ide-routing-note')).toContainText(/Agent Mode uses one primary Printed Tool Fallback/i);
     await expect(page.getByTestId('ide-routing-note')).toContainText(/Other selected models run as Chat Coding companions/i);
     await expect(page.getByTestId('ide-routing-note')).toContainText(/Use Conductor to run a coordinated multi-tool-agent swarm/i);
 
@@ -194,7 +194,7 @@ test.describe('IDE local/API model routing matrix', () => {
       conductorId: null,
     });
 
-    await expect(page.getByTestId('ide-routing-note')).toContainText(/DeepSeek V4 Flash.*Primary Tool Agent/i);
+    await expect(page.getByTestId('ide-routing-note')).toContainText(/DeepSeek V4 Flash.*Primary Printed Tool Fallback/i);
     await expect(page.getByTestId('ide-routing-note')).toContainText(/Chat Only Review Model.*Chat Coding Companion/i);
 
     await page.locator('.ide-prompt-textarea').fill('[routing-matrix-chat-only-first] inspect one file without writing');
@@ -289,8 +289,8 @@ test.describe('IDE local/API model routing matrix', () => {
     await expect(page.getByTestId('ide-routing-note')).toContainText(/Local Llama/i);
     await expect(page.getByTestId('ide-routing-note')).toContainText(/DeepSeek V4 Flash/i);
 
-    await page.locator('.ide-prompt-textarea').fill('[routing-matrix-conductor] coordinate local and API workers on a tiny audit');
-    await page.locator('aside.ide-prompt-panel button', { hasText: /^Send$/ }).last().click();
+    await page.locator('.ide-agent-console .ide-prompt-textarea').fill('[routing-matrix-conductor] coordinate local and API workers on a tiny audit');
+    await page.getByRole('button', { name: /Send Conductor prompt/i }).last().click();
 
     await latestInvoke(page, 'execute_conductor_session');
     const call = await page.evaluate(() => {

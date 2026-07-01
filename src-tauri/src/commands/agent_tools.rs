@@ -9,9 +9,17 @@
 //!   read_file(path)                        read a workspace file (50 KB cap)
 //!   list_dir(path?)                        list directory contents
 //!   grep(pattern, path?, glob?, max?)      regex search across workspace
+//!   media_capability_status()             report IDE media generation limits
+//!   verify_image_file(path)                inspect image metadata and preview readiness
 //!
 //! TOOLS (opt-in via allow_write / allow_terminal):
 //!   write_file(path, content)              create or overwrite a file
+//!   rename_file(from_path, new_name)       rename a workspace file/folder
+//!   move_file(from_path, to_path)          move a workspace file/folder
+//!   copy_file(from_path, to_path)          copy a workspace file
+//!   delete_file(path)                      delete a workspace file/folder
+//!   create_folder(path)                    create a workspace folder
+//!   delete_folder(path)                    delete a workspace folder
 //!   run_command(command, working_dir?)     run a shell command
 //!
 //! PROVIDER SUPPORT:
@@ -54,6 +62,12 @@ const DEFAULT_MAX_TURNS: u32 = 500; // default budget per loop run
 const HARD_MAX_TURNS: u32 = 5_000; // absolute ceiling — prevents infinite loops
 const MAX_DIFF_OUTPUT: usize = 30_000; // 30 KB cap for git diff output
 const MAX_DIAG_OUTPUT: usize = 20_000; // 20 KB cap for compiler diagnostics
+const MAX_HTML_VERIFY_BYTES: u64 = 2_000_000; // 2 MB cap for static render verification
+const MAX_IMAGE_VERIFY_BYTES: u64 = 50_000_000; // 50 MB cap for image metadata verification
+const MAX_SVG_VERIFY_BYTES: u64 = 5_000_000; // 5 MB cap for SVG text inspection
+const IDE_PREVIEW_BLOCKED_PORTS: &[u16] = &[
+    1420, 7861, 7862, 7864, 7865, 7866, 7867, 7868, 7869, 7873, 7874, 7875, 7877, 11434, 11435,
+];
 const DIAG_TIMEOUT_SECS: u64 = 90; // max seconds for cargo check / tsc
 const MAX_AGENT_NOTES: usize = 50; // max session notes via agent_note
 const DEFAULT_GOVERNANCE_READ_FILE: &str = "governance/README.md";
@@ -68,6 +82,16 @@ const CORE_CODING_TOOLS: &[&str] = &[
     "search_index",
     "outline_file",
     "get_diagnostics",
+    "media_capability_status",
+    "verify_html_render",
+    "verify_image_file",
+    "verify_viewport_screenshot",
+    "rename_file",
+    "move_file",
+    "copy_file",
+    "delete_file",
+    "create_folder",
+    "delete_folder",
     "run_command",
     "webview_navigate",
     "webview_get_content",
@@ -164,6 +188,347 @@ fn format_governed_command_output(stdout: BoundedPipeOutput, stderr: BoundedPipe
     result
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GovernedCommandShellMode {
+    Auto,
+    Cmd,
+    PowerShell,
+    Sh,
+    Direct,
+}
+
+impl GovernedCommandShellMode {
+    fn parse(raw: Option<&str>) -> Result<Self, String> {
+        let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(Self::Auto);
+        };
+        match raw.to_ascii_lowercase().as_str() {
+            "auto" | "shell" => Ok(Self::Auto),
+            "cmd" | "cmd.exe" => Ok(Self::Cmd),
+            "powershell" | "powershell.exe" | "pwsh" => Ok(Self::PowerShell),
+            "sh" | "bash" => Ok(Self::Sh),
+            "direct" | "exec" | "executable" => Ok(Self::Direct),
+            _ => Err(format!(
+                "run_command: unknown shell mode '{raw}'. Use auto, direct, powershell, cmd, or sh."
+            )),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Auto => {
+                if cfg!(target_os = "windows") {
+                    "cmd"
+                } else {
+                    "sh"
+                }
+            }
+            Self::Cmd => "cmd",
+            Self::PowerShell => "powershell",
+            Self::Sh => "sh",
+            Self::Direct => "direct",
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct GovernedCommandRunResult {
+    command: String,
+    working_dir: String,
+    shell_mode: String,
+    stdout: String,
+    stderr: String,
+    combined_output: String,
+    exit_code: Option<i32>,
+    status: String,
+    duration_ms: u128,
+    truncated: bool,
+    timed_out: bool,
+    cancelled: bool,
+    refused_by_policy: bool,
+}
+
+impl GovernedCommandRunResult {
+    fn succeeded(&self) -> bool {
+        self.status == "ok" && self.exit_code == Some(0)
+    }
+
+    fn to_tool_output(&self) -> String {
+        serde_json::to_string_pretty(self)
+            .unwrap_or_else(|_| format!("run_command {} after {}ms", self.status, self.duration_ms))
+    }
+}
+
+fn decode_bounded_command_output(
+    stdout: BoundedPipeOutput,
+    stderr: BoundedPipeOutput,
+) -> (String, String, String, bool) {
+    let stdout_text = String::from_utf8_lossy(&stdout.bytes).into_owned();
+    let stderr_text = String::from_utf8_lossy(&stderr.bytes).into_owned();
+    let truncated = stdout.truncated || stderr.truncated;
+    let combined = format_governed_command_output(stdout, stderr);
+    (stdout_text, stderr_text, combined, truncated)
+}
+
+fn command_uses_shell_control(command: &str) -> bool {
+    ["&&", "||", "|", ";", ">", "<"]
+        .iter()
+        .any(|op| command.contains(op))
+}
+
+fn shell_control_refusal(command: &str, working_dir: &std::path::Path) -> GovernedCommandRunResult {
+    GovernedCommandRunResult {
+        command: command.to_string(),
+        working_dir: working_dir.display().to_string(),
+        shell_mode: "auto".to_string(),
+        stdout: String::new(),
+        stderr: "run_command refused before execution: shell control operators require an explicit shell mode.".to_string(),
+        combined_output: "run_command refused before execution: this command uses shell control operators such as &&, ||, |, ;, >, or <. Split it into one tool call per command, or set shell to 'powershell', 'cmd', or 'sh' when a shell pipeline is intentional.".to_string(),
+        exit_code: None,
+        status: "refused".to_string(),
+        duration_ms: 0,
+        truncated: false,
+        timed_out: false,
+        cancelled: false,
+        refused_by_policy: true,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DirectCommandParts {
+    executable: String,
+    args: Vec<String>,
+}
+
+fn quote_command_arg_for_display(arg: &str) -> String {
+    if arg.is_empty()
+        || arg
+            .chars()
+            .any(|ch| ch.is_whitespace() || matches!(ch, '"' | '\''))
+    {
+        format!("\"{}\"", arg.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        arg.to_string()
+    }
+}
+
+fn format_command_for_display(command: &str, args: &[String]) -> String {
+    if args.is_empty() {
+        command.to_string()
+    } else {
+        let mut parts = Vec::with_capacity(args.len() + 1);
+        parts.push(quote_command_arg_for_display(command));
+        parts.extend(args.iter().map(|arg| quote_command_arg_for_display(arg)));
+        parts.join(" ")
+    }
+}
+
+fn parse_direct_command_line(command: &str) -> Result<DirectCommandParts, String> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut token = String::new();
+    let mut token_started = false;
+    let mut quote: Option<char> = None;
+    let mut chars = command.trim().chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if let Some(active_quote) = quote {
+            if ch == active_quote {
+                quote = None;
+                token_started = true;
+                continue;
+            }
+            if active_quote == '"' && ch == '\\' {
+                if let Some(next) = chars.peek().copied() {
+                    if matches!(next, '"' | '\\') {
+                        token.push(next);
+                        chars.next();
+                        token_started = true;
+                        continue;
+                    }
+                }
+            }
+            token.push(ch);
+            token_started = true;
+            continue;
+        }
+
+        if ch.is_whitespace() {
+            if token_started {
+                parts.push(std::mem::take(&mut token));
+                token_started = false;
+            }
+        } else if matches!(ch, '"' | '\'') {
+            quote = Some(ch);
+            token_started = true;
+        } else {
+            token.push(ch);
+            token_started = true;
+        }
+    }
+
+    if let Some(active_quote) = quote {
+        return Err(format!(
+            "run_command direct mode has an unterminated {active_quote} quoted argument."
+        ));
+    }
+
+    if token_started {
+        parts.push(token);
+    }
+    if parts.is_empty() {
+        return Err("run_command direct mode requires an executable.".to_string());
+    }
+
+    let executable = parts.remove(0);
+    Ok(DirectCommandParts {
+        executable,
+        args: parts,
+    })
+}
+
+fn direct_command_parts(command: &str, args: &[String]) -> Result<DirectCommandParts, String> {
+    let executable = command.trim();
+    if executable.is_empty() {
+        return Err(
+            "run_command direct mode requires command to be the executable path or name."
+                .to_string(),
+        );
+    }
+    if args.is_empty() && executable.chars().any(char::is_whitespace) {
+        parse_direct_command_line(executable)
+    } else {
+        Ok(DirectCommandParts {
+            executable: executable.to_string(),
+            args: args.to_vec(),
+        })
+    }
+}
+
+fn is_git_executable_name(executable: &str) -> bool {
+    let file_name = std::path::Path::new(executable)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(executable)
+        .to_ascii_lowercase();
+    file_name == "git" || file_name == "git.exe"
+}
+
+fn resolve_run_command_executable(executable: &str) -> String {
+    if is_git_executable_name(executable) {
+        resolve_git_executable()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_else(|| executable.to_string())
+    } else {
+        executable.to_string()
+    }
+}
+
+fn auto_direct_git_parts(command: &str) -> Result<Option<DirectCommandParts>, String> {
+    let trimmed = command.trim();
+    let first = trimmed
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches('"')
+        .trim_matches('\'');
+    if !is_git_executable_name(first) {
+        return Ok(None);
+    }
+    let parsed = parse_direct_command_line(trimmed)?;
+    if is_git_executable_name(&parsed.executable) {
+        Ok(Some(parsed))
+    } else {
+        Ok(None)
+    }
+}
+
+fn build_direct_command_process(
+    parts: DirectCommandParts,
+) -> Result<tokio::process::Command, String> {
+    if command_uses_shell_control(&parts.executable) {
+        return Err("run_command direct mode does not accept shell control operators in the executable. Use shell='powershell', 'cmd', or 'sh' for intentional shell syntax.".to_string());
+    }
+    let executable = resolve_run_command_executable(&parts.executable);
+    let mut command_process = tokio::process::Command::new(executable);
+    command_process.args(parts.args);
+    Ok(command_process)
+}
+
+fn build_governed_command_process(
+    mode: GovernedCommandShellMode,
+    command: &str,
+    args: &[String],
+) -> Result<(tokio::process::Command, String), String> {
+    let mut process = match mode {
+        GovernedCommandShellMode::Auto => {
+            if let Some(parts) = auto_direct_git_parts(command)? {
+                build_direct_command_process(parts)?
+            } else if cfg!(target_os = "windows") {
+                let mut command_process = tokio::process::Command::new("cmd");
+                command_process.args(["/C", command]);
+                command_process
+            } else {
+                let mut command_process = tokio::process::Command::new("sh");
+                command_process.args(["-c", command]);
+                command_process
+            }
+        }
+        GovernedCommandShellMode::Cmd => {
+            let mut command_process = tokio::process::Command::new("cmd");
+            command_process.args(["/C", command]);
+            command_process
+        }
+        GovernedCommandShellMode::PowerShell => {
+            let executable = if cfg!(target_os = "windows") {
+                "powershell"
+            } else {
+                "pwsh"
+            };
+            let mut command_process = tokio::process::Command::new(executable);
+            if cfg!(target_os = "windows") {
+                // Use -EncodedCommand (UTF-16LE base64) to avoid shell quoting issues
+                // with node -e, python -c, nested quotes, and paths with spaces.
+                let utf16: Vec<u8> = command
+                    .encode_utf16()
+                    .flat_map(|c| c.to_le_bytes())
+                    .collect();
+                use base64::Engine as _;
+                let encoded = base64::engine::general_purpose::STANDARD.encode(&utf16);
+                command_process.args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-NonInteractive",
+                    "-EncodedCommand",
+                    &encoded,
+                ]);
+            } else {
+                command_process.args(["-NoProfile", "-Command", command]);
+            }
+            command_process
+        }
+        GovernedCommandShellMode::Sh => {
+            let mut command_process = tokio::process::Command::new("sh");
+            command_process.args(["-c", command]);
+            command_process
+        }
+        GovernedCommandShellMode::Direct => {
+            if command_uses_shell_control(command) {
+                return Err("run_command direct mode does not accept shell control operators in the executable. Use shell='powershell', 'cmd', or 'sh' for intentional shell syntax.".to_string());
+            }
+            build_direct_command_process(direct_command_parts(command, args)?)?
+        }
+    };
+    crate::commands::process_utils::hide_window_tokio(&mut process);
+    let label =
+        if mode == GovernedCommandShellMode::Auto && auto_direct_git_parts(command)?.is_some() {
+            "direct"
+        } else {
+            mode.label()
+        };
+    Ok((process, label.to_string()))
+}
+
 #[derive(Clone)]
 struct GovernedCommandProgress {
     app: AppHandle,
@@ -224,21 +589,20 @@ async fn stop_governed_command_heartbeat(
 
 async fn run_governed_command(
     command: &str,
+    shell_mode: GovernedCommandShellMode,
+    args: &[String],
     working_dir: &std::path::Path,
     max_duration: std::time::Duration,
     cancel_flag: Arc<AtomicBool>,
     progress: Option<GovernedCommandProgress>,
-) -> Result<String, String> {
-    let mut process = if cfg!(target_os = "windows") {
-        let mut command_process = tokio::process::Command::new("cmd");
-        command_process.args(["/C", command]);
-        command_process
-    } else {
-        let mut command_process = tokio::process::Command::new("sh");
-        command_process.args(["-c", command]);
-        command_process
-    };
-    crate::commands::process_utils::hide_window_tokio(&mut process);
+) -> Result<GovernedCommandRunResult, String> {
+    let display_command = format_command_for_display(command, args);
+    if shell_mode == GovernedCommandShellMode::Auto && command_uses_shell_control(command) {
+        return Ok(shell_control_refusal(command, working_dir));
+    }
+    let started_at = std::time::Instant::now();
+    let (mut process, shell_mode_label) =
+        build_governed_command_process(shell_mode, command, args)?;
     let mut child = process
         .current_dir(working_dir)
         .stdout(std::process::Stdio::piped())
@@ -280,14 +644,28 @@ async fn run_governed_command(
             stop_governed_command_heartbeat(&mut heartbeat).await;
             let stdout = collect_pipe_output(stdout_reader, "stdout").await?;
             let stderr = collect_pipe_output(stderr_reader, "stderr").await?;
-            let output = format_governed_command_output(stdout, stderr);
-            if status.success() {
-                Ok(output)
-            } else {
-                Err(format!(
-                    "run_command exited with status {status}.\n{output}"
-                ))
-            }
+            let (stdout, stderr, combined_output, truncated) =
+                decode_bounded_command_output(stdout, stderr);
+            let exit_code = status.code();
+            Ok(GovernedCommandRunResult {
+                command: display_command,
+                working_dir: working_dir.display().to_string(),
+                shell_mode: shell_mode_label,
+                stdout,
+                stderr,
+                combined_output,
+                exit_code,
+                status: if status.success() {
+                    "ok".to_string()
+                } else {
+                    "exit_error".to_string()
+                },
+                duration_ms: started_at.elapsed().as_millis(),
+                truncated,
+                timed_out: false,
+                cancelled: false,
+                refused_by_policy: false,
+            })
         }
         Completion::Exited(Err(error)) => {
             stop_governed_command_heartbeat(&mut heartbeat).await;
@@ -300,12 +678,42 @@ async fn run_governed_command(
             }
             let _ = child.kill().await;
             let _ = child.wait().await;
-            let _ = collect_pipe_output(stdout_reader, "stdout").await;
-            let _ = collect_pipe_output(stderr_reader, "stderr").await;
-            Err(format!(
-                "run_command timed out after {}s.",
-                max_duration.as_secs()
-            ))
+            let stdout = collect_pipe_output(stdout_reader, "stdout")
+                .await
+                .unwrap_or(BoundedPipeOutput {
+                    bytes: Vec::new(),
+                    truncated: false,
+                });
+            let stderr = collect_pipe_output(stderr_reader, "stderr")
+                .await
+                .unwrap_or(BoundedPipeOutput {
+                    bytes: Vec::new(),
+                    truncated: false,
+                });
+            let (stdout, stderr, mut combined_output, truncated) =
+                decode_bounded_command_output(stdout, stderr);
+            let timeout_message =
+                format!("run_command timed out after {}s.", max_duration.as_secs());
+            if combined_output == "(no output)" {
+                combined_output = timeout_message.clone();
+            } else {
+                combined_output = format!("{timeout_message}\n{combined_output}");
+            }
+            Ok(GovernedCommandRunResult {
+                command: display_command,
+                working_dir: working_dir.display().to_string(),
+                shell_mode: shell_mode_label,
+                stdout,
+                stderr,
+                combined_output,
+                exit_code: None,
+                status: "timeout".to_string(),
+                duration_ms: started_at.elapsed().as_millis(),
+                truncated,
+                timed_out: true,
+                cancelled: false,
+                refused_by_policy: false,
+            })
         }
         Completion::Cancelled => {
             stop_governed_command_heartbeat(&mut heartbeat).await;
@@ -329,6 +737,9 @@ const PARALLEL_SAFE_TOOLS: &[&str] = &[
     "git_status",
     "git_diff",
     "get_diagnostics",
+    "media_capability_status",
+    "verify_html_render",
+    "verify_image_file",
     "list_dir",
     "search_index", // C1-3: reads workspace_index.json — pure read, no shared state
 ];
@@ -469,12 +880,70 @@ const WRITE_DENYLIST: &[&str] = &[
     ".github/",
     ".gitlab-ci.yml",
     ".circleci/",
-    // Package manifests — dependency injection risk
-    "package.json",
-    "Cargo.toml",
-    "pyproject.toml",
-    "requirements.txt",
 ];
+
+fn normalize_guard_path(rel: &str) -> String {
+    rel.trim()
+        .trim_start_matches("./")
+        .replace('\\', "/")
+        .to_lowercase()
+}
+
+fn protected_write_match(rel: &str) -> Option<&'static str> {
+    let rel_lower = normalize_guard_path(rel);
+    for denied in WRITE_DENYLIST {
+        let denied_lower = denied.to_lowercase();
+        if denied_lower.ends_with('/') {
+            let denied_no_slash = denied_lower.trim_end_matches('/');
+            if rel_lower == denied_no_slash
+                || rel_lower.starts_with(&denied_lower)
+                || rel_lower.contains(&format!("/{denied_lower}"))
+            {
+                return Some(*denied);
+            }
+        } else if rel_lower == denied_lower || rel_lower.ends_with(&format!("/{denied_lower}")) {
+            return Some(*denied);
+        }
+    }
+    None
+}
+
+fn check_agent_write_path(tool_name: &str, rel: &str) -> Result<(), String> {
+    if let Some(denied) = protected_write_match(rel) {
+        return Err(format!(
+            "{tool_name} blocked by governance policy: '{rel}' matches protected path '{denied}'. \
+             More AI blocks secrets, key databases, profile databases, governance files, and app security settings. \
+             Normal project manifests such as package.json, Cargo.toml, pyproject.toml, requirements.txt, and .gitignore are allowed."
+        ));
+    }
+    Ok(())
+}
+
+async fn append_agent_file_lifecycle_event(
+    pool: &sqlx::SqlitePool,
+    session_id: &str,
+    action: &str,
+    payload_ref: &str,
+    details: String,
+) {
+    let gov_hash = crate::commands::audit_chain::resolve_governance_hash(pool).await;
+    if let Err(e) = append_internal(
+        pool,
+        AppendEntryInput {
+            session_id: session_id.to_string(),
+            entry_type: format!("agent_{action}"),
+            payload: details,
+            payload_ref: payload_ref.to_string(),
+            payload_preview: None,
+            actor: "ide-agent".to_string(),
+            governance_hash: gov_hash,
+        },
+    )
+    .await
+    {
+        tracing::warn!(target: "agent_tools", "file lifecycle audit failed: {e}");
+    }
+}
 
 // ── Per-session message injection queue ──────────────────────────────────────
 
@@ -1073,6 +1542,8 @@ pub async fn cancel_agent_loop(
 #[derive(Serialize, Clone)]
 struct EvToolCall {
     session_id: String,
+    model_id: String,
+    model_name: String,
     call_id: String,
     tool_name: String,
     tool_input_json: String,
@@ -1081,6 +1552,8 @@ struct EvToolCall {
 #[derive(Serialize, Clone)]
 struct EvToolResult {
     session_id: String,
+    model_id: String,
+    model_name: String,
     call_id: String,
     result_preview: String,
     truncated: bool,
@@ -1090,12 +1563,16 @@ struct EvToolResult {
 #[derive(Serialize, Clone)]
 struct EvTextChunk {
     session_id: String,
+    model_id: String,
+    model_name: String,
     text: String,
 }
 
 #[derive(Serialize, Clone)]
 struct EvDone {
     session_id: String,
+    model_id: String,
+    model_name: String,
     tool_calls_made: u32,
     turns_made: u32,
     total_input_tokens: u64,
@@ -1154,6 +1631,9 @@ struct EvTurnStats {
     turn: u32,
     input_tokens: u64,
     output_tokens: u64,
+    duration_ms: u64,
+    time_to_first_token_ms: Option<u64>,
+    provider_context_tokens: Option<u64>,
     /// Total cumulative tokens across all turns so far
     total_input: u64,
     total_output: u64,
@@ -1162,6 +1642,8 @@ struct EvTurnStats {
 #[derive(Serialize, Clone)]
 struct EvError {
     session_id: String,
+    model_id: String,
+    model_name: String,
     message: String,
 }
 
@@ -1224,6 +1706,89 @@ pub enum PolicyDecision {
     RequireApproval { token: String, reason: String },
 }
 
+const SOURCE_CONTROL_MUTATING_GIT_SUBCOMMANDS: &[&str] = &[
+    "add", "commit", "push", "reset", "rebase", "clean", "restore", "checkout", "switch", "branch",
+    "tag", "remote",
+];
+
+fn token_is_git_invocation(token: &str) -> bool {
+    let token = token
+        .trim_matches(|c: char| {
+            c == '"'
+                || c == '\''
+                || c == '`'
+                || c == '&'
+                || c == '('
+                || c == ')'
+                || c == '['
+                || c == ']'
+                || c == ','
+        })
+        .trim();
+    if token == "git" || token == "git.exe" {
+        return true;
+    }
+    let base = token.rsplit(['\\', '/']).next().unwrap_or(token).trim();
+    base == "git" || base == "git.exe"
+}
+
+fn git_source_control_mutation_reason(command: &str) -> Option<String> {
+    let normalized = command.trim().to_ascii_lowercase();
+    if normalized.is_empty() {
+        return None;
+    }
+
+    let tokens: Vec<&str> = normalized.split_whitespace().collect();
+    for (idx, token) in tokens.iter().enumerate() {
+        if !token_is_git_invocation(token) {
+            continue;
+        }
+        let mut cursor = idx + 1;
+        while cursor < tokens.len() {
+            let next = tokens[cursor]
+                .trim_matches(|c: char| c == '"' || c == '\'' || c == '`' || c == ',' || c == ';');
+            if next.is_empty() {
+                cursor += 1;
+                continue;
+            }
+            if matches!(
+                next,
+                "-c" | "--git-dir" | "--work-tree" | "--namespace" | "-C"
+            ) {
+                cursor += 2;
+                continue;
+            }
+            if next.starts_with('-') {
+                cursor += 1;
+                continue;
+            }
+            if SOURCE_CONTROL_MUTATING_GIT_SUBCOMMANDS.contains(&next) {
+                return Some(format!(
+                    "git {next} changes source control state and requires explicit user approval"
+                ));
+            }
+            break;
+        }
+    }
+
+    let stripped = normalized
+        .replace('"', "")
+        .replace('\'', "")
+        .replace('`', "");
+    for subcommand in SOURCE_CONTROL_MUTATING_GIT_SUBCOMMANDS {
+        if stripped.contains(&format!("git {subcommand}"))
+            || stripped.contains(&format!("git.exe {subcommand}"))
+            || stripped.contains(&format!("\\git.exe {subcommand}"))
+            || stripped.contains(&format!("/git.exe {subcommand}"))
+        {
+            return Some(format!(
+                "git {subcommand} changes source control state and requires explicit user approval"
+            ));
+        }
+    }
+    None
+}
+
 /// Evaluate the command against the `agent_command_policies` table in `more_ai.db`.
 /// Matching algorithm:
 ///   1. Load all rows from the table.
@@ -1235,6 +1800,12 @@ pub enum PolicyDecision {
 ///   4. If no row matches at all → default Deny (fail-safe).
 async fn evaluate_command_policy(pool: &sqlx::SqlitePool, command: &str) -> PolicyDecision {
     let cmd_lower = command.trim().to_lowercase();
+    if let Some(reason) = git_source_control_mutation_reason(&cmd_lower) {
+        return PolicyDecision::RequireApproval {
+            token: uuid::Uuid::new_v4().to_string(),
+            reason,
+        };
+    }
 
     let rows = sqlx::query!(
         "SELECT command_pattern, action, reason, audit_chain FROM agent_command_policies ORDER BY created_at ASC"
@@ -1254,6 +1825,7 @@ async fn evaluate_command_policy(pool: &sqlx::SqlitePool, command: &str) -> Poli
 
     // Score each pattern against the command
     let mut best_score: i32 = -1;
+    let mut best_pattern_len: i32 = -1;
     let mut best_action = String::new();
     let mut best_reason = String::new();
 
@@ -1287,8 +1859,13 @@ async fn evaluate_command_policy(pool: &sqlx::SqlitePool, command: &str) -> Poli
             }
         };
 
-        if score > best_score {
+        // Prefer longer patterns on score ties (more-specific wins over broad wildcard).
+        let pattern_len = pattern.len() as i32;
+        let is_strictly_better =
+            score > best_score || (score == best_score && pattern_len > best_pattern_len);
+        if is_strictly_better {
             best_score = score;
+            best_pattern_len = pattern_len;
             best_action = row.action.clone();
             best_reason = row.reason.clone();
         }
@@ -1332,6 +1909,7 @@ pub struct AgentLoopInput {
     pub history: Option<Vec<HistoryMsg>>,
     pub allow_write: Option<bool>,
     pub allow_terminal: Option<bool>,
+    pub auto_approve_commands: Option<bool>,
     pub max_tool_calls: Option<u32>,
     /// Full message array from a prior run — enables Stop → continue without losing context.
     /// When supplied, the loop seeds from this instead of building fresh from `history`.
@@ -1377,6 +1955,7 @@ struct SubagentRuntime<'a> {
     delegation_depth: u32,
     max_delegation_depth: u32,
     subagent_model_ids: Vec<String>,
+    auto_approve_commands: bool,
     per_file_confirm: bool,
     max_tool_calls: u32,
 }
@@ -1688,6 +2267,163 @@ fn prune_old_tool_results(messages: &mut Vec<serde_json::Value>, keep_recent: us
 
 /// Returns the max output tokens to request for a given model.
 /// Prevents truncation on models that support long output (e.g. Claude 4 → 64K).
+fn latest_user_message_excerpt(messages: &[serde_json::Value]) -> String {
+    for msg in messages.iter().rev() {
+        if msg.get("role").and_then(|r| r.as_str()) != Some("user") {
+            continue;
+        }
+
+        if let Some(content) = msg.get("content").and_then(|c| c.as_str()) {
+            let trimmed = content.trim();
+            if !trimmed.is_empty() {
+                return crate::text_utils::truncate_chars(trimmed, 600).to_string();
+            }
+        }
+
+        if let Some(items) = msg.get("content").and_then(|c| c.as_array()) {
+            let mut text_parts = Vec::new();
+            for item in items {
+                if item.get("type").and_then(|t| t.as_str()) == Some("text") {
+                    if let Some(text) = item.get("text").and_then(|t| t.as_str()) {
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            text_parts.push(trimmed.to_string());
+                        }
+                    }
+                }
+            }
+            let combined = text_parts.join("\n");
+            if !combined.trim().is_empty() {
+                return crate::text_utils::truncate_chars(combined.trim(), 600).to_string();
+            }
+        }
+    }
+
+    "No recent user prompt found in retained context.".to_string()
+}
+
+fn summarize_paths_for_checkpoint(paths: &[String], limit: usize) -> String {
+    if paths.is_empty() {
+        return "none".to_string();
+    }
+
+    let mut unique: Vec<String> = paths.iter().filter(|p| !p.is_empty()).cloned().collect();
+    unique.sort();
+    unique.dedup();
+    if unique.is_empty() {
+        return "none".to_string();
+    }
+
+    let shown = unique
+        .iter()
+        .take(limit)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let hidden = unique.len().saturating_sub(limit);
+    if hidden == 0 {
+        shown
+    } else {
+        format!("{shown} (+{hidden} more)")
+    }
+}
+
+fn build_rolling_context_checkpoint_note(
+    session_id: &str,
+    turn: u32,
+    chars_before: usize,
+    chars_after: usize,
+    messages: &[serde_json::Value],
+    files_modified: &[String],
+    files_read: &std::collections::HashSet<String>,
+    agent_notes: &[String],
+) -> String {
+    let mut files_read_vec: Vec<String> = files_read.iter().cloned().collect();
+    files_read_vec.sort();
+
+    let latest_note = agent_notes
+        .last()
+        .map(|note| crate::text_utils::truncate_chars(note.trim(), 700).to_string())
+        .unwrap_or_else(|| "No explicit agent_note entries yet.".to_string());
+
+    format!(
+        concat!(
+            "## Rolling Context Checkpoint\n\n",
+            "- Session: `{session_id}`\n",
+            "- Turn: {turn}\n",
+            "- Context chars before prune: {chars_before}\n",
+            "- Context chars after prune: {chars_after}\n",
+            "- Latest retained user request: {latest_user_request}\n",
+            "- Files modified this session: {files_modified}\n",
+            "- Files read this session: {files_read}\n",
+            "- Latest agent note: {latest_note}\n\n",
+            "More AI pruned oversized tool output after this checkpoint. ",
+            "Use this note plus project memory before asking the model to continue."
+        ),
+        session_id = session_id,
+        turn = turn,
+        chars_before = chars_before,
+        chars_after = chars_after,
+        latest_user_request = latest_user_message_excerpt(messages),
+        files_modified = summarize_paths_for_checkpoint(files_modified, 12),
+        files_read = summarize_paths_for_checkpoint(&files_read_vec, 12),
+        latest_note = latest_note
+    )
+}
+
+fn persist_rolling_context_checkpoint(
+    workspace_path: String,
+    session_id: String,
+    note: String,
+    app: AppHandle,
+) {
+    tokio::spawn(async move {
+        let mut errors: Vec<String> = Vec::new();
+
+        agent_memory::store_working_memory_typed(&session_id, &note, "checkpoint").await;
+
+        let file_note = note.clone();
+        let file_result = tokio::task::spawn_blocking(move || -> Result<String, String> {
+            use std::io::Write as _;
+
+            let dir = std::path::Path::new(&workspace_path).join(".more_ai");
+            std::fs::create_dir_all(&dir)
+                .map_err(|err| format!("Cannot create rolling checkpoint folder: {err}"))?;
+            let path = dir.join("rolling_context_checkpoints.md");
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .map_err(|err| format!("Cannot open rolling checkpoint file: {err}"))?;
+            writeln!(file, "\n---\n{file_note}\n")
+                .map_err(|err| format!("Cannot append rolling checkpoint: {err}"))?;
+            Ok(path.to_string_lossy().to_string())
+        })
+        .await;
+
+        let checkpoint_path = match file_result {
+            Ok(Ok(path)) => Some(path),
+            Ok(Err(err)) => {
+                errors.push(format!("file: {err}"));
+                None
+            }
+            Err(err) => {
+                errors.push(format!("file task: {err}"));
+                None
+            }
+        };
+
+        let _ = app.emit(
+            "agent:rolling_context_checkpoint",
+            serde_json::json!({
+                "session_id": session_id,
+                "path": checkpoint_path,
+                "errors": errors,
+            }),
+        );
+    });
+}
+
 fn model_max_output_tokens(model_name: &str) -> u32 {
     let n = model_name.to_lowercase();
     // Claude 4 family and Claude 3.7 support 64 K output
@@ -1716,6 +2452,99 @@ fn model_max_output_tokens(model_name: &str) -> u32 {
 
 /// Load the workspace index and produce a compact Workspace Map block.
 /// Returns an empty string if the index hasn't been built yet.
+fn format_context_tokens(tokens: i64) -> String {
+    if tokens >= 1_000_000 {
+        format!("{:.1}M", tokens as f64 / 1_000_000.0)
+    } else if tokens >= 1_000 {
+        format!("{}K", (tokens + 999) / 1_000)
+    } else {
+        tokens.to_string()
+    }
+}
+
+fn default_context_window_tokens(provider_type: &str, model_name: &str) -> i64 {
+    let n = model_name.to_lowercase();
+    if n.contains("granite") {
+        8_192
+    } else if matches!(provider_type, "llama_cpp" | "bitnet" | "ollama") {
+        8_192
+    } else if n.contains("gpt-5")
+        || n.contains("gpt-4.1")
+        || n.contains("claude")
+        || n.contains("gemini")
+    {
+        128_000
+    } else {
+        8_192
+    }
+}
+
+fn build_agent_startup_capability_packet(
+    ws: &str,
+    model_name: &str,
+    provider_type: &str,
+    allow_write: bool,
+    allow_terminal: bool,
+    auto_approve_commands: bool,
+    per_file_confirm: bool,
+    allow_subagents: bool,
+    budget: u32,
+    max_tokens: u32,
+    max_context_tokens: Option<i64>,
+    effective_context_tokens: Option<i64>,
+) -> String {
+    let raw_context_window = max_context_tokens
+        .unwrap_or_else(|| default_context_window_tokens(provider_type, model_name));
+    let safe_context_budget = effective_context_tokens
+        .unwrap_or_else(|| ((raw_context_window as f64) * 0.85).round() as i64)
+        .max(1024);
+    let mut write_tools = "disabled".to_string();
+    if allow_write {
+        write_tools = "write_file, rename_file, move_file, copy_file, delete_file, create_folder, delete_folder".to_string();
+        if per_file_confirm {
+            write_tools.push_str(" (writes/deletes may require human confirmation)");
+        }
+    }
+    let run_tools = if allow_terminal {
+        "run_command enabled"
+    } else {
+        "run_command disabled"
+    };
+    let command_approval = if allow_terminal && auto_approve_commands {
+        "run_command policy prompts may be auto-approved by the UI for this run"
+    } else if allow_terminal {
+        "run_command policy prompts require human approval unless the UI changes during the run"
+    } else {
+        "run_command is unavailable for this run"
+    };
+    let subagent_tools = if allow_subagents {
+        "delegate_subagent enabled"
+    } else {
+        "delegate_subagent disabled"
+    };
+
+    format!(
+        "\n\n## Startup Capability Packet\n\
+         You are starting inside the More AI IDE.\n\
+         Workspace root: {ws}\n\
+         Model/runtime: {model_name} via {provider_type}\n\
+         Turn budget: {budget} tool turns maximum for this run.\n\
+         Output request budget: up to {max_tokens} tokens for each model response.\n\
+         Estimated context window: about {raw_ctx} tokens. Safe working budget before pruning/offload: about {safe_ctx} tokens.\n\
+         Always-available tools: list_dir, read_file, grep, search_index, semantic_search, outline_file, find_definition, find_references, get_hover, get_diagnostics, media_capability_status, verify_html_render, verify_image_file, verify_viewport_screenshot, git_status, git_diff, webview_navigate, webview_get_content, webview_get_url, agent_note, post_agent_note, update_project_memory, query_ledger, list_governance_files, read_governance_file.\n\
+         Write tools: {write_tools}.\n\
+         Command tools: {run_tools}.\n\
+         Command approval: {command_approval}.\n\
+         Team tools: {subagent_tools}.\n\
+         Use tools directly; do not ask the user what tools are available.\n\
+         Media truth rule: procedural SVG/canvas/HTML/script output is not AI image generation. If you create an image-like file with code, say it is procedural or script-generated. Only claim photorealistic/native AI image generation when a real image-generation tool or model source is available and the output has been verified with image metadata or preview evidence.\n\
+         Rolling context rule: when the conversation, file evidence, or tool results approach the safe budget, save a short checkpoint with agent_note or update_project_memory, summarize stale evidence, and continue from the summary instead of carrying every old token forward.\n\
+         If the task is large, work in batches: inspect, checkpoint, implement, verify, checkpoint. Mention what was checkpointed only when it helps the user.",
+        raw_ctx = format_context_tokens(raw_context_window),
+        safe_ctx = format_context_tokens(safe_context_budget),
+    )
+}
+
 fn model_has_uncertain_ide_tool_calling(model_name: &str) -> bool {
     let n = model_name.to_lowercase();
     n.contains("qwen2.5-coder")
@@ -1733,16 +2562,39 @@ fn chat_action_tool_protocol(allow_write: bool, allow_terminal: bool) -> String 
         r#"{"name":"search_index","arguments":{"query":"space separated terms"}}"#.to_string(),
         r#"{"name":"outline_file","arguments":{"path":"relative/path.ext"}}"#.to_string(),
         r#"{"name":"get_diagnostics","arguments":{"tool":"rust"}}"#.to_string(),
+        r#"{"name":"media_capability_status","arguments":{}}"#.to_string(),
+        r#"{"name":"verify_html_render","arguments":{"path":"relative/page.html"}}"#.to_string(),
+        r#"{"name":"verify_image_file","arguments":{"path":"relative/image.png"}}"#.to_string(),
+        r#"{"name":"verify_viewport_screenshot","arguments":{"url":"http://127.0.0.1:5173/","label":"home page rendered","full_page":true}}"#.to_string(),
     ];
     if allow_write {
         shapes.push(
             r#"{"name":"write_file","arguments":{"path":"relative/path.ext","content":"complete file contents"}}"#
                 .to_string(),
         );
+        shapes.push(
+            r#"{"name":"rename_file","arguments":{"from_path":"old/name.ext","new_name":"new-name.ext"}}"#
+                .to_string(),
+        );
+        shapes.push(
+            r#"{"name":"move_file","arguments":{"from_path":"old/path.ext","to_path":"new/path.ext"}}"#
+                .to_string(),
+        );
+        shapes.push(
+            r#"{"name":"copy_file","arguments":{"from_path":"source.ext","to_path":"copy.ext"}}"#
+                .to_string(),
+        );
+        shapes.push(r#"{"name":"delete_file","arguments":{"path":"old-file.ext"}}"#.to_string());
+        shapes
+            .push(r#"{"name":"create_folder","arguments":{"path":"src/components"}}"#.to_string());
+        shapes.push(
+            r#"{"name":"delete_folder","arguments":{"path":"old-folder","recursive":true}}"#
+                .to_string(),
+        );
     }
     if allow_terminal {
         shapes.push(
-            r#"{"name":"run_command","arguments":{"command":"build or test command","working_dir":"."}}"#
+            r#"{"name":"run_command","arguments":{"command":"node","shell":"direct","args":["--version"],"working_dir":"."}}"#
                 .to_string(),
         );
     }
@@ -1770,10 +2622,20 @@ fn is_known_agent_tool_name(name: &str) -> bool {
             | "git_status"
             | "git_diff"
             | "get_diagnostics"
+            | "media_capability_status"
+            | "verify_html_render"
+            | "verify_image_file"
+            | "verify_viewport_screenshot"
             | "agent_note"
             | "post_agent_note"
             | "update_project_memory"
             | "write_file"
+            | "rename_file"
+            | "move_file"
+            | "copy_file"
+            | "delete_file"
+            | "create_folder"
+            | "delete_folder"
             | "run_command"
             | "webview_navigate"
             | "webview_get_content"
@@ -2080,11 +2942,47 @@ fn is_basic_listing_shell_command(command: &str) -> bool {
     matches!(c.as_str(), "ls" | "ls -l" | "ls -la" | "dir" | "tree")
 }
 
+fn command_token_matches_executable(token: &str, executable_names: &[&str]) -> bool {
+    let normalized = token
+        .trim_matches('"')
+        .trim_matches('\'')
+        .replace('\\', "/")
+        .to_lowercase();
+    executable_names.iter().any(|name| {
+        normalized == *name
+            || normalized == format!("{name}.exe")
+            || normalized.ends_with(&format!("/{name}"))
+            || normalized.ends_with(&format!("/{name}.exe"))
+    })
+}
+
+fn is_environment_probe_command(command: &str, executable_names: &[&str]) -> bool {
+    let tokens: Vec<String> = command
+        .split_whitespace()
+        .map(|part| part.trim_matches('"').trim_matches('\'').to_lowercase())
+        .collect();
+    if tokens.len() < 2 || tokens.len() > 3 {
+        return false;
+    }
+    if !command_token_matches_executable(&tokens[0], executable_names) {
+        return false;
+    }
+    tokens[1..].iter().all(|arg| {
+        matches!(
+            arg.as_str(),
+            "--version" | "-v" | "-V" | "version" | "--help" | "-h" | "help"
+        )
+    })
+}
+
 fn command_requires_missing_manifest(
     command: &str,
     working_dir: &std::path::Path,
 ) -> Option<String> {
     let c = command.trim().to_lowercase();
+    if is_environment_probe_command(command, &["cargo", "npm", "pnpm", "yarn"]) {
+        return None;
+    }
     if c.starts_with("cargo ")
         && !working_dir.join("Cargo.toml").exists()
         && !working_dir.join("cargo.toml").exists()
@@ -2105,6 +3003,57 @@ fn command_requires_missing_manifest(
         );
     }
     None
+}
+
+fn common_git_paths() -> Vec<std::path::PathBuf> {
+    let mut paths = vec![
+        std::path::PathBuf::from(r"C:\Program Files\Git\cmd\git.exe"),
+        std::path::PathBuf::from(r"C:\Program Files\Git\bin\git.exe"),
+        std::path::PathBuf::from(r"C:\Program Files (x86)\Git\cmd\git.exe"),
+        std::path::PathBuf::from(r"C:\Program Files (x86)\Git\bin\git.exe"),
+    ];
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        paths.push(std::path::PathBuf::from(local_app_data).join(r"Programs\Git\cmd\git.exe"));
+    }
+    paths
+}
+
+fn git_version_probe(executable: &std::path::Path) -> bool {
+    let mut cmd = std::process::Command::new(executable);
+    crate::commands::process_utils::hide_window(&mut cmd);
+    cmd.arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
+fn resolve_git_executable() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        for path in common_git_paths() {
+            if path.is_file() && git_version_probe(&path) {
+                return Some(path);
+            }
+        }
+    }
+    let git = std::path::PathBuf::from("git");
+    if git_version_probe(&git) {
+        Some(git)
+    } else {
+        None
+    }
+}
+
+fn git_command() -> std::process::Command {
+    let executable = resolve_git_executable().unwrap_or_else(|| std::path::PathBuf::from("git"));
+    std::process::Command::new(executable)
+}
+
+fn git_not_found_hint(error: std::io::Error) -> String {
+    format!(
+        "Git command failed: {error}. More AI checked PATH and common Windows install paths. \
+         If Git was just installed, use the app's Git setup/refresh flow or restart More AI."
+    )
 }
 
 fn load_workspace_summary(workspace_path: &str) -> String {
@@ -2215,6 +3164,7 @@ pub async fn execute_agent_loop(
     let ws = input.workspace_path.clone();
     let allow_write = input.allow_write.unwrap_or(false);
     let allow_terminal = input.allow_terminal.unwrap_or(false);
+    let auto_approve_commands = input.auto_approve_commands.unwrap_or(false);
     let per_file_confirm = input.per_file_confirm.unwrap_or(false);
     let delegation_depth = input.delegation_depth.unwrap_or(0);
     let max_delegation_depth = input.max_depth.unwrap_or(0).min(5);
@@ -2241,6 +3191,7 @@ pub async fn execute_agent_loop(
             delegation_depth,
             max_delegation_depth,
             subagent_model_ids: subagent_model_ids.clone(),
+            auto_approve_commands,
             per_file_confirm,
             max_tool_calls: budget.min(120).max(10),
         })
@@ -2250,7 +3201,8 @@ pub async fn execute_agent_loop(
 
     // ── Load model row ──────────────────────────────────────────────────────
     let row = sqlx::query(
-        "SELECT provider_type, endpoint_url, api_key_ref, model_name
+        "SELECT provider_type, endpoint_url, api_key_ref, model_name,
+                max_context_tokens, effective_context_tokens
          FROM models WHERE id = ?",
     )
     .bind(&input.model_id)
@@ -2263,6 +3215,11 @@ pub async fn execute_agent_loop(
     let endpoint_url: String = row.try_get("endpoint_url").unwrap_or_default();
     let api_key_ref: String = row.try_get("api_key_ref").unwrap_or_default();
     let model_name: String = row.try_get("model_name").unwrap_or_default();
+    let event_model_id = input.model_id.clone();
+    let event_model_name = model_name.clone();
+    let max_context_tokens: Option<i64> = row.try_get("max_context_tokens").ok().flatten();
+    let effective_context_tokens: Option<i64> =
+        row.try_get("effective_context_tokens").ok().flatten();
 
     // ── Resolve API key via credential resolver (falls back to direct lookup) ──
     let key_ref = if !api_key_ref.is_empty() {
@@ -2380,6 +3337,21 @@ pub async fn execute_agent_loop(
 
     let plan_first = input.plan_first.unwrap_or(false);
     let open_project_root_snapshot = load_open_project_root_snapshot(&ws);
+    let startup_max_tokens = model_max_output_tokens(&model_name);
+    let startup_capability_packet = build_agent_startup_capability_packet(
+        &ws,
+        &model_name,
+        &provider_type,
+        allow_write,
+        allow_terminal,
+        auto_approve_commands,
+        per_file_confirm,
+        allow_subagents,
+        budget,
+        startup_max_tokens,
+        max_context_tokens,
+        effective_context_tokens,
+    );
 
     let base_sys = {
         let base = format!(
@@ -2446,6 +3418,7 @@ pub async fn execute_agent_loop(
              Placeholder/stub content is not a valid implementation."
         ));
         // K1-1: Confidence tagging — agent signals low-confidence claims inline
+        prompt.push_str(&startup_capability_packet);
         prompt.push_str("\n\n## Confidence Tagging (use when uncertain)\n\
             When your confidence in a claim is below 70%, wrap it in `<uncertain reason='...'>...</uncertain>` tags.\n\
             Example: <uncertain reason='have not seen the full call chain'>This may be recursive</uncertain>\n\
@@ -2779,6 +3752,8 @@ pub async fn execute_agent_loop(
             }
             let _ = app.emit("agent:error", EvError {
                 session_id: sid.clone(),
+                model_id: event_model_id.clone(),
+                model_name: event_model_name.clone(),
                 message: "Agent stopped by user. Click Send again to continue from where it left off.".to_string(),
             });
             return Ok(build_agent_loop_result(
@@ -2815,6 +3790,8 @@ pub async fn execute_agent_loop(
                 "agent:error",
                 EvError {
                     session_id: sid.clone(),
+                    model_id: event_model_id.clone(),
+                    model_name: event_model_name.clone(),
                     message: msg.clone(),
                 },
             );
@@ -3044,6 +4021,7 @@ pub async fn execute_agent_loop(
         // Text chunks are emitted to the frontend as they arrive.
         // StreamResult carries the accumulated text + tool calls + token counts.
         // E2-3: Retry on transient 5xx / connection-reset (max 2 retries, exponential backoff).
+        let turn_started_at = std::time::Instant::now();
         let mut stream_result = if is_anthropic {
             call_anthropic_stream(
                 &app,
@@ -3163,6 +4141,8 @@ pub async fn execute_agent_loop(
             mut tool_uses,
             input_tokens: turn_in,
             output_tokens: turn_out,
+            time_to_first_token_ms,
+            provider_context_tokens,
             reasoning_content,
         } = match stream_result {
             Ok(r) => r,
@@ -3180,6 +4160,8 @@ pub async fn execute_agent_loop(
                     "agent:done",
                     EvDone {
                         session_id: sid.clone(),
+                        model_id: event_model_id.clone(),
+                        model_name: event_model_name.clone(),
                         tool_calls_made,
                         turns_made,
                         total_input_tokens: total_input,
@@ -3213,6 +4195,8 @@ pub async fn execute_agent_loop(
                     "agent:error",
                     EvError {
                         session_id: sid.clone(),
+                        model_id: event_model_id.clone(),
+                        model_name: event_model_name.clone(),
                         message: e.clone(),
                     },
                 );
@@ -3298,6 +4282,9 @@ pub async fn execute_agent_loop(
                 turn: turns_made,
                 input_tokens: turn_in,
                 output_tokens: turn_out,
+                duration_ms: elapsed_millis_u64(turn_started_at),
+                time_to_first_token_ms,
+                provider_context_tokens,
                 total_input,
                 total_output,
             },
@@ -3440,6 +4427,8 @@ pub async fn execute_agent_loop(
                 "agent:done",
                 EvDone {
                     session_id: sid.clone(),
+                    model_id: event_model_id.clone(),
+                    model_name: event_model_name.clone(),
                     tool_calls_made,
                     turns_made,
                     total_input_tokens: total_input,
@@ -3515,6 +4504,8 @@ pub async fn execute_agent_loop(
                     "agent:tool_call",
                     EvToolCall {
                         session_id: sid.clone(),
+                        model_id: event_model_id.clone(),
+                        model_name: event_model_name.clone(),
                         call_id: call_id.clone(),
                         tool_name: tool_name.clone(),
                         tool_input_json: tool_input.to_string(),
@@ -3626,6 +4617,8 @@ pub async fn execute_agent_loop(
                     "agent:tool_result",
                     EvToolResult {
                         session_id: sid.clone(),
+                        model_id: event_model_id.clone(),
+                        model_name: event_model_name.clone(),
                         call_id: call_id.clone(),
                         result_preview: preview,
                         truncated,
@@ -3655,6 +4648,8 @@ pub async fn execute_agent_loop(
                     "agent:tool_call",
                     EvToolCall {
                         session_id: sid.clone(),
+                        model_id: event_model_id.clone(),
+                        model_name: event_model_name.clone(),
                         call_id: call_id.clone(),
                         tool_name: tool_name.clone(),
                         tool_input_json: tool_input.to_string(),
@@ -3744,13 +4739,27 @@ pub async fn execute_agent_loop(
                     }
                 } else {
                     // 2-D: Per-file write confirmation gate.
-                    // When enabled, emit agent:write_confirm and block until approved/rejected.
-                    if tool_name == "write_file" && per_file_confirm {
-                        let path = tool_input["path"].as_str().unwrap_or("unknown file");
-                        let new_content = tool_input["content"].as_str().unwrap_or("").to_string();
-                        let old_content =
+                    // Destructive delete tools always reuse the same confirmation surface.
+                    let confirm_file_operation = (tool_name == "write_file" && per_file_confirm)
+                        || matches!(tool_name.as_str(), "delete_file" | "delete_folder");
+                    if confirm_file_operation {
+                        let path = tool_input["path"]
+                            .as_str()
+                            .or_else(|| tool_input["from_path"].as_str())
+                            .unwrap_or("unknown file");
+                        let new_content = if tool_name == "write_file" {
+                            tool_input["content"].as_str().unwrap_or("").to_string()
+                        } else {
+                            format!(
+                                "Confirm {tool_name} for '{path}'. This operation changes or removes workspace content."
+                            )
+                        };
+                        let old_content = if tool_name == "write_file" {
                             std::fs::read_to_string(std::path::Path::new(&ws).join(path))
-                                .unwrap_or_default();
+                                .unwrap_or_default()
+                        } else {
+                            format!("Pending {tool_name} target: {path}")
+                        };
                         let request_id = uuid::Uuid::new_v4().to_string();
                         let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
                         {
@@ -3778,10 +4787,11 @@ pub async fn execute_agent_loop(
                             }
                         };
                         if !approved {
-                            agent_notes
-                                .push(format!("⛔ User rejected write to '{path}' — skipped."));
+                            agent_notes.push(format!(
+                                "⛔ User rejected {tool_name} for '{path}' — skipped."
+                            ));
                             Ok(format!(
-                                "write_file skipped: user rejected confirmation for '{path}'."
+                                "{tool_name} skipped: user rejected confirmation for '{path}'."
                             ))
                         } else {
                             execute_tool(
@@ -3822,9 +4832,24 @@ pub async fn execute_agent_loop(
                     Err(e) => (e, true),
                 };
 
-                // G1-2: Track write_file successes for session summary
-                if tool_name == "write_file" && !is_error {
-                    let rel = tool_input["path"].as_str().unwrap_or("").to_string();
+                // G1-2: Track workspace file mutations for session summary
+                if matches!(
+                    tool_name.as_str(),
+                    "write_file"
+                        | "rename_file"
+                        | "move_file"
+                        | "copy_file"
+                        | "delete_file"
+                        | "create_folder"
+                        | "delete_folder"
+                ) && !is_error
+                {
+                    let rel = tool_input["path"]
+                        .as_str()
+                        .or_else(|| tool_input["to_path"].as_str())
+                        .or_else(|| tool_input["from_path"].as_str())
+                        .unwrap_or("")
+                        .to_string();
                     if !rel.is_empty() && !files_modified_this_session.contains(&rel) {
                         files_modified_this_session.push(rel.clone());
                         // G3-0: Log FILE_MODIFIED to ledger (fire-and-forget)
@@ -4035,6 +5060,8 @@ pub async fn execute_agent_loop(
                     "agent:tool_result",
                     EvToolResult {
                         session_id: sid.clone(),
+                        model_id: event_model_id.clone(),
+                        model_name: event_model_name.clone(),
                         call_id: call_id.clone(),
                         result_preview: preview,
                         truncated,
@@ -4142,11 +5169,46 @@ pub async fn execute_agent_loop(
         const RECENT_CAP: usize = 10_000; // 10KB per recent message when emergency-pruning
                                           // FAIL-09: Include effective system prompt size when deciding to prune
         let ctx_now = estimate_context_chars(&messages) + effective_sys.len();
+        let mut rolling_checkpoint_saved = false;
         if ctx_now > MAX_CONTEXT_CHARS {
             prune_old_tool_results(&mut messages, KEEP_RECENT_MSGS);
+            let ctx_after = estimate_context_chars(&messages) + effective_sys.len();
+            let checkpoint_note = build_rolling_context_checkpoint_note(
+                &sid,
+                turns_made,
+                ctx_now,
+                ctx_after,
+                &messages,
+                &files_modified_this_session,
+                &distinct_files_read,
+                &agent_notes,
+            );
+            if agent_notes.len() < MAX_AGENT_NOTES {
+                agent_notes.push(format!(
+                    "[ROLLING CONTEXT CHECKPOINT] {}",
+                    crate::text_utils::truncate_bytes(&checkpoint_note, 800)
+                ));
+            }
+            persist_rolling_context_checkpoint(
+                ws.clone(),
+                sid.clone(),
+                checkpoint_note,
+                app.clone(),
+            );
+            rolling_checkpoint_saved = true;
+            let _ = app.emit(
+                "agent:context_pruned",
+                serde_json::json!({
+                    "session_id": &sid,
+                    "chars_before": ctx_now,
+                    "chars_after": ctx_after,
+                    "turn": turns_made,
+                    "checkpoint_saved": true,
+                }),
+            );
         }
-        if (estimate_context_chars(&messages) + effective_sys.len()) > (MAX_CONTEXT_CHARS * 9 / 10)
-        {
+        let emergency_ctx_before = estimate_context_chars(&messages) + effective_sys.len();
+        if emergency_ctx_before > (MAX_CONTEXT_CHARS * 9 / 10) {
             let len = messages.len();
             for msg in messages.iter_mut() {
                 let role = msg
@@ -4190,6 +5252,42 @@ pub async fn execute_agent_loop(
                 }
             }
             let _ = len; // used above
+            let emergency_ctx_after = estimate_context_chars(&messages) + effective_sys.len();
+            if !rolling_checkpoint_saved {
+                let checkpoint_note = build_rolling_context_checkpoint_note(
+                    &sid,
+                    turns_made,
+                    emergency_ctx_before,
+                    emergency_ctx_after,
+                    &messages,
+                    &files_modified_this_session,
+                    &distinct_files_read,
+                    &agent_notes,
+                );
+                if agent_notes.len() < MAX_AGENT_NOTES {
+                    agent_notes.push(format!(
+                        "[ROLLING CONTEXT CHECKPOINT] {}",
+                        crate::text_utils::truncate_bytes(&checkpoint_note, 800)
+                    ));
+                }
+                persist_rolling_context_checkpoint(
+                    ws.clone(),
+                    sid.clone(),
+                    checkpoint_note,
+                    app.clone(),
+                );
+                let _ = app.emit(
+                    "agent:context_pruned",
+                    serde_json::json!({
+                        "session_id": &sid,
+                        "chars_before": emergency_ctx_before,
+                        "chars_after": emergency_ctx_after,
+                        "turn": turns_made,
+                        "checkpoint_saved": true,
+                        "emergency": true,
+                    }),
+                );
+            }
         }
     }
 }
@@ -4728,20 +5826,7 @@ async fn execute_tool(
             let rel = tool_input["path"]
                 .as_str()
                 .ok_or_else(|| "write_file: 'path' required".to_string())?;
-            // Governance denylist — agent cannot overwrite secrets, databases, or governance files
-            let rel_lower = rel.to_lowercase().replace('\\', "/");
-            for denied in WRITE_DENYLIST {
-                if rel_lower == *denied
-                    || rel_lower.ends_with(&format!("/{denied}"))
-                    || rel_lower.starts_with(denied)
-                {
-                    return Err(format!(
-                        "write_file blocked by governance policy: '{}' is a protected path (secrets/database/governance). \
-                         This restriction protects API keys, audit logs, and governance integrity.",
-                        rel
-                    ));
-                }
-            }
+            check_agent_write_path("write_file", rel)?;
             let content = tool_input["content"]
                 .as_str()
                 .ok_or_else(|| "write_file: 'content' required".to_string())?;
@@ -4811,6 +5896,252 @@ async fn execute_tool(
             Ok(format!("Written {} bytes to {rel}", content.len()))
         }
 
+        "rename_file" => {
+            if !allow_write {
+                return Err(
+                    "rename_file is disabled. Enable 'Allow file writes' in the agent toolbar."
+                        .to_string(),
+                );
+            }
+            let from_path = tool_input["from_path"]
+                .as_str()
+                .ok_or_else(|| "rename_file: 'from_path' required".to_string())?;
+            let new_name = tool_input["new_name"]
+                .as_str()
+                .ok_or_else(|| "rename_file: 'new_name' required".to_string())?;
+            check_agent_write_path("rename_file", from_path)?;
+            if new_name.contains('/')
+                || new_name.contains('\\')
+                || new_name == "."
+                || new_name == ".."
+            {
+                return Err(
+                    "rename_file rejected: new_name must be a file or folder name only."
+                        .to_string(),
+                );
+            }
+            let full_from = resolve_path(workspace_path, from_path)?;
+            if !full_from.exists() {
+                return Err(format!("rename_file: source '{from_path}' does not exist."));
+            }
+            let full_to = full_from
+                .parent()
+                .ok_or_else(|| "rename_file rejected: cannot rename workspace root.".to_string())?
+                .join(new_name);
+            if full_to.exists() {
+                return Err(format!(
+                    "rename_file: destination '{}' already exists.",
+                    full_to.display()
+                ));
+            }
+            std::fs::rename(&full_from, &full_to)
+                .map_err(|e| format!("Cannot rename '{from_path}' to '{new_name}': {e}"))?;
+            append_agent_file_lifecycle_event(
+                pool,
+                session_id,
+                "rename_file",
+                from_path,
+                format!("from={from_path} new_name={new_name}"),
+            )
+            .await;
+            Ok(format!("Renamed '{from_path}' to '{new_name}'"))
+        }
+
+        "move_file" => {
+            if !allow_write {
+                return Err(
+                    "move_file is disabled. Enable 'Allow file writes' in the agent toolbar."
+                        .to_string(),
+                );
+            }
+            let from_path = tool_input["from_path"]
+                .as_str()
+                .ok_or_else(|| "move_file: 'from_path' required".to_string())?;
+            let to_path = tool_input["to_path"]
+                .as_str()
+                .ok_or_else(|| "move_file: 'to_path' required".to_string())?;
+            check_agent_write_path("move_file", from_path)?;
+            check_agent_write_path("move_file", to_path)?;
+            let full_from = resolve_path(workspace_path, from_path)?;
+            let full_to = resolve_path(workspace_path, to_path)?;
+            if !full_from.exists() {
+                return Err(format!("move_file: source '{from_path}' does not exist."));
+            }
+            if full_to.exists() {
+                return Err(format!(
+                    "move_file: destination '{to_path}' already exists."
+                ));
+            }
+            if let Some(parent) = full_to.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Cannot create parent dirs for '{to_path}': {e}"))?;
+            }
+            std::fs::rename(&full_from, &full_to)
+                .map_err(|e| format!("Cannot move '{from_path}' to '{to_path}': {e}"))?;
+            append_agent_file_lifecycle_event(
+                pool,
+                session_id,
+                "move_file",
+                from_path,
+                format!("from={from_path} to={to_path}"),
+            )
+            .await;
+            Ok(format!("Moved '{from_path}' to '{to_path}'"))
+        }
+
+        "copy_file" => {
+            if !allow_write {
+                return Err(
+                    "copy_file is disabled. Enable 'Allow file writes' in the agent toolbar."
+                        .to_string(),
+                );
+            }
+            let from_path = tool_input["from_path"]
+                .as_str()
+                .ok_or_else(|| "copy_file: 'from_path' required".to_string())?;
+            let to_path = tool_input["to_path"]
+                .as_str()
+                .ok_or_else(|| "copy_file: 'to_path' required".to_string())?;
+            check_agent_write_path("copy_file", from_path)?;
+            check_agent_write_path("copy_file", to_path)?;
+            let full_from = resolve_path(workspace_path, from_path)?;
+            let full_to = resolve_path(workspace_path, to_path)?;
+            if full_from.is_dir() {
+                return Err(
+                    "copy_file rejected: directories are not copied by this tool.".to_string(),
+                );
+            }
+            if full_to.exists() {
+                return Err(format!(
+                    "copy_file: destination '{to_path}' already exists."
+                ));
+            }
+            if let Some(parent) = full_to.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Cannot create parent dirs for '{to_path}': {e}"))?;
+            }
+            let bytes = std::fs::copy(&full_from, &full_to)
+                .map_err(|e| format!("Cannot copy '{from_path}' to '{to_path}': {e}"))?;
+            append_agent_file_lifecycle_event(
+                pool,
+                session_id,
+                "copy_file",
+                to_path,
+                format!("from={from_path} to={to_path} bytes={bytes}"),
+            )
+            .await;
+            Ok(format!(
+                "Copied {bytes} bytes from '{from_path}' to '{to_path}'"
+            ))
+        }
+
+        "delete_file" => {
+            if !allow_write {
+                return Err(
+                    "delete_file is disabled. Enable 'Allow file writes' in the agent toolbar."
+                        .to_string(),
+                );
+            }
+            let path = tool_input["path"]
+                .as_str()
+                .ok_or_else(|| "delete_file: 'path' required".to_string())?;
+            check_agent_write_path("delete_file", path)?;
+            let full = resolve_path(workspace_path, path)?;
+            if !full.exists() {
+                return Err(format!("delete_file: '{path}' does not exist."));
+            }
+            let metadata =
+                std::fs::metadata(&full).map_err(|e| format!("Cannot stat '{path}': {e}"))?;
+            if metadata.is_dir() {
+                let recursive = tool_input["recursive"].as_bool().unwrap_or(false);
+                if !recursive {
+                    return Err("delete_file refused: target is a directory. Use delete_folder or pass recursive=true.".to_string());
+                }
+                std::fs::remove_dir_all(&full)
+                    .map_err(|e| format!("Cannot recursively delete directory '{path}': {e}"))?;
+            } else {
+                std::fs::remove_file(&full)
+                    .map_err(|e| format!("Cannot delete file '{path}': {e}"))?;
+            }
+            append_agent_file_lifecycle_event(
+                pool,
+                session_id,
+                "delete_file",
+                path,
+                format!(
+                    "path={path} recursive={}",
+                    tool_input["recursive"].as_bool().unwrap_or(false)
+                ),
+            )
+            .await;
+            Ok(format!("Deleted '{path}'"))
+        }
+
+        "create_folder" => {
+            if !allow_write {
+                return Err(
+                    "create_folder is disabled. Enable 'Allow file writes' in the agent toolbar."
+                        .to_string(),
+                );
+            }
+            let path = tool_input["path"]
+                .as_str()
+                .ok_or_else(|| "create_folder: 'path' required".to_string())?;
+            check_agent_write_path("create_folder", path)?;
+            let full = resolve_path(workspace_path, path)?;
+            if full.is_file() {
+                return Err(format!("create_folder: '{path}' exists as a file."));
+            }
+            std::fs::create_dir_all(&full)
+                .map_err(|e| format!("Cannot create folder '{path}': {e}"))?;
+            append_agent_file_lifecycle_event(
+                pool,
+                session_id,
+                "create_folder",
+                path,
+                format!("path={path}"),
+            )
+            .await;
+            Ok(format!("Created folder '{path}'"))
+        }
+
+        "delete_folder" => {
+            if !allow_write {
+                return Err(
+                    "delete_folder is disabled. Enable 'Allow file writes' in the agent toolbar."
+                        .to_string(),
+                );
+            }
+            let path = tool_input["path"]
+                .as_str()
+                .ok_or_else(|| "delete_folder: 'path' required".to_string())?;
+            check_agent_write_path("delete_folder", path)?;
+            let full = resolve_path(workspace_path, path)?;
+            if !full.exists() {
+                return Err(format!("delete_folder: '{path}' does not exist."));
+            }
+            if !full.is_dir() {
+                return Err(format!("delete_folder: '{path}' is not a directory."));
+            }
+            let recursive = tool_input["recursive"].as_bool().unwrap_or(false);
+            if recursive {
+                std::fs::remove_dir_all(&full)
+                    .map_err(|e| format!("Cannot recursively delete folder '{path}': {e}"))?;
+            } else {
+                std::fs::remove_dir(&full)
+                    .map_err(|e| format!("Cannot delete empty folder '{path}': {e}"))?;
+            }
+            append_agent_file_lifecycle_event(
+                pool,
+                session_id,
+                "delete_folder",
+                path,
+                format!("path={path} recursive={recursive}"),
+            )
+            .await;
+            Ok(format!("Deleted folder '{path}'"))
+        }
+
         "run_command" => {
             if !allow_terminal {
                 return Err(
@@ -4821,13 +6152,37 @@ async fn execute_tool(
             let command = tool_input["command"]
                 .as_str()
                 .ok_or_else(|| "run_command: 'command' required".to_string())?;
-            if is_basic_listing_shell_command(command) {
+            let shell_mode = GovernedCommandShellMode::parse(
+                tool_input["shell"]
+                    .as_str()
+                    .or_else(|| tool_input["shell_mode"].as_str()),
+            )?;
+            let mut command_args: Vec<String> = Vec::new();
+            if let Some(args) = tool_input["args"].as_array() {
+                for arg in args {
+                    command_args.push(
+                        arg.as_str()
+                            .ok_or_else(|| {
+                                "run_command: every value in 'args' must be a string".to_string()
+                            })?
+                            .to_string(),
+                    );
+                }
+            }
+            if shell_mode != GovernedCommandShellMode::Direct && !command_args.is_empty() {
+                return Err(
+                    "run_command: 'args' is only valid with shell='direct'. Put shell pipelines in command with shell='powershell', 'cmd', or 'sh'."
+                        .to_string(),
+                );
+            }
+            let policy_command = format_command_for_display(command, &command_args);
+            if is_basic_listing_shell_command(&policy_command) {
                 return Err(
                     "run_command refused for basic file/directory discovery. Use list_dir instead."
                         .to_string(),
                 );
             }
-            if command_has_directory_escape(command) {
+            if command_has_directory_escape(&policy_command) {
                 return Err(
                     "run_command blocked: parent directory escape is outside the current agent working folder. Parent traversal requires explicit user authorization."
                         .to_string(),
@@ -4835,7 +6190,10 @@ async fn execute_tool(
             }
             let wd_rel = tool_input["working_dir"].as_str().unwrap_or(".");
             let full_wd = resolve_session_path(workspace_path, session_id, wd_rel)?;
-            if let Some(reason) = command_requires_missing_manifest(command, &full_wd) {
+            if shell_mode == GovernedCommandShellMode::Auto && command_uses_shell_control(command) {
+                return Ok(shell_control_refusal(command, &full_wd).to_tool_output());
+            }
+            if let Some(reason) = command_requires_missing_manifest(&policy_command, &full_wd) {
                 return Err(reason);
             }
 
@@ -4843,9 +6201,9 @@ async fn execute_tool(
             // Replaces the static AGENT_CMD_DENYLIST with a per-command policy
             // table in more_ai.db.  Default seed is deny-all (*) + allowlist for
             // safe read-only commands.  Admins can add/modify rows via the UI.
-            match evaluate_command_policy(pool, command).await {
+            match evaluate_command_policy(pool, &policy_command).await {
                 PolicyDecision::Deny { reason } => {
-                    tracing::warn!(target: "agent_policy", "run_command denied — policy=deny reason='{}' cmd={}", reason, command);
+                    tracing::warn!(target: "agent_policy", "run_command denied — policy=deny reason='{}' cmd={}", reason, policy_command);
                     // ARCH-001-D + AUD-CRIT-008: audit chain entry for denied command.
                     let gov_hash =
                         crate::commands::audit_chain::resolve_governance_hash(pool).await;
@@ -4854,11 +6212,11 @@ async fn execute_tool(
                         AppendEntryInput {
                             session_id: session_id.to_string(),
                             entry_type: "agent_cmd_deny".to_string(),
-                            payload: format!("cmd={} reason={}", command, reason),
-                            payload_ref: command.to_string(),
+                            payload: format!("cmd={} reason={}", policy_command, reason),
+                            payload_ref: policy_command.to_string(),
                             payload_preview: Some(format!(
                                 "DENIED: {}",
-                                &command.chars().take(150).collect::<String>()
+                                &policy_command.chars().take(150).collect::<String>()
                             )),
                             actor: "ide-agent".to_string(),
                             governance_hash: gov_hash,
@@ -4874,7 +6232,7 @@ async fn execute_tool(
                     ));
                 }
                 PolicyDecision::RequireApproval { token, reason } => {
-                    tracing::warn!(target: "agent_policy", "run_command approval-required — token={} reason='{}' cmd={}", token, reason, command);
+                    tracing::warn!(target: "agent_policy", "run_command approval-required — token={} reason='{}' cmd={}", token, reason, policy_command);
                     // ARCH-001-D + AUD-CRIT-008: audit chain entry for approval-gated command.
                     let gov_hash =
                         crate::commands::audit_chain::resolve_governance_hash(pool).await;
@@ -4883,12 +6241,15 @@ async fn execute_tool(
                         AppendEntryInput {
                             session_id: session_id.to_string(),
                             entry_type: "agent_cmd_approval_required".to_string(),
-                            payload: format!("cmd={} token={} reason={}", command, token, reason),
-                            payload_ref: command.to_string(),
+                            payload: format!(
+                                "cmd={} token={} reason={}",
+                                policy_command, token, reason
+                            ),
+                            payload_ref: policy_command.to_string(),
                             payload_preview: Some(format!(
                                 "APPROVAL_REQUIRED({}): {}",
                                 token,
-                                &command.chars().take(120).collect::<String>()
+                                &policy_command.chars().take(120).collect::<String>()
                             )),
                             actor: "ide-agent".to_string(),
                             governance_hash: gov_hash,
@@ -4910,7 +6271,7 @@ async fn execute_tool(
                         "agent:cmd_approval_required",
                         EvCmdApprovalRequired {
                             session_id: session_id.to_string(),
-                            command: command.to_string(),
+                            command: policy_command.to_string(),
                             reason: reason.clone(),
                             approval_token: token.clone(),
                         },
@@ -4953,7 +6314,7 @@ async fn execute_tool(
                         ));
                     }
                     // User approved — fall through to Allow path below.
-                    tracing::info!(target: "agent_policy", "run_command approved by user — token={token} cmd={command}");
+                    tracing::info!(target: "agent_policy", "run_command approved by user — token={token} cmd={policy_command}");
                 }
                 PolicyDecision::Allow => {
                     // ARCH-001-D: audit chain entry for allowed command (silent — no eprintln spam)
@@ -4965,11 +6326,11 @@ async fn execute_tool(
                         AppendEntryInput {
                             session_id: session_id.to_string(),
                             entry_type: "agent_cmd_allow".to_string(),
-                            payload: format!("cmd={}", command),
-                            payload_ref: command.to_string(),
+                            payload: format!("cmd={}", policy_command),
+                            payload_ref: policy_command.to_string(),
                             payload_preview: Some(format!(
                                 "ALLOWED: {}",
-                                &command.chars().take(150).collect::<String>()
+                                &policy_command.chars().take(150).collect::<String>()
                             )),
                             actor: "ide-agent".to_string(),
                             governance_hash: gov_hash,
@@ -4984,7 +6345,7 @@ async fn execute_tool(
             }
 
             // AUDIT-CRIT-001: Log every agent-executed shell command for audit visibility.
-            tracing::info!(target: "agent_audit", "run_command: cwd={} cmd={}", full_wd.display(), command);
+            tracing::info!(target: "agent_audit", "run_command: cwd={} cmd={}", full_wd.display(), policy_command);
 
             // AUDIT-MED-007: Append audit chain entry before execution so an app crash
             // AUD-CRIT-008: resolve governance hash before command execution audit entry.
@@ -4994,12 +6355,12 @@ async fn execute_tool(
                 AppendEntryInput {
                     session_id: session_id.to_string(),
                     entry_type: "agent_run_command".to_string(),
-                    payload: format!("cwd={} cmd={}", full_wd.display(), command),
-                    payload_ref: command.to_string(),
+                    payload: format!("cwd={} cmd={}", full_wd.display(), policy_command),
+                    payload_ref: policy_command.to_string(),
                     payload_preview: Some(format!(
                         "cwd={} cmd={}",
                         full_wd.display(),
-                        &command.chars().take(150).collect::<String>()
+                        &policy_command.chars().take(150).collect::<String>()
                     )),
                     actor: "ide-agent".to_string(),
                     governance_hash: gov_hash,
@@ -5021,29 +6382,34 @@ async fn execute_tool(
                     .await
                     .unwrap_or_else(|| Arc::new(std::sync::atomic::AtomicBool::new(false)))
             };
-            let command_output = run_governed_command(
+            let command_result = run_governed_command(
                 command,
+                shell_mode,
+                &command_args,
                 &full_wd,
                 std::time::Duration::from_secs(cmd_timeout),
                 cancel_clone,
                 Some(GovernedCommandProgress {
                     app: app.clone(),
                     session_id: session_id.to_string(),
-                    command_preview: crate::text_utils::truncate_chars(command, 120).to_string(),
+                    command_preview: crate::text_utils::truncate_chars(&policy_command, 120)
+                        .to_string(),
                     timeout_secs: cmd_timeout,
                 }),
             )
             .await?;
-            if let Some(next_dir) =
-                session_dir_after_successful_command(workspace_path, session_id, command)
-            {
-                set_session_working_dir_rel(workspace_path, session_id, next_dir.clone());
-                Ok(format!(
-                    "{command_output}\n\nAgent working directory is now {next_dir}"
-                ))
-            } else {
-                Ok(command_output)
+            let command_output = command_result.to_tool_output();
+            if command_result.succeeded() {
+                if let Some(next_dir) =
+                    session_dir_after_successful_command(workspace_path, session_id, command)
+                {
+                    set_session_working_dir_rel(workspace_path, session_id, next_dir.clone());
+                    return Ok(format!(
+                        "{command_output}\n\nAgent working directory is now {next_dir}"
+                    ));
+                }
             }
+            Ok(command_output)
         }
 
         // ── outline_file — skeleton without bodies ────────────────────────
@@ -5146,6 +6512,7 @@ async fn execute_tool(
                 history: None,
                 allow_write: Some(allow_write),
                 allow_terminal: Some(allow_terminal),
+                auto_approve_commands: Some(runtime.auto_approve_commands),
                 max_tool_calls: Some(sub_budget),
                 continuation_messages: None,
                 coe_active: Some(false),
@@ -5267,13 +6634,13 @@ async fn execute_tool(
                 .map_err(|e| {
                     format!("git_status: invalid workspace path '{workspace_path}': {e}")
                 })?;
-            let mut git_cmd = std::process::Command::new("git");
+            let mut git_cmd = git_command();
             crate::commands::process_utils::hide_window(&mut git_cmd);
             let out = git_cmd
                 .args(["status", "--short", "--porcelain"])
                 .current_dir(&canonical_ws)
                 .output()
-                .map_err(|e| format!("git status failed: {e}. Is git installed?"))?;
+                .map_err(git_not_found_hint)?;
             let stdout = String::from_utf8_lossy(&out.stdout).to_string();
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
             if !out.status.success() {
@@ -5297,13 +6664,13 @@ async fn execute_tool(
             let path_filter = tool_input["path"].as_str();
 
             // Stat summary first (always cheap)
-            let mut git_stat_cmd = std::process::Command::new("git");
+            let mut git_stat_cmd = git_command();
             crate::commands::process_utils::hide_window(&mut git_stat_cmd);
             let stat = git_stat_cmd
                 .args(["diff", base, "--stat"])
                 .current_dir(&canonical_ws)
                 .output()
-                .map_err(|e| format!("git diff --stat failed: {e}"))?;
+                .map_err(git_not_found_hint)?;
             let stat_str = String::from_utf8_lossy(&stat.stdout).to_string();
 
             // Full diff — capped at MAX_DIFF_OUTPUT
@@ -5312,13 +6679,13 @@ async fn execute_tool(
                 diff_args.push("--".to_string());
                 diff_args.push(p.to_string());
             }
-            let mut git_diff_cmd = std::process::Command::new("git");
+            let mut git_diff_cmd = git_command();
             crate::commands::process_utils::hide_window(&mut git_diff_cmd);
             let diff_out = git_diff_cmd
                 .args(&diff_args)
                 .current_dir(&canonical_ws)
                 .output()
-                .map_err(|e| format!("git diff failed: {e}"))?;
+                .map_err(git_not_found_hint)?;
 
             if !diff_out.status.success() {
                 let err = String::from_utf8_lossy(&diff_out.stderr).to_string();
@@ -6114,7 +7481,9 @@ async fn execute_tool(
                 .ok_or_else(|| format!("{tool_name}: 'file' required"))?;
             let line_0 = tool_input["line"].as_u64().unwrap_or(1).saturating_sub(1) as u32; // UI is 1-based
             let col_0 = tool_input["column"].as_u64().unwrap_or(1).saturating_sub(1) as u32;
-            let full_path = resolve_path(workspace_path, file)?
+            let full_path_buf = resolve_path(workspace_path, file)?;
+            let fallback_content = std::fs::read_to_string(&full_path_buf).unwrap_or_default();
+            let full_path = full_path_buf
                 .to_string_lossy()
                 .replace('\\', "/")
                 .to_string();
@@ -6132,13 +7501,18 @@ async fn execute_tool(
             // Access managed LSP state via Manager trait
             let lsp_state_opt = app.try_state::<crate::commands::lsp_client::LspClientState>();
             let Some(lsp_state) = lsp_state_opt else {
-                return Ok(
-                    "ℹ️ LSP state not initialized. Restart the app to enable LSP tools."
-                        .to_string(),
-                );
+                return Ok(format_lsp_unavailable_fallback(
+                    tool_name,
+                    file,
+                    line_0,
+                    col_0,
+                    &fallback_content,
+                    "More AI did not initialize the language-server state. Compiler diagnostics are still available through get_diagnostics.",
+                ));
             };
 
-            match tool_name {
+            let lang_for_message = lang.clone();
+            let lsp_result = match tool_name {
                 "find_definition" => {
                     crate::commands::lsp_client::find_definition_internal(
                         &lsp_state, lang, full_path, line_0, col_0,
@@ -6158,6 +7532,21 @@ async fn execute_tool(
                     .await
                 }
                 _ => unreachable!(),
+            };
+
+            match lsp_result {
+                Ok(value) => Ok(value),
+                Err(err) if err.contains("No active LSP server") => {
+                    Ok(format_lsp_unavailable_fallback(
+                        tool_name,
+                        file,
+                        line_0,
+                        col_0,
+                        &fallback_content,
+                        &format!("{lang_for_message}: {err}"),
+                    ))
+                }
+                Err(err) => Err(err),
             }
         }
 
@@ -6278,6 +7667,44 @@ async fn execute_tool(
             }
         }
 
+        // ── media_capability_status — honest media tool boundary ──────────────
+        "media_capability_status" => media_capability_status_report(),
+
+        // ── verify_html_render — structural HTML verification ─────────────────
+        "verify_html_render" => {
+            let rel = tool_input["path"]
+                .as_str()
+                .ok_or_else(|| "verify_html_render: 'path' required".to_string())?;
+            verify_html_render_report(workspace_path, rel)
+        }
+
+        // ── verify_image_file — image metadata and truth-boundary evidence ─────
+        "verify_image_file" => {
+            let rel = tool_input["path"]
+                .as_str()
+                .ok_or_else(|| "verify_image_file: 'path' required".to_string())?;
+            verify_image_file_report(workspace_path, rel)
+        }
+
+        // ── verify_viewport_screenshot — local browser proof ─────────────────
+        "verify_viewport_screenshot" => {
+            let raw_url = tool_input["url"]
+                .as_str()
+                .ok_or_else(|| "verify_viewport_screenshot: 'url' required".to_string())?;
+            let url = normalize_ide_loopback_preview_url(raw_url)?;
+            let label = tool_input["label"]
+                .as_str()
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or("ide viewport proof");
+            let full_page = tool_input["full_page"].as_bool().unwrap_or(true);
+            let report = crate::commands::browser::browser_capture_viewport_proof(
+                app, pool, session_id, &url, label, full_page,
+            )
+            .await?;
+            serde_json::to_string_pretty(&report)
+                .map_err(|e| format!("verify_viewport_screenshot: failed to serialize report: {e}"))
+        }
+
         // ── J1: dispatch to registered session tools ──────────────────────────
         other => {
             // Check if it's a registered session tool for this session
@@ -6327,6 +7754,12 @@ async fn execute_tool(
                         let val = v.as_str().unwrap_or(&v.to_string()).to_string();
                         cmd = cmd.replace(&placeholder, &val);
                     }
+                }
+                if let Some(reason) = git_source_control_mutation_reason(&cmd) {
+                    return Err(format!(
+                        "Session tool '{}' blocked: {reason}. Use run_command or the Source Control tab so More AI can show the exact source-control approval prompt.",
+                        st.name
+                    ));
                 }
 
                 let ws = std::path::Path::new(workspace_path);
@@ -6552,6 +7985,597 @@ fn resolve_path(workspace: &str, rel: &str) -> Result<std::path::PathBuf, String
         ));
     }
     Ok(resolved)
+}
+
+fn compact_whitespace(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn strip_html_tags(value: &str) -> String {
+    match Regex::new(r"(?is)<[^>]+>") {
+        Ok(re) => compact_whitespace(&re.replace_all(value, " ")),
+        Err(_) => compact_whitespace(value),
+    }
+}
+
+fn html_tag_count(lower_html: &str, tag: &str) -> usize {
+    lower_html.matches(&format!("<{tag}")).count()
+}
+
+fn html_tag_inner(raw_html: &str, tag: &str) -> Option<String> {
+    let pattern = format!(r"(?is)<{tag}\b[^>]*>(.*?)</{tag}>");
+    let re = Regex::new(&pattern).ok()?;
+    let inner = re.captures(raw_html)?.get(1)?.as_str();
+    let stripped = strip_html_tags(inner);
+    (!stripped.is_empty()).then_some(stripped)
+}
+
+fn normalize_ide_loopback_preview_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(
+            "verify_viewport_screenshot: enter a localhost URL or port, such as 5173.".to_string(),
+        );
+    }
+
+    let mut candidate = trimmed.to_string();
+    let lower = trimmed.to_ascii_lowercase();
+    let first_segment = trimmed.split('/').next().unwrap_or(trimmed);
+    if !trimmed.contains("://") && first_segment.chars().all(|c| c.is_ascii_digit()) {
+        candidate = format!("http://127.0.0.1:{trimmed}");
+    } else if !trimmed.contains("://") && lower.starts_with("::1") {
+        candidate = format!("http://[::1]{}", &trimmed[3..]);
+    } else if !trimmed.contains("://")
+        && (lower.starts_with("localhost")
+            || lower.starts_with("127.0.0.1")
+            || lower.starts_with("[::1]"))
+    {
+        candidate = format!("http://{trimmed}");
+    }
+
+    let url = reqwest::Url::parse(&candidate).map_err(|_| {
+        "verify_viewport_screenshot: use a valid local URL, such as http://127.0.0.1:5173/."
+            .to_string()
+    })?;
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return Err(
+            "verify_viewport_screenshot: only http:// or https:// loopback URLs are allowed."
+                .to_string(),
+        );
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(
+            "verify_viewport_screenshot: local preview URLs cannot include usernames or passwords."
+                .to_string(),
+        );
+    }
+
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
+    let is_loopback = host == "localhost" || host == "127.0.0.1" || host == "::1";
+    if !is_loopback {
+        return Err(
+            "verify_viewport_screenshot only opens localhost, 127.0.0.1, or ::1.".to_string(),
+        );
+    }
+
+    let port = url
+        .port_or_known_default()
+        .ok_or_else(|| "verify_viewport_screenshot: URL must include a port.".to_string())?;
+    if IDE_PREVIEW_BLOCKED_PORTS.contains(&port) {
+        return Err(format!(
+            "verify_viewport_screenshot: port {port} is reserved for More AI or local model sidecars."
+        ));
+    }
+
+    Ok(url.to_string())
+}
+
+fn media_capability_status_report() -> Result<String, String> {
+    let report = json!({
+        "tool": "media_capability_status",
+        "status": "ok",
+        "ide_agent_media_capabilities": {
+            "native_ai_image_generation": {
+                "available": false,
+                "status": "not_exposed_to_ide_agent_loop",
+                "source": "Use the More AI Image workspace or a future explicit image-generation tool. The IDE coding agent loop does not currently expose a native AI image-generation model/tool."
+            },
+            "procedural_image_assets": {
+                "available": true,
+                "status": "supported_when_write_files_is_enabled",
+                "source": "write_file can create SVG, HTML/canvas, CSS, and script-generated visual assets inside the workspace."
+            },
+            "image_metadata_verification": {
+                "available": true,
+                "tool": "verify_image_file",
+                "source": "Offline header/SVG inspection for file type, dimensions, size, animation/vector status, and IDE preview readiness."
+            },
+            "browser_viewport_verification": {
+                "available": true,
+                "tool": "verify_viewport_screenshot",
+                "source": "Loopback-only governed browser screenshot proof for rendered pages or previews."
+            }
+        },
+        "claim_rules": [
+            "Procedural SVG/canvas/HTML/script output must be described as procedural or script-generated.",
+            "Do not claim photorealistic/native AI image generation unless a real image-generation model/tool produced the file and that source/status is recorded.",
+            "Use verify_image_file before claiming an image asset exists, and use verify_viewport_screenshot when visual browser rendering matters."
+        ]
+    });
+
+    serde_json::to_string_pretty(&report)
+        .map_err(|e| format!("media_capability_status: failed to serialize report: {e}"))
+}
+
+fn read_be_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice = bytes.get(offset..offset + 4)?;
+    Some(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+fn read_le_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    let slice = bytes.get(offset..offset + 2)?;
+    Some(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+fn read_be_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    let slice = bytes.get(offset..offset + 2)?;
+    Some(u16::from_be_bytes([slice[0], slice[1]]))
+}
+
+fn read_le_u24(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice = bytes.get(offset..offset + 3)?;
+    Some(u32::from(slice[0]) | (u32::from(slice[1]) << 8) | (u32::from(slice[2]) << 16))
+}
+
+fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 4 || bytes.get(0..2)? != &[0xFF, 0xD8][..] {
+        return None;
+    }
+    let mut cursor = 2usize;
+    while cursor + 9 < bytes.len() {
+        while cursor < bytes.len() && bytes[cursor] != 0xFF {
+            cursor += 1;
+        }
+        while cursor < bytes.len() && bytes[cursor] == 0xFF {
+            cursor += 1;
+        }
+        if cursor >= bytes.len() {
+            break;
+        }
+        let marker = bytes[cursor];
+        cursor += 1;
+        if marker == 0xD9 || marker == 0xDA {
+            break;
+        }
+        let segment_len = usize::from(read_be_u16(bytes, cursor)?);
+        if segment_len < 2 || cursor + segment_len > bytes.len() {
+            break;
+        }
+        let is_sof = matches!(
+            marker,
+            0xC0 | 0xC1
+                | 0xC2
+                | 0xC3
+                | 0xC5
+                | 0xC6
+                | 0xC7
+                | 0xC9
+                | 0xCA
+                | 0xCB
+                | 0xCD
+                | 0xCE
+                | 0xCF
+        );
+        if is_sof && segment_len >= 7 {
+            let height = u32::from(read_be_u16(bytes, cursor + 3)?);
+            let width = u32::from(read_be_u16(bytes, cursor + 5)?);
+            return Some((width, height));
+        }
+        cursor += segment_len;
+    }
+    None
+}
+
+fn webp_dimensions(bytes: &[u8]) -> (Option<(u32, u32)>, bool) {
+    if bytes.len() < 30
+        || bytes.get(0..4) != Some(&b"RIFF"[..])
+        || bytes.get(8..12) != Some(&b"WEBP"[..])
+    {
+        return (None, false);
+    }
+    let chunk = bytes.get(12..16).unwrap_or_default();
+    match chunk {
+        b"VP8X" => {
+            let animated = bytes.get(20).is_some_and(|flags| flags & 0x02 != 0);
+            let width = read_le_u24(bytes, 24).map(|v| v + 1);
+            let height = read_le_u24(bytes, 27).map(|v| v + 1);
+            (width.zip(height), animated)
+        }
+        b"VP8L" => {
+            if bytes.len() < 25 {
+                return (None, false);
+            }
+            let b0 = u32::from(bytes[21]);
+            let b1 = u32::from(bytes[22]);
+            let b2 = u32::from(bytes[23]);
+            let b3 = u32::from(bytes[24]);
+            let width = 1 + (((b1 & 0x3F) << 8) | b0);
+            let height = 1 + (((b3 & 0x0F) << 10) | (b2 << 2) | ((b1 & 0xC0) >> 6));
+            (Some((width, height)), false)
+        }
+        b"VP8 " => {
+            if bytes.get(23..26) == Some(&[0x9D, 0x01, 0x2A][..]) {
+                let width = u32::from(read_le_u16(bytes, 26).unwrap_or(0) & 0x3FFF);
+                let height = u32::from(read_le_u16(bytes, 28).unwrap_or(0) & 0x3FFF);
+                (Some((width, height)), false)
+            } else {
+                (None, false)
+            }
+        }
+        _ => (None, false),
+    }
+}
+
+fn svg_attr_value(raw: &str, attr: &str) -> Option<String> {
+    let re = Regex::new(&format!(
+        r#"(?is)\b{}\s*=\s*['"]([^'"]+)['"]"#,
+        regex::escape(attr)
+    ))
+    .ok()?;
+    re.captures(raw)
+        .and_then(|caps| caps.get(1))
+        .map(|m| m.as_str().trim().to_string())
+}
+
+fn parse_svg_length(value: &str) -> Option<u32> {
+    let numeric: String = value
+        .trim()
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit() || *ch == '.')
+        .collect();
+    if numeric.is_empty() {
+        None
+    } else {
+        numeric
+            .parse::<f64>()
+            .ok()
+            .map(|v| v.round().max(0.0) as u32)
+    }
+}
+
+fn svg_dimensions(raw: &str) -> (Option<(u32, u32)>, Vec<String>) {
+    let mut warnings = Vec::new();
+    let width = svg_attr_value(raw, "width").and_then(|v| parse_svg_length(&v));
+    let height = svg_attr_value(raw, "height").and_then(|v| parse_svg_length(&v));
+    if let Some(dimensions) = width.zip(height) {
+        return (Some(dimensions), warnings);
+    }
+
+    if let Some(view_box) =
+        svg_attr_value(raw, "viewBox").or_else(|| svg_attr_value(raw, "viewbox"))
+    {
+        let nums: Vec<f64> = view_box
+            .split(|ch: char| ch.is_whitespace() || ch == ',')
+            .filter_map(|part| part.parse::<f64>().ok())
+            .collect();
+        if nums.len() >= 4 {
+            return (
+                Some((
+                    nums[2].round().max(0.0) as u32,
+                    nums[3].round().max(0.0) as u32,
+                )),
+                warnings,
+            );
+        }
+    }
+
+    warnings.push("SVG has no parseable width/height or viewBox.".to_string());
+    (None, warnings)
+}
+
+fn verify_image_file_report(workspace_path: &str, rel: &str) -> Result<String, String> {
+    let full = resolve_path(workspace_path, rel)?;
+    if !full.is_file() {
+        return Err(format!("verify_image_file: '{rel}' is not a file."));
+    }
+
+    let ext = full
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let supported = matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg"
+    );
+    if !supported {
+        return Err(
+            "verify_image_file only accepts .png, .jpg, .jpeg, .gif, .webp, or .svg files."
+                .to_string(),
+        );
+    }
+
+    let meta =
+        std::fs::metadata(&full).map_err(|e| format!("Cannot inspect '{rel}' metadata: {e}"))?;
+    let size_limit = if ext == "svg" {
+        MAX_SVG_VERIFY_BYTES
+    } else {
+        MAX_IMAGE_VERIFY_BYTES
+    };
+    if meta.len() > size_limit {
+        return Err(format!(
+            "verify_image_file: '{rel}' is too large for metadata verification ({} bytes, max {}).",
+            meta.len(),
+            size_limit
+        ));
+    }
+
+    let mut warnings: Vec<String> = Vec::new();
+    let mut format_name = ext.clone();
+    let mut media_type = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        _ => "application/octet-stream",
+    }
+    .to_string();
+    let mut width: Option<u32> = None;
+    let mut height: Option<u32> = None;
+    let mut animated = false;
+    let vector = ext == "svg";
+
+    if ext == "svg" {
+        let raw = std::fs::read_to_string(&full)
+            .map_err(|e| format!("Cannot read SVG '{rel}' as UTF-8: {e}"))?;
+        if !raw.to_ascii_lowercase().contains("<svg") {
+            warnings.push("File extension is .svg, but no <svg> element was found.".to_string());
+        }
+        let (dimensions, svg_warnings) = svg_dimensions(&raw);
+        if let Some((w, h)) = dimensions {
+            width = Some(w);
+            height = Some(h);
+        }
+        warnings.extend(svg_warnings);
+        if raw.to_ascii_lowercase().contains("<script") {
+            warnings.push(
+                "SVG contains script content; preview it in the sandbox before trusting it."
+                    .to_string(),
+            );
+        }
+    } else {
+        let bytes = std::fs::read(&full).map_err(|e| format!("Cannot read '{rel}': {e}"))?;
+        if bytes.starts_with(b"\x89PNG\r\n\x1A\n") {
+            format_name = "png".to_string();
+            media_type = "image/png".to_string();
+            width = read_be_u32(&bytes, 16);
+            height = read_be_u32(&bytes, 20);
+        } else if bytes.starts_with(b"\xFF\xD8") {
+            format_name = "jpeg".to_string();
+            media_type = "image/jpeg".to_string();
+            if let Some((w, h)) = jpeg_dimensions(&bytes) {
+                width = Some(w);
+                height = Some(h);
+            }
+        } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            format_name = "gif".to_string();
+            media_type = "image/gif".to_string();
+            width = read_le_u16(&bytes, 6).map(u32::from);
+            height = read_le_u16(&bytes, 8).map(u32::from);
+            animated = bytes.windows(11).any(|w| w == b"NETSCAPE2.0");
+        } else if bytes.get(0..4) == Some(&b"RIFF"[..]) && bytes.get(8..12) == Some(&b"WEBP"[..]) {
+            format_name = "webp".to_string();
+            media_type = "image/webp".to_string();
+            let (dimensions, is_animated) = webp_dimensions(&bytes);
+            if let Some((w, h)) = dimensions {
+                width = Some(w);
+                height = Some(h);
+            }
+            animated = is_animated;
+        } else {
+            warnings.push(format!(
+                "Extension is .{ext}, but the file header did not match a supported image signature."
+            ));
+        }
+    }
+
+    if width.is_none() || height.is_none() {
+        warnings.push("Image dimensions could not be read from metadata/header.".to_string());
+    }
+
+    warnings.push(
+        "This metadata check proves file existence, type, dimensions, and IDE preview readiness; it does not prove that native AI image generation occurred."
+            .to_string(),
+    );
+
+    let status = if width.is_some() && height.is_some() {
+        "pass"
+    } else {
+        "warn"
+    };
+
+    let report = json!({
+        "tool": "verify_image_file",
+        "path": rel,
+        "status": status,
+        "format": format_name,
+        "media_type": media_type,
+        "bytes": meta.len(),
+        "width": width,
+        "height": height,
+        "animated": animated,
+        "vector": vector,
+        "preview_supported_in_ide": true,
+        "source_boundary": {
+            "procedural_or_file_asset_verified": true,
+            "ai_image_generation_verified": false,
+            "claim_rule": "Do not call this photorealistic/native AI image generation unless a real image-generation model/tool produced it and that source is recorded separately."
+        },
+        "next_human_check": "Open the file in the IDE image preview or embed it in an HTML/local preview and use verify_viewport_screenshot for visual proof.",
+        "warnings": warnings
+    });
+
+    serde_json::to_string_pretty(&report)
+        .map_err(|e| format!("verify_image_file: failed to serialize report: {e}"))
+}
+
+fn verify_html_render_report(workspace_path: &str, rel: &str) -> Result<String, String> {
+    let full = resolve_path(workspace_path, rel)?;
+    if !full.is_file() {
+        return Err(format!("verify_html_render: '{rel}' is not a file."));
+    }
+
+    let ext = full
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if ext != "html" && ext != "htm" {
+        return Err("verify_html_render only accepts .html or .htm files.".to_string());
+    }
+
+    let meta =
+        std::fs::metadata(&full).map_err(|e| format!("Cannot inspect '{rel}' metadata: {e}"))?;
+    if meta.len() > MAX_HTML_VERIFY_BYTES {
+        return Err(format!(
+            "verify_html_render: '{rel}' is too large for static verification ({} bytes, max {}).",
+            meta.len(),
+            MAX_HTML_VERIFY_BYTES
+        ));
+    }
+
+    let raw =
+        std::fs::read_to_string(&full).map_err(|e| format!("Cannot read '{rel}' as UTF-8: {e}"))?;
+    let lower = raw.to_ascii_lowercase();
+
+    let title = html_tag_inner(&raw, "title").unwrap_or_default();
+    let body_inner = html_tag_inner(&raw, "body").unwrap_or_else(|| strip_html_tags(&raw));
+    let body_word_count = body_inner.split_whitespace().count();
+
+    let canvas_count = html_tag_count(&lower, "canvas");
+    let svg_count = html_tag_count(&lower, "svg");
+    let img_count = html_tag_count(&lower, "img");
+    let video_count = html_tag_count(&lower, "video");
+    let audio_count = html_tag_count(&lower, "audio");
+    let style_count = html_tag_count(&lower, "style");
+    let script_count = html_tag_count(&lower, "script");
+    let button_count = html_tag_count(&lower, "button");
+    let input_count = html_tag_count(&lower, "input");
+    let stylesheet_count =
+        lower.matches("rel=\"stylesheet\"").count() + lower.matches("rel='stylesheet'").count();
+    let inline_style_count = lower.matches(" style=").count() + lower.matches(" style =").count();
+    let css_animation_evidence = lower.contains("@keyframes")
+        || lower.contains("animation:")
+        || lower.contains("transition:");
+
+    let canvas_draw_terms = [
+        "getcontext(",
+        "requestanimationframe(",
+        "fillrect(",
+        "strokerect(",
+        "clearrect(",
+        "drawimage(",
+        "filltext(",
+        "stroketext(",
+        "beginpath(",
+        "arc(",
+        "lineto(",
+        "moveto(",
+        ".fill(",
+        ".stroke(",
+    ];
+    let canvas_draw_evidence: Vec<&str> = canvas_draw_terms
+        .iter()
+        .copied()
+        .filter(|term| lower.contains(term))
+        .collect();
+
+    let external_asset_refs = lower.matches("src=\"http").count()
+        + lower.matches("src='http").count()
+        + lower.matches("href=\"http").count()
+        + lower.matches("href='http").count();
+
+    let mut warnings: Vec<String> = Vec::new();
+    if title.is_empty() {
+        warnings.push("No <title> text found.".to_string());
+    }
+    if body_word_count == 0
+        && canvas_count == 0
+        && svg_count == 0
+        && img_count == 0
+        && video_count == 0
+    {
+        warnings.push("No visible body text or primary visual elements found.".to_string());
+    }
+    if canvas_count > 0 && canvas_draw_evidence.is_empty() {
+        warnings
+            .push("Canvas tag exists, but no common canvas drawing calls were found.".to_string());
+    }
+    if canvas_count == 0
+        && svg_count == 0
+        && img_count == 0
+        && video_count == 0
+        && style_count == 0
+        && stylesheet_count == 0
+        && inline_style_count == 0
+    {
+        warnings.push("No rich visual evidence found; this may be a plain text page.".to_string());
+    }
+    if external_asset_refs > 0 {
+        warnings.push(
+            "External asset URLs are referenced; offline/local preview may not render them."
+                .to_string(),
+        );
+    }
+
+    let status = if warnings
+        .iter()
+        .any(|w| w.contains("No visible body text or primary visual elements"))
+    {
+        "fail"
+    } else if warnings.is_empty() {
+        "pass"
+    } else {
+        "warn"
+    };
+
+    let report = json!({
+        "tool": "verify_html_render",
+        "path": rel,
+        "status": status,
+        "title": title,
+        "body_word_count": body_word_count,
+        "counts": {
+            "canvas": canvas_count,
+            "svg": svg_count,
+            "img": img_count,
+            "video": video_count,
+            "audio": audio_count,
+            "style_blocks": style_count,
+            "stylesheets": stylesheet_count,
+            "inline_styles": inline_style_count,
+            "scripts": script_count,
+            "buttons": button_count,
+            "inputs": input_count,
+            "external_asset_refs": external_asset_refs
+        },
+        "evidence": {
+            "css_animation": css_animation_evidence,
+            "canvas_draw_calls": canvas_draw_evidence,
+            "has_interactive_controls": button_count > 0 || input_count > 0,
+            "has_primary_visual_element": canvas_count > 0 || svg_count > 0 || img_count > 0 || video_count > 0
+        },
+        "warnings": warnings,
+        "note": "Static DOM/canvas verification only. It does not execute JavaScript, fetch network assets, or replace a final human/local preview screenshot."
+    });
+
+    serde_json::to_string_pretty(&report)
+        .map_err(|e| format!("verify_html_render: failed to serialize report: {e}"))
 }
 
 // ── Base URL resolution ───────────────────────────────────────────────────────
@@ -6808,12 +8832,17 @@ fn extract_outline(content: &str, path: &str) -> String {
                 }
             }
         }
-        "ts" | "tsx" | "js" | "jsx" => {
-            for line in content.lines() {
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" => {
+            for (idx, line) in content.lines().enumerate() {
                 let t = line.trim();
                 if t.starts_with("//") || t.starts_with('*') {
                     continue;
                 }
+                let is_browser_hook = t.contains(".addEventListener(")
+                    || t.starts_with("document.addEventListener(")
+                    || t.starts_with("window.addEventListener(");
+                let is_local_decl =
+                    t.starts_with("const ") || t.starts_with("let ") || t.starts_with("var ");
                 let is_decl = t.starts_with("export function ")         || t.starts_with("export async function ") ||
                     t.starts_with("export default function ")  || t.starts_with("function ")              ||
                     t.starts_with("async function ")           || t.starts_with("export class ")          ||
@@ -6823,7 +8852,10 @@ fn extract_outline(content: &str, path: &str) -> String {
                     t.starts_with("enum ")                     ||
                     // Arrow-function constants exported at module level
                     (t.starts_with("export const ") && (t.contains("=>") || t.contains("= async"))) ||
-                    (t.starts_with("export default ") && t.contains("=>"));
+                    (t.starts_with("export default ") && t.contains("=>")) ||
+                    // Plain browser projects often use unexported globals and DOM hooks.
+                    (is_local_decl && (t.contains("=>") || t.contains("function") || t.contains("class") || t.contains("new "))) ||
+                    is_browser_hook;
                 if is_decl {
                     let sig = if let Some(b) = t.find('{') {
                         t[..b].trim_end()
@@ -6831,15 +8863,19 @@ fn extract_outline(content: &str, path: &str) -> String {
                         t
                     };
                     let sig = crate::text_utils::truncate_bytes(sig, 140);
-                    out.push(format!("  {sig}"));
+                    out.push(format!("  L{} {sig}", idx + 1));
                 }
             }
         }
         "py" => {
-            let mut depth = 0usize;
-            for line in content.lines() {
+            let mut pending_decorators: Vec<String> = Vec::new();
+            for (idx, line) in content.lines().enumerate() {
                 let t = line.trim();
                 if t.is_empty() || t.starts_with('#') {
+                    continue;
+                }
+                if t.starts_with('@') {
+                    pending_decorators.push(crate::text_utils::truncate_bytes(t, 120).to_string());
                     continue;
                 }
                 let indent = line.len() - line.trim_start().len();
@@ -6850,11 +8886,56 @@ fn extract_outline(content: &str, path: &str) -> String {
                         t
                     };
                     let prefix = "  ".repeat(indent / 4);
-                    out.push(format!("{prefix}{sig}"));
-                    depth = indent;
+                    for decorator in pending_decorators.drain(..) {
+                        out.push(format!("{prefix}L{} {decorator}", idx + 1));
+                    }
+                    out.push(format!("{prefix}L{} {sig}", idx + 1));
+                } else {
+                    pending_decorators.clear();
                 }
             }
-            let _ = depth; // suppress unused warning
+        }
+        "html" | "htm" => {
+            for (idx, line) in content.lines().enumerate() {
+                let t = line.trim();
+                if t.is_empty() || t.starts_with("<!--") {
+                    continue;
+                }
+                let lower = t.to_lowercase();
+                let is_structural = lower.starts_with("<!doctype")
+                    || lower.starts_with("<title")
+                    || lower.starts_with("<main")
+                    || lower.starts_with("<section")
+                    || lower.starts_with("<article")
+                    || lower.starts_with("<header")
+                    || lower.starts_with("<footer")
+                    || lower.starts_with("<nav")
+                    || lower.starts_with("<form")
+                    || lower.starts_with("<button")
+                    || lower.starts_with("<input")
+                    || lower.starts_with("<canvas")
+                    || lower.starts_with("<script")
+                    || lower.starts_with("<style")
+                    || lower.starts_with("<h1")
+                    || lower.starts_with("<h2")
+                    || lower.starts_with("<h3");
+                let has_selector = html_attr_value(t, "id").is_some()
+                    || html_attr_value(t, "class").is_some()
+                    || lower.contains("function ")
+                    || lower.contains("=>");
+                if is_structural || has_selector {
+                    let id = html_attr_value(t, "id")
+                        .map(|v| format!(" #{v}"))
+                        .unwrap_or_default();
+                    let class = html_attr_value(t, "class")
+                        .map(|v| {
+                            format!(" .{}", v.split_whitespace().collect::<Vec<_>>().join("."))
+                        })
+                        .unwrap_or_default();
+                    let sig = crate::text_utils::truncate_bytes(t, 150);
+                    out.push(format!("  L{}{}{} {}", idx + 1, id, class, sig));
+                }
+            }
         }
         "go" => {
             for line in content.lines() {
@@ -6899,6 +8980,127 @@ fn extract_outline(content: &str, path: &str) -> String {
 }
 
 // ── Tool definitions ──────────────────────────────────────────────────────────
+
+fn html_attr_value(line: &str, attr: &str) -> Option<String> {
+    let lower = line.to_lowercase();
+    let needle = format!("{attr}=");
+    let start = lower.find(&needle)?;
+    let rest = line[start + needle.len()..].trim_start();
+    let quote = rest.chars().next()?;
+    if quote == '"' || quote == '\'' {
+        let value_start = quote.len_utf8();
+        let value_rest = &rest[value_start..];
+        let end = value_rest.find(quote)?;
+        Some(value_rest[..end].to_string())
+    } else {
+        let end = rest
+            .find(|c: char| c.is_whitespace() || c == '>')
+            .unwrap_or(rest.len());
+        Some(rest[..end].to_string())
+    }
+}
+
+fn symbol_at_position(content: &str, line_0: u32, col_0: u32) -> Option<String> {
+    let line = content.lines().nth(line_0 as usize)?;
+    let chars: Vec<char> = line.chars().collect();
+    if chars.is_empty() {
+        return None;
+    }
+
+    let is_symbol_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '-';
+    let mut idx = (col_0 as usize).min(chars.len().saturating_sub(1));
+    while idx > 0 && !is_symbol_char(chars[idx]) {
+        idx -= 1;
+    }
+    if !is_symbol_char(chars[idx]) {
+        return None;
+    }
+
+    let mut start = idx;
+    while start > 0 && is_symbol_char(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = idx + 1;
+    while end < chars.len() && is_symbol_char(chars[end]) {
+        end += 1;
+    }
+
+    let symbol: String = chars[start..end].iter().collect();
+    if symbol.len() > 1 {
+        Some(symbol)
+    } else {
+        None
+    }
+}
+
+fn plain_code_fallback_label(path: &str) -> &'static str {
+    match std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase()
+        .as_str()
+    {
+        "js" | "jsx" | "mjs" | "cjs" => "plain_js_symbol_fallback",
+        "py" => "python_symbol_fallback",
+        "html" | "htm" => "static_html_symbol_fallback",
+        _ => "grep_outline_symbol_fallback",
+    }
+}
+
+fn fallback_grep_pattern(path: &str, symbol: Option<&str>) -> String {
+    let Some(symbol) = symbol else {
+        return "Use a distinctive function, class, id, selector, or text snippet from the cursor area.".to_string();
+    };
+    let escaped = regex::escape(symbol);
+    match plain_code_fallback_label(path) {
+        "plain_js_symbol_fallback" => {
+            format!(
+                r"(function|class|const|let|var)\s+{escaped}\b|{escaped}\s*[:=]|\.{escaped}\b|#{escaped}\b"
+            )
+        }
+        "python_symbol_fallback" => {
+            format!(r"(def|class)\s+{escaped}\b|{escaped}\s*\(")
+        }
+        "static_html_symbol_fallback" => {
+            format!(
+                r#"id=["'][^"']*{escaped}|class=["'][^"']*{escaped}|<{escaped}\b|{escaped}\s*\("#
+            )
+        }
+        _ => escaped,
+    }
+}
+
+fn format_lsp_unavailable_fallback(
+    tool_name: &str,
+    file: &str,
+    line_0: u32,
+    col_0: u32,
+    content: &str,
+    reason: &str,
+) -> String {
+    let label = plain_code_fallback_label(file);
+    let symbol = symbol_at_position(content, line_0, col_0);
+    let symbol_text = symbol
+        .as_deref()
+        .unwrap_or("(no symbol detected at cursor)");
+    let grep_pattern = fallback_grep_pattern(file, symbol.as_deref());
+    let outline_full = extract_outline(content, file);
+    let outline = crate::text_utils::truncate_bytes(&outline_full, 1_600);
+    format!(
+        "LSP unavailable for {tool_name}: {reason}\n\
+         Fallback: {label}\n\
+         Target: {file}:{}:{}\n\
+         Symbol candidate: {symbol_text}\n\n\
+         Next best IDE tools:\n\
+         1. outline_file({{\"path\":\"{file}\"}}) to inspect the parser outline.\n\
+         2. grep({{\"pattern\":\"{grep_pattern}\",\"path\":\".\",\"max_results\":30}}) to find definitions/references across plain JS, Python, or static HTML.\n\
+         3. read_file({{\"path\":\"{file}\"}}) only for the exact body you need.\n\n\
+         Fallback outline preview:\n{outline}",
+        line_0 + 1,
+        col_0 + 1
+    )
+}
 
 fn build_tools_anthropic(
     allow_write: bool,
@@ -7068,6 +9270,75 @@ fn build_tools_anthropic(
                     }
                 },
                 "required": []
+            }
+        }),
+        json!({
+            "name": "media_capability_status",
+            "description": "Report which media capabilities the IDE agent loop actually exposes. \
+                Use before accepting image/video generation tasks so procedural assets are not \
+                mislabeled as native AI image generation.",
+            "input_schema": {
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        }),
+        json!({
+            "name": "verify_html_render",
+            "description": "Statically inspect a workspace .html/.htm file after generation. \
+                Reports title/body evidence, visual elements, CSS animation evidence, canvas draw-call \
+                evidence, external asset references, and warnings. This does not execute JavaScript \
+                or fetch network assets, but it gives a concrete proof step before claiming a local UI rendered.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "HTML file path relative to workspace root, e.g. 'index.html' or 'dist/page.html'"
+                    }
+                },
+                "required": ["path"]
+            }
+        }),
+        json!({
+            "name": "verify_image_file",
+            "description": "Inspect a workspace image file after generation or import. \
+                Reports format, media type, byte size, dimensions, animation/vector status, IDE preview readiness, \
+                and a media truth boundary. Use this before claiming an image-like asset exists. \
+                This does not generate images and does not prove native AI image generation.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Image file path relative to workspace root, e.g. 'assets/logo.png' or 'pitbull.svg'"
+                    }
+                },
+                "required": ["path"]
+            }
+        }),
+        json!({
+            "name": "verify_viewport_screenshot",
+            "description": "Open a local project preview URL in the governed browser server and save a PNG screenshot proof artifact. \
+                Only localhost, 127.0.0.1, or ::1 URLs are accepted, and More AI internal sidecar ports are blocked. \
+                Use after starting a local dev/static server to prove a generated UI actually rendered in a browser viewport.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "description": "Loopback preview URL or port, e.g. '5173' or 'http://127.0.0.1:5173/'"
+                    },
+                    "label": {
+                        "type": "string",
+                        "description": "Short screenshot label describing what should be visible"
+                    },
+                    "full_page": {
+                        "type": "boolean",
+                        "description": "Capture the full page when true; capture current viewport evidence when false. Default true."
+                    }
+                },
+                "required": ["url"]
             }
         }),
         json!({
@@ -7255,18 +9526,102 @@ fn build_tools_anthropic(
                 "required": ["path", "content"]
             }
         }));
+        tools.push(json!({
+            "name": "rename_file",
+            "description": "Rename a workspace file or folder without changing its parent directory. Requires file-write permission.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "from_path": { "type": "string", "description": "Existing workspace-relative path to rename" },
+                    "new_name": { "type": "string", "description": "New file or folder name only; no slashes or parent traversal" }
+                },
+                "required": ["from_path", "new_name"]
+            }
+        }));
+        tools.push(json!({
+            "name": "move_file",
+            "description": "Move or rename a workspace file or folder to another workspace-relative path. Requires file-write permission.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "from_path": { "type": "string", "description": "Existing workspace-relative source path" },
+                    "to_path": { "type": "string", "description": "Destination path inside the workspace" }
+                },
+                "required": ["from_path", "to_path"]
+            }
+        }));
+        tools.push(json!({
+            "name": "copy_file",
+            "description": "Copy a workspace file to another workspace-relative path. Directories are not copied; use create_folder first.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "from_path": { "type": "string", "description": "Existing workspace-relative source file" },
+                    "to_path": { "type": "string", "description": "Destination file path inside the workspace" }
+                },
+                "required": ["from_path", "to_path"]
+            }
+        }));
+        tools.push(json!({
+            "name": "delete_file",
+            "description": "Delete a workspace file. Directories require recursive=true and are safer through delete_folder. Requires file-write permission.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Workspace-relative file path to delete" },
+                    "recursive": { "type": "boolean", "description": "Required only when deleting a directory" }
+                },
+                "required": ["path"]
+            }
+        }));
+        tools.push(json!({
+            "name": "create_folder",
+            "description": "Create a folder inside the workspace, including missing parent folders.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Workspace-relative folder path to create" }
+                },
+                "required": ["path"]
+            }
+        }));
+        tools.push(json!({
+            "name": "delete_folder",
+            "description": "Delete an empty or recursive workspace folder. Use recursive=true to delete a non-empty folder.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Workspace-relative folder path to delete" },
+                    "recursive": { "type": "boolean", "description": "Delete folder contents recursively" }
+                },
+                "required": ["path"]
+            }
+        }));
     }
 
     if allow_terminal {
         tools.push(json!({
             "name": "run_command",
-            "description": "Run a shell command in the workspace directory. \
-                Returns stdout and stderr. Use for builds, tests, linting. \
+            "description": "Run a governed command in the workspace directory. \
+                Returns a structured JSON result with command, working_dir, shell_mode, stdout, stderr, combined_output, exit_code, status, duration_ms, truncated, timed_out, cancelled, and refused_by_policy. \
+                Default shell='auto' runs a single simple command and refuses shell control operators such as &&, ||, |, ;, >, or <. \
+                Use shell='powershell', 'cmd', or 'sh' only when shell syntax is intentional. \
+                Use shell='direct' with args for safest executable calls such as node -e, python -c, paths with spaces, and version checks. \
                 Default timeout is 30s. Use timeout_secs (max 300) for slow commands like cargo test, npm test, playwright test.",
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "command": { "type": "string", "description": "Shell command to run" },
+                    "command": { "type": "string", "description": "Command string, or executable path/name when shell='direct'" },
+                    "shell": {
+                        "type": "string",
+                        "enum": ["auto", "direct", "powershell", "cmd", "sh"],
+                        "description": "Execution mode. auto is default; direct accepts args without shell quoting; powershell/cmd/sh allow intentional shell syntax."
+                    },
+                    "args": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Argument array for shell='direct' only."
+                    },
                     "working_dir": {
                         "type": "string",
                         "description": "Working directory relative to workspace (default: '.')"
@@ -7493,6 +9848,8 @@ struct StreamResult {
     tool_uses: Vec<(String, String, serde_json::Value)>,
     input_tokens: u64,
     output_tokens: u64,
+    time_to_first_token_ms: Option<u64>,
+    provider_context_tokens: Option<u64>,
     /// Reasoning/thinking tokens from DeepSeek-R1 and similar reasoning models.
     /// The DeepSeek API returns this as `delta.reasoning_content` in the SSE stream
     /// and requires it passed back verbatim in the assistant message on every
@@ -7500,6 +9857,11 @@ struct StreamResult {
     /// passed back to the API".  Always `None` for Anthropic (thinking blocks are
     /// handled separately via content_block_start/stop).
     reasoning_content: Option<String>,
+}
+
+fn elapsed_millis_u64(started_at: std::time::Instant) -> u64 {
+    let ms = started_at.elapsed().as_millis();
+    ms.min(u128::from(u64::MAX)) as u64
 }
 
 /// Call the Anthropic Messages API in streaming (SSE) mode.
@@ -7527,6 +9889,8 @@ async fn call_anthropic_stream(
         "stream": true
     });
 
+    let request_started_at = std::time::Instant::now();
+    let mut time_to_first_token_ms: Option<u64> = None;
     let resp = client
         .post(&url)
         .header("x-api-key", api_key)
@@ -7593,6 +9957,9 @@ async fn call_anthropic_stream(
             "content_block_start" => {
                 let idx = data["index"].as_u64().unwrap_or(0) as usize;
                 if data["content_block"]["type"].as_str() == Some("tool_use") {
+                    if time_to_first_token_ms.is_none() {
+                        time_to_first_token_ms = Some(elapsed_millis_u64(request_started_at));
+                    }
                     let id = data["content_block"]["id"]
                         .as_str()
                         .unwrap_or("")
@@ -7611,10 +9978,16 @@ async fn call_anthropic_stream(
                     "text_delta" => {
                         let chunk = data["delta"]["text"].as_str().unwrap_or("");
                         if !chunk.is_empty() {
+                            if time_to_first_token_ms.is_none() {
+                                time_to_first_token_ms =
+                                    Some(elapsed_millis_u64(request_started_at));
+                            }
                             let _ = app.emit(
                                 "agent:text_chunk",
                                 EvTextChunk {
                                     session_id: sid.to_string(),
+                                    model_id: model_name.to_string(),
+                                    model_name: model_name.to_string(),
                                     text: chunk.to_string(),
                                 },
                             );
@@ -7623,6 +9996,9 @@ async fn call_anthropic_stream(
                     }
                     "input_json_delta" => {
                         let partial = data["delta"]["partial_json"].as_str().unwrap_or("");
+                        if !partial.is_empty() && time_to_first_token_ms.is_none() {
+                            time_to_first_token_ms = Some(elapsed_millis_u64(request_started_at));
+                        }
                         if let Some(entry) = tool_blocks.get_mut(&idx) {
                             entry.2.push_str(partial);
                         }
@@ -7656,6 +10032,8 @@ async fn call_anthropic_stream(
         tool_uses,
         input_tokens,
         output_tokens,
+        time_to_first_token_ms,
+        provider_context_tokens: (input_tokens > 0).then_some(input_tokens),
         reasoning_content: None,
     })
 }
@@ -7691,6 +10069,8 @@ async fn call_ollama_native_stream(
         body["tools"] = tools.clone();
     }
 
+    let request_started_at = std::time::Instant::now();
+    let mut time_to_first_token_ms: Option<u64> = None;
     let resp = client
         .post(&url)
         .header("content-type", "application/json")
@@ -7731,10 +10111,15 @@ async fn call_ollama_native_stream(
 
         if let Some(chunk) = data["message"]["content"].as_str() {
             if !chunk.is_empty() {
+                if time_to_first_token_ms.is_none() {
+                    time_to_first_token_ms = Some(elapsed_millis_u64(request_started_at));
+                }
                 let _ = app.emit(
                     "agent:text_chunk",
                     EvTextChunk {
                         session_id: sid.to_string(),
+                        model_id: model_name.to_string(),
+                        model_name: model_name.to_string(),
                         text: chunk.to_string(),
                     },
                 );
@@ -7743,6 +10128,9 @@ async fn call_ollama_native_stream(
         }
 
         if let Some(calls) = data["message"]["tool_calls"].as_array() {
+            if !calls.is_empty() && time_to_first_token_ms.is_none() {
+                time_to_first_token_ms = Some(elapsed_millis_u64(request_started_at));
+            }
             for call in calls {
                 let name = call["function"]["name"].as_str().unwrap_or("").trim();
                 if name.is_empty() {
@@ -7800,6 +10188,8 @@ async fn call_ollama_native_stream(
         tool_uses,
         input_tokens,
         output_tokens,
+        time_to_first_token_ms,
+        provider_context_tokens: (input_tokens > 0).then_some(input_tokens),
         reasoning_content: None,
     })
 }
@@ -7842,7 +10232,7 @@ async fn call_openai_stream(
         "stream_options": { "include_usage": true }
     });
     if is_openai_native {
-        // Use model-aware max_tokens — reasoning models need extra budget to think AND respond
+        // Use model-aware max_tokens - reasoning models need extra budget to think AND respond
         body["max_completion_tokens"] = serde_json::json!(max_tokens);
     } else {
         body["max_tokens"] = serde_json::json!(max_tokens);
@@ -7852,6 +10242,8 @@ async fn call_openai_stream(
     if !api_key.is_empty() {
         req = req.bearer_auth(api_key);
     }
+    let request_started_at = std::time::Instant::now();
+    let mut time_to_first_token_ms: Option<u64> = None;
     let resp = req
         .json(&body)
         .send()
@@ -7923,10 +10315,15 @@ async fn call_openai_stream(
         // Text tokens
         if let Some(chunk) = delta["content"].as_str() {
             if !chunk.is_empty() {
+                if time_to_first_token_ms.is_none() {
+                    time_to_first_token_ms = Some(elapsed_millis_u64(request_started_at));
+                }
                 let _ = app.emit(
                     "agent:text_chunk",
                     EvTextChunk {
                         session_id: sid.to_string(),
+                        model_id: model_name.to_string(),
+                        model_name: model_name.to_string(),
                         text: chunk.to_string(),
                     },
                 );
@@ -7939,12 +10336,18 @@ async fn call_openai_stream(
         // back in the assistant message so the API doesn't reject the next turn.
         if let Some(chunk) = delta["reasoning_content"].as_str() {
             if !chunk.is_empty() {
+                if time_to_first_token_ms.is_none() {
+                    time_to_first_token_ms = Some(elapsed_millis_u64(request_started_at));
+                }
                 reasoning_buf.push_str(chunk);
             }
         }
 
         // Tool call deltas
         if let Some(tcs) = delta["tool_calls"].as_array() {
+            if !tcs.is_empty() && time_to_first_token_ms.is_none() {
+                time_to_first_token_ms = Some(elapsed_millis_u64(request_started_at));
+            }
             for tc in tcs {
                 let idx = tc["index"].as_u64().unwrap_or(0) as usize;
                 let entry = tool_map
@@ -7992,6 +10395,8 @@ async fn call_openai_stream(
         tool_uses,
         input_tokens,
         output_tokens,
+        time_to_first_token_ms,
+        provider_context_tokens: (input_tokens > 0).then_some(input_tokens),
         reasoning_content,
     })
 }
@@ -8079,10 +10484,20 @@ mod governed_command_tests {
         }
     }
 
+    fn native_shell_mode() -> GovernedCommandShellMode {
+        if cfg!(target_os = "windows") {
+            GovernedCommandShellMode::Cmd
+        } else {
+            GovernedCommandShellMode::Sh
+        }
+    }
+
     #[tokio::test]
     async fn governed_command_drains_output_heavy_stdout_without_deadlock() {
         let output = run_governed_command(
             stdout_heavy_command(),
+            GovernedCommandShellMode::Auto,
+            &[],
             std::path::Path::new("."),
             std::time::Duration::from_secs(15),
             active_cancel_flag(),
@@ -8091,13 +10506,16 @@ mod governed_command_tests {
         .await
         .expect("stdout-heavy fixture");
 
-        assert!(output.contains("truncated at 50000 bytes"));
+        assert_eq!(output.status, "ok");
+        assert!(output.combined_output.contains("truncated at 50000 bytes"));
     }
 
     #[tokio::test]
     async fn governed_command_drains_output_heavy_stderr_without_deadlock() {
         let output = run_governed_command(
             stderr_heavy_command(),
+            native_shell_mode(),
+            &[],
             std::path::Path::new("."),
             std::time::Duration::from_secs(15),
             active_cancel_flag(),
@@ -8106,38 +10524,143 @@ mod governed_command_tests {
         .await
         .expect("stderr-heavy fixture");
 
-        assert!(output.contains("[stderr]"));
-        assert!(output.contains("truncated at 50000 bytes"));
+        assert_eq!(output.status, "ok");
+        assert!(output.combined_output.contains("[stderr]"));
+        assert!(output.combined_output.contains("truncated at 50000 bytes"));
     }
 
     #[tokio::test]
     async fn governed_command_times_out_and_reaps_the_child() {
-        let error = run_governed_command(
+        let output = run_governed_command(
             sleeping_command(),
+            native_shell_mode(),
+            &[],
             std::path::Path::new("."),
             std::time::Duration::from_millis(250),
             active_cancel_flag(),
             None,
         )
         .await
-        .expect_err("sleeping fixture must time out");
+        .expect("sleeping fixture must return a structured timeout");
 
-        assert!(error.contains("timed out"));
+        assert_eq!(output.status, "timeout");
+        assert!(output.timed_out);
+        assert!(output.combined_output.contains("timed out"));
     }
 
     #[tokio::test]
     async fn governed_command_reports_nonzero_exit_as_error() {
-        let error = run_governed_command(
+        let output = run_governed_command(
             failing_command(),
+            GovernedCommandShellMode::Auto,
+            &[],
             std::path::Path::new("."),
             std::time::Duration::from_secs(5),
             active_cancel_flag(),
             None,
         )
         .await
-        .expect_err("non-zero fixture must be reported as an error");
+        .expect("non-zero fixture must return a structured result");
 
-        assert!(error.contains("run_command exited with status"));
+        assert_eq!(output.status, "exit_error");
+        assert_eq!(output.exit_code, Some(7));
+    }
+
+    #[tokio::test]
+    async fn governed_command_direct_mode_accepts_argument_array() {
+        let output = run_governed_command(
+            "rustc",
+            GovernedCommandShellMode::Direct,
+            &["--version".to_string()],
+            std::path::Path::new("."),
+            std::time::Duration::from_secs(5),
+            active_cancel_flag(),
+            None,
+        )
+        .await
+        .expect("direct rustc version fixture");
+
+        assert_eq!(output.status, "ok");
+        assert_eq!(output.shell_mode, "direct");
+        assert!(output.stdout.to_ascii_lowercase().contains("rustc"));
+    }
+
+    #[test]
+    fn direct_command_parser_preserves_quoted_git_commit_message() {
+        let parsed = parse_direct_command_line("git commit -m \"agent-mode smoke test\"")
+            .expect("quoted git command should parse");
+
+        assert_eq!(parsed.executable, "git");
+        assert_eq!(parsed.args, vec!["commit", "-m", "agent-mode smoke test"]);
+        assert_eq!(
+            format_command_for_display("git", &parsed.args),
+            "git commit -m \"agent-mode smoke test\""
+        );
+    }
+
+    #[tokio::test]
+    async fn governed_command_direct_mode_splits_command_string_when_args_omitted() {
+        let output = run_governed_command(
+            "rustc --version",
+            GovernedCommandShellMode::Direct,
+            &[],
+            std::path::Path::new("."),
+            std::time::Duration::from_secs(5),
+            active_cancel_flag(),
+            None,
+        )
+        .await
+        .expect("direct rustc command-string fixture");
+
+        assert_eq!(output.status, "ok");
+        assert_eq!(output.shell_mode, "direct");
+        assert!(output.stdout.to_ascii_lowercase().contains("rustc"));
+    }
+
+    #[test]
+    fn auto_mode_routes_simple_git_commands_to_direct_execution() {
+        let (_process, shell_label) = build_governed_command_process(
+            GovernedCommandShellMode::Auto,
+            "git commit -m \"agent-mode smoke test\"",
+            &[],
+        )
+        .expect("simple git command should build without cmd quoting");
+
+        assert_eq!(shell_label, "direct");
+    }
+
+    #[tokio::test]
+    async fn governed_command_auto_refuses_shell_control_until_shell_is_explicit() {
+        let refused = run_governed_command(
+            "echo one && echo two",
+            GovernedCommandShellMode::Auto,
+            &[],
+            std::path::Path::new("."),
+            std::time::Duration::from_secs(5),
+            active_cancel_flag(),
+            None,
+        )
+        .await
+        .expect("auto shell-control refusal is structured");
+
+        assert_eq!(refused.status, "refused");
+        assert!(refused.refused_by_policy);
+
+        let accepted = run_governed_command(
+            "echo one && echo two",
+            native_shell_mode(),
+            &[],
+            std::path::Path::new("."),
+            std::time::Duration::from_secs(5),
+            active_cancel_flag(),
+            None,
+        )
+        .await
+        .expect("explicit shell-control command");
+
+        assert_eq!(accepted.status, "ok");
+        assert!(accepted.combined_output.contains("one"));
+        assert!(accepted.combined_output.contains("two"));
     }
 
     #[tokio::test]
@@ -8151,6 +10674,8 @@ mod governed_command_tests {
 
         let error = run_governed_command(
             sleeping_command(),
+            native_shell_mode(),
+            &[],
             std::path::Path::new("."),
             std::time::Duration::from_secs(10),
             cancel,
@@ -8177,7 +10702,7 @@ mod governed_command_tests {
     #[cfg(target_os = "windows")]
     async fn read_descendant_pid_fixture(
         path: &std::path::Path,
-        command_task: &mut tokio::task::JoinHandle<Result<String, String>>,
+        command_task: &mut tokio::task::JoinHandle<Result<GovernedCommandRunResult, String>>,
     ) -> String {
         for _ in 0..50 {
             tokio::select! {
@@ -8222,6 +10747,8 @@ mod governed_command_tests {
         let mut command_task = tokio::spawn(async move {
             run_governed_command(
                 &command,
+                GovernedCommandShellMode::Auto,
+                &[],
                 std::path::Path::new("."),
                 std::time::Duration::from_secs(10),
                 active_cancel_flag(),
@@ -8240,11 +10767,13 @@ mod governed_command_tests {
             "descendant PID {pid} did not stay alive long enough to verify cleanup"
         );
 
-        let error = command_task
+        let output = command_task
             .await
             .expect("descendant fixture task")
-            .expect_err("descendant fixture must time out");
-        assert!(error.contains("timed out"), "{error}");
+            .expect("descendant fixture must return a structured timeout");
+        assert_eq!(output.status, "timeout");
+        assert!(output.timed_out);
+        assert!(output.combined_output.contains("timed out"));
 
         let _ = std::fs::remove_file(&pid_file);
         let _ = std::fs::remove_file(&script_file);

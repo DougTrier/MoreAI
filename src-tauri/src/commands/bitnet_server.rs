@@ -42,6 +42,7 @@ const SERVER_EXE_NAME: &str = "llama-server.exe";
 const SERVER_EXE_NAME: &str = "llama-server";
 
 const CPP_GPU_PREFERRED_THRESHOLD_B: f32 = 5.0;
+const LARGE_CPP_GPU_THRESHOLD_B: f32 = 8.0;
 const LARGE_CPP_FILE_FALLBACK_MB: u64 = 5_500;
 const LLAMA_CPP_GPU_OFFLOAD_LAYERS: u32 = 999;
 const LLAMA_CPP_CHAT_READY_TIMEOUT_SECS: u64 = 180;
@@ -345,6 +346,7 @@ struct LlamaCppLaunchProfile {
     model_size_mb: u64,
     load_preference: String,
     should_gpu_offload: bool,
+    large_model_gpu_recommended: bool,
     has_gpu: bool,
     gpu_name: Option<String>,
     vram_total_mb: u32,
@@ -450,14 +452,17 @@ fn build_llama_cpp_launch_profile(
 ) -> LlamaCppLaunchProfile {
     let params_b = estimate_params_b(local_name, model_path);
     let model_size_mb = model_file_size_mb(model_path);
-    let auto_gpu_offload = params_b
+    let gpu_preferred = params_b
         .map(|params| params >= CPP_GPU_PREFERRED_THRESHOLD_B)
+        .unwrap_or(model_size_mb >= LARGE_CPP_FILE_FALLBACK_MB);
+    let large_model_gpu_recommended = params_b
+        .map(|params| params >= LARGE_CPP_GPU_THRESHOLD_B)
         .unwrap_or(model_size_mb >= LARGE_CPP_FILE_FALLBACK_MB);
     let should_gpu_offload =
         match normalize_llama_cpp_load_preference(Some(load_preference)).as_str() {
             "gpu" | "hybrid" => true,
             "cpu" | "low_memory" => false,
-            _ => auto_gpu_offload,
+            _ => gpu_preferred,
         };
     let (vram_total_mb, vram_available_mb, has_gpu, gpu_name) =
         crate::commands::hardware_scan::read_gpu_info();
@@ -467,6 +472,7 @@ fn build_llama_cpp_launch_profile(
         model_size_mb,
         load_preference: normalize_llama_cpp_load_preference(Some(load_preference)),
         should_gpu_offload,
+        large_model_gpu_recommended,
         has_gpu,
         gpu_name,
         vram_total_mb,
@@ -511,7 +517,9 @@ fn emit_llama_cpp_launch_profile(
         } else {
             "cpu"
         };
-    let warning = if profile.should_gpu_offload && !profile.has_gpu {
+    let warning = if profile.large_model_gpu_recommended && !profile.should_gpu_offload {
+        Some("Large llama.cpp model is set to CPU/RAM by user preference. Performance will be much slower than GPU/VRAM offload.")
+    } else if profile.should_gpu_offload && !profile.has_gpu {
         Some("Large llama.cpp model requested, but no discrete GPU was detected. This will run on CPU/RAM and may be slow.")
     } else if gpu_requested && !profile.engine_has_gpu_backend {
         Some("GPU offload was requested, but the installed llama.cpp engine does not expose a GPU backend. This may still run on CPU.")
@@ -534,6 +542,7 @@ fn emit_llama_cpp_launch_profile(
             "load_lane": load_lane,
             "gpu_requested": gpu_requested,
             "offload_layers": offload_layers,
+            "large_model_gpu_recommended": profile.large_model_gpu_recommended,
             "params_b": profile.params_b,
             "model_size_mb": profile.model_size_mb,
             "model_name": local_name,
@@ -547,7 +556,14 @@ fn emit_llama_cpp_launch_profile(
         }),
     );
 
-    if profile.should_gpu_offload && profile.has_gpu {
+    if profile.large_model_gpu_recommended && !profile.should_gpu_offload {
+        emit_log(
+            app,
+            format!(
+                "[BitNet] Large llama.cpp model detected ({model_size}), but the load preference is CPU/RAM. Expect slow token speed; switch load preference to Auto, GPU, or Hybrid to use VRAM."
+            ),
+        );
+    } else if profile.should_gpu_offload && profile.has_gpu {
         emit_log(
             app,
             format!(

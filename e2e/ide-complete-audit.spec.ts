@@ -74,7 +74,8 @@ test.describe('IDE complete audit traversal', () => {
     await page.getByLabel('Close command palette').click();
     await expect(page.locator('.ide-command-palette-overlay')).toHaveCount(0);
 
-    await page.locator('.ide-tree').getByText('README.md').click();
+    await page.locator('.ide-center-view-tab', { hasText: 'Editor' }).click();
+    await page.locator('.ide-tree-item.file[title$="README.md"]').click();
     await expect(page.locator('.ide-editor-tabs')).toContainText('README.md');
     await page.locator('button[title="Toggle Markdown preview"]').click();
     await page.locator('button[title="Toggle Markdown preview"]').click();
@@ -88,6 +89,7 @@ test.describe('IDE complete audit traversal', () => {
       .toContain('audit-created-from-playwright.md');
 
     await page.locator('.ide-center-view-tab', { hasText: 'Agent' }).click();
+    await page.locator('.ide-agent-submode-bar .ide-mode-btn', { hasText: /Agent/i }).click();
     await expect(page.locator('.ide-agent-console')).toContainText('Run Agent');
     const idleHardStop = page.locator('.ide-agent-console .ide-btn-hard-stop', { hasText: 'Hard Stop All' });
     await expect(idleHardStop).toBeVisible();
@@ -118,10 +120,28 @@ test.describe('IDE complete audit traversal', () => {
     await page.locator('.ide-search-result-row button', { hasText: 'Preview' }).first().click();
     await expect(page.locator('.ide-replace-preview')).toContainText('phase15Covered');
 
-    await page.locator('.ide-world-panel', { hasText: 'Git' }).locator('button', { hasText: 'Refresh' }).click();
+    await page.locator('.ide-world-panel', { hasText: 'Git' }).locator('button', { hasText: /^Refresh$/ }).click();
     await expect(page.locator('.ide-world-panel', { hasText: 'Git' })).toContainText('codex-remediation');
     await page.locator('.ide-world-panel', { hasText: 'Git' }).locator('button', { hasText: 'Diff' }).first().click();
     await expect(page.locator('.ide-world-panel', { hasText: 'Git' })).toContainText('Diff loaded');
+
+    await page.locator('.ide-center-view-tab', { hasText: 'Source' }).click();
+    const sourcePage = page.locator('.ide-tools-page--source-only');
+    await expect(sourcePage).toContainText('Source Control');
+    await expect(sourcePage).toContainText('Git ready');
+    await expect(sourcePage).toContainText('Remote / GitHub');
+    await expect(sourcePage).toContainText('Push preflight clean');
+    await expect(sourcePage).toContainText('GitHub PR');
+    await expect(page.getByLabel('GitHub token for pull request creation')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Create PR' })).toBeDisabled();
+    await page.getByLabel('GitHub token for pull request creation').fill('ghp_mock_no_money_token');
+    await page.getByRole('button', { name: 'Save Token' }).click();
+    await expect(sourcePage).toContainText('GitHub token saved', { timeout: 5000 });
+    await expect(page.getByRole('button', { name: 'Create PR' })).toBeEnabled();
+    await page.getByLabel('GitHub pull request title').fill('No-money IDE audit PR');
+    await page.getByLabel('GitHub pull request description').fill('Created by the no-money IDE sweep.');
+    await page.getByRole('button', { name: 'Create PR' }).click();
+    await expect(sourcePage).toContainText('Created PR #999', { timeout: 5000 });
 
     await page.locator('.ide-agent-submode-bar .ide-mode-btn', { hasText: /Agent/i }).click();
     await page.locator('label.ide-agent-perm-label', { hasText: 'Write files' }).locator('input').check();

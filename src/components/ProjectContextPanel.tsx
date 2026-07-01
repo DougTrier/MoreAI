@@ -14,7 +14,7 @@
  * appends it to the system prompt before every send.
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import './ProjectContextPanel.css';
 import { useTranslation } from '../i18n';
@@ -57,6 +57,8 @@ function fmtDate(iso: string) {
 
 export default function ProjectContextPanel({ isOpen, onClose, workspacePath, onContextChanged }: Props) {
   const { t } = useTranslation();
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
   const [phase, setPhase] = useState<'idle' | 'scanning' | 'review' | 'saving' | 'active'>('idle');
   const [scannedFiles, setScannedFiles] = useState<ScannedFile[]>([]);
   const [expandedFiles, setExpandedFiles] = useState<Set<string>>(new Set());
@@ -65,6 +67,11 @@ export default function ProjectContextPanel({ isOpen, onClose, workspacePath, on
   const [showVersions, setShowVersions] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState('');
+  const titleId = 'project-context-panel-title';
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   const loadActiveContext = useCallback(async () => {
     if (!workspacePath) return;
@@ -83,6 +90,54 @@ export default function ProjectContextPanel({ isOpen, onClose, workspacePath, on
       loadActiveContext();
     }
   }, [isOpen, workspacePath, loadActiveContext]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusTimer = window.setTimeout(() => panelRef.current?.focus(), 0);
+    const focusableSelector = [
+      'button:not([disabled])',
+      'a[href]',
+      'input:not([disabled])',
+      'textarea:not([disabled])',
+      'select:not([disabled])',
+      '[tabindex]:not([tabindex="-1"])',
+    ].join(',');
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const panel = panelRef.current;
+      if (!panel) return;
+      const focusable = Array.from(panel.querySelectorAll<HTMLElement>(focusableSelector))
+        .filter(el => !el.hasAttribute('disabled') && el.offsetParent !== null);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener('keydown', handleKeyDown, true);
+      previousFocus?.focus();
+    };
+  }, [isOpen]);
 
   const handleScan = async () => {
     if (!workspacePath) return;
@@ -170,12 +225,20 @@ export default function ProjectContextPanel({ isOpen, onClose, workspacePath, on
 
   return (
     <div className="pctx-overlay" onClick={onClose}>
-      <div className="pctx-panel" onClick={e => e.stopPropagation()}>
+      <div
+        ref={panelRef}
+        className="pctx-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onClick={e => e.stopPropagation()}
+      >
 
         {/* Header */}
         <div className="pctx-header">
-          <span className="pctx-title">{t('projctx.title', '🧠 Project Context')}</span>
-          <button className="pctx-close" onClick={onClose}>✕</button>
+          <span id={titleId} className="pctx-title">{t('projctx.title', '🧠 Project Context')}</span>
+          <button className="pctx-close" type="button" aria-label="Close project context panel" onClick={onClose}>✕</button>
         </div>
 
         <div className="pctx-body">

@@ -4,6 +4,7 @@
 //! Starts and manages the Playwright Python backend (browser_server.py).
 //! Provides read-only browser actions for AI models.
 
+use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -345,6 +346,25 @@ async fn execute_action(
     log_payload_opt: Option<serde_json::Value>,
     pool: &State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
+    execute_action_with_pool(
+        app,
+        session_id,
+        action,
+        payload,
+        log_payload_opt,
+        &*pool.pool,
+    )
+    .await
+}
+
+async fn execute_action_with_pool(
+    app: &tauri::AppHandle,
+    session_id: &str,
+    action: &str,
+    payload: serde_json::Value,
+    log_payload_opt: Option<serde_json::Value>,
+    pool: &SqlitePool,
+) -> Result<serde_json::Value, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
@@ -358,13 +378,14 @@ async fn execute_action(
         .await
         .map_err(|e| format!("Server connection failed: {e}"))?;
 
-    let result: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let mut result: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     let duration_ms = start_time.elapsed().as_millis() as i64;
 
     let success = result["success"].as_bool().unwrap_or(false);
-    let error_msg = result["error"].as_str();
-    let url = result["url"].as_str();
-    let title = result["title"].as_str();
+    // Extract owned strings before any mutable borrow of `result`.
+    let error_msg_owned: Option<String> = result["error"].as_str().map(str::to_owned);
+    let url_owned: Option<String> = result["url"].as_str().map(str::to_owned);
+    let title_owned: Option<String> = result["title"].as_str().map(str::to_owned);
 
     // Save screenshot to disk if present
     let mut screenshot_path = None;
@@ -383,35 +404,38 @@ async fn execute_action(
             screenshot_path = Some(path.to_string_lossy().to_string());
         }
     }
+    if let Some(path) = screenshot_path.as_ref() {
+        result["screenshot_path"] = serde_json::json!(path);
+    }
 
     // Get next step number
     let step_record = sqlx::query!(
         "SELECT IFNULL(MAX(step_number), 0) + 1 as next_step FROM browser_action_log WHERE browser_session_id = ?",
         session_id
     )
-    .fetch_one(&*pool.pool)
+    .fetch_one(pool)
     .await
     .map_err(|e| format!("browser action step lookup: {e}"))?;
 
     let next_step = step_record.next_step;
     let id = uuid::Uuid::new_v4().to_string();
     let params_str = log_payload_opt.unwrap_or(payload).to_string();
-    let result_text = result["text"].as_str();
+    let result_text_owned: Option<String> = result["text"].as_str().map(str::to_owned);
 
     let success_i32 = success as i32;
     sqlx::query!(
         "INSERT INTO browser_action_log (id, browser_session_id, step_number, action_type, action_params, result_text, screenshot_path, page_url, page_title, success, error_message, duration_ms)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        id, session_id, next_step, action, params_str, result_text, screenshot_path, url, title, success_i32, error_msg, duration_ms
-    ).execute(&*pool.pool).await.map_err(|e| e.to_string())?;
+        id, session_id, next_step, action, params_str, result_text_owned, screenshot_path, url_owned, title_owned, success_i32, error_msg_owned, duration_ms
+    ).execute(pool).await.map_err(|e| e.to_string())?;
 
     sqlx::query!(
         "UPDATE browser_sessions SET total_steps = total_steps + 1, final_url = COALESCE(?, final_url) WHERE id = ?",
-        url, session_id
-    ).execute(&*pool.pool).await.map_err(|e| e.to_string())?;
+        url_owned, session_id
+    ).execute(pool).await.map_err(|e| e.to_string())?;
 
     // Write to audit chain — AUD-CRIT-008: resolve real governance hash before appending.
-    let governance_hash = crate::commands::audit_chain::resolve_governance_hash(&*pool.pool).await;
+    let governance_hash = crate::commands::audit_chain::resolve_governance_hash(pool).await;
     let audit_input = crate::commands::audit_chain::AppendEntryInput {
         session_id: session_id.to_string(),
         entry_type: format!("browser_action_{}", action),
@@ -421,7 +445,7 @@ async fn execute_action(
         actor: "browser_agent".to_string(),
         governance_hash,
     };
-    if let Err(e) = crate::commands::audit_chain::append_internal(&*pool.pool, audit_input).await {
+    if let Err(e) = crate::commands::audit_chain::append_internal(pool, audit_input).await {
         eprintln!("[browser] audit append failed: {e}");
     }
 
@@ -432,6 +456,125 @@ async fn execute_action(
 }
 
 // ── Phase 2 Interactions ──────────────────────────────────────────────────────
+
+pub async fn browser_capture_viewport_proof(
+    app: &tauri::AppHandle,
+    pool: &SqlitePool,
+    source_session_id: &str,
+    url: &str,
+    label: &str,
+    full_page: bool,
+) -> Result<serde_json::Value, String> {
+    start_browser_server(app.clone()).await?;
+
+    let browser_session_id = format!("ide-preview-{}", uuid::Uuid::new_v4());
+    let task_prompt = format!("IDE viewport screenshot proof for {url}");
+    sqlx::query!(
+        "INSERT INTO browser_sessions (id, session_id, model_id, task_prompt, status) VALUES (?, ?, ?, ?, 'running')",
+        browser_session_id,
+        source_session_id,
+        "ide-preview",
+        task_prompt
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("browser proof session insert: {e}"))?;
+
+    let open_result = execute_action_with_pool(
+        app,
+        &browser_session_id,
+        "open_url",
+        serde_json::json!({"session_id": browser_session_id, "url": url}),
+        None,
+        pool,
+    )
+    .await?;
+    if !open_result["success"].as_bool().unwrap_or(false) {
+        let _ = sqlx::query!(
+            "UPDATE browser_sessions SET status = 'failed', completed_at = datetime('now') WHERE id = ?",
+            browser_session_id
+        )
+        .execute(pool)
+        .await;
+        return Err(format!(
+            "verify_viewport_screenshot: browser could not open {url}: {}",
+            open_result["error"]
+                .as_str()
+                .unwrap_or("unknown browser error")
+        ));
+    }
+
+    let screenshot_action = if full_page {
+        "screenshot"
+    } else {
+        "observe_page"
+    };
+    let screenshot_payload = if full_page {
+        serde_json::json!({"session_id": browser_session_id, "label": label})
+    } else {
+        serde_json::json!({"session_id": browser_session_id})
+    };
+    let screenshot_result = execute_action_with_pool(
+        app,
+        &browser_session_id,
+        screenshot_action,
+        screenshot_payload,
+        None,
+        pool,
+    )
+    .await?;
+    if !screenshot_result["success"].as_bool().unwrap_or(false) {
+        let _ = sqlx::query!(
+            "UPDATE browser_sessions SET status = 'failed', completed_at = datetime('now') WHERE id = ?",
+            browser_session_id
+        )
+        .execute(pool)
+        .await;
+        return Err(format!(
+            "verify_viewport_screenshot: browser screenshot failed for {url}: {}",
+            screenshot_result["error"]
+                .as_str()
+                .unwrap_or("unknown browser error")
+        ));
+    }
+
+    let screenshot_path = screenshot_result["screenshot_path"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    if screenshot_path.is_empty() {
+        let _ = sqlx::query!(
+            "UPDATE browser_sessions SET status = 'failed', completed_at = datetime('now') WHERE id = ?",
+            browser_session_id
+        )
+        .execute(pool)
+        .await;
+        return Err(
+            "verify_viewport_screenshot: browser returned success but no screenshot path was saved."
+                .to_string(),
+        );
+    }
+
+    let _ = sqlx::query!(
+        "UPDATE browser_sessions SET status = 'completed', completed_at = datetime('now') WHERE id = ?",
+        browser_session_id
+    )
+    .execute(pool)
+    .await;
+
+    Ok(serde_json::json!({
+        "tool": "verify_viewport_screenshot",
+        "status": "pass",
+        "url": screenshot_result["url"].as_str().unwrap_or(url),
+        "title": screenshot_result["title"].as_str().unwrap_or(""),
+        "label": label,
+        "browser_session_id": browser_session_id,
+        "screenshot_path": screenshot_path,
+        "full_page": full_page,
+        "elements_count": screenshot_result["elements"].as_array().map(|items| items.len()).unwrap_or(0),
+        "note": "Viewport proof uses the governed local browser server and saves a PNG under the More AI app-data browser_screenshots folder. The IDE agent tool validates localhost-only URLs before this helper is called."
+    }))
+}
 
 #[tauri::command]
 pub async fn browser_click(

@@ -18,6 +18,9 @@ const SETUP_COMMANDS = new Set([
   'pull_ollama_model',
   'download_hf_model',
   'import_gguf_file',
+  'cancel_hf_model_download',
+  'cancel_ollama_pull',
+  'cancel_bitnet_gguf_download',
 ]);
 
 async function setupFirstRun(page: Page, profile: FirstRunProfile) {
@@ -65,6 +68,54 @@ test.describe('first-run onboarding profiles', () => {
     await expect(page.getByTestId('first-run-install-full-starter')).toBeVisible();
     await expect(page.getByTestId('first-run-use-hosted-api')).toBeVisible();
     await expectNoSetupCommandInvoked(page);
+  });
+
+  test('fresh profile setup flow proves layout completion retry and cancel states', async ({ page }) => {
+    page.on('dialog', dialog => dialog.accept());
+    await setupFirstRun(page, 'no-model');
+    await openLocalLlm(page);
+
+    const sourceRuntime = page.getByTestId('model-setup-source-runtime');
+    const sourceHardware = page.getByTestId('model-setup-source-hardware');
+    const sourceRuntimeBox = await sourceRuntime.boundingBox();
+    const sourceHardwareBox = await sourceHardware.boundingBox();
+    expect(sourceRuntimeBox, 'runtime setup source card should be visible').not.toBeNull();
+    expect(sourceHardwareBox, 'hardware setup source card should be visible').not.toBeNull();
+    expect(Math.abs((sourceHardwareBox?.x ?? 0) - (sourceRuntimeBox?.x ?? 0))).toBeGreaterThan(40);
+
+    const recommendation = page.getByTestId('model-setup-recommendation').first();
+    await expect(recommendation).toBeVisible();
+    await expect(recommendation.getByTestId('model-setup-primary-action')).toBeVisible();
+
+    await page.evaluate(() => {
+      (window as any).__MORE_AI_E2E_SETUP_DOWNLOAD_FAIL_ONCE__ = true;
+    });
+    await recommendation.getByTestId('model-setup-primary-action').click();
+    await expect(recommendation.getByTestId('model-setup-error-detail')).toContainText(/E2E forced setup download failure/i, { timeout: 10000 });
+    await expect(recommendation.getByTestId('model-setup-retry-action')).toBeVisible();
+
+    await page.evaluate(() => {
+      (window as any).__MORE_AI_E2E_SETUP_DOWNLOAD_HOLD_MS__ = 600;
+      (window as any).__MORE_AI_E2E_SETUP_CANCELS__ = [];
+    });
+    await recommendation.getByTestId('model-setup-retry-action').click();
+    await expect(recommendation.getByTestId('model-setup-progress')).toBeVisible({ timeout: 5000 });
+    await expect(recommendation.getByTestId('model-setup-cancel-action')).toBeVisible({ timeout: 5000 });
+    await recommendation.getByTestId('model-setup-cancel-action').click();
+    await expect.poll(async () => page.evaluate(() => (window as any).__MORE_AI_E2E_SETUP_CANCELS__ ?? []), {
+      message: 'cancel should call the backend cancel route for the active setup download',
+      timeout: 5000,
+    }).not.toEqual([]);
+    const cancels = await page.evaluate(() => (window as any).__MORE_AI_E2E_SETUP_CANCELS__ ?? []);
+    expect(cancels.some((cmd: string) => cmd === 'cancel_hf_model_download' || cmd === 'cancel_ollama_pull')).toBe(true);
+
+    await expect(recommendation.getByTestId('model-setup-already-installed')).toContainText(/You have this model already/i, { timeout: 15000 });
+    await expect(recommendation.getByTestId('model-setup-already-installed-detail')).toContainText(/already|local/i);
+    await expect(recommendation.getByTestId('model-setup-primary-action')).toHaveCount(0);
+
+    const commands = await setupCommandsInvoked(page);
+    expect(commands.some((cmd: string) => cmd === 'download_hf_model' || cmd === 'pull_ollama_model')).toBe(true);
+    expect(commands.some((cmd: string) => cmd === 'cancel_hf_model_download' || cmd === 'cancel_ollama_pull')).toBe(true);
   });
 
   test('existing Ollama model skips starter dead ends and leaves Chat usable', async ({ page }) => {

@@ -735,12 +735,13 @@ const PORT_LABELS: Record<number, string> = {
   11434: 'Ollama AI',
 };
 const portLabel = (port: number) => PORT_LABELS[port] ?? `Port ${port}`;
+const DEFAULT_POST_ONBOARDING_TAB: TabId = 'ide';
 
 function readInitialActiveTab(): TabId {
   try {
-    return (localStorage.getItem('app_active_tab') as TabId | null) ?? 'chat';
+    return (localStorage.getItem('app_active_tab') as TabId | null) ?? DEFAULT_POST_ONBOARDING_TAB;
   } catch {
-    return 'chat';
+    return DEFAULT_POST_ONBOARDING_TAB;
   }
 }
 

@@ -1355,6 +1355,7 @@ pub async fn execute_conductor_session(
     workspace_path: Option<String>,
     allow_write: Option<bool>,
     allow_terminal: Option<bool>,
+    auto_approve_commands: Option<bool>,
     per_file_confirm: Option<bool>,
     max_tool_calls: Option<u32>,
     max_depth: Option<u32>,
@@ -1364,6 +1365,8 @@ pub async fn execute_conductor_session(
     let ws = workspace_path.unwrap_or_default();
     let worker_allow_write = allow_write.unwrap_or(false);
     let worker_allow_terminal = allow_terminal.unwrap_or(false);
+    let worker_auto_approve_commands =
+        worker_allow_terminal && auto_approve_commands.unwrap_or(false);
     let worker_per_file_confirm = per_file_confirm.unwrap_or(false);
     let worker_tool_budget = max_tool_calls.unwrap_or(60).min(300);
     let recursion_depth_limit = max_depth.unwrap_or(5).clamp(1, 5);
@@ -1513,7 +1516,7 @@ pub async fn execute_conductor_session(
         let worker_system = format!(
             "{worker_system}\n\n## Orchestra Full-Tooling Contract\n\
              The orchestrator is tool-free; you are responsible for real workspace inspection and execution.\n\
-             Tool permissions for this run: write_files={worker_allow_write}, run_commands={worker_allow_terminal}, per_file_confirm={worker_per_file_confirm}.\n\
+             Tool permissions for this run: write_files={worker_allow_write}, run_commands={worker_allow_terminal}, auto_approve_commands={worker_auto_approve_commands}, per_file_confirm={worker_per_file_confirm}.\n\
              Recursion limit for subagent delegation is {recursion_depth_limit}. If you need deeper help, record an agent_note with the exact subagent request rather than guessing.\n\
              Verify claims with read/search/diagnostic tools before relying on memory.\n\
              If writes are enabled and your assignment requires code changes, write the smallest correct files/patches and then validate them with a safe command when terminal access is enabled.\n\
@@ -1529,6 +1532,7 @@ pub async fn execute_conductor_session(
             history: None,
             allow_write: Some(worker_allow_write),
             allow_terminal: Some(worker_allow_terminal),
+            auto_approve_commands: Some(worker_auto_approve_commands),
             max_tool_calls: Some(worker_tool_budget),
             continuation_messages: None,
             coe_active: Some(false),
@@ -1785,7 +1789,7 @@ pub async fn execute_conductor_session(
                  End with a concise repair report listing files read, files changed, commands run, \
                  validation result, and any remaining blockers.\n\n\
                  Tool permissions for this run: write_files={worker_allow_write}, \
-                 run_commands={worker_allow_terminal}, per_file_confirm={worker_per_file_confirm}.\n\
+                 run_commands={worker_allow_terminal}, auto_approve_commands={worker_auto_approve_commands}, per_file_confirm={worker_per_file_confirm}.\n\
                  Recursion limit for future subagent delegation is {recursion_depth_limit}; direct \
                  recursive subagents are not exposed in this build yet, so do not pretend delegation occurred.\n\n\
                  {repair_ctx}",
@@ -1803,6 +1807,7 @@ pub async fn execute_conductor_session(
                 history: None,
                 allow_write: Some(worker_allow_write),
                 allow_terminal: Some(worker_allow_terminal),
+                auto_approve_commands: Some(worker_auto_approve_commands),
                 max_tool_calls: Some(worker_tool_budget),
                 continuation_messages: None,
                 coe_active: Some(false),

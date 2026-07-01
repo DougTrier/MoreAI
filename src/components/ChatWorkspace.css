@@ -412,6 +412,28 @@
   color: var(--color-text-primary);
 }
 
+.model-bar-btn:focus-visible,
+.model-select-panel-close:focus-visible,
+.model-bar-popover-link:focus-visible,
+.model-bar-popover-item:focus-visible,
+.model-swarm-menu-btn:focus-visible,
+.model-swarm-delete-btn:focus-visible,
+.model-pill-chain-role:focus-visible,
+.model-pill-settings:focus-visible,
+.model-pill-inst-btn:focus-visible,
+.model-pill-remove:focus-visible,
+.btn-chain-mode:focus-visible,
+.local-conflict-dismiss:focus-visible,
+.chat-context-trim-close:focus-visible,
+.chat-attach-warn-dismiss:focus-visible,
+.attachment-remove:focus-visible,
+.clarity-gate__close:focus-visible,
+.cpp-ctx-toast__remove:focus-visible,
+.cpp-ctx-toast__dismiss:focus-visible {
+  outline: 2px solid rgba(var(--color-accent-rgb), 0.95);
+  outline-offset: 2px;
+}
+
 .model-bar-btn.active {
   border-color: rgba(var(--color-accent-rgb), 0.5);
   background: rgba(var(--color-accent-rgb), 0.1);

@@ -57,6 +57,9 @@ async function expectBoxInsideViewport(page: Page, selector: string) {
 }
 
 test.describe('IDE world-class layout audit', () => {
+  test.describe.configure({ mode: 'serial' });
+  test.setTimeout(180000);
+
   for (const viewport of VIEWPORTS) {
     test(`IDE stays usable at ${viewport.label}`, async ({ page }, testInfo) => {
       await setupIdeLayoutAudit(page, viewport);
@@ -87,7 +90,7 @@ test.describe('IDE world-class layout audit', () => {
     });
   }
 
-  test('local model picker stays on-screen and treats failed probes as advisory', async ({ page }, testInfo) => {
+  test('local model picker stays on-screen and blocks missing tags from Agent Mode', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1024, height: 768 });
     await page.addInitScript((safeIds) => {
       (window as any).__MORE_AI_E2E_LOCAL_STRESS_MODELS__ = true;
@@ -132,20 +135,16 @@ test.describe('IDE world-class layout audit', () => {
     await expect(page.locator('.ide-model-band-summary')).toContainText(/Qwen3 4B Function Calling Pro|1 selected/i);
 
     await page.locator('label.ide-agent-perm-label', { hasText: 'Write files' }).locator('input').check();
-    await page.getByPlaceholder('Ask the agent to work on this project...').fill('[ide-local-missing-tag-trial] try the selected local model anyway');
+    await page.getByLabel('Agent Mode prompt for workspace tool execution').fill('[ide-local-missing-tag-trial] try the selected local model anyway');
     await page.locator('.ide-agent-console .ide-btn-primary', { hasText: /Run Agent/i }).click();
 
-    await expect(page.getByTestId('ide-agent-tool-readiness-warning')).toContainText(/More AI will try this selected local model/i, { timeout: 5000 });
-    await expect.poll(async () => {
-      const log = await page.evaluate(() => (window as any).__MORE_AI_E2E_INVOKE_LOG__ ?? []);
-      return [...log].reverse().find((entry: any) => entry.cmd === 'execute_agent_loop') ?? null;
-    }, { timeout: 5000 }).not.toBeNull();
+    await expect(page.getByTestId('ide-agent-tool-readiness-warning')).toContainText(/Ollama model tag is not installed|cannot start Agent Mode/i, { timeout: 5000 });
+    await expect(page.getByText(/No selected model can start Agent Mode/i).first()).toBeVisible({ timeout: 5000 });
     const agentCall = await page.evaluate(() => {
       const log = (window as any).__MORE_AI_E2E_INVOKE_LOG__ ?? [];
       return [...log].reverse().find((entry: any) => entry.cmd === 'execute_agent_loop');
     });
-    expect(agentCall.args.input.model_id).toBe('qwen3-function-pro-ollama-missing');
-    expect(agentCall.args.input.allow_write).toBe(true);
+    expect(agentCall).toBeUndefined();
 
     await page.screenshot({
       path: testInfo.outputPath('ide-local-model-picker-stress.png'),

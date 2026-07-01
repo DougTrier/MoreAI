@@ -30,6 +30,23 @@ import {
 import { useBrain } from '../lib/brainContext';
 
 const closingAudioContexts = new WeakSet<AudioContext>();
+const LOCAL_PREVIEW_BLOCKED_PORTS = new Set([
+  '1420',
+  '7861',
+  '7862',
+  '7864',
+  '7865',
+  '7866',
+  '7867',
+  '7868',
+  '7869',
+  '7873',
+  '7874',
+  '7875',
+  '7877',
+  '11434',
+  '11435',
+]);
 
 function closeAudioContextQuietly(ctx: AudioContext | null | undefined): void {
   if (!ctx || ctx.state === 'closed' || closingAudioContexts.has(ctx)) return;
@@ -115,6 +132,23 @@ interface IdeModelToolReadiness {
   recommended_local_model: IdeToolModelSuggestion | null;
   recommended_online_model: IdeToolModelSuggestion | null;
   fallback_action_label: string;
+}
+
+type IdeModelToolRouteKind =
+  | 'native_tool_agent'
+  | 'printed_tool_fallback'
+  | 'guarded_tool_trial'
+  | 'chat_coding_only'
+  | 'missing_or_blocked'
+  | 'checking';
+
+interface IdeModelToolRouteInfo {
+  kind: IdeModelToolRouteKind;
+  roleLabel: string;
+  detail: string;
+  canStartAgent: boolean;
+  canWrite: boolean;
+  priority: number;
 }
 
 interface ChatOnlyModelPrompt {
@@ -309,6 +343,25 @@ interface LlamaCppLaunchProfileEvent {
   warning?: string | null;
 }
 
+interface IdeResourceSnapshot {
+  vram_used_mb: number;
+  vram_total_mb: number;
+  vram_available_mb?: number;
+  ram_used_mb: number;
+  ram_total_mb: number;
+  cpu_pct: number;
+  active_agents: number;
+  throttle_active: boolean;
+  throttle_reason?: string | null;
+}
+
+interface IdeContextOverrideDraft {
+  max: string;
+  safe: string;
+  status?: string;
+  error?: string;
+}
+
 const LLAMA_CPP_LOAD_PREFERENCE_KEY = 'llama_cpp_load_preference';
 
 const LLAMA_CPP_LOAD_PREFERENCE_OPTIONS: Array<{ value: LlamaCppLoadPreference; label: string; title: string }> = [
@@ -402,6 +455,117 @@ function llamaCppLaneTitle(profile: LlamaCppLaunchProfileEvent): string {
   return `Runtime: ${profile.runtime}\nLoad lane: ${llamaCppLaneLabel(profile)} (${profile.load_preference})\nModel size: ${llamaCppModelSizeLabel(profile)}\n${gpu}\n${vram}\n${offload}${warning}`;
 }
 
+function formatModelMemoryMb(mb?: number | null): string {
+  if (!mb || mb <= 0) return 'unknown';
+  const gb = mb / 1024;
+  return gb >= 10 ? `${gb.toFixed(0)} GB` : `${gb.toFixed(1)} GB`;
+}
+
+function formatResourceRatio(usedMb?: number | null, totalMb?: number | null): string {
+  if (!totalMb || totalMb <= 0) return 'unknown';
+  const usedLabel = usedMb && usedMb > 0 ? formatModelMemoryMb(usedMb) : '0 MB';
+  return `${usedLabel} / ${formatModelMemoryMb(totalMb)}`;
+}
+
+function formatResourcePercent(value?: number | null): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'unknown';
+  return `${Math.max(0, value).toFixed(0)}%`;
+}
+
+function resourcePercent(usedMb?: number | null, totalMb?: number | null): number | null {
+  if (!usedMb || !totalMb || totalMb <= 0) return null;
+  return Math.max(0, Math.min(100, (usedMb / totalMb) * 100));
+}
+
+function formatModelContextTokens(tokens?: number | null): string {
+  if (!tokens || tokens <= 0) return 'unknown';
+  return tokens >= 1000 ? `${(tokens / 1000).toFixed(tokens >= 10000 ? 0 : 1)}K tokens` : `${tokens} tokens`;
+}
+
+function defaultSafeContextTokens(maxTokens?: number | null): number | null {
+  if (!maxTokens || maxTokens <= 0) return null;
+  return Math.max(1024, Math.round(maxTokens * 0.85));
+}
+
+function buildContextOverrideDraft(model: ModelRecord): IdeContextOverrideDraft {
+  const max = model.max_context_tokens ?? null;
+  const safe = model.effective_context_tokens ?? defaultSafeContextTokens(max);
+  return {
+    max: max ? String(max) : '',
+    safe: safe ? String(safe) : '',
+  };
+}
+
+function getModelContextBudgetTokens(model: ModelRecord): number | null {
+  const budget = model.effective_context_tokens
+    ?? defaultSafeContextTokens(model.max_context_tokens)
+    ?? model.max_context_tokens
+    ?? null;
+  return budget && budget > 0 ? budget : null;
+}
+
+function getIdeContextBudgetForModels(models: ModelRecord[]): number | null {
+  const budgets = models
+    .map(model => getModelContextBudgetTokens(model))
+    .filter((budget): budget is number => typeof budget === 'number' && Number.isFinite(budget) && budget > 0);
+  return budgets.length > 0 ? Math.min(...budgets) : null;
+}
+
+function formatAgentTokensPerSecond(outputTokens: number, elapsedSecs: number): string {
+  if (!Number.isFinite(outputTokens) || outputTokens <= 0 || !Number.isFinite(elapsedSecs) || elapsedSecs <= 0) {
+    return '0 tok/s';
+  }
+  const rate = outputTokens / Math.max(1, elapsedSecs);
+  if (rate >= 100) return `${rate.toFixed(0)} tok/s`;
+  if (rate >= 10) return `${rate.toFixed(1)} tok/s`;
+  return `${rate.toFixed(2)} tok/s`;
+}
+
+function getAgentContextUsageLevel(usedTokens: number, budgetTokens: number | null): 'ok' | 'warn' | 'danger' | 'unknown' {
+  if (!budgetTokens || budgetTokens <= 0) return 'unknown';
+  const pct = (Math.max(0, usedTokens) / budgetTokens) * 100;
+  if (pct >= 90) return 'danger';
+  if (pct >= 70) return 'warn';
+  return 'ok';
+}
+
+function formatAgentContextUsage(usedTokens: number, budgetTokens: number | null): string {
+  const used = Math.max(0, usedTokens);
+  if (!budgetTokens || budgetTokens <= 0) {
+    return `Context ${used.toLocaleString()} / unknown`;
+  }
+  const pct = Math.min(999, Math.round((used / budgetTokens) * 100));
+  return `Context ${used.toLocaleString()} / ${budgetTokens.toLocaleString()} (${pct}%)`;
+}
+
+function formatAgentLatencyMs(ms: number | null): string {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return 'TTFT --';
+  if (ms < 1000) return `TTFT ${Math.round(ms)}ms`;
+  const seconds = ms / 1000;
+  return `TTFT ${seconds < 10 ? seconds.toFixed(1) : seconds.toFixed(0)}s`;
+}
+
+function formatAgentProviderContext(tokens: number | null): string {
+  if (!tokens || !Number.isFinite(tokens) || tokens <= 0) return 'Provider ctx --';
+  return `Provider ctx ${Math.round(tokens).toLocaleString()}`;
+}
+
+function estimateParamsBFromModelText(text?: string | null): number | null {
+  const match = (text ?? '').replace(/[_-]+/g, ' ').match(/(?:^|\s)(\d+(?:\.\d+)?)\s*b(?:\s|$)/i);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? value : null;
+}
+
+function modelRuntimeLabel(model: ModelRecord): string {
+  if (model.provider_type === 'llama_cpp' || isBitNet(model.model_name)) return 'llama.cpp';
+  if (model.provider_type === 'ollama') return 'Ollama';
+  if (model.provider_type === 'lm_studio') return 'LM Studio';
+  if (model.source_class === 'online_api') return 'API';
+  if (model.source_class === 'p2p_friend_share') return 'Peer';
+  return model.provider_type || model.source_class || 'other';
+}
+
 interface ContextFile {
   name: string;
   path: string;
@@ -462,6 +626,65 @@ interface GitStatusSnapshot {
 interface GitBranchSummary {
   name: string;
   current: boolean;
+}
+
+interface GitInstallStatus {
+  installed: boolean;
+  executable_path: string | null;
+  version: string | null;
+  setup_hint: string;
+}
+
+interface GitIdentity {
+  user_name: string | null;
+  user_email: string | null;
+}
+
+interface GitRemoteSummary {
+  name: string;
+  fetch_url: string;
+  push_url: string | null;
+  host: string | null;
+  owner_repo: string | null;
+  kind: string;
+}
+
+interface GitRemoteStatus {
+  remotes: GitRemoteSummary[];
+  upstream_branch: string | null;
+  ahead: number | null;
+  behind: number | null;
+  has_remote: boolean;
+}
+
+interface GitToolAvailability {
+  git_installed: boolean;
+  git_path: string | null;
+  ssh_installed: boolean;
+  gh_installed: boolean;
+  credential_helper: string | null;
+}
+
+interface GitPushPreflight {
+  safe: boolean;
+  warnings: string[];
+  blocked_paths: string[];
+  oversized_paths: string[];
+}
+
+interface GitHubTokenStatus {
+  configured: boolean;
+  key_hint: string | null;
+  key_store_available: boolean;
+  setup_hint: string;
+}
+
+interface GitHubPullRequestResult {
+  url: string;
+  number: number | null;
+  owner_repo: string;
+  head_branch: string;
+  base_branch: string;
 }
 
 interface WorkspaceSearchResult {
@@ -553,6 +776,8 @@ export interface IdeMessage {
 interface AgentToolCall {
   call_id: string;
   tool_name: string;
+  modelId?: string;
+  modelName?: string;
   input: string;
   result?: string;
   is_error?: boolean;
@@ -579,12 +804,13 @@ interface PendingFileWriteItem extends ParsedFileWrite {
   source: FileWriteSource;
 }
 
-type CenterView = 'editor' | 'agent' | 'tools' | 'plugins';
+type CenterView = 'editor' | 'agent' | 'tools' | 'plugins' | 'source';
 
 interface AgentRunTraceItem {
   id: string;
   sessionId: string;
   kind: 'run_start' | 'tool_call' | 'tool_result' | 'turn_stats' | 'done' | 'error';
+  modelName?: string;
   at: string;
   elapsedMs: number;
   label: string;
@@ -762,18 +988,22 @@ function localModelInstallProofMessage(model: ModelRecord): string {
 }
 
 function ideReadinessCanTrialLocalAgent(readiness: IdeModelToolReadiness | undefined, model: ModelRecord | undefined): boolean {
-  const nonRunnableStates = new Set(['not_installed', 'missing', 'unavailable', 'unsupported', 'not_applicable']);
-  const mode = readiness?.ide_tool_mode ?? '';
-  const status = readiness?.tool_calling_status ?? '';
-  const level = readiness?.certification_level ?? '';
+  const hardBlockStates = new Set(['unsupported', 'not_applicable']);
+  const softBlockStates = new Set(['not_installed', 'missing', 'unavailable']);
+  const mode = normalizeIdeRouteValue(readiness?.ide_tool_mode);
+  const status = normalizeIdeRouteValue(readiness?.tool_calling_status);
+  const level = normalizeIdeRouteValue(readiness?.certification_level);
   return Boolean(
     readiness
     && model?.source_class === 'local_llm'
     && mode !== 'chat_only'
     && level !== 'chat_only'
-    && !nonRunnableStates.has(mode)
-    && !nonRunnableStates.has(status)
-    && !nonRunnableStates.has(level),
+    && !hardBlockStates.has(mode)
+    && !hardBlockStates.has(status)
+    && !hardBlockStates.has(level)
+    && !softBlockStates.has(mode)
+    && !softBlockStates.has(status)
+    && !softBlockStates.has(level)
   );
 }
 
@@ -784,6 +1014,133 @@ function ideReadinessCanAttemptAgent(readiness: IdeModelToolReadiness | undefine
 function ideReadinessAllowsWrite(readiness: IdeModelToolReadiness | undefined, model: ModelRecord | undefined): boolean {
   if (!readiness) return true;
   return Boolean(readiness.can_write || ideReadinessCanTrialLocalAgent(readiness, model));
+}
+
+function normalizeIdeRouteValue(value: string | null | undefined): string {
+  return (value ?? '').trim().toLowerCase().replace(/\s+/g, '_');
+}
+
+function getIdeModelToolRoute(
+  readiness: IdeModelToolReadiness | undefined,
+  model: ModelRecord | undefined,
+  markedChatOnly = false,
+): IdeModelToolRouteInfo {
+  if (markedChatOnly) {
+    return {
+      kind: 'chat_coding_only',
+      roleLabel: 'Chat Coding Companion',
+      detail: 'remembered as chat-coding only after an Agent Mode failure',
+      canStartAgent: false,
+      canWrite: false,
+      priority: 90,
+    };
+  }
+
+  if (!readiness) {
+    return {
+      kind: 'checking',
+      roleLabel: 'Checking Tool Route',
+      detail: 'tool readiness is still loading',
+      canStartAgent: true,
+      canWrite: true,
+      priority: 60,
+    };
+  }
+
+  const mode = normalizeIdeRouteValue(readiness.ide_tool_mode);
+  const status = normalizeIdeRouteValue(readiness.tool_calling_status);
+  const level = normalizeIdeRouteValue(readiness.certification_level);
+  const label = normalizeIdeRouteValue(readiness.mode_label);
+  const softBlockedStates = new Set(['not_installed', 'missing', 'unavailable']);
+  const hardBlockedStates = new Set(['unsupported', 'not_applicable']);
+  const canTrial = ideReadinessCanTrialLocalAgent(readiness, model);
+  const canStartAgent = Boolean(readiness.can_start_agent || canTrial);
+  const canWrite = Boolean(readiness.can_write || canTrial);
+
+  if (
+    [mode, status, level].some(v => hardBlockedStates.has(v))
+    || (!canTrial && [mode, status, level].some(v => softBlockedStates.has(v)))
+  ) {
+    return {
+      kind: 'missing_or_blocked',
+      roleLabel: 'Not Runnable',
+      detail: readiness.warning_title || readiness.mode_label || 'this model route is not installed or unavailable',
+      canStartAgent: false,
+      canWrite: false,
+      priority: 100,
+    };
+  }
+
+  if (mode === 'chat_only' || level === 'chat_only' || (!canStartAgent && !canTrial)) {
+    return {
+      kind: 'chat_coding_only',
+      roleLabel: 'Chat Coding Companion',
+      detail: readiness.warning_message || 'can draft code in chat but cannot run IDE tools',
+      canStartAgent: false,
+      canWrite: false,
+      priority: 90,
+    };
+  }
+
+  const isNative =
+    mode.includes('native_tool') ||
+    level.includes('certified_native_tool_agent') ||
+    level.includes('online_provider_tools') ||
+    status.includes('provider_route') ||
+    label.includes('native_tool_agent') ||
+    label.includes('certified_native_tool_agent');
+  if (isNative) {
+    return {
+      kind: 'native_tool_agent',
+      roleLabel: 'Native Tool Agent',
+      detail: readiness.evidence_label || readiness.mode_label || 'uses provider/native IDE tool calls',
+      canStartAgent,
+      canWrite,
+      priority: 0,
+    };
+  }
+
+  const isPrintedFallback =
+    mode.includes('printed_tool_fallback') ||
+    level.includes('guarded_tool_fallback') ||
+    label.includes('guarded_tool_fallback') ||
+    label.includes('printed_tool_fallback') ||
+    readiness.warning_message.toLowerCase().includes('guarded fallback');
+  if (isPrintedFallback) {
+    return {
+      kind: 'printed_tool_fallback',
+      roleLabel: 'Printed Tool Fallback',
+      detail: 'uses guarded printed JSON tool fallback when native tool calls are not certified',
+      canStartAgent,
+      canWrite,
+      priority: 10,
+    };
+  }
+
+  return {
+    kind: 'guarded_tool_trial',
+    roleLabel: 'Guarded Tool Trial',
+    detail: readiness.evidence_label || 'unverified route; More AI will try tools and downgrade only on real failure',
+    canStartAgent,
+    canWrite,
+    priority: 20,
+  };
+}
+
+function pickPrimaryToolAgentId(
+  ids: string[],
+  readinessById: Record<string, IdeModelToolReadiness>,
+  models: ModelRecord[],
+  chatOnlyIds: ReadonlySet<string>,
+): string | null {
+  return ids
+    .map((id, index) => {
+      const model = models.find(m => m.id === id);
+      const route = getIdeModelToolRoute(readinessById[id], model, chatOnlyIds.has(id));
+      return { id, index, route };
+    })
+    .filter(entry => entry.route.canStartAgent)
+    .sort((a, b) => a.route.priority - b.route.priority || a.index - b.index)[0]?.id ?? null;
 }
 
 function summarizeAgentToolProgress(messages: AgentMessage[]) {
@@ -847,6 +1204,7 @@ function formatAgentToolCallForCopy(tc: AgentToolCall, index: number): string {
     `### Tool Call ${index + 1}: ${tc.tool_name}`,
     '',
     `- Call ID: ${tc.call_id || 'n/a'}`,
+    `- Model: ${tc.modelName ?? tc.modelId ?? 'unknown'}`,
     `- Status: ${status}`,
     `- Truncated: ${tc.truncated ? 'yes' : 'no'}`,
     '',
@@ -1448,7 +1806,7 @@ function ApiKeyOnboarding({ onClose, onOpenSettings }: { onClose: () => void; on
       <div className="ide-onboarding-dialog" onClick={e => e.stopPropagation()}>
         <div className="ide-onboarding-header">
           <span className="ide-onboarding-title">🔑 Add API Key</span>
-          <button className="ide-onboarding-close" onClick={onClose}>✕</button>
+          <button className="ide-onboarding-close" type="button" aria-label="Close API key setup" onClick={onClose}>✕</button>
         </div>
         <div className="ide-onboarding-body">
           <div className="ide-onboarding-step-label">Step 1 — Choose provider</div>
@@ -1613,6 +1971,10 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   });
   const [llamaCppLaunchProfiles, setLlamaCppLaunchProfiles] = useState<Record<string, LlamaCppLaunchProfileEvent>>({});
   const [llamaCppLoadPreference, setLlamaCppLoadPreference] = useState<LlamaCppLoadPreference>('auto');
+  const [ideResourceSnapshot, setIdeResourceSnapshot] = useState<IdeResourceSnapshot | null>(null);
+  const [ideResourceSnapshotError, setIdeResourceSnapshotError] = useState<string | null>(null);
+  const [ideContextDrafts, setIdeContextDrafts] = useState<Record<string, IdeContextOverrideDraft>>({});
+  const [ideContextSavingModelId, setIdeContextSavingModelId] = useState<string | null>(null);
   const [localConflictMsg, setLocalConflictMsg] = useState<string | null>(null);
   const [localModelProbeStatus, setLocalModelProbeStatus] = useState<Record<string, LocalModelProbeState>>({});
 
@@ -2160,10 +2522,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       throw new Error(`Could not verify selected model tool readiness before saving this Agent swarm: ${String(e)}`);
     }
 
-    const primaryId = selectedIds.find(id => {
-      const model = allModels.find(m => m.id === id);
-      return !chatOnlyModelIdsForRouting.has(id) && ideReadinessCanAttemptAgent(readinessById[id], model);
-    });
+    const primaryId = pickPrimaryToolAgentId(selectedIds, readinessById, allModels, chatOnlyModelIdsForRouting);
     if (!primaryId) {
       const reasons = selectedIds.map(id => {
         const model = allModels.find(m => m.id === id);
@@ -2178,14 +2537,16 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     }
 
     const companionIds = selectedIds.filter(id => id !== primaryId);
-    const primaryName = allModels.find(m => m.id === primaryId)?.display_name ?? primaryId;
+    const primaryModel = allModels.find(m => m.id === primaryId);
+    const primaryRoute = getIdeModelToolRoute(readinessById[primaryId], primaryModel, chatOnlyModelIdsForRouting.has(primaryId));
+    const primaryName = primaryModel?.display_name ?? primaryId;
     const companionNames = companionIds.map(id => allModels.find(m => m.id === id)?.display_name ?? id);
     const orderedIds = [primaryId, ...companionIds];
     return {
       members: orderedIds.map((id, i) => ({ model_id: id, instance_count: ideInstanceCounts[id] ?? 1, sort_order: i })),
       preview: companionIds.length > 0
-        ? `Agent swarm: ${primaryName} is the primary tool agent. ${companionNames.join(', ')} ${companionIds.length === 1 ? 'runs' : 'run'} as Chat Coding companion${companionIds.length === 1 ? '' : 's'}.`
-        : `Agent swarm: ${primaryName} is the primary tool agent.`,
+        ? `Agent swarm: ${primaryName} is the primary ${primaryRoute.roleLabel}. ${companionNames.join(', ')} ${companionIds.length === 1 ? 'runs' : 'run'} as Chat Coding companion${companionIds.length === 1 ? '' : 's'}.`
+        : `Agent swarm: ${primaryName} is the primary ${primaryRoute.roleLabel}.`,
     };
   };
 
@@ -2307,11 +2668,19 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [orchestraSlotCount, setOrchestraSlotCount] = useState(() => Number(localStorage.getItem('ide_orchestra_slot_count')) || 6);
   const [modelBandCollapsed, setModelBandCollapsed] = useState(() => localStorage.getItem('ide_model_band_collapsed') === 'true');
   const [markdownPreviewOpen, setMarkdownPreviewOpen] = useState(() => localStorage.getItem('ide_markdown_preview_open') === 'true');
+  const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(() => localStorage.getItem('ide_html_preview_open') === 'true');
+  const [localPreviewOpen, setLocalPreviewOpen] = useState(() => localStorage.getItem('ide_local_preview_open') === 'true');
+  const [editorPreviewLayout, setEditorPreviewLayout] = useState<'split' | 'full'>(() => (
+    localStorage.getItem('ide_editor_preview_layout') === 'split' ? 'split' : 'full'
+  ));
+  const [localPreviewInput, setLocalPreviewInput] = useState(() => localStorage.getItem('ide_local_preview_url') || 'http://127.0.0.1:5173/');
+  const [localPreviewUrl, setLocalPreviewUrl] = useState(() => localStorage.getItem('ide_local_preview_url') || '');
+  const [localPreviewError, setLocalPreviewError] = useState<string | null>(null);
   const [minimapEnabled, setMinimapEnabled] = useState(() => localStorage.getItem('ide_minimap_enabled') === 'true');
   const [inlineAutocompleteEnabled, setInlineAutocompleteEnabled] = useState(() => localStorage.getItem('ide_inline_autocomplete_enabled') === 'true');
   const [centerView, setCenterView] = useState<CenterView>(() => {
     const stored = localStorage.getItem('ide_center_view');
-    return stored === 'agent' || stored === 'tools' || stored === 'plugins' ? stored : 'editor';
+    return stored === 'agent' || stored === 'tools' || stored === 'plugins' || stored === 'source' ? stored : 'editor';
   });
   const [toolInspectorOpen, setToolInspectorOpen] = useState(() => localStorage.getItem('ide_tool_inspector_open') !== 'false');
   const [workspaceHealthOpen, setWorkspaceHealthOpen] = useState(() => localStorage.getItem('ide_workspace_health_open') !== 'false');
@@ -2327,13 +2696,32 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [projectMemoryStatus, setProjectMemoryStatus] = useState<string | null>(null);
   const [gitStatusSnapshot, setGitStatusSnapshot] = useState<GitStatusSnapshot | null>(null);
   const [gitStatusMessage, setGitStatusMessage] = useState<string>('Not checked');
+  const [gitInstallStatus, setGitInstallStatus] = useState<GitInstallStatus | null>(null);
+  const [gitInstallApprovalOpen, setGitInstallApprovalOpen] = useState(false);
+  const [gitInstallRunning, setGitInstallRunning] = useState(false);
+  const [gitInstallOutput, setGitInstallOutput] = useState('');
+  const [gitIdentity, setGitIdentity] = useState<GitIdentity | null>(null);
   const [gitBranches, setGitBranches] = useState<GitBranchSummary[]>([]);
   const [gitBranchName, setGitBranchName] = useState('');
   const [gitCommitMessage, setGitCommitMessage] = useState('');
+  const [gitIdentityName, setGitIdentityName] = useState('MoreAI');
+  const [gitIdentityEmail, setGitIdentityEmail] = useState('more-ai-agent@example.local');
   const [gitDiffPath, setGitDiffPath] = useState('');
   const [gitDiffText, setGitDiffText] = useState('');
   const [gitDiffMode, setGitDiffMode] = useState<'inline' | 'side_by_side'>('inline');
   const [gitActionMessage, setGitActionMessage] = useState('');
+  const [gitRemoteStatus, setGitRemoteStatus] = useState<GitRemoteStatus | null>(null);
+  const [gitToolAvailability, setGitToolAvailability] = useState<GitToolAvailability | null>(null);
+  const [gitPushPreflight, setGitPushPreflight] = useState<GitPushPreflight | null>(null);
+  const [gitRemoteName, setGitRemoteName] = useState('origin');
+  const [gitRemoteUrl, setGitRemoteUrl] = useState('');
+  const [gitRemoteActionRunning, setGitRemoteActionRunning] = useState(false);
+  const [gitHubTokenStatus, setGitHubTokenStatus] = useState<GitHubTokenStatus | null>(null);
+  const [gitHubTokenDraft, setGitHubTokenDraft] = useState('');
+  const [gitPrTitle, setGitPrTitle] = useState('');
+  const [gitPrBody, setGitPrBody] = useState('');
+  const [gitPrDraft, setGitPrDraft] = useState(false);
+  const [gitPrActionRunning, setGitPrActionRunning] = useState(false);
   const [workspaceSearchQuery, setWorkspaceSearchQuery] = useState('');
   const [workspaceSearchInclude, setWorkspaceSearchInclude] = useState('');
   const [workspaceSearchExclude, setWorkspaceSearchExclude] = useState('node_modules,.git,target,dist,build');
@@ -2438,6 +2826,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [agentTurnCount,     setAgentTurnCount]      = useState(0);
   const [agentTotalIn,       setAgentTotalIn]        = useState(0);
   const [agentTotalOut,      setAgentTotalOut]       = useState(0);
+  const [agentLastTtftMs,    setAgentLastTtftMs]     = useState<number | null>(null);
+  const [agentLastTurnMs,    setAgentLastTurnMs]     = useState<number | null>(null);
+  const [agentProviderContextTokens, setAgentProviderContextTokens] = useState<number | null>(null);
   const [agentToolCallCount, setAgentToolCallCount]  = useState(0);  // live tool call counter
   const agentToolCallCountRef = useRef(agentToolCallCount);
   const [agentNoteCount,     setAgentNoteCount]      = useState(0);  // notes saved via agent_note
@@ -2493,6 +2884,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const promptRewriteCountRef = useRef(0);         // times user edits prompt before sending
   const lastPromptChangeRef   = useRef<number>(0);
   const [saturationLevel,     setSaturationLevel] = useState<'normal' | 'elevated' | 'overloaded'>('normal');
+  const [contextPrunedCount,  setContextPrunedCount] = useState(0);
   // M1-2 / N1-2: backtrack and divergence banners
   const [backtrackBanner,     setBacktrackBanner]  = useState<string | null>(null);
   const [divergenceBanner,    setDivergenceBanner] = useState<string | null>(null);
@@ -2711,16 +3103,12 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     } catch { return null; }
   });
   const [fileContent, setFileContent] = useState<string>('');
+  const [liveFileContent, setLiveFileContent] = useState<string>('');
   const [fileError, setFileError] = useState<string | null>(null);
+  const [htmlPreviewError, setHtmlPreviewError] = useState<string | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [isLoadingFile, setIsLoadingFile] = useState(false);
   const [isLoadingFolder, setIsLoadingFolder] = useState(false);
-
-  useEffect(() => {
-    if (ideMode === 'manual' && centerView === 'editor' && !activeFile) {
-      setCenterView('agent');
-    }
-  }, [activeFile, agentSubMode, centerView, ideMode]);
 
   const IMAGE_EXTENSIONS = new Set(['png','jpg','jpeg','gif','webp','bmp','svg','ico','tiff','tif','avif']);
   const isImageFile = (name: string) => IMAGE_EXTENSIONS.has(name.split('.').pop()?.toLowerCase() ?? '');
@@ -2737,6 +3125,95 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     [activeFileRelativePath],
   );
   const activeFileIsMarkdown = Boolean(activeFile && /\.(md|markdown|mdx)$/i.test(activeFile.name));
+  const activeFileIsHtml = Boolean(activeFile && /\.(html|htm)$/i.test(activeFile.name));
+  const markdownPreviewVisible = activeFileIsMarkdown && markdownPreviewOpen && !localPreviewOpen;
+  const htmlPreviewVisible = activeFileIsHtml && htmlPreviewOpen && !localPreviewOpen;
+  const editorPreviewPaneOpen = markdownPreviewVisible || htmlPreviewVisible || localPreviewOpen;
+  const editorPreviewFull = editorPreviewPaneOpen && editorPreviewLayout === 'full';
+  const escapeHtmlAttribute = useCallback((value: string) => value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;'), []);
+  const normalizeLocalPreviewUrl = useCallback((rawValue: string) => {
+    let candidate = rawValue.trim();
+    if (!candidate) throw new Error('Enter a localhost URL or port, such as 5173.');
+    if (/^\d{2,5}(\/.*)?$/.test(candidate)) {
+      candidate = `http://127.0.0.1:${candidate}`;
+    } else if (/^(localhost|127\.0\.0\.1|\[::1\]|::1)(:\d+)?(\/.*)?$/i.test(candidate)) {
+      candidate = `http://${candidate}`;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(candidate);
+    } catch {
+      throw new Error('Use a valid local URL, such as http://127.0.0.1:5173/.');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Local preview only supports http:// or https:// loopback URLs.');
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error('Local preview URLs cannot include usernames or passwords.');
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
+    const isLoopbackHost = host === 'localhost'
+      || host === '127.0.0.1'
+      || host === '::1'
+      || host.endsWith('.localhost');
+    if (!isLoopbackHost) {
+      throw new Error('Local preview only opens localhost, 127.0.0.1, or ::1.');
+    }
+    const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+    if (LOCAL_PREVIEW_BLOCKED_PORTS.has(port)) {
+      throw new Error(`Port ${port} is reserved for More AI or local model sidecars. Use your project dev server port instead.`);
+    }
+    return parsed.toString();
+  }, []);
+  const handleApplyLocalPreview = useCallback(() => {
+    try {
+      const normalizedUrl = normalizeLocalPreviewUrl(localPreviewInput);
+      setLocalPreviewInput(normalizedUrl);
+      setLocalPreviewUrl(normalizedUrl);
+      setLocalPreviewError(null);
+      setLocalPreviewOpen(true);
+      localStorage.setItem('ide_local_preview_url', normalizedUrl);
+    } catch (error) {
+      setLocalPreviewError(error instanceof Error ? error.message : String(error));
+      setLocalPreviewOpen(true);
+    }
+  }, [localPreviewInput, normalizeLocalPreviewUrl]);
+  const filePathToBaseHref = useCallback((pathValue: string) => {
+    const normalized = pathValue.replace(/\\/g, '/');
+    const slash = normalized.lastIndexOf('/');
+    if (slash < 0) return '';
+    const directory = normalized.slice(0, slash + 1).replace(/ /g, '%20');
+    if (/^[A-Za-z]:\//.test(directory)) return `file:///${directory}`;
+    if (directory.startsWith('/')) return `file://${directory}`;
+    return '';
+  }, []);
+  const htmlPreviewDocument = useMemo(() => {
+    const content = liveFileContent;
+    if (!activeFileIsHtml || !activeFile) return '';
+    const baseHref = filePathToBaseHref(activeFile.path);
+    const baseTag = baseHref ? `<base href="${escapeHtmlAttribute(baseHref)}">` : '';
+    if (!baseTag) return content;
+    if (/<head(\s[^>]*)?>/i.test(content)) {
+      return content.replace(/<head(\s[^>]*)?>/i, match => `${match}${baseTag}`);
+    }
+    if (/<html(\s[^>]*)?>/i.test(content)) {
+      return content.replace(/<html(\s[^>]*)?>/i, match => `${match}<head>${baseTag}</head>`);
+    }
+    return `<!doctype html><html><head>${baseTag}</head><body>${content}</body></html>`;
+  }, [activeFile, activeFileIsHtml, escapeHtmlAttribute, filePathToBaseHref, liveFileContent]);
+  useEffect(() => {
+    if (!activeFileIsHtml && htmlPreviewOpen) setHtmlPreviewOpen(false);
+  }, [activeFileIsHtml, htmlPreviewOpen]);
+  useEffect(() => {
+    localStorage.setItem('ide_local_preview_open', String(localPreviewOpen));
+  }, [localPreviewOpen]);
+  useEffect(() => {
+    localStorage.setItem('ide_editor_preview_layout', editorPreviewLayout);
+  }, [editorPreviewLayout]);
   const isMissingImagePreviewCommand = (error: unknown) => {
     const message = String(error).toLowerCase();
     return message.includes('read_workspace_image_data_url')
@@ -2789,6 +3266,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       : invoke<string>('read_file_content', { workspacePath, targetPath: activeFile.path });
     readCmd.then(content => {
       setFileContent(content);
+      setLiveFileContent(content);
       editedContentRef.current = content;
     }).catch(e => setFileError(String(e)))
     .finally(() => setIsLoadingFile(false));
@@ -2805,6 +3283,8 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         setWorkspacePath(selected);
         setActiveFile(null);
         setFileContent('');
+        setLiveFileContent('');
+        setHtmlPreviewError(null);
         setSelectedText('');
         setMonacoDiagnostics([]);
         setIsLoadingFolder(true);
@@ -2839,10 +3319,13 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
   const handleFileSelect = async (entry: FileEntry) => {
     if (!workspacePath) return;
+    setCenterView('editor');
     setActiveFile(entry);
     setIsLoadingFile(true);
     setFileError(null);
+    setHtmlPreviewError(null);
     setFileContent('');
+    setLiveFileContent('');
     setImagePreviewUrl(null);
     setIsDirty(false);
     setSelectedText('');
@@ -2864,6 +3347,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     try {
       const content = await invoke<string>('read_file_content', { workspacePath, targetPath: entry.path });
       setFileContent(content);
+      setLiveFileContent(content);
       editedContentRef.current = content;
     } catch (e: any) {
       const errStr = e.toString();
@@ -2880,6 +3364,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
   const handleEditorChange = (value: string) => {
     editedContentRef.current = value;
+    setLiveFileContent(value);
     setIsDirty(value !== fileContent);
   };
 
@@ -2967,6 +3452,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       await invoke('write_file_content', { workspacePath, relativePath, content: editedContentRef.current });
       await writeLocalFileHistorySnapshot('after', editedContentRef.current);
       setFileContent(editedContentRef.current);
+      setLiveFileContent(editedContentRef.current);
       setIsDirty(false);
     } catch (e) {
       alert('Save failed: ' + e);
@@ -2981,7 +3467,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     if (!window.confirm(msg)) return;
     try {
       await invoke('delete_file', { workspacePath, targetPath: entry.path });
-      if (activeFile?.path === entry.path) { setActiveFile(null); setFileContent(''); setIsDirty(false); }
+      if (activeFile?.path === entry.path) { setActiveFile(null); setFileContent(''); setLiveFileContent(''); setHtmlPreviewError(null); setIsDirty(false); }
       const entries = await invoke<FileEntry[]>('read_dir', { workspacePath, targetPath: workspacePath });
       setRootEntries(entries);
     } catch (e) { alert('Delete failed: ' + e); }
@@ -3021,6 +3507,21 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
 
   const [promptText, setPromptText] = useState('');
   const promptTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const updatePromptText = useCallback((next: string) => {
+    setPromptText(next);
+    if (next.length > 0 && promptText.length > 0) {
+      const now = Date.now();
+      if (now - lastPromptChangeRef.current > 2000) {
+        promptRewriteCountRef.current += 1;
+        if (promptRewriteCountRef.current >= 4) {
+          setSaturationLevel('overloaded');
+        } else if (promptRewriteCountRef.current >= 2) {
+          setSaturationLevel('elevated');
+        }
+      }
+      lastPromptChangeRef.current = now;
+    }
+  }, [promptText]);
   const [contextFiles, setContextFiles] = useState<ContextFile[]>(() => {
     try {
       const parsed = JSON.parse(localStorage.getItem('ide_context_files') ?? '[]') as ContextFile[];
@@ -3382,7 +3883,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       const content = await invoke<string>('read_file_content', { workspacePath: wp, targetPath: memoryPath });
       setProjectMemoryText(content);
       setProjectMemoryDraft(content);
-      setProjectMemoryStatus('Loaded project memory');
+      const lines = content.split('\n').filter(l => l.trim()).length;
+      const kb = (new TextEncoder().encode(content).length / 1024).toFixed(1);
+      setProjectMemoryStatus(`${lines} lines · ${kb} KB · workspace scoped`);
     } catch {
       const empty = [
         '# Project Memory',
@@ -3419,7 +3922,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       setProjectMemoryText(next);
       setProjectMemoryDraft(next);
       setProjectMemoryEditing(false);
-      setProjectMemoryStatus('Saved project memory');
+      const lines = next.split('\n').filter((l: string) => l.trim()).length;
+      const kb = (new TextEncoder().encode(next).length / 1024).toFixed(1);
+      setProjectMemoryStatus(`Saved · ${lines} lines · ${kb} KB · workspace scoped`);
       await refreshWorkspaceTree('project memory saved');
     } catch (error) {
       setProjectMemoryStatus(`Save failed: ${String(error)}`);
@@ -3453,14 +3958,38 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     const wp = workspacePathRef.current;
     if (!wp) {
       setGitStatusSnapshot(null);
+      setGitRemoteStatus(null);
+      setGitToolAvailability(null);
+      setGitPushPreflight(null);
+      setGitHubTokenStatus(null);
       setGitStatusMessage('Open a workspace folder');
       return;
     }
     try {
+      const install = await invoke<GitInstallStatus>('git_install_status');
+      setGitInstallStatus(install);
+      if (!install.installed) {
+        setGitStatusSnapshot(null);
+        setGitBranches([]);
+        setGitIdentity(null);
+        setGitRemoteStatus(null);
+        setGitToolAvailability(null);
+        setGitPushPreflight(null);
+        setGitHubTokenStatus(null);
+        setGitStatusMessage(install.setup_hint);
+        return;
+      }
       const status = await invoke<GitStatusSnapshot>('get_git_status', { repoPath: wp });
       setGitStatusSnapshot(status);
       setGitStatusMessage(status.is_repo ? 'Git snapshot ready' : 'Not a Git repository');
       if (status.is_repo) {
+        invoke<GitIdentity>('git_get_local_identity', { repoPath: wp })
+          .then(identity => {
+            setGitIdentity(identity);
+            setGitIdentityName(identity.user_name || 'MoreAI');
+            setGitIdentityEmail(identity.user_email || 'more-ai-agent@example.local');
+          })
+          .catch(() => setGitIdentity(null));
         invoke<GitBranchSummary[]>('git_list_branches', { repoPath: wp })
           .then(branches => {
             setGitBranches(branches);
@@ -3468,11 +3997,42 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
             if (current) setGitBranchName(current.name);
           })
           .catch(() => setGitBranches([]));
+        invoke<GitRemoteStatus>('git_remote_status', { repoPath: wp })
+          .then(remote => {
+            setGitRemoteStatus(remote);
+            const origin = remote.remotes.find(item => item.name === 'origin') || remote.remotes[0];
+            if (origin) {
+              setGitRemoteName(origin.name);
+              setGitRemoteUrl(origin.push_url || origin.fetch_url);
+            } else {
+              setGitRemoteName(name => name || 'origin');
+              setGitRemoteUrl('');
+            }
+          })
+          .catch(() => setGitRemoteStatus(null));
+        invoke<GitToolAvailability>('git_tool_availability', { repoPath: wp })
+          .then(setGitToolAvailability)
+          .catch(() => setGitToolAvailability(null));
+        invoke<GitPushPreflight>('git_push_preflight', { repoPath: wp })
+          .then(setGitPushPreflight)
+          .catch(() => setGitPushPreflight(null));
+        invoke<GitHubTokenStatus>('git_github_token_status')
+          .then(setGitHubTokenStatus)
+          .catch(() => setGitHubTokenStatus(null));
       } else {
         setGitBranches([]);
+        setGitIdentity(null);
+        setGitRemoteStatus(null);
+        setGitToolAvailability(null);
+        setGitPushPreflight(null);
+        setGitHubTokenStatus(null);
       }
     } catch (error) {
       setGitStatusSnapshot(null);
+      setGitRemoteStatus(null);
+      setGitToolAvailability(null);
+      setGitPushPreflight(null);
+      setGitHubTokenStatus(null);
       setGitStatusMessage(`Git status unavailable: ${String(error)}`);
     }
   }, []);
@@ -3573,6 +4133,244 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       setGitActionMessage(`Create branch failed: ${String(error)}`);
     }
   }, [gitBranchName, refreshGitStatus, refreshWorkspaceTree]);
+
+  const initializeGitRepository = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    if (!wp) return;
+    if (!window.confirm('Initialize a Git repository in this workspace?')) return;
+    try {
+      const msg = await invoke<string>('git_init_repo', { repoPath: wp });
+      setGitActionMessage(msg);
+      await refreshGitStatus();
+      await refreshWorkspaceTree('git init');
+    } catch (error) {
+      setGitActionMessage(`Git init failed: ${String(error)}`);
+    }
+  }, [refreshGitStatus, refreshWorkspaceTree]);
+
+  const saveGitIdentity = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    if (!wp) return;
+    try {
+      const msg = await invoke<string>('git_set_local_identity', {
+        repoPath: wp,
+        userName: gitIdentityName.trim(),
+        userEmail: gitIdentityEmail.trim(),
+      });
+      setGitActionMessage(msg);
+      await refreshGitStatus();
+    } catch (error) {
+      setGitActionMessage(`Identity save failed: ${String(error)}`);
+    }
+  }, [gitIdentityEmail, gitIdentityName, refreshGitStatus]);
+
+  const ensureStarterGitignore = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    if (!wp) return;
+    try {
+      const msg = await invoke<string>('git_ensure_starter_gitignore', { repoPath: wp });
+      setGitActionMessage(msg);
+      await refreshGitStatus();
+      await refreshWorkspaceTree('gitignore update');
+    } catch (error) {
+      setGitActionMessage(`.gitignore update failed: ${String(error)}`);
+    }
+  }, [refreshGitStatus, refreshWorkspaceTree]);
+
+  const createLocalBackupCommit = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    if (!wp) return;
+    const message = gitCommitMessage.trim() || 'More AI local backup';
+    if (!window.confirm(`Create a local backup commit with message "${message}"?`)) return;
+    try {
+      const result = await invoke<string>('git_create_local_backup_commit', { repoPath: wp, message });
+      const cleanResult = result.trim();
+      setGitActionMessage(cleanResult.length === 40 ? `Local backup committed ${cleanResult.slice(0, 12)}` : cleanResult);
+      setGitCommitMessage('');
+      await refreshGitStatus();
+      await refreshWorkspaceTree('local backup commit');
+    } catch (error) {
+      setGitActionMessage(`Local backup commit failed: ${String(error)}`);
+    }
+  }, [gitCommitMessage, refreshGitStatus, refreshWorkspaceTree]);
+
+  const saveGitRemote = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    const remoteName = gitRemoteName.trim() || 'origin';
+    const remoteUrl = gitRemoteUrl.trim();
+    if (!wp || !remoteUrl) return;
+    if (!window.confirm(`Save Git remote "${remoteName}" as ${remoteUrl}?`)) return;
+    setGitRemoteActionRunning(true);
+    try {
+      const msg = await invoke<string>('git_set_remote', {
+        repoPath: wp,
+        remoteName,
+        remoteUrl,
+      });
+      setGitActionMessage(msg);
+      await refreshGitStatus();
+    } catch (error) {
+      setGitActionMessage(`Remote save failed: ${String(error)}`);
+    } finally {
+      setGitRemoteActionRunning(false);
+    }
+  }, [gitRemoteName, gitRemoteUrl, refreshGitStatus]);
+
+  const fetchGitRemote = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    const remoteName = gitRemoteName.trim() || 'origin';
+    if (!wp) return;
+    if (!window.confirm(`Fetch updates from ${remoteName}?`)) return;
+    setGitRemoteActionRunning(true);
+    try {
+      const msg = await invoke<string>('git_fetch_remote', { repoPath: wp, remoteName });
+      setGitActionMessage(msg);
+      await refreshGitStatus();
+    } catch (error) {
+      setGitActionMessage(`Fetch failed: ${String(error)}`);
+    } finally {
+      setGitRemoteActionRunning(false);
+    }
+  }, [gitRemoteName, refreshGitStatus]);
+
+  const pullGitCurrent = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    if (!wp) return;
+    if (!window.confirm('Pull the current branch with fast-forward only?')) return;
+    setGitRemoteActionRunning(true);
+    try {
+      const msg = await invoke<string>('git_pull_current', { repoPath: wp });
+      setGitActionMessage(msg);
+      await refreshGitStatus();
+      await refreshWorkspaceTree('git pull');
+    } catch (error) {
+      setGitActionMessage(`Pull failed: ${String(error)}`);
+    } finally {
+      setGitRemoteActionRunning(false);
+    }
+  }, [refreshGitStatus, refreshWorkspaceTree]);
+
+  const pushGitCurrent = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    const remoteName = gitRemoteName.trim() || 'origin';
+    if (!wp) return;
+    if (gitPushPreflight && !gitPushPreflight.safe) {
+      setGitActionMessage('Push blocked by preflight. Review tracked secrets, databases, generated state, or oversized files.');
+      return;
+    }
+    const setUpstream = !gitRemoteStatus?.upstream_branch;
+    const prompt = setUpstream
+      ? `Push the current branch to ${remoteName} and set it as the upstream?`
+      : `Push the current branch to ${remoteName}?`;
+    if (!window.confirm(prompt)) return;
+    setGitRemoteActionRunning(true);
+    try {
+      const msg = await invoke<string>('git_push_current', { repoPath: wp, remoteName, setUpstream });
+      setGitActionMessage(msg);
+      await refreshGitStatus();
+    } catch (error) {
+      setGitActionMessage(`Push failed: ${String(error)}`);
+    } finally {
+      setGitRemoteActionRunning(false);
+    }
+  }, [gitPushPreflight, gitRemoteName, gitRemoteStatus?.upstream_branch, refreshGitStatus]);
+
+  const getGitHubPullRequestUrl = useCallback(() => {
+    const remote = gitRemoteStatus?.remotes.find(item => item.name === (gitRemoteName.trim() || 'origin'))
+      || gitRemoteStatus?.remotes.find(item => item.kind === 'github' && item.owner_repo)
+      || null;
+    const ownerRepo = remote?.owner_repo;
+    const branch = gitStatusSnapshot?.branch?.trim();
+    if (!ownerRepo || !branch) return null;
+    const encodedBranch = branch.split('/').map(part => encodeURIComponent(part)).join('/');
+    return `https://github.com/${ownerRepo}/compare/${encodedBranch}?expand=1`;
+  }, [gitRemoteName, gitRemoteStatus?.remotes, gitStatusSnapshot?.branch]);
+
+  const openGitHubPullRequest = useCallback(async () => {
+    const url = getGitHubPullRequestUrl();
+    if (!url) {
+      setGitActionMessage('Open PR needs a GitHub remote and current branch.');
+      return;
+    }
+    try {
+      await invoke('open_external_url', { url });
+      setGitActionMessage('Opened GitHub pull request page in the browser.');
+    } catch (error) {
+      setGitActionMessage(`Open PR failed: ${String(error)}`);
+    }
+  }, [getGitHubPullRequestUrl]);
+
+  const saveGitHubToken = useCallback(async () => {
+    const token = gitHubTokenDraft.trim();
+    if (!token) return;
+    if (!window.confirm('Save this GitHub token in encrypted keys.db for pull request creation?')) return;
+    setGitPrActionRunning(true);
+    try {
+      const status = await invoke<GitHubTokenStatus>('git_store_github_token', { token });
+      setGitHubTokenStatus(status);
+      setGitHubTokenDraft('');
+      setGitActionMessage(status.key_hint ? `GitHub token saved (${status.key_hint}).` : 'GitHub token saved.');
+    } catch (error) {
+      setGitActionMessage(`GitHub token save failed: ${String(error)}`);
+    } finally {
+      setGitPrActionRunning(false);
+    }
+  }, [gitHubTokenDraft]);
+
+  const clearGitHubToken = useCallback(async () => {
+    if (!gitHubTokenStatus?.configured) return;
+    if (!window.confirm('Remove the saved GitHub token from keys.db?')) return;
+    setGitPrActionRunning(true);
+    try {
+      const status = await invoke<GitHubTokenStatus>('git_clear_github_token');
+      setGitHubTokenStatus(status);
+      setGitActionMessage('GitHub token removed from keys.db.');
+    } catch (error) {
+      setGitActionMessage(`GitHub token clear failed: ${String(error)}`);
+    } finally {
+      setGitPrActionRunning(false);
+    }
+  }, [gitHubTokenStatus?.configured]);
+
+  const createGitHubPullRequest = useCallback(async () => {
+    const wp = workspacePathRef.current;
+    const remoteName = gitRemoteName.trim() || 'origin';
+    const title = gitPrTitle.trim()
+      || gitCommitMessage.trim()
+      || `More AI changes from ${gitStatusSnapshot?.branch || 'workspace'}`;
+    if (!wp) return;
+    if (!gitHubTokenStatus?.configured) {
+      setGitActionMessage('Save a GitHub token first, or use Open PR to finish in the browser.');
+      return;
+    }
+    if (!window.confirm(`Create a GitHub pull request for ${gitStatusSnapshot?.branch || 'current branch'} on ${remoteName}?`)) return;
+    setGitPrActionRunning(true);
+    try {
+      const result = await invoke<GitHubPullRequestResult>('git_create_github_pull_request', {
+        repoPath: wp,
+        remoteName,
+        title,
+        body: gitPrBody,
+        draft: gitPrDraft,
+      });
+      setGitActionMessage(`Created PR ${result.number ? `#${result.number}` : ''}: ${result.url}`);
+      setGitPrTitle('');
+      setGitPrBody('');
+      await invoke('open_external_url', { url: result.url }).catch(() => null);
+    } catch (error) {
+      setGitActionMessage(`Create PR failed: ${String(error)}`);
+    } finally {
+      setGitPrActionRunning(false);
+    }
+  }, [
+    gitCommitMessage,
+    gitHubTokenStatus?.configured,
+    gitPrBody,
+    gitPrDraft,
+    gitPrTitle,
+    gitRemoteName,
+    gitStatusSnapshot?.branch,
+  ]);
 
   const buildWorkspaceSearchPattern = useCallback(() => {
     const raw = workspaceSearchQuery.trim();
@@ -4230,6 +5028,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         terminalHeight: number;
         orchestraWidth: number;
         markdownPreviewOpen: boolean;
+        htmlPreviewOpen: boolean;
+        localPreviewOpen: boolean;
+        editorPreviewLayout: 'split' | 'full';
         minimapEnabled: boolean;
         inlineAutocompleteEnabled: boolean;
       }>;
@@ -4238,6 +5039,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       setTerminalHeight(Number(parsed.terminalHeight) || Number(localStorage.getItem('ide_terminal_height')) || 200);
       setOrchestraWidth(Number(parsed.orchestraWidth) || Number(localStorage.getItem('ide_orchestra_width')) || 320);
       setMarkdownPreviewOpen(Boolean(parsed.markdownPreviewOpen));
+      setHtmlPreviewOpen(Boolean(parsed.htmlPreviewOpen));
+      setLocalPreviewOpen(Boolean(parsed.localPreviewOpen));
+      setEditorPreviewLayout(parsed.editorPreviewLayout === 'split' ? 'split' : 'full');
       setMinimapEnabled(Boolean(parsed.minimapEnabled));
       setInlineAutocompleteEnabled(Boolean(parsed.inlineAutocompleteEnabled));
     } catch {
@@ -4246,6 +5050,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       setTerminalHeight(Number(localStorage.getItem('ide_terminal_height')) || 200);
       setOrchestraWidth(Number(localStorage.getItem('ide_orchestra_width')) || 320);
       setMarkdownPreviewOpen(false);
+      setHtmlPreviewOpen(false);
+      setLocalPreviewOpen(false);
+      setEditorPreviewLayout('full');
       setMinimapEnabled(false);
       setInlineAutocompleteEnabled(false);
     } finally {
@@ -4262,13 +5069,19 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         terminalHeight,
         orchestraWidth,
         markdownPreviewOpen,
+        htmlPreviewOpen,
+        localPreviewOpen,
+        editorPreviewLayout,
         minimapEnabled,
         inlineAutocompleteEnabled,
       }));
     } catch {}
   }, [
     layoutStorageKeyLoaded,
+    editorPreviewLayout,
+    htmlPreviewOpen,
     inlineAutocompleteEnabled,
+    localPreviewOpen,
     markdownPreviewOpen,
     minimapEnabled,
     orchestraWidth,
@@ -4387,13 +5200,10 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   useEffect(() => {
     if (agentSubMode !== 'agent') return;
     // Already has a capable model — nothing to do
-    const hasCapable = activeIdeModelIds.some(id => {
-      const m = [...localModels, ...onlineModels].find(x => x.id === id);
-      if (!m) return false;
-      const b = modelCapabilityBadge(m.model_name);
-      return b && (b.cls === 'cap-badge--agent' || b.cls === 'cap-badge--reasoning');
-    });
-    if (hasCapable) return;
+    // Manual mode is a hard boundary: never add a fallback model the user did not pick.
+    if (ideMode === 'manual') return;
+    // If the user or a preset already selected anything, keep that lineup unchanged.
+    if (activeIdeModelIds.length > 0) return;
     // Find best: claude-sonnet → gpt-4o → any agent-ready online model
     const candidates = onlineModels.filter(m => {
       const b = modelCapabilityBadge(m.model_name);
@@ -4406,7 +5216,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
       setSelectedIdeOnlineIds(prev => { const s = new Set(prev); s.add(best.id); return s; });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentSubMode]);
+  }, [agentSubMode, ideMode, allModels.length]);
   // B1-1: Load model pricing from api_catalog once on mount
   useEffect(() => {
     invoke<{ model_name: string; input_cost_per_mtok: number | null; output_cost_per_mtok: number | null }[]>('list_api_catalog')
@@ -4698,6 +5508,13 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     (sum, model) => sum + Math.max(1, ideInstanceCounts[model.id] ?? 1),
     0,
   );
+  const agentContextTokensUsed = Math.max(0, agentTotalIn + agentTotalOut);
+  const agentContextBudgetTokens = getIdeContextBudgetForModels(activeIdeModels);
+  const agentOutputTokenSpeed = formatAgentTokensPerSecond(agentTotalOut, agentElapsedSecs);
+  const agentTtftLabel = formatAgentLatencyMs(agentLastTtftMs);
+  const agentProviderContextLabel = formatAgentProviderContext(agentProviderContextTokens);
+  const agentContextUsageLabel = formatAgentContextUsage(agentContextTokensUsed, agentContextBudgetTokens);
+  const agentContextUsageLevel = getAgentContextUsageLevel(agentContextTokensUsed, agentContextBudgetTokens);
   const getLlamaCppLaunchProfile = (model: ModelRecord): LlamaCppLaunchProfileEvent | null => {
     if (model.provider_type !== 'llama_cpp' && !isBitNet(model.model_name)) return null;
     const keys = modelIdentityKeys(model);
@@ -4707,6 +5524,128 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     }
     return null;
   };
+
+  const refreshIdeModels = async () => {
+    const fresh = await invoke<ModelRecord[]>('list_models');
+    const enabled = filterSelectableModels(fresh);
+    modelsRef.current = enabled;
+    setAllModels(enabled);
+  };
+
+  const getContextDraftForModel = (model: ModelRecord) => (
+    ideContextDrafts[model.id] ?? buildContextOverrideDraft(model)
+  );
+
+  const updateContextDraftForModel = (
+    model: ModelRecord,
+    patch: Partial<IdeContextOverrideDraft>,
+  ) => {
+    setIdeContextDrafts(prev => ({
+      ...prev,
+      [model.id]: {
+        ...(prev[model.id] ?? buildContextOverrideDraft(model)),
+        ...patch,
+        status: patch.status,
+        error: patch.error,
+      },
+    }));
+  };
+
+  const parseContextOverrideTokens = (value: string, label: string): number => {
+    const normalized = value.trim().replace(/,/g, '');
+    const parsed = Number.parseInt(normalized, 10);
+    if (!normalized || !Number.isFinite(parsed)) {
+      throw new Error(`${label} is required.`);
+    }
+    return parsed;
+  };
+
+  const handleSaveModelContextOverride = async (model: ModelRecord) => {
+    const draft = getContextDraftForModel(model);
+    let maxContextTokens = 0;
+    let effectiveContextTokens = 0;
+    try {
+      maxContextTokens = parseContextOverrideTokens(draft.max, 'Context window');
+      effectiveContextTokens = parseContextOverrideTokens(draft.safe, 'Safe budget');
+      if (effectiveContextTokens > maxContextTokens) {
+        throw new Error('Safe budget cannot be larger than the context window.');
+      }
+    } catch (error) {
+      updateContextDraftForModel(model, { error: String(error instanceof Error ? error.message : error), status: undefined });
+      return;
+    }
+
+    setIdeContextSavingModelId(model.id);
+    updateContextDraftForModel(model, { status: 'Saving context override...', error: undefined });
+    try {
+      await invoke('set_model_context_override', {
+        id: model.id,
+        maxContextTokens,
+        effectiveContextTokens,
+      });
+      await refreshIdeModels();
+      updateContextDraftForModel(model, {
+        max: String(maxContextTokens),
+        safe: String(effectiveContextTokens),
+        status: 'Saved. Next agent run uses this startup budget.',
+        error: undefined,
+      });
+    } catch (error) {
+      updateContextDraftForModel(model, { error: String(error), status: undefined });
+    } finally {
+      setIdeContextSavingModelId(null);
+    }
+  };
+
+  const handleResetModelContextOverride = async (model: ModelRecord) => {
+    setIdeContextSavingModelId(model.id);
+    updateContextDraftForModel(model, { status: 'Clearing context override...', error: undefined });
+    try {
+      await invoke('set_model_context_override', {
+        id: model.id,
+        maxContextTokens: null,
+        effectiveContextTokens: null,
+      });
+      await refreshIdeModels();
+      setIdeContextDrafts(prev => {
+        const next = { ...prev };
+        delete next[model.id];
+        return next;
+      });
+    } catch (error) {
+      updateContextDraftForModel(model, { error: String(error), status: undefined });
+    } finally {
+      setIdeContextSavingModelId(null);
+    }
+  };
+
+  useEffect(() => {
+    if (activeIdeModelIds.length === 0) {
+      setIdeResourceSnapshot(null);
+      setIdeResourceSnapshotError(null);
+      return;
+    }
+    let cancelled = false;
+    let timer: number | null = null;
+    const refresh = () => {
+      invoke<IdeResourceSnapshot>('get_live_resource_snapshot')
+        .then(snapshot => {
+          if (cancelled) return;
+          setIdeResourceSnapshot(snapshot);
+          setIdeResourceSnapshotError(null);
+        })
+        .catch(error => {
+          if (cancelled) return;
+          setIdeResourceSnapshotError(String(error));
+        });
+    };
+    refresh();
+    timer = window.setInterval(refresh, agentRunning ? 2500 : 8000);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [activeIdeModelIds.join(','), agentRunning]);
 
   useEffect(() => {
     if (activeIdeModelIds.length === 0 || (ideMode === 'manual' && agentSubMode === 'chat')) return;
@@ -4749,12 +5688,7 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const isOrchestra = isConductorMode && orchestraIds.length > 0;
   const chatOnlyModelIdsForRouting = new Set(readChatOnlyModelIds());
   const primaryAgentModelId = ideMode === 'manual' && agentSubMode === 'agent'
-    ? activeIdeModelIds.find(id =>
-        !chatOnlyModelIdsForRouting.has(id)
-        && (selectedIdeReadiness[id]
-          ? ideReadinessCanAttemptAgent(selectedIdeReadiness[id], allModels.find(m => m.id === id))
-          : true)
-      ) ?? null
+    ? pickPrimaryToolAgentId(activeIdeModelIds, selectedIdeReadiness, allModels, chatOnlyModelIdsForRouting)
     : null;
 
   // Expand orchestra model IDs to include per-instance variants
@@ -4797,12 +5731,15 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     setActiveFile({ name: file.name, path: file.path, is_dir: false, size: null });
     setIsLoadingFile(true);
     setFileError(null);
+    setHtmlPreviewError(null);
     setFileContent('');
+    setLiveFileContent('');
     setIsDirty(false);
     editedContentRef.current = '';
     try {
       const content = await invoke<string>('read_conductor_file', { targetPath: file.path });
       setFileContent(content);
+      setLiveFileContent(content);
       editedContentRef.current = content;
     } catch (e: any) {
       setFileError(String(e));
@@ -4815,6 +5752,8 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     if (activeFile?.path !== path) return;
     setActiveFile(null);
     setFileContent('');
+    setLiveFileContent('');
+    setHtmlPreviewError(null);
     editedContentRef.current = '';
     setIsDirty(false);
     setFileError(null);
@@ -5008,7 +5947,12 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         continue;
       }
       if (current?.status === 'failed') {
-        setLocalConflictMsg(`${model.display_name} has a failed background readiness probe. ${current.message} More AI will still start this job and only stop if the actual runtime call fails.`);
+        const probeMessage = current.message || 'The runtime could not confirm this model.';
+        const exactTagMissing = /(?:http\s+404|not\s+found|tag\s+missing|model tag is not installed)/i.test(probeMessage);
+        const actionMessage = exactTagMissing
+          ? 'More AI will keep it selected for Chat Coding, but Agent Mode needs the exact local tag before it can run.'
+          : 'More AI will keep it selected and report a runtime failure only if the actual job cannot use it.';
+        setLocalConflictMsg(`${model.display_name} has a failed background readiness probe. ${probeMessage} ${actionMessage}`);
         continue;
       }
       if (current?.status !== 'ready' && current?.status !== 'checking') {
@@ -5139,6 +6083,9 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
   const [monacoDiagnostics, setMonacoDiagnostics] = useState<CoeIdeDiagnostic[]>([]);
   const [coeIdeNotice, setCoeIdeNotice] = useState('');
   const editedContentRef = useRef<string>('');
+  useEffect(() => {
+    if (!isDirty) setLiveFileContent(fileContent);
+  }, [fileContent, isDirty]);
 
   const lastAgentSummary = useMemo(() => {
     const lastAssistant = [...agentMessages].reverse().find((msg) => msg.role === 'assistant' && msg.text.trim());
@@ -5484,6 +6431,29 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
     const streamingSessionId = activeSessionIdRef.current;
     const agentSessionId = agentSessionIdRef.current;
 
+    setWriteConfirmRequest(null);
+    setCmdApprovalRequest(null);
+    setToolApprovalRequest(null);
+    setAgentRunning(false);
+    setAgentLastAction('Hard Stop requested for all active agents.');
+    setAgentCurrentPhase('');
+    setIsExecuting(false);
+    setIsSending(false);
+    setActiveSessionId(null);
+    activeSessionIdRef.current = null;
+    activeSessionModelIds.current = [];
+    noAutoApplySessionIdsRef.current.clear();
+    setOrchestraLiveAssignments(prev => prev.map(a => ({
+      ...a,
+      status: a.status === 'done' ? a.status : 'error',
+      lines: [...a.lines, 'Hard Stop requested for all agents.'].slice(-18),
+      updatedAt: Date.now(),
+    })));
+    setIdeMessages(prev => prev.map(m =>
+      m.streaming ? { ...m, streaming: false, error: 'Hard Stop requested.' } : m
+    ));
+    setSendError('Hard Stop requested for all active agent sessions...');
+
     try {
       const cancelledCount = await invoke<number>('kernel_cancel_all_sessions').catch(() => 0);
       await Promise.allSettled([
@@ -5511,27 +6481,6 @@ export default function IdeWorkspace({ onNavigateToSettings, isActiveTab = false
         }).catch(() => {});
       }
 
-      setWriteConfirmRequest(null);
-      setCmdApprovalRequest(null);
-      setToolApprovalRequest(null);
-      setAgentRunning(false);
-      setAgentLastAction('Hard Stop requested for all active agents.');
-      setAgentCurrentPhase('');
-      setIsExecuting(false);
-      setIsSending(false);
-      setActiveSessionId(null);
-      activeSessionIdRef.current = null;
-      activeSessionModelIds.current = [];
-      noAutoApplySessionIdsRef.current.clear();
-      setOrchestraLiveAssignments(prev => prev.map(a => ({
-        ...a,
-        status: a.status === 'done' ? a.status : 'error',
-        lines: [...a.lines, 'Hard Stop requested for all agents.'].slice(-18),
-        updatedAt: Date.now(),
-      })));
-      setIdeMessages(prev => prev.map(m =>
-        m.streaming ? { ...m, streaming: false, error: 'Hard Stop requested.' } : m
-      ));
       setSendError(`Hard Stop sent to ${cancelledCount} active agent session${cancelledCount === 1 ? '' : 's'}.`);
     } catch (e) {
       setSendError(`Hard Stop failed: ${String(e)}`);
@@ -5975,6 +6924,7 @@ Rules:
             workspacePath: workspacePath ?? undefined,
             allowWrite: agentAllowWrite,
             allowTerminal: agentAllowTerminal,
+            autoApproveCommands: autoApproveCommandsRef.current || autoApproveCommands,
             perFileConfirm: agentAllowWrite && agentPerFileConfirm,
             maxToolCalls: Math.min(agentMaxToolCalls, 120),
             maxDepth: 5,
@@ -6423,9 +7373,7 @@ Rules:
 
     const modelId = agentRunning
       ? activeIdeModelIds[0]
-      : activeIdeModelIds.find(id =>
-          !chatOnlyModelIds.has(id) && ideReadinessCanAttemptAgent(readinessById[id], allModels.find(m => m.id === id))
-        ) ?? null;
+      : pickPrimaryToolAgentId(activeIdeModelIds, readinessById, allModels, chatOnlyModelIds);
     if (!modelId) {
       const fallbackId = activeIdeModelIds[0];
       const fallbackModel = allModels.find(m => m.id === fallbackId);
@@ -6454,6 +7402,9 @@ Rules:
     const runModelName = allModels.find(m => m.id === modelId)?.model_name ?? '';
     const runModelLabel = runModelName || runModel?.display_name || modelId;
     const primaryReadiness = !agentRunning ? readinessById[modelId] : undefined;
+    const primaryRoute = !agentRunning
+      ? getIdeModelToolRoute(primaryReadiness, runModel, chatOnlyModelIds.has(modelId))
+      : null;
     const primaryReadinessAllowsWrite = ideReadinessAllowsWrite(primaryReadiness, runModel);
     const effectiveAgentAllowWrite = agentRunning || !primaryReadiness
       ? agentAllowWrite
@@ -6598,7 +7549,7 @@ Rules:
         });
         setAgentRunNotice({
           kind: 'done',
-          text: `${primaryName} is the primary tool agent. ${companionNames} ${agentCompanionModelIds.length === 1 ? 'is' : 'are'} running as Chat Coding companion${agentCompanionModelIds.length === 1 ? '' : 's'}.`,
+          text: `${primaryName} is the primary ${primaryRoute?.roleLabel ?? 'Tool Agent'}. ${companionNames} ${agentCompanionModelIds.length === 1 ? 'is' : 'are'} running as Chat Coding companion${agentCompanionModelIds.length === 1 ? '' : 's'}.`,
         });
       } catch (e) {
         noAutoApplySessionIdsRef.current.delete(companionSessionId);
@@ -6679,6 +7630,9 @@ Rules:
     setAgentTurnCount(0);
     setAgentTotalIn(0);
     setAgentTotalOut(0);
+    setAgentLastTtftMs(null);
+    setAgentLastTurnMs(null);
+    setAgentProviderContextTokens(null);
     setAgentToolCallCount(0);
     setAgentNoteCount(0);
     setAgentCurrentPhase('');
@@ -6711,7 +7665,9 @@ Rules:
         text: '',
         modelId,
         modelName: runModel?.display_name ?? runModelName ?? modelId,
-        agentRole: agentCompanionModelIds.length > 0 ? 'Primary Tool Agent' : 'Tool Agent',
+        agentRole: agentCompanionModelIds.length > 0
+          ? `Primary ${primaryRoute?.roleLabel ?? 'Tool Agent'}`
+          : (primaryRoute?.roleLabel ?? 'Tool Agent'),
         toolCalls: [],
       },
     ]);
@@ -6730,6 +7686,7 @@ Rules:
     setBacktrackBanner(null);
     setDivergenceBanner(null);
     setSaturationLevel('normal');
+    setContextPrunedCount(0);
     promptRewriteCountRef.current = 0;
 
     // Subscribe to events BEFORE invoke so no events are missed
@@ -6769,18 +7726,20 @@ Rules:
         }
       });
     };
-    const [onText, onCall, onResult, onDone, onError, onStats, onSnapshot, onInjected, onBacktrack, onDivergence, onRetro, onWriteConfirm, onThinking, onCmdApproval] = await Promise.all([
-      listen<{ session_id: string; text: string }>('agent:text_chunk', ev => {
+    const [onText, onCall, onResult, onDone, onError, onStats, onSnapshot, onInjected, onBacktrack, onDivergence, onRetro, onWriteConfirm, onThinking, onCmdApproval, onContextPruned] = await Promise.all([
+      listen<{ session_id: string; text: string; model_id?: string; model_name?: string }>('agent:text_chunk', ev => {
         if (ev.payload.session_id !== sessionId) return;
+        const eventModelName = ev.payload.model_name || runModel?.display_name || runModelName || agentModelName || modelId;
         assistantTextForRun += ev.payload.text;
         // 2-A: Accumulate text for intent narration (last sentence before a tool call)
         lastTextBeforeToolRef.current += ev.payload.text;
         setAgentMessages(prev => prev.map(m =>
-          m.id === asstMsgId ? { ...m, text: m.text + ev.payload.text } : m
+          m.id === asstMsgId ? { ...m, modelId: m.modelId || ev.payload.model_id || modelId, modelName: m.modelName || eventModelName, text: m.text + ev.payload.text } : m
         ));
       }),
-      listen<{ session_id: string; call_id: string; tool_name: string; tool_input_json: string }>('agent:tool_call', ev => {
+      listen<{ session_id: string; call_id: string; tool_name: string; tool_input_json: string; model_id?: string; model_name?: string }>('agent:tool_call', ev => {
         if (ev.payload.session_id !== sessionId) return;
+        const eventModelName = ev.payload.model_name || runModel?.display_name || runModelName || agentModelName || modelId;
         agentToolNamesByCallIdRef.current.set(ev.payload.call_id, ev.payload.tool_name);
         setAgentToolCallCount(n => n + 1);
         if (ev.payload.tool_name === 'agent_note') setAgentNoteCount(n => n + 1);
@@ -6800,6 +7759,7 @@ Rules:
         appendAgentRunTrace({
           sessionId,
           kind: 'tool_call',
+          modelName: eventModelName,
           elapsedMs: Date.now() - agentLoopStartRef.current,
           label: ev.payload.tool_name,
           detail: ev.payload.tool_input_json,
@@ -6807,24 +7767,31 @@ Rules:
         setAgentMessages(prev => prev.map(m =>
           m.id === asstMsgId ? {
             ...m,
+            modelId: m.modelId || ev.payload.model_id || modelId,
+            modelName: m.modelName || eventModelName,
             toolCalls: [...(m.toolCalls ?? []), {
               call_id: ev.payload.call_id,
               tool_name: ev.payload.tool_name,
+              modelId: ev.payload.model_id || modelId,
+              modelName: eventModelName,
               input: ev.payload.tool_input_json,
               expanded: false,
             }],
           } : m
         ));
       }),
-      listen<{ session_id: string; call_id: string; result_preview: string; truncated: boolean; is_error: boolean }>('agent:tool_result', ev => {
+      listen<{ session_id: string; call_id: string; result_preview: string; truncated: boolean; is_error: boolean; model_id?: string; model_name?: string }>('agent:tool_result', ev => {
         if (ev.payload.session_id !== sessionId) return;
+        const eventModelName = ev.payload.model_name || runModel?.display_name || runModelName || agentModelName || modelId;
         const toolName = agentToolNamesByCallIdRef.current.get(ev.payload.call_id);
         setAgentMessages(prev => prev.map(m =>
           m.id === asstMsgId ? {
             ...m,
+            modelId: m.modelId || ev.payload.model_id || modelId,
+            modelName: m.modelName || eventModelName,
             toolCalls: (m.toolCalls ?? []).map(tc =>
               tc.call_id === ev.payload.call_id
-                ? { ...tc, result: ev.payload.result_preview, is_error: ev.payload.is_error, truncated: ev.payload.truncated }
+                ? { ...tc, modelId: tc.modelId || ev.payload.model_id || modelId, modelName: tc.modelName || eventModelName, result: ev.payload.result_preview, is_error: ev.payload.is_error, truncated: ev.payload.truncated }
                 : tc
             ),
           } : m
@@ -6841,13 +7808,15 @@ Rules:
         appendAgentRunTrace({
           sessionId,
           kind: 'tool_result',
+          modelName: eventModelName,
           elapsedMs: Date.now() - agentLoopStartRef.current,
           label: toolName ?? ev.payload.call_id,
           detail: ev.payload.result_preview,
         });
       }),
-      listen<{ session_id: string; tool_calls_made: number; turns_made: number; total_input_tokens: number; total_output_tokens: number }>('agent:done', ev => {
+      listen<{ session_id: string; tool_calls_made: number; turns_made: number; total_input_tokens: number; total_output_tokens: number; model_id?: string; model_name?: string }>('agent:done', ev => {
         if (ev.payload.session_id !== sessionId) return;
+        const eventModelName = ev.payload.model_name || runModel?.display_name || runModelName || agentModelName || modelId;
         if (agentInterruptPendingRef.current) {
           markAgentInterruptCheckpoint(sessionId);
           cleanup();
@@ -6977,6 +7946,7 @@ Rules:
         appendAgentRunTrace({
           sessionId,
           kind: 'done',
+          modelName: eventModelName,
           elapsedMs: Date.now() - agentLoopStartRef.current,
           label: `${ev.payload.tool_calls_made} tool calls`,
           detail: `${ev.payload.turns_made} turns, ${ev.payload.total_input_tokens} in, ${ev.payload.total_output_tokens} out`,
@@ -6984,8 +7954,9 @@ Rules:
         void persistAgentRunTrace(sessionId);
         cleanup();
       }),
-      listen<{ session_id: string; message: string }>('agent:error', ev => {
+      listen<{ session_id: string; message: string; model_id?: string; model_name?: string }>('agent:error', ev => {
         if (ev.payload.session_id !== sessionId) return;
+        const eventModelName = ev.payload.model_name || runModel?.display_name || runModelName || agentModelName || modelId;
         if (agentInterruptPendingRef.current || isAgentInterruptStopError(ev.payload.message)) {
           markAgentInterruptCheckpoint(sessionId);
           cleanup();
@@ -7034,6 +8005,7 @@ Rules:
         appendAgentRunTrace({
           sessionId,
           kind: 'error',
+          modelName: eventModelName,
           elapsedMs: Date.now() - agentLoopStartRef.current,
           label: 'Agent error',
           detail: ev.payload.message,
@@ -7041,19 +8013,41 @@ Rules:
         void persistAgentRunTrace(sessionId);
         cleanup();
       }),
-      listen<{ session_id: string; turn: number; input_tokens: number; output_tokens: number; total_input: number; total_output: number }>('agent:turn_stats', ev => {
+      listen<{
+        session_id: string;
+        turn: number;
+        input_tokens: number;
+        output_tokens: number;
+        duration_ms?: number;
+        time_to_first_token_ms?: number | null;
+        provider_context_tokens?: number | null;
+        total_input: number;
+        total_output: number;
+      }>('agent:turn_stats', ev => {
         if (ev.payload.session_id !== sessionId) return;
         agentTurnStartRef.current = Date.now();   // reset per-turn timer
         setAgentTurnSecs(0);
         setAgentTurnCount(ev.payload.turn);
         setAgentTotalIn(ev.payload.total_input);
         setAgentTotalOut(ev.payload.total_output);
+        const turnDurationMs = typeof ev.payload.duration_ms === 'number' && Number.isFinite(ev.payload.duration_ms)
+          ? ev.payload.duration_ms
+          : null;
+        const ttftMs = typeof ev.payload.time_to_first_token_ms === 'number' && Number.isFinite(ev.payload.time_to_first_token_ms)
+          ? ev.payload.time_to_first_token_ms
+          : null;
+        const providerContextTokens = typeof ev.payload.provider_context_tokens === 'number' && Number.isFinite(ev.payload.provider_context_tokens)
+          ? ev.payload.provider_context_tokens
+          : null;
+        setAgentLastTurnMs(turnDurationMs);
+        setAgentLastTtftMs(ttftMs);
+        setAgentProviderContextTokens(providerContextTokens);
         appendAgentRunTrace({
           sessionId,
           kind: 'turn_stats',
           elapsedMs: Date.now() - agentLoopStartRef.current,
           label: `Turn ${ev.payload.turn}`,
-          detail: `${ev.payload.total_input} in, ${ev.payload.total_output} out`,
+          detail: `${ev.payload.total_input} in, ${ev.payload.total_output} out, ${formatAgentLatencyMs(ttftMs)}, ${formatAgentProviderContext(providerContextTokens)}`,
         });
       }),
       // Store full message array snapshot so the next run can continue seamlessly
@@ -7123,8 +8117,13 @@ Rules:
         }
         setCmdApprovalRequest(ev.payload);
       }),
+      listen<{ session_id: string; chars_before: number; chars_after: number; turn: number }>('agent:context_pruned', ev => {
+        if (ev.payload.session_id !== sessionId) return;
+        setContextPrunedCount(n => n + 1);
+        setAgentLastAction(`Rolling context: pruned ~${Math.round((ev.payload.chars_before - ev.payload.chars_after) / 1000)}K chars at turn ${ev.payload.turn} to stay within context budget.`);
+      }),
     ]);
-    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); onStats(); onSnapshot(); onInjected(); onBacktrack(); onDivergence(); onRetro(); onWriteConfirm(); onThinking(); onCmdApproval(); };
+    cleanup = () => { onText(); onCall(); onResult(); onDone(); onError(); onStats(); onSnapshot(); onInjected(); onBacktrack(); onDivergence(); onRetro(); onWriteConfirm(); onThinking(); onCmdApproval(); onContextPruned(); };
     agentCleanupRef.current = cleanup;
 
     try {
@@ -7215,6 +8214,7 @@ Rules:
           continuation_messages: continuationMessages,
           allow_write:           effectiveAgentAllowWrite,
           allow_terminal:        agentAllowTerminal,
+          auto_approve_commands: autoApproveCommandsRef.current || autoApproveCommands,
           max_tool_calls:        scaledBudget,
           coe_active:            coeActive,
           plan_first:            shouldPlanFirst,
@@ -7489,7 +8489,9 @@ Rules:
           model_id: modelB.id,
           session_id: sessionB,
           system_prompt: null, history: null, continuation_messages: null,
-          allow_write: agentAllowWrite, allow_terminal: agentAllowTerminal,
+          allow_write: agentAllowWrite,
+          allow_terminal: agentAllowTerminal,
+          auto_approve_commands: autoApproveCommandsRef.current || autoApproveCommands,
           max_tool_calls: Math.min(agentMaxToolCalls, 30),
           coe_active: false, plan_first: false,
           user_context_hint: null, domain_trust_hint: null,
@@ -7539,7 +8541,9 @@ Rules:
           model_id: modelA.id,
           session_id: sessionA3,
           system_prompt: null, history: null, continuation_messages: null,
-          allow_write: agentAllowWrite, allow_terminal: agentAllowTerminal,
+          allow_write: agentAllowWrite,
+          allow_terminal: agentAllowTerminal,
+          auto_approve_commands: autoApproveCommandsRef.current || autoApproveCommands,
           max_tool_calls: Math.min(agentMaxToolCalls, 30),
           coe_active: false, plan_first: false,
           user_context_hint: null, domain_trust_hint: null,
@@ -8224,6 +9228,10 @@ Rules:
     setToolInspectorOpen(true);
     setWorkspaceHealthOpen(true);
     setMarkdownPreviewOpen(false);
+    setHtmlPreviewOpen(false);
+    setLocalPreviewOpen(false);
+    setLocalPreviewError(null);
+    setEditorPreviewLayout('full');
     setMinimapEnabled(false);
     setSidebarWidth(250);
     setPromptWidth(350);
@@ -8232,6 +9240,8 @@ Rules:
     localStorage.removeItem('ide_center_view');
     localStorage.removeItem('ide_tool_inspector_open');
     localStorage.removeItem('ide_workspace_health_open');
+    localStorage.removeItem('ide_local_preview_open');
+    localStorage.removeItem('ide_editor_preview_layout');
     localStorage.removeItem(workspaceLayoutStorageKey);
     localStorage.removeItem('ide_sidebar_width');
     localStorage.removeItem('ide_prompt_width');
@@ -8270,6 +9280,12 @@ Rules:
       run: () => setCenterView('plugins'),
     },
     {
+      id: 'switch-source-control',
+      label: 'Switch to Source Control',
+      hint: 'Show Git status, diffs, staging, branch controls, and local commit.',
+      run: () => setCenterView('source'),
+    },
+    {
       id: 'toggle-tool-inspector',
       label: 'Open Tools',
       hint: 'Manage governed IDE tools, workspace health, and model tool readiness.',
@@ -8290,9 +9306,35 @@ Rules:
     {
       id: 'toggle-markdown-preview',
       label: markdownPreviewOpen ? 'Hide Markdown Preview' : 'Show Markdown Preview',
-      hint: 'Split the editor with a rendered-safe Markdown preview.',
+      hint: 'Open a rendered-safe Markdown preview for the active file.',
       run: () => {
+        setLocalPreviewOpen(false);
+        setEditorPreviewLayout('full');
         setMarkdownPreviewOpen(v => !v);
+        setCenterView('editor');
+      },
+    },
+    {
+      id: 'toggle-html-preview',
+      label: htmlPreviewOpen ? 'Hide HTML Preview' : 'Show HTML Preview',
+      hint: 'Open a sandboxed browser preview for the active HTML file.',
+      run: () => {
+        setLocalPreviewOpen(false);
+        setEditorPreviewLayout('full');
+        setHtmlPreviewOpen(v => !v);
+        setCenterView('editor');
+      },
+    },
+    {
+      id: 'toggle-local-preview',
+      label: localPreviewOpen ? 'Hide Local Preview' : 'Show Local Preview',
+      hint: 'Open a guarded localhost project preview.',
+      run: () => {
+        if (localPreviewOpen) setLocalPreviewOpen(false);
+        else {
+          setEditorPreviewLayout('full');
+          handleApplyLocalPreview();
+        }
         setCenterView('editor');
       },
     },
@@ -8317,7 +9359,7 @@ Rules:
       hint: 'Restore panel widths and collapsed sections.',
       run: resetIdeLayout,
     },
-  ], [inlineAutocompleteEnabled, markdownPreviewOpen, minimapEnabled, modelBandCollapsed, toolInspectorOpen, workspaceHealthOpen]);
+  ], [handleApplyLocalPreview, htmlPreviewOpen, inlineAutocompleteEnabled, localPreviewOpen, markdownPreviewOpen, minimapEnabled, modelBandCollapsed, toolInspectorOpen, workspaceHealthOpen]);
 
   useEffect(() => {
     const onPaletteKey = (event: KeyboardEvent) => {
@@ -8332,7 +9374,8 @@ Rules:
 
   useEffect(() => {
     if (toolInspectorOpen || centerView === 'tools' || centerView === 'plugins') void refreshSessionTools();
-  }, [centerView, toolInspectorOpen, refreshSessionTools]);
+    if (centerView === 'source') void refreshGitStatus();
+  }, [centerView, toolInspectorOpen, refreshGitStatus, refreshSessionTools]);
 
   const agentToolCallTotal = useMemo(
     () => agentMessages.reduce((total, msg) => total + (msg.toolCalls ?? []).length, 0),
@@ -8363,6 +9406,7 @@ Rules:
         onClick={() => toggleToolCallExpanded(msg.id, tc.call_id)}
       >
         <span className="agent-tool-call-name">{tc.tool_name}</span>
+        {tc.modelName && <span className="agent-tool-call-model">{tc.modelName}</span>}
         <span className="agent-tool-call-target">{toolCallLabel(tc)}</span>
         {tc.result !== undefined ? (
           <span className={`agent-tool-call-status${tc.is_error ? ' agent-tool-call-status--error' : ' agent-tool-call-status--ok'}`}>
@@ -8437,12 +9481,56 @@ Rules:
     setTimeout(() => promptTextareaRef.current?.focus(), 0);
   };
 
+  const renderStartCodingCard = (kind: 'agent' | 'chat') => {
+    if (activeIdeModels.length > 0) return null;
+    return (
+      <div className="ide-start-coding-card" data-testid="ide-start-coding-card">
+        <strong>Start Coding</strong>
+        <p>Choose a model, then use Chat Coding for draft files or Agent Mode for governed tool work.</p>
+        <div className="ide-start-coding-actions">
+          <button
+            type="button"
+            onClick={() => {
+              setIdeLocalPopoverOpen(true);
+              setIdeOnlinePopoverOpen(false);
+              setIdeOpenRouterPopoverOpen(false);
+              setIdePeerPopoverOpen(false);
+            }}
+          >
+            Choose Local Model
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setIdeOnlinePopoverOpen(true);
+              setIdeLocalPopoverOpen(false);
+              setIdeOpenRouterPopoverOpen(false);
+              setIdePeerPopoverOpen(false);
+            }}
+          >
+            Choose API Model
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCenterView('agent');
+              setAgentSubMode(kind === 'agent' ? 'chat' : 'agent');
+              setTimeout(() => promptTextareaRef.current?.focus(), 0);
+            }}
+          >
+            {kind === 'agent' ? 'Use Chat Coding' : 'Use Agent Mode'}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const renderAgentConsole = (compact = false) => (
     <section className={`ide-agent-console${compact ? ' ide-agent-console--compact' : ''}`}>
       <div className="ide-agent-console-header">
         <div>
-          <h3>Agent Console</h3>
-          <p>{workspacePath || 'Open a workspace folder to run an agent.'}</p>
+          <h3>{ideMode === 'conductor' ? 'Conductor Console' : 'Agent Console'}</h3>
+          <p>{workspacePath || 'Open a workspace folder to run IDE automation.'}</p>
         </div>
         <div className="ide-agent-console-actions">
           <button className="ide-chat-export-btn" onClick={copyAgentConversation} disabled={agentMessages.length === 0}>
@@ -8532,6 +9620,12 @@ Rules:
         </div>
       )}
 
+      {activeIdeModels.length === 0 && (
+        <div className="ide-start-coding-row">
+          {renderStartCodingCard('agent')}
+        </div>
+      )}
+
       <div className="ide-agent-split">
         <div className="ide-agent-pane ide-agent-pane--conversation">
           <div className="ide-agent-pane-header">
@@ -8540,7 +9634,9 @@ Rules:
           </div>
           <div className="ide-agent-message-list ide-agent-message-list--conversation">
             {agentMessages.length === 0 ? (
-              <div className="ide-agent-console-empty">Ask the agent to work on this project. Selected project folder stays the tool root.</div>
+              <div className="ide-agent-console-empty">
+                Ask the agent to work on this project. Selected project folder stays the tool root.
+              </div>
             ) : (
               agentMessages.map(msg => {
                 const noisyToolDump = msg.role === 'assistant' && looksLikeNoisyPrintedToolDump(msg.text);
@@ -8588,7 +9684,7 @@ Rules:
                   <div key={item.id} className="ide-agent-timeline-row">
                     <span>{item.kind}</span>
                     <strong>{item.label}</strong>
-                    <small>{Math.round(item.elapsedMs / 1000)}s {shortTraceDetail(item.detail)}</small>
+                    <small>{item.modelName ? `${item.modelName} - ` : ''}{Math.round(item.elapsedMs / 1000)}s {shortTraceDetail(item.detail)}</small>
                   </div>
                 ))
               )
@@ -8619,35 +9715,66 @@ Rules:
               </button>
             ))}
           </div>
-          <textarea
-            ref={promptTextareaRef}
-            className="ide-prompt-textarea ide-agent-prompt-textarea"
-            value={promptText}
-            onChange={e => setPromptText(e.target.value)}
-            placeholder="Ask the agent to work on this project..."
-            rows={3}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                e.preventDefault();
-                handleSendAgentLoop();
-              }
-            }}
-          />
+          <label className="ide-prompt-field">
+            <span className="ide-prompt-field__label">{ideMode === 'conductor' ? 'Conductor prompt' : 'Agent Mode prompt'}</span>
+            <span className="ide-prompt-field__hint">
+              {ideMode === 'conductor'
+                ? 'Conductor plans the work, assigns workers, audits results, and coordinates repair passes.'
+                : 'Tool agents can read files, run approved commands, write files, and verify work.'}
+            </span>
+            <textarea
+              ref={promptTextareaRef}
+              className="ide-prompt-textarea ide-agent-prompt-textarea"
+              value={promptText}
+              onChange={e => updatePromptText(e.target.value)}
+              placeholder={ideMode === 'conductor' ? 'Ask the Conductor to plan, assign, and verify IDE work...' : 'Tell the tool agent what to build, fix, inspect, or verify in this workspace...'}
+              aria-label={ideMode === 'conductor' ? 'Conductor prompt for orchestrated IDE work' : 'Agent Mode prompt for workspace tool execution'}
+              rows={3}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                  e.preventDefault();
+                  if (ideMode === 'conductor') {
+                    handleSendPrompt();
+                  } else {
+                    handleSendAgentLoop();
+                  }
+                }
+              }}
+            />
+          </label>
           <div className="ide-agent-console-run-row">
             <button
               className="ide-btn-hard-stop"
               data-testid="ide-hard-stop-all"
               onClick={handleHardStopAgents}
               disabled={hardStopBusy || !hasHardStopTarget}
+              aria-label={hardStopBusy ? 'Stopping all active IDE agents' : 'Hard Stop All active IDE agents'}
+              title={hasHardStopTarget ? 'Cancel active agents, Conductor workers, subagents, prompts, and pending approvals' : 'No active IDE agent session to stop'}
             >
               {hardStopBusy ? 'Stopping...' : 'Hard Stop All'}
             </button>
             <button
               className="ide-btn-primary"
-              onClick={() => handleSendAgentLoop()}
+              onClick={() => ideMode === 'conductor' ? handleSendPrompt() : handleSendAgentLoop()}
               disabled={!promptText.trim() || !workspacePath}
+              aria-label={
+                ideMode === 'conductor'
+                  ? 'Send Conductor prompt for orchestrated IDE work'
+                  : agentRunning
+                  ? 'Inject message into running Agent Mode session'
+                  : 'Run Agent Mode with workspace tools'
+              }
+              title={
+                !workspacePath
+                  ? 'Open a workspace folder before running IDE automation'
+                  : !promptText.trim()
+                  ? 'Enter a prompt before running'
+                  : ideMode === 'conductor'
+                  ? 'Run the Conductor with selected workers'
+                  : 'Run Agent Mode with workspace tools'
+              }
             >
-              {agentRunning ? 'Inject' : 'Run Agent'}
+              {ideMode === 'conductor' ? 'Run Conductor' : agentRunning ? 'Inject' : 'Run Agent'}
             </button>
           </div>
         </div>
@@ -8666,7 +9793,13 @@ Rules:
           <div className="ide-pending-writes-header-actions">
             {autoApply && <span className="ide-pending-writes-auto">AUTO</span>}
             {unapplied.length > 1 && !autoApply && (
-              <button className="ide-btn-apply-all" onClick={handleApplyAllPending} disabled={!workspacePath} title={t('idews.applyAllTitle', `Write all ${unapplied.length} pending files to disk at once`)}>
+              <button
+                className="ide-btn-apply-all"
+                onClick={handleApplyAllPending}
+                disabled={!workspacePath}
+                aria-label={`Apply all ${unapplied.length} pending file writes`}
+                title={workspacePath ? t('idews.applyAllTitle', `Write all ${unapplied.length} pending files to disk at once`) : 'Open a workspace folder before applying files'}
+              >
                 {t('idews.applyAll', 'Apply All')} ({unapplied.length})
               </button>
             )}
@@ -8693,6 +9826,7 @@ Rules:
                 className="ide-btn-apply-file"
                 onClick={() => handleApplyFile(fw.msgId, fw.fileIdx, fw.path, fw.content, fw.source)}
                 disabled={fw.applied || !workspacePath}
+                aria-label={fw.applied ? `${fw.path} already applied` : fw.applyError ? `Retry applying ${fw.path}` : `Apply pending file ${fw.path}`}
                 title={fw.applied ? 'Already written to disk' : `Write to ${fw.path}`}
               >
                 {fw.applied ? t('idews.applied', 'Applied') : fw.applyError ? 'Retry' : fw.inferred ? 'Save' : t('idews.apply', 'Apply')}
@@ -8739,6 +9873,12 @@ Rules:
         </div>
       )}
 
+      {activeIdeModels.length === 0 && (
+        <div className="ide-start-coding-row">
+          {renderStartCodingCard('chat')}
+        </div>
+      )}
+
       <div className="ide-agent-split ide-agent-split--chat">
         <div className="ide-agent-pane ide-agent-pane--conversation">
           <div className="ide-agent-pane-header">
@@ -8747,7 +9887,9 @@ Rules:
           </div>
           <div className="ide-agent-message-list ide-agent-message-list--conversation">
             {ideMessages.length === 0 ? (
-              <div className="ide-agent-console-empty">Ask the selected coding model to explain, draft, or create files. File writes appear below before they are applied.</div>
+              <div className="ide-agent-console-empty">
+                Ask the selected coding model to explain, draft, or create files. File writes appear below before they are applied.
+              </div>
             ) : (
               ideMessages.map(msg => (
                 <article key={msg.id} className={`ide-agent-console-message ${msg.role === 'user' ? 'user' : 'assistant'}`}>
@@ -8781,26 +9923,33 @@ Rules:
             </button>
           ))}
         </div>
-        <textarea
-          ref={promptTextareaRef}
-          className="ide-prompt-textarea ide-agent-prompt-textarea"
-          value={promptText}
-          onChange={e => setPromptText(e.target.value)}
-          placeholder="Ask Chat Coding to work on this project..."
-          rows={3}
-          onKeyDown={e => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-              e.preventDefault();
-              handleSendPrompt();
-            }
-          }}
-        />
+        <label className="ide-prompt-field">
+          <span className="ide-prompt-field__label">Chat Coding prompt</span>
+          <span className="ide-prompt-field__hint">Chat Coding drafts answers and proposed file changes; apply files when you approve them.</span>
+          <textarea
+            ref={promptTextareaRef}
+            className="ide-prompt-textarea ide-agent-prompt-textarea"
+            value={promptText}
+            onChange={e => updatePromptText(e.target.value)}
+            placeholder="Ask Chat Coding to explain code, draft changes, or propose files for review..."
+            aria-label="Chat Coding prompt for draft code assistance"
+            rows={3}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                handleSendPrompt();
+              }
+            }}
+          />
+        </label>
         <div className="ide-agent-console-run-row">
           <button
             className="ide-btn-hard-stop"
             data-testid="ide-hard-stop-all"
             onClick={handleHardStopAgents}
             disabled={hardStopBusy || !hasHardStopTarget}
+            aria-label={hardStopBusy ? 'Stopping all active IDE agents' : 'Hard Stop All active IDE agents'}
+            title={hasHardStopTarget ? 'Cancel active agents, Conductor workers, subagents, prompts, and pending approvals' : 'No active IDE agent session to stop'}
           >
             {hardStopBusy ? 'Stopping...' : 'Hard Stop All'}
           </button>
@@ -8817,6 +9966,8 @@ Rules:
                 className="ide-btn-primary"
                 onClick={handleSendPrompt}
                 disabled={isSending || !promptText.trim() || (boundaryEval?.is_valid === false)}
+                aria-label="Send Chat Coding prompt for draft code assistance"
+                title={isSending ? 'Chat Coding is sending now' : !promptText.trim() ? 'Enter a Chat Coding prompt before sending' : boundaryEval?.is_valid === false ? 'Prompt is blocked by workspace policy' : 'Send to selected Chat Coding models'}
               >
                 {isSending ? 'Sending...' : 'Send'}
               </button>
@@ -8827,20 +9978,32 @@ Rules:
     </section>
   );
 
-  const renderToolsPage = () => (
-    <section className="ide-tools-page">
+  const renderToolsPage = (view: 'tools' | 'source' = 'tools') => (
+    <section className={`ide-tools-page${view === 'source' ? ' ide-tools-page--source-only' : ''}`}>
       <div className="ide-tools-page-header">
         <div>
-          <h3>Tools</h3>
-          <p>{workspacePath || 'Open a workspace folder to manage IDE tools.'}</p>
+          <h3>{view === 'source' ? 'Source Control' : 'Tools'}</h3>
+          <p>
+            {workspacePath
+              ? (view === 'source' ? 'Review changes, stage files, inspect diffs, manage branches, and commit locally.' : workspacePath)
+              : (view === 'source' ? 'Open a workspace folder to use source control.' : 'Open a workspace folder to manage IDE tools.')}
+          </p>
         </div>
         <div className="ide-agent-console-actions">
-          <button className="ide-chat-export-btn" onClick={refreshSessionTools} disabled={sessionToolsLoading}>
-            {sessionToolsLoading ? 'Refreshing...' : 'Refresh'}
-          </button>
-          <button className="ide-chat-export-btn" onClick={importSessionTool} disabled={!workspacePath}>
-            Import
-          </button>
+          {view === 'source' ? (
+            <button className="ide-chat-export-btn" onClick={refreshGitStatus} disabled={!workspacePath}>
+              Refresh Git
+            </button>
+          ) : (
+            <>
+              <button className="ide-chat-export-btn" onClick={refreshSessionTools} disabled={sessionToolsLoading}>
+                {sessionToolsLoading ? 'Refreshing...' : 'Refresh'}
+              </button>
+              <button className="ide-chat-export-btn" onClick={importSessionTool} disabled={!workspacePath}>
+                Import
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -8849,12 +10012,17 @@ Rules:
           <div className="ide-tooling-summary-card muted">No coding model selected</div>
         ) : (
           activeIdeModels.map(model => {
-            const warning = getModelToolCallingWarning(model.model_name);
+            const route = getIdeModelToolRoute(
+              selectedIdeReadiness[model.id],
+              model,
+              chatOnlyModelIdsForRouting.has(model.id),
+            );
+            const warning = route.kind !== 'native_tool_agent';
             return (
-              <div key={model.id} className={`ide-tooling-summary-card${warning ? ' warn' : ' ok'}`}>
+              <div key={model.id} className={`ide-tooling-summary-card${warning ? ' warn' : ' ok'} ide-tooling-summary-card--${route.kind}`}>
                 <strong>{model.display_name}</strong>
-                <span>{warning ? 'Chat-action fallback' : 'Native tool calling'}</span>
-                {warning && <small>{warning}</small>}
+                <span>{route.roleLabel}</span>
+                <small>{route.detail}</small>
               </div>
             );
           })
@@ -8930,6 +10098,23 @@ Rules:
             <span>Git</span>
             <small>{gitActionMessage || gitStatusMessage}</small>
           </div>
+          <div className={`ide-git-setup-card${gitInstallStatus?.installed ? ' ide-git-setup-card--ready' : ' ide-git-setup-card--missing'}`}>
+            <div>
+              <strong>{gitInstallStatus?.installed ? 'Git ready' : 'Git setup'}</strong>
+              <p>{gitInstallStatus?.setup_hint || 'Click Refresh Git to check local Git availability.'}</p>
+              {gitInstallStatus?.installed && (
+                <small>{gitInstallStatus.version || 'Git version unavailable'}{gitInstallStatus.executable_path ? ` - ${gitInstallStatus.executable_path}` : ''}</small>
+              )}
+            </div>
+            <div className="ide-git-setup-actions">
+              <button onClick={refreshGitStatus} disabled={!workspacePath}>Refresh Git</button>
+              {!gitInstallStatus?.installed && (
+                <button onClick={() => { setGitInstallOutput(''); setGitInstallApprovalOpen(true); }}>
+                  Install Git…
+                </button>
+              )}
+            </div>
+          </div>
           <div className="ide-git-summary">
             <span>Branch <strong>{gitStatusSnapshot?.branch || '-'}</strong></span>
             <span>Dirty <strong>{gitStatusSnapshot?.dirty_count ?? 0}</strong></span>
@@ -8938,6 +10123,37 @@ Rules:
             <span>Untracked <strong>{gitStatusSnapshot?.untracked_count ?? 0}</strong></span>
             <span>Conflicts <strong>{gitStatusSnapshot?.conflict_count ?? 0}</strong></span>
           </div>
+          <div className="ide-git-controls ide-git-setup-controls">
+            <button onClick={initializeGitRepository} disabled={!workspacePath || !gitInstallStatus?.installed || !!gitStatusSnapshot?.is_repo}>
+              Initialize Repo
+            </button>
+            <button onClick={ensureStarterGitignore} disabled={!workspacePath}>
+              Add Starter .gitignore
+            </button>
+            <button onClick={createLocalBackupCommit} disabled={!workspacePath || !gitInstallStatus?.installed}>
+              Local Backup Commit
+            </button>
+          </div>
+          <div className="ide-git-controls ide-git-identity-controls">
+            <input
+              value={gitIdentityName}
+              onChange={e => setGitIdentityName(e.target.value)}
+              placeholder="Git user.name"
+              aria-label="Git user name"
+              disabled={!gitStatusSnapshot?.is_repo}
+            />
+            <input
+              value={gitIdentityEmail}
+              onChange={e => setGitIdentityEmail(e.target.value)}
+              placeholder="Git user.email"
+              aria-label="Git user email"
+              disabled={!gitStatusSnapshot?.is_repo}
+            />
+            <button onClick={saveGitIdentity} disabled={!gitStatusSnapshot?.is_repo || !gitIdentityName.trim() || !gitIdentityEmail.trim()}>
+              Save Identity
+            </button>
+            <small>{gitIdentity?.user_name || gitIdentity?.user_email ? 'Local repo identity loaded' : 'Local commits use this repo identity'}</small>
+          </div>
           <div className="ide-git-controls">
             <button onClick={refreshGitStatus} disabled={!workspacePath}>Refresh</button>
             <input
@@ -8945,7 +10161,7 @@ Rules:
               onChange={e => setGitCommitMessage(e.target.value)}
               placeholder="Commit message for staged files"
             />
-            <button onClick={commitStagedGitFiles} disabled={!workspacePath || !gitCommitMessage.trim() || (gitStatusSnapshot?.staged_count ?? 0) === 0}>
+            <button onClick={commitStagedGitFiles} disabled={!workspacePath || !gitStatusSnapshot?.is_repo || !gitCommitMessage.trim() || (gitStatusSnapshot?.staged_count ?? 0) === 0}>
               Commit Staged
             </button>
           </div>
@@ -8965,6 +10181,152 @@ Rules:
             <button onClick={switchGitBranch} disabled={!workspacePath || !gitBranchName.trim()}>Switch</button>
             <button onClick={createGitBranch} disabled={!workspacePath || !gitBranchName.trim()}>Create</button>
           </div>
+          {gitStatusSnapshot?.is_repo && (
+            <div className="ide-git-remote-card">
+              <div className="ide-git-remote-header">
+                <div>
+                  <strong>Remote / GitHub</strong>
+                  <small>
+                    {gitRemoteStatus?.has_remote
+                      ? `${gitRemoteStatus.remotes.length} remote${gitRemoteStatus.remotes.length === 1 ? '' : 's'} configured`
+                      : 'No remote configured'}
+                    {gitRemoteStatus?.upstream_branch ? ` - upstream ${gitRemoteStatus.upstream_branch}` : ''}
+                  </small>
+                </div>
+                <span className={gitPushPreflight?.safe ? 'ide-git-preflight-ok' : 'ide-git-preflight-warn'}>
+                  {gitPushPreflight?.safe ? 'Push preflight clean' : 'Push preflight needs review'}
+                </span>
+              </div>
+
+              <div className="ide-git-remote-tools">
+                <span>Git {gitToolAvailability?.git_installed ? 'ready' : 'missing'}</span>
+                <span>SSH {gitToolAvailability?.ssh_installed ? 'ready' : 'missing'}</span>
+                <span>GitHub CLI {gitToolAvailability?.gh_installed ? 'ready' : 'missing'}</span>
+                <span>Credentials {gitToolAvailability?.credential_helper || 'not detected'}</span>
+              </div>
+
+              {(gitRemoteStatus?.remotes.length ?? 0) > 0 && (
+                <div className="ide-git-remote-list">
+                  {gitRemoteStatus?.remotes.map(remote => (
+                    <button
+                      key={`${remote.name}:${remote.fetch_url}`}
+                      type="button"
+                      onClick={() => {
+                        setGitRemoteName(remote.name);
+                        setGitRemoteUrl(remote.push_url || remote.fetch_url);
+                      }}
+                    >
+                      <strong>{remote.name}</strong>
+                      <span>{remote.owner_repo || remote.host || remote.kind}</span>
+                      <small>{remote.push_url || remote.fetch_url}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="ide-git-controls ide-git-remote-controls">
+                <input
+                  value={gitRemoteName}
+                  onChange={e => setGitRemoteName(e.target.value)}
+                  placeholder="origin"
+                  aria-label="Git remote name"
+                  disabled={gitRemoteActionRunning}
+                />
+                <input
+                  value={gitRemoteUrl}
+                  onChange={e => setGitRemoteUrl(e.target.value)}
+                  placeholder="https://github.com/owner/repo.git"
+                  aria-label="Git remote URL"
+                  disabled={gitRemoteActionRunning}
+                />
+                <button onClick={saveGitRemote} disabled={!gitRemoteUrl.trim() || gitRemoteActionRunning}>Save Remote</button>
+              </div>
+
+              <div className="ide-git-controls ide-git-remote-action-row">
+                <button onClick={fetchGitRemote} disabled={!gitRemoteStatus?.has_remote || gitRemoteActionRunning}>Fetch</button>
+                <button onClick={pullGitCurrent} disabled={!gitRemoteStatus?.upstream_branch || gitRemoteActionRunning || (gitStatusSnapshot?.dirty_count ?? 0) > 0}>Pull FF</button>
+                <button onClick={pushGitCurrent} disabled={!gitRemoteStatus?.has_remote || gitRemoteActionRunning || gitPushPreflight?.safe === false}>Push</button>
+                <button onClick={openGitHubPullRequest} disabled={!getGitHubPullRequestUrl() || gitRemoteActionRunning}>Open PR</button>
+                <span>
+                  Ahead <strong>{gitRemoteStatus?.ahead ?? '-'}</strong> / Behind <strong>{gitRemoteStatus?.behind ?? '-'}</strong>
+                </span>
+              </div>
+
+              <div className="ide-github-pr-card">
+                <div className="ide-github-pr-header">
+                  <strong>GitHub PR</strong>
+                  <span>{gitHubTokenStatus?.configured ? `Token saved ${gitHubTokenStatus.key_hint || ''}` : 'Token optional'}</span>
+                </div>
+                <small>
+                  {gitHubTokenStatus?.setup_hint || 'Save a token only if you want More AI to create pull requests directly.'}
+                </small>
+                <div className="ide-git-controls ide-github-token-row">
+                  <input
+                    type="password"
+                    value={gitHubTokenDraft}
+                    onChange={e => setGitHubTokenDraft(e.target.value)}
+                    placeholder="GitHub token (optional)"
+                    aria-label="GitHub token for pull request creation"
+                    disabled={gitPrActionRunning || gitHubTokenStatus?.key_store_available === false}
+                  />
+                  <button
+                    onClick={saveGitHubToken}
+                    disabled={!gitHubTokenDraft.trim() || gitPrActionRunning || gitHubTokenStatus?.key_store_available === false}
+                  >
+                    Save Token
+                  </button>
+                  <button
+                    onClick={clearGitHubToken}
+                    disabled={!gitHubTokenStatus?.configured || gitPrActionRunning}
+                  >
+                    Clear Token
+                  </button>
+                </div>
+                <div className="ide-git-controls ide-github-pr-row">
+                  <input
+                    value={gitPrTitle}
+                    onChange={e => setGitPrTitle(e.target.value)}
+                    placeholder={`PR title for ${gitStatusSnapshot?.branch || 'current branch'}`}
+                    aria-label="GitHub pull request title"
+                    disabled={gitPrActionRunning}
+                  />
+                  <label className="ide-github-draft-toggle">
+                    <input
+                      type="checkbox"
+                      checked={gitPrDraft}
+                      onChange={e => setGitPrDraft(e.target.checked)}
+                      disabled={gitPrActionRunning}
+                    />
+                    Draft
+                  </label>
+                  <button
+                    onClick={createGitHubPullRequest}
+                    disabled={!gitHubTokenStatus?.configured || gitPrActionRunning || !gitRemoteStatus?.has_remote}
+                  >
+                    Create PR
+                  </button>
+                </div>
+                <textarea
+                  className="ide-github-pr-body"
+                  value={gitPrBody}
+                  onChange={e => setGitPrBody(e.target.value)}
+                  placeholder="Optional PR description"
+                  aria-label="GitHub pull request description"
+                  disabled={gitPrActionRunning}
+                />
+              </div>
+
+              {gitPushPreflight && !gitPushPreflight.safe && (
+                <div className="ide-git-preflight-panel">
+                  <strong>Push blocked until these tracked files are removed or ignored</strong>
+                  {gitPushPreflight.warnings.map(warning => <p key={warning}>{warning}</p>)}
+                  {[...gitPushPreflight.blocked_paths, ...gitPushPreflight.oversized_paths].slice(0, 12).map(path => (
+                    <code key={path}>{path}</code>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           {!gitStatusSnapshot?.is_repo ? (
             <p className="ide-world-empty">This workspace is not a Git repository.</p>
           ) : gitStatusSnapshot.dirty_count === 0 ? (
@@ -9148,7 +10510,7 @@ Rules:
                 <div key={`flight-${item.id}`} className="ide-agent-timeline-row">
                   <span>{item.kind}</span>
                   <strong>{item.label}</strong>
-                  <small>{Math.round(item.elapsedMs / 1000)}s {shortTraceDetail(item.detail)}</small>
+                  <small>{item.modelName ? `${item.modelName} - ` : ''}{Math.round(item.elapsedMs / 1000)}s {shortTraceDetail(item.detail)}</small>
                 </div>
               ))}
             </div>
@@ -9610,7 +10972,7 @@ Rules:
                   <span className="ide-model-bar-popover-title" style={{ border: 'none', margin: 0, padding: 0 }}>{t('idews.localModels', 'Local Models')}</span>
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                     <button className="ide-model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setIdeLocalPopoverOpen(false); }}>{t('idews.settings', 'Add / Settings')}</button>
-                    <button className="model-select-panel-close" onClick={() => setIdeLocalPopoverOpen(false)}>✕</button>
+                    <button className="model-select-panel-close" type="button" aria-label="Close local model picker" onClick={() => setIdeLocalPopoverOpen(false)}>✕</button>
                   </div>
                 </div>
                 {localModels.length === 0 ? (
@@ -9727,7 +11089,7 @@ Rules:
                 <span className="ide-model-bar-popover-title" style={{ border: 'none', margin: 0, padding: 0 }}>{t('idews.onlineApiModels', 'Online API Models')}</span>
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                   <button className="ide-model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setIdeOnlinePopoverOpen(false); }}>{t('idews.settings', 'Add / Settings')}</button>
-                  <button className="model-select-panel-close" onClick={() => setIdeOnlinePopoverOpen(false)}>✕</button>
+                  <button className="model-select-panel-close" type="button" aria-label="Close online API model picker" onClick={() => setIdeOnlinePopoverOpen(false)}>✕</button>
                 </div>
               </div>
               {onlineModels.length === 0 ? (
@@ -9842,7 +11204,7 @@ Rules:
                   <span className="ide-model-bar-popover-title" style={{ border: 'none', margin: 0, padding: 0 }}>OpenRouter Models</span>
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                     <button className="ide-model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setIdeOpenRouterPopoverOpen(false); }}>Add / Settings</button>
-                    <button className="model-select-panel-close" onClick={() => setIdeOpenRouterPopoverOpen(false)}>✕</button>
+                    <button className="model-select-panel-close" type="button" aria-label="Close OpenRouter model picker" onClick={() => setIdeOpenRouterPopoverOpen(false)}>✕</button>
                   </div>
                 </div>
                 {openRouterModels.length === 0 ? (
@@ -10177,11 +11539,18 @@ Rules:
                 className="ide-btn-secondary"
                 style={{ padding: '0.2rem 0.5rem', fontSize: '0.7rem' }}
                 title={t('idews.newFileTitle', 'New file at workspace root')}
+                aria-label={t('idews.newFileAria', 'Create a new file at the workspace root')}
                 onClick={() => { setNewFileParent(workspacePath); setNewFileName(''); }}
               >{t('idews.newFile', '+ File')}</button>
             )}
             {!p2pSandboxPath && (
-            <button className="ide-btn-secondary" style={{ padding: '0.2rem 0.5rem', fontSize: '0.7rem' }} onClick={handleOpenFolder} title={t('idews.openFolderTitle', 'Open a local folder as your workspace')}>
+            <button
+              className="ide-btn-secondary"
+              style={{ padding: '0.2rem 0.5rem', fontSize: '0.7rem' }}
+              onClick={handleOpenFolder}
+              title={t('idews.openFolderTitle', 'Open a local folder as your workspace')}
+              aria-label={t('idews.openFolderAria', 'Open a local folder as the IDE workspace')}
+            >
               {t('idews.openFolder', 'Open Folder')}
             </button>
             )}
@@ -10236,7 +11605,12 @@ Rules:
             <div style={{ padding: '2rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
               <div style={{ fontSize: '2.5rem', marginBottom: '1rem', opacity: 0.4 }}>📂</div>
               <p style={{ marginBottom: '1rem' }}>{t('idews.noFolderOpened', 'No folder opened.')}</p>
-              <button className="ide-btn-secondary" onClick={handleOpenFolder}>
+              <button
+                className="ide-btn-secondary"
+                onClick={handleOpenFolder}
+                title={t('idews.openFolderTitle', 'Open a local folder as your workspace')}
+                aria-label={t('idews.openFolderAria', 'Open a local folder as the IDE workspace')}
+              >
                 {t('idews.openFolder', 'Open Folder')}
               </button>
             </div>
@@ -10478,6 +11852,9 @@ Rules:
             <button className={`ide-center-view-tab${centerView === 'plugins' ? ' active' : ''}`} onClick={() => setCenterView('plugins')}>
               Plugins
             </button>
+            <button className={`ide-center-view-tab${centerView === 'source' ? ' active' : ''}`} onClick={() => setCenterView('source')}>
+              Source
+            </button>
           </div>
           <div className="ide-center-view-meta">
             {centerView === 'editor'
@@ -10486,17 +11863,19 @@ Rules:
                 ? (workspacePath || 'No workspace open')
                 : centerView === 'tools'
                   ? `${sessionTools.length} session/workspace tool${sessionTools.length === 1 ? '' : 's'}`
-                  : '.more_ai/tools'}
+                  : centerView === 'source'
+                    ? (gitActionMessage || gitStatusMessage || 'Git status')
+                    : '.more_ai/tools'}
           </div>
         </div>
-        {centerView === 'agent' ? (ideMode === 'manual' && agentSubMode === 'chat' ? renderChatCodingConsole() : renderAgentConsole()) : centerView === 'tools' ? renderToolsPage() : centerView === 'plugins' ? renderPluginsPage() : activeFile ? (
+        {centerView === 'agent' ? (ideMode === 'manual' && agentSubMode === 'chat' ? renderChatCodingConsole() : renderAgentConsole()) : centerView === 'tools' ? renderToolsPage() : centerView === 'source' ? renderToolsPage('source') : centerView === 'plugins' ? renderPluginsPage() : activeFile ? (
           <>
             <div className="ide-editor-tabs">
               <div className="ide-editor-tab active">
                 <span className="ide-file-icon">📄</span>
                 {isDirty && <span className="ide-tab-dirty" title={t('idews.unsavedChanges', 'Unsaved changes')}>●</span>}
                 {activeFile.name}
-                <button className="ide-tab-close" onClick={(e) => { e.stopPropagation(); setActiveFile(null); setFileContent(''); setImagePreviewUrl(null); setIsDirty(false); setSelectedText(''); setMonacoDiagnostics([]); }} title={t('idews.closeFile', 'Close File')}>✕</button>
+                <button className="ide-tab-close" type="button" aria-label={t('idews.closeFile', 'Close File')} onClick={(e) => { e.stopPropagation(); setActiveFile(null); setFileContent(''); setLiveFileContent(''); setHtmlPreviewError(null); setImagePreviewUrl(null); setIsDirty(false); setSelectedText(''); setMonacoDiagnostics([]); }} title={t('idews.closeFile', 'Close File')}>✕</button>
               </div>
               <div className="ide-editor-breadcrumbs" title={activeFileRelativePath || activeFile.path}>
                 {activeFileBreadcrumbParts.length > 0
@@ -10560,10 +11939,55 @@ Rules:
               {activeFileIsMarkdown && (
                 <button
                   className={`ide-editor-mini-toggle${markdownPreviewOpen ? ' active' : ''}`}
-                  onClick={() => setMarkdownPreviewOpen(v => !v)}
+                  onClick={() => {
+                    setLocalPreviewOpen(false);
+                    setMarkdownPreviewOpen(open => {
+                      const next = !open;
+                      if (next) setEditorPreviewLayout('full');
+                      return next;
+                    });
+                  }}
                   title="Toggle Markdown preview"
                 >
                   Preview
+                </button>
+              )}
+              {activeFileIsHtml && (
+                <button
+                  className={`ide-editor-mini-toggle${htmlPreviewOpen ? ' active' : ''}`}
+                  onClick={() => {
+                    setLocalPreviewOpen(false);
+                    setHtmlPreviewOpen(open => {
+                      const next = !open;
+                      if (next) setEditorPreviewLayout('full');
+                      return next;
+                    });
+                  }}
+                  title="Toggle sandboxed HTML preview"
+                >
+                  Preview
+                </button>
+              )}
+              <button
+                className={`ide-editor-mini-toggle${localPreviewOpen ? ' active' : ''}`}
+                onClick={() => {
+                  if (localPreviewOpen) setLocalPreviewOpen(false);
+                  else {
+                    setEditorPreviewLayout('full');
+                    handleApplyLocalPreview();
+                  }
+                }}
+                title="Open a guarded localhost project preview"
+              >
+                Local Preview
+              </button>
+              {editorPreviewPaneOpen && (
+                <button
+                  className="ide-editor-mini-toggle"
+                  onClick={() => setEditorPreviewLayout(layout => layout === 'full' ? 'split' : 'full')}
+                  title={editorPreviewLayout === 'full' ? 'Show editor and preview side by side' : 'Use the full center panel for preview'}
+                >
+                  {editorPreviewLayout === 'full' ? 'Split' : 'Full'}
                 </button>
               )}
               {activeFileRunCommand && (
@@ -10586,7 +12010,7 @@ Rules:
               <div className="ide-coe-banner" data-testid="ide-coe-banner">
                 <span className="ide-coe-banner-label">COE</span>
                 <span>{coeIdeNotice}</span>
-                <button className="ide-coe-banner-close" onClick={() => setCoeIdeNotice('')} title="Dismiss COE IDE notice">×</button>
+                <button className="ide-coe-banner-close" type="button" aria-label="Dismiss COE IDE notice" onClick={() => setCoeIdeNotice('')} title="Dismiss COE IDE notice">×</button>
               </div>
             )}
 
@@ -10622,7 +12046,7 @@ Rules:
                   <p>{fileError}</p>
                 </div>
               ) : (
-                <div className={`ide-editor-split${activeFileIsMarkdown && markdownPreviewOpen ? ' ide-editor-split--preview' : ''}`}>
+                <div className={`ide-editor-split${editorPreviewPaneOpen ? ' ide-editor-split--preview' : ''}${editorPreviewFull ? ' ide-editor-split--preview-full' : ''}`}>
                   <div className="ide-editor-monaco-pane">
                     <IdeEditor
                       filename={activeFile.name}
@@ -10638,12 +12062,85 @@ Rules:
                       onDiagnosticsChange={setMonacoDiagnostics}
                     />
                   </div>
-                  {activeFileIsMarkdown && markdownPreviewOpen && (
+                  {markdownPreviewVisible && (
                     <aside className="ide-markdown-preview" aria-label="Markdown preview">
                       <div className="ide-markdown-preview-title">Preview</div>
                       <div className="ide-markdown-preview-body">
                         {fileContent.split('\n').map(renderMarkdownPreviewLine)}
                       </div>
+                    </aside>
+                  )}
+                  {htmlPreviewVisible && (
+                    <aside className="ide-html-preview" aria-label="HTML preview">
+                      <div className="ide-html-preview-title">
+                        <span>HTML Preview</span>
+                        <span className="ide-html-preview-path">{activeFileRelativePath || activeFile.name}</span>
+                      </div>
+                      {htmlPreviewError ? (
+                        <div className="ide-html-preview-empty ide-html-preview-error">
+                          <strong>Preview failed</strong>
+                          <span>{htmlPreviewError}</span>
+                          <span>Check the file for broken HTML or scripts, then save and preview again.</span>
+                        </div>
+                      ) : htmlPreviewDocument.trim() ? (
+                        <iframe
+                          className="ide-html-preview-frame"
+                          title={`HTML preview: ${activeFile.name}`}
+                          sandbox="allow-forms allow-modals allow-pointer-lock allow-popups allow-scripts"
+                          srcDoc={htmlPreviewDocument}
+                          onLoad={() => setHtmlPreviewError(null)}
+                          onError={() => setHtmlPreviewError('The embedded browser could not render this HTML document.')}
+                        />
+                      ) : (
+                        <div className="ide-html-preview-empty">
+                          <strong>No HTML to preview yet</strong>
+                          <span>Ask the agent to write this file, paste HTML into the editor, or open a generated `.html` file.</span>
+                        </div>
+                      )}
+                    </aside>
+                  )}
+                  {localPreviewOpen && (
+                    <aside className="ide-local-preview" aria-label="Local project preview">
+                      <div className="ide-local-preview-title">
+                        <span>Local Preview</span>
+                        <span className="ide-local-preview-path">{localPreviewUrl || 'localhost only'}</span>
+                      </div>
+                      <div className="ide-local-preview-controls">
+                        <input
+                          className="ide-local-preview-input"
+                          value={localPreviewInput}
+                          onChange={(event) => setLocalPreviewInput(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              event.preventDefault();
+                              handleApplyLocalPreview();
+                            }
+                          }}
+                          placeholder="http://127.0.0.1:5173/"
+                        />
+                        <button className="ide-editor-mini-toggle" onClick={handleApplyLocalPreview}>
+                          Open
+                        </button>
+                      </div>
+                      {localPreviewError ? (
+                        <div className="ide-local-preview-empty ide-local-preview-error">
+                          <strong>Local preview blocked</strong>
+                          <span>{localPreviewError}</span>
+                          <span>Start your project dev server and use a localhost URL or port.</span>
+                        </div>
+                      ) : localPreviewUrl ? (
+                        <iframe
+                          className="ide-local-preview-frame"
+                          title={`Local preview: ${localPreviewUrl}`}
+                          sandbox="allow-forms allow-modals allow-pointer-lock allow-popups allow-scripts allow-same-origin"
+                          src={localPreviewUrl}
+                        />
+                      ) : (
+                        <div className="ide-local-preview-empty">
+                          <strong>No local server selected</strong>
+                          <span>Enter a localhost dev server URL or a port like 5173.</span>
+                        </div>
+                      )}
                     </aside>
                   )}
                 </div>
@@ -10713,7 +12210,10 @@ Rules:
         <div className="ide-mode-toggle">
           <button
             className={`ide-mode-btn${ideMode === 'conductor' ? ' ide-mode-btn--active' : ''}`}
-            onClick={() => setIdeMode('conductor')}
+            onClick={() => {
+              setIdeMode('conductor');
+              setCenterView('agent');
+            }}
             title="Conductor mode — one model reads your plan files and orchestrates the swarm"
           >
             🎼 Conductor
@@ -10926,6 +12426,8 @@ Rules:
                 <button
                   className={`ide-plan-first-toggle${planFirst ? ' ide-plan-first-toggle--active' : ''}`}
                   onClick={() => setPlanFirst(v => !v)}
+                  aria-label={planFirst ? 'Disable Plan First before Agent Mode execution' : 'Enable Plan First before Agent Mode execution'}
+                  aria-pressed={planFirst}
                   title={planFirst
                     ? 'Plan First ON — agent will write a full plan before executing any tools. Click to disable.'
                     : 'Enable Plan First — agent shows its approach for approval before using any tools.'}
@@ -11046,16 +12548,26 @@ Rules:
                     : `Chat Coding will use ${activeIdeModels[0]?.display_name ?? 'the selected model'}.`
                   : activeIdeModels.length > 1
                     ? primaryAgentModelId
-                      ? `Agent Mode uses one primary tool agent: ${allModels.find(m => m.id === primaryAgentModelId)?.display_name ?? 'the selected tool-capable model'}. Other selected models run as Chat Coding companions. Use Conductor to run a coordinated multi-tool-agent swarm.`
+                      ? (() => {
+                          const primary = allModels.find(m => m.id === primaryAgentModelId);
+                          const route = getIdeModelToolRoute(
+                            primaryAgentModelId ? selectedIdeReadiness[primaryAgentModelId] : undefined,
+                            primary,
+                            primaryAgentModelId ? chatOnlyModelIdsForRouting.has(primaryAgentModelId) : false,
+                          );
+                          return `Agent Mode uses one primary ${route.roleLabel}: ${primary?.display_name ?? 'the selected tool-capable model'}. Other selected models run as Chat Coding companions. Use Conductor to run a coordinated multi-tool-agent swarm.`;
+                        })()
                       : 'Agent Mode needs one runnable tool agent. The selected models can stay as Chat Coding companions, but they cannot start an Agent swarm by themselves.'
                     : (() => {
                         const onlyModel = activeIdeModels[0];
                         const readiness = onlyModel ? selectedIdeReadiness[onlyModel.id] : undefined;
-                        const canAttempt = onlyModel
-                          ? !chatOnlyModelIdsForRouting.has(onlyModel.id) && (!readiness || ideReadinessCanAttemptAgent(readiness, onlyModel))
-                          : false;
-                        return canAttempt
-                          ? `Agent Mode will use ${onlyModel?.display_name ?? 'the selected model'} as the primary tool agent.`
+                        const route = getIdeModelToolRoute(
+                          readiness,
+                          onlyModel,
+                          onlyModel ? chatOnlyModelIdsForRouting.has(onlyModel.id) : false,
+                        );
+                        return route.canStartAgent
+                          ? `Agent Mode will use ${onlyModel?.display_name ?? 'the selected model'} as the primary ${route.roleLabel}.`
                           : `${onlyModel?.display_name ?? 'The selected model'} cannot start Agent Mode in this route. Use Chat Coding or choose a verified tool agent.`;
                       })()}
                 {agentSubMode === 'agent' && activeIdeModels.length > 1 && (
@@ -11064,24 +12576,19 @@ Rules:
                       const readiness = selectedIdeReadiness[model.id];
                       const isPrimary = model.id === primaryAgentModelId;
                       const isMarkedChatOnly = chatOnlyModelIdsForRouting.has(model.id);
-                      const role = isPrimary
-                        ? 'Primary Tool Agent'
-                        : isMarkedChatOnly || (readiness && !ideReadinessCanAttemptAgent(readiness, model))
-                          ? 'Chat Coding Companion'
-                          : 'Chat Coding Companion';
+                      const route = getIdeModelToolRoute(readiness, model, isMarkedChatOnly);
+                      const role = isPrimary ? `Primary ${route.roleLabel}` : 'Chat Coding Companion';
                       const detail = isPrimary
-                        ? readiness && agentAllowWrite && !ideReadinessAllowsWrite(readiness, model)
-                          ? `${readiness.mode_label} - read-only tools`
-                          : (readiness?.mode_label ?? 'Checking tool route')
-                        : isMarkedChatOnly
-                          ? 'remembered chat-only'
-                          : readiness && !ideReadinessCanAttemptAgent(readiness, model)
-                            ? 'not tool-capable in this mode'
-                            : 'reviews and drafts without tools';
+                        ? agentAllowWrite && !route.canWrite
+                          ? `${route.detail} - read-only tools`
+                          : route.detail
+                        : route.kind === 'chat_coding_only'
+                          ? route.detail
+                          : `companion only; available route is ${route.roleLabel}`;
                       return (
                         <span
                           key={model.id}
-                          className={`ide-routing-role-chip${isPrimary ? ' ide-routing-role-chip--tool' : ' ide-routing-role-chip--chat'}`}
+                          className={`ide-routing-role-chip${isPrimary ? ' ide-routing-role-chip--tool' : ' ide-routing-role-chip--chat'} ide-routing-role-chip--${route.kind}`}
                           title={`${model.display_name}: ${detail}`}
                         >
                           {model.display_name}: {role}
@@ -11090,6 +12597,180 @@ Rules:
                     })}
                   </div>
                 )}
+              </div>
+            )}
+            {activeIdeModels.length > 0 && (
+              <div className="ide-resource-summary" data-testid="ide-resource-summary">
+                <div className="ide-resource-summary__header">
+                  <span>Model Resources</span>
+                  <small>Live lane evidence appears after a local model starts</small>
+                </div>
+                {(() => {
+                  const snap = ideResourceSnapshot;
+                  if (!snap) {
+                    return (
+                      <div className="ide-resource-system ide-resource-system--unknown" data-testid="ide-resource-live-snapshot">
+                        <span>System load</span>
+                        <strong>{ideResourceSnapshotError ? 'unavailable' : 'sampling...'}</strong>
+                        {ideResourceSnapshotError && <small>{ideResourceSnapshotError}</small>}
+                      </div>
+                    );
+                  }
+                  const ramPct = resourcePercent(snap.ram_used_mb, snap.ram_total_mb);
+                  const vramPct = resourcePercent(snap.vram_used_mb, snap.vram_total_mb);
+                  const pressureHigh = snap.cpu_pct >= 85 || (ramPct ?? 0) >= 85 || (vramPct ?? 0) >= 90;
+                  return (
+                    <div
+                      className={`ide-resource-system${pressureHigh ? ' ide-resource-system--warn' : ''}`}
+                      data-testid="ide-resource-live-snapshot"
+                    >
+                      <div className="ide-resource-system__title">
+                        <span>Live System Load</span>
+                        <strong>{pressureHigh ? 'High pressure' : 'OK'}</strong>
+                      </div>
+                      <div className="ide-resource-card__grid">
+                        <span>CPU</span>
+                        <strong>{formatResourcePercent(snap.cpu_pct)}</strong>
+                        <span>RAM</span>
+                        <strong>{formatResourceRatio(snap.ram_used_mb, snap.ram_total_mb)}{ramPct !== null ? ` (${formatResourcePercent(ramPct)})` : ''}</strong>
+                        <span>VRAM</span>
+                        <strong>{formatResourceRatio(snap.vram_used_mb, snap.vram_total_mb)}{vramPct !== null ? ` (${formatResourcePercent(vramPct)})` : ''}</strong>
+                        <span>Agents</span>
+                        <strong>{snap.active_agents}</strong>
+                      </div>
+                      {pressureHigh && (
+                        <small className="ide-resource-card__warning">
+                          Warning: CPU, RAM, or VRAM is under heavy load. Stop or reduce local workers if the IDE feels slow.
+                        </small>
+                      )}
+                      {snap.throttle_reason && <small>{snap.throttle_reason}</small>}
+                    </div>
+                  );
+                })()}
+                {activeIdeModels.map(model => {
+                  const profile = getLlamaCppLaunchProfile(model);
+                  const isLlamaCppRuntime = model.provider_type === 'llama_cpp' || isBitNet(model.model_name);
+                  const estimatedParamsB = profile?.params_b
+                    ?? estimateParamsBFromModelText(model.model_name)
+                    ?? estimateParamsBFromModelText(model.display_name);
+                  const loadedOn = profile
+                    ? llamaCppLaneLabel(profile)
+                    : isLlamaCppRuntime
+                      ? 'Unknown until loaded'
+                      : model.source_class === 'online_api'
+                        ? 'Provider-managed'
+                        : 'Runtime-managed';
+                  const laneClass = profile?.load_lane ?? (isLlamaCppRuntime ? 'unknown' : 'provider');
+                  const contextBudget = formatModelContextTokens(model.effective_context_tokens ?? model.max_context_tokens);
+                  const configuredContext = model.max_context_tokens && model.effective_context_tokens && model.max_context_tokens !== model.effective_context_tokens
+                    ? `Configured ${formatModelContextTokens(model.max_context_tokens)}`
+                    : null;
+                  const speedLine = model.last_latency_ms
+                    ? `TTFR: ${(model.last_latency_ms / 1000).toFixed(1)}s`
+                    : 'Speed: not measured';
+                  const vramLine = profile && profile.vram_total_mb > 0
+                    ? `VRAM: ${formatModelMemoryMb(profile.vram_available_mb)} / ${formatModelMemoryMb(profile.vram_total_mb)}`
+                    : isLlamaCppRuntime
+                      ? 'VRAM: unknown until loaded'
+                      : 'VRAM: provider-managed';
+                  const offloadLine = profile
+                    ? profile.offload_layers > 0
+                      ? `Offload: ${profile.offload_layers} layers`
+                      : 'Offload: none'
+                    : isLlamaCppRuntime
+                      ? 'Offload: pending model start'
+                      : 'Offload: provider-managed';
+                  const cpuOnlyLarge = profile?.load_lane === 'cpu' && (estimatedParamsB ?? 0) > 8;
+                  const contextDraft = getContextDraftForModel(model);
+                  const contextSaving = ideContextSavingModelId === model.id;
+                  return (
+                    <div
+                      key={model.id}
+                      className={`ide-resource-card ide-resource-card--${laneClass}${cpuOnlyLarge ? ' ide-resource-card--warn' : ''}`}
+                    >
+                      <div className="ide-resource-card__title">
+                        <span>{model.display_name}</span>
+                        <strong>{loadedOn}</strong>
+                      </div>
+                      <div className="ide-resource-card__grid">
+                        <span>Runtime</span>
+                        <strong>{modelRuntimeLabel(model)}</strong>
+                        <span>Loaded on</span>
+                        <strong>{loadedOn}</strong>
+                        <span>Context</span>
+                        <strong>{contextBudget}</strong>
+                        <span>Speed</span>
+                        <strong>{speedLine}</strong>
+                        <span>Memory</span>
+                        <strong>{vramLine}</strong>
+                        <span>Load</span>
+                        <strong>{isLlamaCppRuntime ? normalizeLlamaCppLoadPreference(profile?.load_preference ?? llamaCppLoadPreference) : 'automatic'}</strong>
+                      </div>
+                      {configuredContext && <small>{configuredContext}; safe budget {contextBudget}.</small>}
+                      {isLlamaCppRuntime && <small>{offloadLine}</small>}
+                      <div className="ide-context-override" data-testid="ide-context-override">
+                        <div className="ide-context-override__header">
+                          <span>IDE context override</span>
+                          <small>Agent startup packet uses this on the next run.</small>
+                        </div>
+                        <div className="ide-context-override__inputs">
+                          <label>
+                            <span>Window</span>
+                            <input
+                              type="number"
+                              min={1024}
+                              step={1024}
+                              value={contextDraft.max}
+                              placeholder="8192"
+                              disabled={agentRunning || contextSaving}
+                              onFocus={() => updateContextDraftForModel(model, {})}
+                              onChange={event => updateContextDraftForModel(model, { max: event.target.value })}
+                            />
+                          </label>
+                          <label>
+                            <span>Safe</span>
+                            <input
+                              type="number"
+                              min={1024}
+                              step={1024}
+                              value={contextDraft.safe}
+                              placeholder="6963"
+                              disabled={agentRunning || contextSaving}
+                              onFocus={() => updateContextDraftForModel(model, {})}
+                              onChange={event => updateContextDraftForModel(model, { safe: event.target.value })}
+                            />
+                          </label>
+                        </div>
+                        <div className="ide-context-override__actions">
+                          <button
+                            type="button"
+                            className="ide-mini-btn"
+                            disabled={agentRunning || contextSaving || !contextDraft.max.trim() || !contextDraft.safe.trim()}
+                            onClick={() => handleSaveModelContextOverride(model)}
+                          >
+                            {contextSaving ? 'Saving...' : 'Save'}
+                          </button>
+                          <button
+                            type="button"
+                            className="ide-mini-btn ide-mini-btn--muted"
+                            disabled={agentRunning || contextSaving}
+                            onClick={() => handleResetModelContextOverride(model)}
+                          >
+                            Reset
+                          </button>
+                        </div>
+                        {contextDraft.status && <small className="ide-context-override__status">{contextDraft.status}</small>}
+                        {contextDraft.error && <small className="ide-context-override__error">{contextDraft.error}</small>}
+                      </div>
+                      {cpuOnlyLarge && (
+                        <small className="ide-resource-card__warning">
+                          Warning: this is a &gt;8B model running CPU-only. GPU / VRAM or Hybrid mode is recommended.
+                        </small>
+                      )}
+                      {profile?.warning && <small className="ide-resource-card__warning">{profile.warning}</small>}
+                    </div>
+                  );
+                })}
               </div>
             )}
             {ideMode === 'conductor' && isConductorMode && (
@@ -11243,6 +12924,40 @@ Rules:
                 <span className="ide-agent-stats-item ide-agent-stats-out" title="Tokens received from model (cumulative)">
                   ↓ {agentTotalOut.toLocaleString()}
                 </span>
+                <span className="ide-agent-stats-item ide-agent-stats-speed" title="Output token speed for this run">
+                  {agentOutputTokenSpeed}
+                </span>
+                <span
+                  className="ide-agent-stats-item ide-agent-stats-ttft"
+                  title={agentLastTurnMs != null
+                    ? `True time to first model output for the last completed turn. Last turn duration: ${Math.round(agentLastTurnMs)}ms.`
+                    : 'True time to first model output for the last completed turn.'}
+                >
+                  {agentTtftLabel}
+                </span>
+                <span
+                  className="ide-agent-stats-item ide-agent-stats-provider-context"
+                  title="Provider-reported active prompt/context tokens for the last completed model turn when the runtime exposes usage."
+                >
+                  {agentProviderContextLabel}
+                </span>
+                <span
+                  className={`ide-agent-stats-item ide-agent-stats-context ide-agent-stats-context--${agentContextUsageLevel}`}
+                  title="Rolling context budget consumption uses observed input/output tokens against the smallest selected model safe budget."
+                >
+                  {agentContextUsageLabel}
+                </span>
+                {contextPrunedCount > 0 && (
+                  <>
+                    <span className="ide-agent-stats-sep">Â·</span>
+                    <span
+                      className="ide-agent-stats-item ide-agent-stats-context--warn"
+                      title={`Rolling context pruned ${contextPrunedCount} time${contextPrunedCount === 1 ? '' : 's'} this run to stay within context budget`}
+                    >
+                      âœ‚ {contextPrunedCount}
+                    </span>
+                  </>
+                )}
                 {(() => {
                   const pricing = catalogPricing[agentModelName];
                   if (!pricing) return null;
@@ -11286,9 +13001,36 @@ Rules:
                     <span className="ide-agent-stats-item" style={{ color: '#4ade80' }} title="Notes saved">📝 {agentNoteCount}</span>
                   </>
                 )}
+                {contextPrunedCount > 0 && (
+                  <>
+                    <span className="ide-agent-stats-sep">·</span>
+                    <span className="ide-agent-stats-item" style={{ color: '#f59e0b' }} title={`Rolling context pruned ${contextPrunedCount} time${contextPrunedCount === 1 ? '' : 's'} this run to stay within context budget`}>✂ {contextPrunedCount}</span>
+                  </>
+                )}
                 <span className="ide-agent-stats-sep">·</span>
                 <span className="ide-agent-stats-item" title="Total tokens in">↑ {agentTotalIn.toLocaleString()}</span>
                 <span className="ide-agent-stats-item ide-agent-stats-out" title="Total tokens out">↓ {agentTotalOut.toLocaleString()}</span>
+                <span className="ide-agent-stats-item ide-agent-stats-speed" title="Output token speed for this run">{agentOutputTokenSpeed}</span>
+                <span
+                  className="ide-agent-stats-item ide-agent-stats-ttft"
+                  title={agentLastTurnMs != null
+                    ? `True time to first model output for the last completed turn. Last turn duration: ${Math.round(agentLastTurnMs)}ms.`
+                    : 'True time to first model output for the last completed turn.'}
+                >
+                  {agentTtftLabel}
+                </span>
+                <span
+                  className="ide-agent-stats-item ide-agent-stats-provider-context"
+                  title="Provider-reported active prompt/context tokens for the last completed model turn when the runtime exposes usage."
+                >
+                  {agentProviderContextLabel}
+                </span>
+                <span
+                  className={`ide-agent-stats-item ide-agent-stats-context ide-agent-stats-context--${agentContextUsageLevel}`}
+                  title="Rolling context budget consumption uses observed input/output tokens against the smallest selected model safe budget."
+                >
+                  {agentContextUsageLabel}
+                </span>
                 {(() => {
                   const pricing = catalogPricing[agentModelName];
                   if (!pricing) return null;
@@ -11352,7 +13094,7 @@ Rules:
         {backtrackBanner && ideMode === 'manual' && agentSubMode === 'agent' && (
           <div className="ide-collab-banner ide-collab-banner--backtrack" title="Agent re-read this file many times — possible looping">
             {backtrackBanner}
-            <button className="ide-collab-banner-close" onClick={() => setBacktrackBanner(null)}>✕</button>
+            <button className="ide-collab-banner-close" type="button" aria-label="Dismiss repeated-read warning" onClick={() => setBacktrackBanner(null)}>✕</button>
           </div>
         )}
 
@@ -11360,7 +13102,7 @@ Rules:
         {divergenceBanner && ideMode === 'manual' && agentSubMode === 'agent' && (
           <div className="ide-collab-banner ide-collab-banner--divergence" title="Agent is working in a different area than you're focused on">
             {divergenceBanner}
-            <button className="ide-collab-banner-close" onClick={() => setDivergenceBanner(null)}>✕</button>
+            <button className="ide-collab-banner-close" type="button" aria-label="Dismiss focus-divergence warning" onClick={() => setDivergenceBanner(null)}>✕</button>
           </div>
         )}
 
@@ -12707,7 +14449,7 @@ Rules:
           )} {/* end agent/chat branch */}
         </div>} {/* end ide-prompt-history / rightTab=ai */}
 
-        {rightTab === 'ai' && centerView === 'editor' && String(ideMode) !== 'manual' && <div className="ide-prompt-input-area" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+        {rightTab === 'ai' && centerView === 'editor' && String(ideMode) !== 'manual' && <div className="ide-prompt-input-area ide-prompt-input-area--rail-handoff" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
 
           {/* ── Context Scope Controls (Phase 2 — ROADMAP) ── */}
           <div className="ide-context-scope-bar">
@@ -12787,6 +14529,40 @@ Rules:
             </div>
           )}
 
+          <div className="ide-center-prompt-handoff" data-testid="ide-center-prompt-handoff" role="note" aria-label="IDE prompt location">
+            <strong>Prompt in center</strong>
+            <p>
+              Use the center Agent tab to prompt Chat Coding or Agent Mode. This rail is for selections, context scope,
+              pending files, and workspace health.
+            </p>
+            <div className="ide-center-prompt-handoff__actions">
+              <button
+                type="button"
+                className="ide-btn-secondary"
+                onClick={() => {
+                  setIdeMode('manual');
+                  setAgentSubMode('chat');
+                  setCenterView('agent');
+                  setTimeout(() => promptTextareaRef.current?.focus(), 0);
+                }}
+              >
+                Open Chat Coding
+              </button>
+              <button
+                type="button"
+                className="ide-btn-primary"
+                onClick={() => {
+                  setIdeMode('manual');
+                  setAgentSubMode('agent');
+                  setCenterView('agent');
+                  setTimeout(() => promptTextareaRef.current?.focus(), 0);
+                }}
+              >
+                Open Agent Console
+              </button>
+            </div>
+          </div>
+
           <textarea
             ref={promptTextareaRef}
             className="ide-prompt-textarea"
@@ -12795,7 +14571,16 @@ Rules:
                 ? 'Stopped. What would you like to change?'
                 : ideMode === 'manual' && agentSubMode === 'agent' && agentRunning
                 ? '💬 Type to inject a message into the running agent...'
+                : ideMode === 'conductor'
+                ? 'Ask the Conductor to plan, assign, and verify IDE work...'
                 : t('idews.askAboutCode', 'Ask about the code...')
+            }
+            aria-label={
+              ideMode === 'conductor'
+                ? 'Conductor prompt for orchestrated IDE work'
+                : ideMode === 'manual' && agentSubMode === 'agent'
+                ? 'Agent Mode prompt for workspace tool execution'
+                : 'Chat Coding prompt for draft code assistance'
             }
             rows={4}
             value={promptText}
@@ -12820,7 +14605,11 @@ Rules:
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
-                if (ideMode === 'manual' && agentSubMode === 'agent') handleSendAgentLoop();
+                if (ideMode === 'manual' && agentSubMode === 'agent') {
+                  handleSendAgentLoop();
+                } else {
+                  handleSendPrompt();
+                }
               }
             }}
             style={{ marginBottom: 0 }}
@@ -12855,7 +14644,13 @@ Rules:
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                     {autoApply && <span style={{ fontSize: '0.68rem', color: '#6ee7b7', fontWeight: 700 }}>AUTO ✓</span>}
                     {unapplied.length > 1 && !autoApply && (
-                      <button className="ide-btn-apply-all" onClick={handleApplyAllPending} disabled={!workspacePath} title={t('idews.applyAllTitle', `Write all ${unapplied.length} pending files to disk at once`)}>
+                      <button
+                        className="ide-btn-apply-all"
+                        onClick={handleApplyAllPending}
+                        disabled={!workspacePath}
+                        aria-label={`Apply all ${unapplied.length} pending file writes`}
+                        title={workspacePath ? t('idews.applyAllTitle', `Write all ${unapplied.length} pending files to disk at once`) : 'Open a workspace folder before applying files'}
+                      >
                         {t('idews.applyAll', 'Apply All')} ({unapplied.length})
                       </button>
                     )}
@@ -12884,6 +14679,7 @@ Rules:
                           className="ide-btn-apply-file"
                         onClick={() => handleApplyFile(fw.msgId, fw.fileIdx, fw.path, fw.content, fw.source)}
                         disabled={fw.applied || !workspacePath}
+                        aria-label={fw.applied ? `${fw.path} already applied` : fw.applyError ? `Retry applying ${fw.path}` : `Apply pending file ${fw.path}`}
                         title={fw.applied ? 'Already written to disk' : `Write to ${fw.path}`}
                       >
                         {fw.applied ? t('idews.applied', 'Applied') : fw.applyError ? 'Retry' : fw.inferred ? '💾 Save' : t('idews.apply', 'Apply')}
@@ -12907,6 +14703,7 @@ Rules:
               onClick={handleHardStopAgents}
               disabled={hardStopBusy || !hasHardStopTarget}
               title="Hard Stop All - cancels active agents, Conductor workers, subagents, prompts, and pending approvals"
+              aria-label={hardStopBusy ? 'Stopping all active IDE agents' : 'Hard Stop All active IDE agents'}
             >
               {hardStopBusy ? 'Stopping...' : 'Hard Stop All'}
             </button>
@@ -12919,6 +14716,7 @@ Rules:
                     onClick={() => handleSendAgentLoop()}
                     disabled={!promptText.trim()}
                     style={{ opacity: !promptText.trim() ? 0.5 : 1, background: 'rgba(167,139,250,0.15)', borderColor: 'rgba(167,139,250,0.5)', color: 'rgb(167,139,250)' }}
+                    aria-label="Inject message into the running Agent Mode session"
                     title="Inject this message into the running agent loop (takes effect on next turn)"
                   >
                     💬 Inject
@@ -12934,6 +14732,7 @@ Rules:
                     onClick={() => handleSendAgentLoop()}
                     disabled={!promptText.trim() || !workspacePath}
                     style={{ opacity: (!promptText.trim() || !workspacePath) ? 0.5 : 1 }}
+                    aria-label="Run Agent Mode with workspace tools"
                     title="Send to agent (uses tools to read/write files and search code)"
                   >
                     🔧 Run Agent
@@ -12960,6 +14759,7 @@ Rules:
                     onClick={handleAddContext}
                     disabled={!activeFile || !!fileError || !fileContent}
                     style={{ opacity: (!activeFile || !!fileError || !fileContent) ? 0.5 : 1 }}
+                    aria-label="Add current file to the Chat Coding context"
                     title={t('idews.addFileTitle', "Add the currently open file to the AI's context window so it can read and modify it")}
                   >
                     {t('idews.addFile', '+ Add File')}
@@ -12988,7 +14788,8 @@ Rules:
                       onClick={handleSendPrompt}
                       disabled={isSending || !promptText.trim() || (boundaryEval?.is_valid === false)}
                       style={{ opacity: (isSending || !promptText.trim() || boundaryEval?.is_valid === false) ? 0.5 : 1 }}
-                      title={t('idews.sendPromptTitle', 'Send your prompt to the selected AI models (Enter)')}
+                      aria-label={ideMode === 'conductor' ? 'Send Conductor prompt for orchestrated IDE work' : 'Send Chat Coding prompt for draft code assistance'}
+                      title={ideMode === 'conductor' ? 'Send this task to the Conductor team' : t('idews.sendPromptTitle', 'Send your prompt to the selected AI models (Enter)')}
                     >
                       {isSending ? t('idews.sending', 'Sending...') : t('idews.sendBtn', 'Send')}
                     </button>
@@ -13186,6 +14987,63 @@ Rules:
       )}
 
       {/* ── ARCH-001: Command approval dialog ── */}
+      {gitInstallApprovalOpen && createPortal(
+        <div className="ide-write-confirm-overlay" onClick={e => { if (e.target === e.currentTarget && !gitInstallRunning) setGitInstallApprovalOpen(false); }}>
+          <div className="ide-write-confirm-dialog" onClick={e => e.stopPropagation()}>
+            <div className="ide-write-confirm-header">
+              <span className="ide-write-confirm-title">⚡ Install Git for Windows?</span>
+              <span className="ide-write-confirm-path">Source control requires Git. This will run winget to install Git for Windows.</span>
+            </div>
+            <div className="ide-write-confirm-diff" style={{ fontFamily: 'monospace', fontSize: 13, padding: '10px 14px', background: '#1a1a2e', borderRadius: 6, margin: '8px 0', wordBreak: 'break-all', whiteSpace: 'pre-wrap' }}>
+              {'winget install --id Git.Git -e --source winget'}
+            </div>
+            {gitInstallOutput && (
+              <div style={{ fontFamily: 'monospace', fontSize: 12, padding: '8px 14px', background: '#0d1117', borderRadius: 6, margin: '4px 0', maxHeight: 140, overflowY: 'auto', whiteSpace: 'pre-wrap', color: '#8b949e' }}>
+                {gitInstallOutput}
+              </div>
+            )}
+            <div className="ide-write-confirm-actions">
+              {!gitInstallRunning && !gitInstallOutput && (
+                <button
+                  className="ide-write-confirm-apply-btn"
+                  onClick={async () => {
+                    setGitInstallRunning(true);
+                    setGitInstallOutput('Installing Git for Windows…');
+                    try {
+                      const out = await invoke<string>('execute_terminal_command_session', {
+                        workingDir: workspacePath || '',
+                        command: 'winget install --id Git.Git -e --source winget',
+                        sessionId: 'git_install_' + crypto.randomUUID(),
+                      });
+                      setGitInstallOutput(out || 'Git installation completed.');
+                    } catch (e: any) {
+                      setGitInstallOutput('Error: ' + String(e));
+                    } finally {
+                      setGitInstallRunning(false);
+                      await refreshGitStatus().catch(() => {});
+                    }
+                  }}
+                >
+                  ✅ Allow & Install
+                </button>
+              )}
+              {gitInstallRunning && (
+                <span style={{ color: '#8b949e', fontSize: 13 }}>Installing…</span>
+              )}
+              {!gitInstallRunning && (
+                <button
+                  className="ide-write-confirm-skip-btn"
+                  onClick={() => setGitInstallApprovalOpen(false)}
+                >
+                  {gitInstallOutput ? 'Close' : '❌ Cancel'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
       {cmdApprovalRequest && createPortal(
         <div data-testid="ide-command-approval-overlay" className="ide-write-confirm-overlay" onClick={e => { if (e.target === e.currentTarget) { invoke('respond_to_cmd_approval', { token: cmdApprovalRequest.approval_token, approved: false }).catch(() => {}); setCmdApprovalRequest(null); } }}>
           <div data-testid="ide-command-approval-dialog" className="ide-write-confirm-dialog" onClick={e => e.stopPropagation()}>
@@ -13345,7 +15203,7 @@ Rules:
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20 }}>
               <span style={{ fontSize: 18, fontWeight: 700, flex: 1 }}>🧠 Conductor · Orchestrate · Manual</span>
-              <button onClick={() => setOrchInfoOpen(false)} style={{ background: 'none', border: 'none', color: '#888', fontSize: 18, cursor: 'pointer' }}>✕</button>
+              <button type="button" aria-label="Close orchestration help" onClick={() => setOrchInfoOpen(false)} style={{ background: 'none', border: 'none', color: '#888', fontSize: 18, cursor: 'pointer' }}>✕</button>
             </div>
 
             {/* Chat Plan → Conductor */}

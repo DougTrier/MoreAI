@@ -8,6 +8,7 @@ type FirstRunE2EProfile =
   | 'offline'
   | 'skipped-starter'
   | 'returning-user';
+type ProjectContextE2EProfile = 'default' | 'empty' | 'large-edge';
 
 declare global {
   interface Window {
@@ -20,10 +21,24 @@ declare global {
     __MORE_AI_E2E_FIRST_RUN_PROFILE__?: FirstRunE2EProfile;
     __MORE_AI_E2E_IDE_AUDIT__?: boolean;
     __MORE_AI_E2E_CREATED_FILES__?: string[];
+    __MORE_AI_E2E_FILE_OPS__?: Array<{ op: string; path?: string; from?: string; to?: string; contentLength?: number }>;
     __MORE_AI_E2E_CMD_APPROVALS__?: Array<{ token: string; approved: boolean }>;
     __MORE_AI_E2E_PENDING_CMD_SESSION__?: { sessionId: string; command: string };
     __MORE_AI_E2E_CONDUCTOR_CALL__?: any;
+    __MORE_AI_E2E_PROJECT_CONTEXT__?: any;
+    __MORE_AI_E2E_PROJECT_CONTEXT_PROFILE__?: ProjectContextE2EProfile;
+    __MORE_AI_E2E_PROJECT_CONTEXT_STRESS_ACTIVE__?: boolean;
+    __MORE_AI_E2E_PROJECT_CONTEXT_STRESS_COUNT__?: number;
+    __MORE_AI_E2E_RESOURCE_STRESS__?: boolean;
+    __MORE_AI_E2E_RESOURCE_STRESS_COUNT__?: number;
     __MORE_AI_E2E_LOCAL_STRESS_MODELS__?: boolean;
+    __MORE_AI_E2E_GITHUB_TOKEN_CONFIGURED__?: boolean;
+    __MORE_AI_E2E_FIRST_RUN_INSTALLED_MODELS__?: string[];
+    __MORE_AI_E2E_FIRST_RUN_LOCAL_ASSETS__?: any[];
+    __MORE_AI_E2E_OLLAMA_RUNNING__?: boolean;
+    __MORE_AI_E2E_SETUP_DOWNLOAD_HOLD_MS__?: number;
+    __MORE_AI_E2E_SETUP_DOWNLOAD_FAIL_ONCE__?: boolean;
+    __MORE_AI_E2E_SETUP_CANCELS__?: string[];
   }
 }
 
@@ -249,6 +264,16 @@ export function mockTauriIPC() {
     })),
   ];
   const firstRunModels = (profile: FirstRunE2EProfile) => {
+    const installed = window.__MORE_AI_E2E_FIRST_RUN_INSTALLED_MODELS__ ?? [];
+    const installedRows = installed.map((modelName, index) => e2eModel({
+      id: `first-run-installed-${index}`,
+      display_name: modelName,
+      provider_type: 'ollama',
+      model_name: modelName,
+      endpoint_url: 'http://127.0.0.1:11434',
+      role_badges: ['chat', 'ollama', 'installed'],
+      use_case_tags: ['chat', 'code', 'ide'],
+    }));
     if (profile === 'existing-ollama' || profile === 'returning-user') {
       return [e2eModel({
         id: 'first-run-ollama-gemma',
@@ -257,9 +282,9 @@ export function mockTauriIPC() {
         model_name: 'gemma2:9b',
         endpoint_url: 'http://127.0.0.1:11434',
         role_badges: ['chat', 'ollama'],
-      })];
+      }), ...installedRows];
     }
-    return [];
+    return installedRows;
   };
   const modelRows = () => {
     if (Array.isArray(window.__MORE_AI_E2E_MODEL_MATRIX__)) return window.__MORE_AI_E2E_MODEL_MATRIX__!;
@@ -302,8 +327,12 @@ export function mockTauriIPC() {
   };
   const firstRunInventory = (profile: FirstRunE2EProfile) => {
     const asset = firstRunAsset(profile);
-    const assets = asset ? [asset] : [];
-    const hasOllama = profile === 'existing-ollama' || profile === 'returning-user';
+    const downloadedAssets = window.__MORE_AI_E2E_FIRST_RUN_LOCAL_ASSETS__ ?? [];
+    const assets = [...(asset ? [asset] : []), ...downloadedAssets];
+    const hasOllama =
+      profile === 'existing-ollama'
+      || profile === 'returning-user'
+      || (window.__MORE_AI_E2E_FIRST_RUN_INSTALLED_MODELS__?.length ?? 0) > 0;
     return {
       huggingface_cache_model_count: profile === 'existing-hf-gguf' ? 1 : 0,
       more_ai_hf_model_count: 0,
@@ -328,7 +357,10 @@ export function mockTauriIPC() {
     // explicit profile, keep the test bridge in returning-user mode so generic
     // Chat/Settings assertions are not redirected into the setup wizard.
     const profile = firstRunProfile() ?? 'returning-user';
-    const hasRunnable = profile === 'existing-ollama' || profile === 'returning-user';
+    const hasRunnable =
+      profile === 'existing-ollama'
+      || profile === 'returning-user'
+      || (window.__MORE_AI_E2E_FIRST_RUN_INSTALLED_MODELS__?.length ?? 0) > 0;
     const hasImportable = profile === 'existing-lmstudio-gguf' || profile === 'existing-hf-gguf';
     return {
       completed: hasRunnable,
@@ -445,6 +477,80 @@ export function mockTauriIPC() {
     window.__MORE_AI_E2E_INVOKE_LOG__ = window.__MORE_AI_E2E_INVOKE_LOG__ || [];
     window.__MORE_AI_E2E_INVOKE_LOG__!.push(entry);
   };
+  const normalizeWorkspaceRelative = (workspaceRoot: string, rawPath: string) => {
+    const workspace = workspaceRoot.replace(/\\/g, '/').replace(/\/+$/, '');
+    const raw = String(rawPath ?? '').replace(/\\/g, '/').replace(/^\/+/, '');
+    if (/^[a-zA-Z]:\//.test(raw)) {
+      return raw.toLowerCase().startsWith(workspace.toLowerCase() + '/')
+        ? raw.slice(workspace.length + 1)
+        : raw;
+    }
+    return raw;
+  };
+  const leafName = (relPath: string) => relPath.split(/[\\/]/).filter(Boolean).pop() ?? relPath;
+  const recordFileOp = (op: string, detail: { path?: string; from?: string; to?: string; contentLength?: number }) => {
+    window.__MORE_AI_E2E_FILE_OPS__ = [
+      ...(window.__MORE_AI_E2E_FILE_OPS__ ?? []),
+      { op, ...detail },
+    ];
+  };
+  const projectContextBaseFixture = () => [
+    {
+      relative_path: 'README.md',
+      content: '# Mock IDE Project\n\nProject overview for context injection.',
+      size_bytes: 58,
+      truncated: false,
+    },
+    {
+      relative_path: 'package.json',
+      content: '{ "scripts": { "dev": "vite", "typecheck": "tsc --noEmit" } }',
+      size_bytes: 68,
+      truncated: false,
+    },
+    {
+      relative_path: 'src/main.ts',
+      content: 'export function bootIdeFixture() { return "ready"; }\n',
+      size_bytes: 54,
+      truncated: false,
+    },
+    {
+      relative_path: 'docs/architecture.md',
+      content: 'Hidden dotfiles, binary files, ignored folders, symlinks, junctions, and permission-denied folders are intentionally skipped by the scanner.',
+      size_bytes: 132,
+      truncated: true,
+    },
+  ];
+  const projectContextScanFixture = () => {
+    const profile = window.__MORE_AI_E2E_PROJECT_CONTEXT_PROFILE__ ?? 'default';
+    if (profile === 'empty') return [];
+    if (profile === 'large-edge') {
+      const generated = Array.from({ length: 64 }, (_, index) => {
+        const label = String(index).padStart(3, '0');
+        return {
+          relative_path: `src/feature-${label}.ts`,
+          content: `export const feature${label} = "context-${label}";\n`,
+          size_bytes: 52,
+          truncated: false,
+        };
+      });
+      return [
+        ...projectContextBaseFixture(),
+        ...generated,
+      ];
+    }
+    return projectContextBaseFixture();
+  };
+  const makeProjectContextRecord = (projectPath: string, files = projectContextScanFixture(), summary: string | null = 'Mock approved project context') => ({
+    id: `ctx-${Date.now()}`,
+    project_path: projectPath,
+    version: 1,
+    scan_hash: 'mock-scan-hash',
+    files,
+    summary,
+    is_active: true,
+    approved_at: now(),
+    created_at: now(),
+  });
   const strictNoMoney = () => window.__MORE_AI_E2E_STRICT_NO_MONEY__ === true;
   const safeModelIds = () => new Set(window.__MORE_AI_E2E_SAFE_MODEL_IDS__ ?? modelRows().map(m => String(m.id)));
   const extractModelIds = (cmd: string, args: any): string[] => {
@@ -492,7 +598,68 @@ export function mockTauriIPC() {
   const emitPromptStream = (sessionId: string, modelIds: string[], prompt: string) => {
     const wantsPlan = /Swarm Execution Planner|exactly \d+ branches|parallel branches/i.test(prompt);
     const wantsAbsoluteFileApply = /ide-audit-chat-auto-apply-absolute-path/i.test(prompt);
-    const body = wantsAbsoluteFileApply
+    const wantsEdgeFileApply = /ide-audit-apply-edge-files/i.test(prompt);
+    const wantsApplyOverwriteEdges = /ide-audit-apply-overwrite-long-case/i.test(prompt);
+    const wantsPackageSetup = /ide-audit-package-setup/i.test(prompt);
+    const body = wantsPackageSetup
+      ? [
+          '[FILE: package.json]',
+          '```json',
+          '{',
+          '  "name": "more-ai-ide-audit-fixture",',
+          '  "version": "0.0.0",',
+          '  "type": "module",',
+          '  "scripts": {',
+          '    "dev": "vite",',
+          '    "typecheck": "tsc --noEmit"',
+          '  },',
+          '  "dependencies": {}',
+          '}',
+          '```',
+          '[FILE: src/main.js]',
+          '```js',
+          'export function start() {',
+          '  return "More AI IDE package setup fixture";',
+          '}',
+          '```',
+        ].join('\n')
+      : wantsApplyOverwriteEdges
+      ? [
+          '[FILE: README.md]',
+          '```md',
+          '# More AI IDE Audit',
+          '',
+          'Overwrite review proof from the no-money edge harness.',
+          '```',
+          '[FILE: long-path/segment-a/segment-b/segment-c/segment-d/edge-long-file-name-that-stays-under-windows-limits.md]',
+          '```md',
+          '# Long path proof',
+          '',
+          'This file exercises a deep but valid workspace-relative path.',
+          '```',
+          '[FILE: CaseOnly.md]',
+          '```md',
+          '# Case-only path proof',
+          '',
+          'This proposal verifies that the apply flow surfaces a case-only path variant.',
+          '```',
+        ].join('\n')
+      : wantsEdgeFileApply
+      ? [
+          '[FILE: nested folder/edge file with spaces.html]',
+          '```html',
+          '<!doctype html><title>Edge File</title><h1>Spaces and folders</h1>',
+          '```',
+          '[FILE: windows\\path\\separator.txt]',
+          '```text',
+          'Windows separator path normalized.',
+          '```',
+          '[FILE: unicode-\u03a9.md]',
+          '```md',
+          '# Unicode filename proof',
+          '```',
+        ].join('\n')
+      : wantsAbsoluteFileApply
       ? '[FILE: G:\\More AI by Trier OS\\Baseball.html]\n```html\n<!doctype html><title>Baseball</title><h1>Baseball Rules</h1>\n```\n'
       : wantsPlan
       ? JSON.stringify({
@@ -748,7 +915,7 @@ export function mockTauriIPC() {
             warning_title: 'Ollama model tag is not installed',
             warning_message: 'More AI has this local model in the registry, but the running Ollama tag lookup cannot confirm the exact tag.',
             evidence_label: 'Mock E2E live tags do not include Qwen3-4B-Function-Calling-Pro.',
-            evidence_notes: 'The frontend should keep this as an advisory local trial, not block Agent Mode.',
+            evidence_notes: 'The frontend should keep this model out of the primary Agent Mode role until the exact local tag exists.',
             recommended_local_model: null,
             recommended_online_model: {
               model_id: 'deepseek-v4-pro-openrouter-free',
@@ -998,7 +1165,14 @@ export function mockTauriIPC() {
       case 'get_performance_settings':
         return { max_concurrent_streams: 4, stream_buffer_ms: 50, gpu_layers: 0, context_length: 4096 };
       case 'get_service_status':
-        return { ollama: firstRunProfile() === 'existing-ollama' || firstRunProfile() === 'returning-user', music: false, voice: false };
+        return {
+          ollama:
+            firstRunProfile() === 'existing-ollama'
+            || firstRunProfile() === 'returning-user'
+            || window.__MORE_AI_E2E_OLLAMA_RUNNING__ === true,
+          music: false,
+          voice: false,
+        };
       case 'get_key_hints':
         return {};
       case 'get_provider_key_hints':
@@ -1013,9 +1187,15 @@ export function mockTauriIPC() {
       case 'get_zombie_ports':
         return [];
       case 'check_ollama_running':
-        return firstRunProfile() === 'existing-ollama' || firstRunProfile() === 'returning-user';
+        return firstRunProfile() === 'existing-ollama' || firstRunProfile() === 'returning-user' || window.__MORE_AI_E2E_OLLAMA_RUNNING__ === true;
       case 'check_ollama_status':
-        if (firstRunProfile()) return firstRunProfile() === 'existing-ollama' || firstRunProfile() === 'returning-user' ? 'running' : 'stopped';
+        if (firstRunProfile()) {
+          return firstRunProfile() === 'existing-ollama'
+            || firstRunProfile() === 'returning-user'
+            || window.__MORE_AI_E2E_OLLAMA_RUNNING__ === true
+            ? 'running'
+            : 'stopped';
+        }
         return false;
       case 'prewarm_ollama_model':
         assertNoMoneySafeModels(cmd, args);
@@ -1103,15 +1283,144 @@ export function mockTauriIPC() {
             required_disk_gb: Number(args?.minimumDiskGb ?? args?.minimum_disk_gb ?? 2),
           };
         }
+      case 'verify_catalogue_model_source':
+        return {
+          model_id: String(args?.modelId ?? 'e2e-model'),
+          source_url: 'https://example.test/model',
+          status: 'verified',
+          status_label: 'Source verified in no-money E2E',
+          checked_at: now(),
+          license_status: 'recorded',
+          checksum_status: 'not_required_for_mock',
+          stale_reasons: [],
+          can_install: true,
+          warnings: [],
+        };
       case 'ensure_bitnet_engine':
       case 'download_bitnet_gguf':
       case 'download_and_install_ollama':
-      case 'launch_ollama':
-      case 'pull_ollama_model':
-      case 'download_hf_model':
       case 'import_gguf_file':
         recordInvoke(cmd, args, []);
         return null;
+      case 'launch_ollama':
+        recordInvoke(cmd, args, []);
+        window.__MORE_AI_E2E_OLLAMA_RUNNING__ = true;
+        return null;
+      case 'cancel_hf_model_download':
+      case 'cancel_ollama_pull':
+      case 'cancel_bitnet_gguf_download':
+        recordInvoke(cmd, args, []);
+        window.__MORE_AI_E2E_SETUP_CANCELS__ = [
+          ...(window.__MORE_AI_E2E_SETUP_CANCELS__ ?? []),
+          cmd,
+        ];
+        return null;
+      case 'pull_ollama_model':
+        {
+          recordInvoke(cmd, args, []);
+          const modelName = String(args?.modelName ?? 'e2e-ollama-model');
+          emitMockEvent('ollama:pull-progress', {
+            model: modelName,
+            status: 'Pulling model layers',
+            total: null,
+            completed: null,
+            percent: 10,
+            done: false,
+            error: null,
+          });
+          const holdMs = Number(window.__MORE_AI_E2E_SETUP_DOWNLOAD_HOLD_MS__ ?? 0);
+          if (holdMs > 0) await new Promise(resolve => setTimeout(resolve, holdMs));
+          if (window.__MORE_AI_E2E_SETUP_DOWNLOAD_FAIL_ONCE__) {
+            window.__MORE_AI_E2E_SETUP_DOWNLOAD_FAIL_ONCE__ = false;
+            emitMockEvent('ollama:pull-progress', {
+              model: modelName,
+              status: 'Pull failed',
+              total: null,
+              completed: null,
+              percent: 10,
+              done: false,
+              error: 'E2E forced setup download failure',
+            });
+            throw new Error('E2E forced setup download failure');
+          }
+          window.__MORE_AI_E2E_FIRST_RUN_INSTALLED_MODELS__ = Array.from(new Set([
+            ...(window.__MORE_AI_E2E_FIRST_RUN_INSTALLED_MODELS__ ?? []),
+            modelName,
+          ]));
+          window.__MORE_AI_E2E_OLLAMA_RUNNING__ = true;
+          emitMockEvent('ollama:pull-progress', {
+            model: modelName,
+            status: 'Complete',
+            total: null,
+            completed: null,
+            percent: 100,
+            done: true,
+            error: null,
+          });
+          return null;
+        }
+      case 'download_hf_model':
+        {
+          recordInvoke(cmd, args, []);
+          const repoId = String(args?.repoId ?? 'e2e/model');
+          const modelId = String(args?.modelId ?? repoId);
+          const repoLeaf = repoId.split('/').filter(Boolean).pop() || modelId;
+          emitMockEvent('hf:download_progress', {
+            model_id: modelId,
+            filename: `${repoLeaf}.gguf`,
+            file_index: 1,
+            file_count: 1,
+            bytes_downloaded: 160_000_000,
+            total_bytes: 1_600_000_000,
+            percent: 10,
+            done: false,
+            error: null,
+          });
+          const holdMs = Number(window.__MORE_AI_E2E_SETUP_DOWNLOAD_HOLD_MS__ ?? 0);
+          if (holdMs > 0) await new Promise(resolve => setTimeout(resolve, holdMs));
+          if (window.__MORE_AI_E2E_SETUP_DOWNLOAD_FAIL_ONCE__) {
+            window.__MORE_AI_E2E_SETUP_DOWNLOAD_FAIL_ONCE__ = false;
+            emitMockEvent('hf:download_progress', {
+              model_id: modelId,
+              filename: `${repoLeaf}.gguf`,
+              file_index: 1,
+              file_count: 1,
+              bytes_downloaded: 160_000_000,
+              total_bytes: 1_600_000_000,
+              percent: 10,
+              done: false,
+              error: 'E2E forced setup download failure',
+            });
+            throw new Error('E2E forced setup download failure');
+          }
+          window.__MORE_AI_E2E_FIRST_RUN_LOCAL_ASSETS__ = [
+            ...(window.__MORE_AI_E2E_FIRST_RUN_LOCAL_ASSETS__ ?? []),
+            {
+              id: `downloaded-${modelId}`,
+              source: 'huggingface_cache',
+              path: `C:\\Users\\Doug\\.cache\\huggingface\\hub\\e2e\\${repoLeaf}.gguf`,
+              filename: `${repoLeaf}.gguf`,
+              state: 'ready_gguf',
+              runtime_target: 'llama_cpp',
+              capability: 'chat',
+              reason: 'Downloaded by the no-money first-run setup smoke.',
+              next_action: 'Import GGUF',
+              size_bytes: 1_600_000_000,
+            },
+          ];
+          emitMockEvent('hf:download_progress', {
+            model_id: modelId,
+            filename: `${repoLeaf}.gguf`,
+            file_index: 1,
+            file_count: 1,
+            bytes_downloaded: 1_600_000_000,
+            total_bytes: 1_600_000_000,
+            percent: 100,
+            done: true,
+            error: null,
+          });
+          return null;
+        }
 
       // ── Metrics ────────────────────────────────────────────────────────────
       case 'get_metrics_dashboard':
@@ -1359,7 +1668,58 @@ export function mockTauriIPC() {
         return [];
 
       // ── Social / Developer Context ─────────────────────────────────────────
-      case 'list_project_context_versions':
+      case 'scan_project_files':
+        recordInvoke(cmd, args, []);
+        if (window.__MORE_AI_E2E_RESOURCE_STRESS__) {
+          window.__MORE_AI_E2E_PROJECT_CONTEXT_STRESS_COUNT__ = (window.__MORE_AI_E2E_PROJECT_CONTEXT_STRESS_COUNT__ ?? 0) + 1;
+          window.__MORE_AI_E2E_PROJECT_CONTEXT_STRESS_ACTIVE__ = true;
+          try {
+            await new Promise(resolve => setTimeout(resolve, 600));
+          } finally {
+            window.__MORE_AI_E2E_PROJECT_CONTEXT_STRESS_ACTIVE__ = false;
+          }
+        }
+        return projectContextScanFixture();
+      case 'save_project_context': {
+        recordInvoke(cmd, args, []);
+        const ctx = makeProjectContextRecord(
+          args?.projectPath ?? 'G:\\More AI by Trier OS',
+          Array.isArray(args?.files) ? args.files : projectContextScanFixture(),
+          args?.summary ?? null,
+        );
+        window.__MORE_AI_E2E_PROJECT_CONTEXT__ = ctx;
+        return ctx;
+      }
+      case 'get_active_project_context':
+        recordInvoke(cmd, args, []);
+        return window.__MORE_AI_E2E_PROJECT_CONTEXT__ ?? null;
+      case 'list_project_context_versions': {
+        recordInvoke(cmd, args, []);
+        const active = window.__MORE_AI_E2E_PROJECT_CONTEXT__
+          ?? makeProjectContextRecord(args?.projectPath ?? 'G:\\More AI by Trier OS');
+        return [
+          active,
+          {
+            ...active,
+            id: 'ctx-previous',
+            version: Math.max(1, Number(active.version ?? 1) - 1),
+            is_active: false,
+            approved_at: new Date(Date.now() - 60_000).toISOString(),
+            created_at: new Date(Date.now() - 60_000).toISOString(),
+            summary: 'Previous mock context version',
+          },
+        ];
+      }
+      case 'deactivate_project_context':
+        recordInvoke(cmd, args, []);
+        window.__MORE_AI_E2E_PROJECT_CONTEXT__ = undefined;
+        return null;
+      case 'activate_project_context_version': {
+        recordInvoke(cmd, args, []);
+        const ctx = makeProjectContextRecord(args?.projectPath ?? 'G:\\More AI by Trier OS');
+        window.__MORE_AI_E2E_PROJECT_CONTEXT__ = { ...ctx, id: args?.id ?? ctx.id, summary: 'Restored mock context version' };
+        return null;
+      }
       case 'list_users':
       case 'list_audit_entries':
       case 'get_sessions_by_state':
@@ -1418,6 +1778,9 @@ export function mockTauriIPC() {
         return 'high';
       case 'get_governance_folder_path':
         return 'C:\\Users\\MockUser\\.more_ai';
+      case 'open_external_url':
+        recordInvoke(cmd, args, []);
+        return null;
       case 'open_governance_folder':
       case 'restore_governance_to_default':
       case 'restore_governance_file':
@@ -1541,6 +1904,33 @@ export function mockTauriIPC() {
       case 'get_security_report':
       case 'get_device_profile':
         return null;
+      case 'get_live_resource_snapshot':
+        if (window.__MORE_AI_E2E_RESOURCE_STRESS__) {
+          recordInvoke(cmd, args, []);
+          window.__MORE_AI_E2E_RESOURCE_STRESS_COUNT__ = (window.__MORE_AI_E2E_RESOURCE_STRESS_COUNT__ ?? 0) + 1;
+          return {
+            vram_used_mb: 15360,
+            vram_total_mb: 16384,
+            vram_available_mb: 1024,
+            ram_used_mb: 90112,
+            ram_total_mb: 98304,
+            cpu_pct: 94,
+            active_agents: 2,
+            throttle_active: true,
+            throttle_reason: 'E2E stress: CPU, context scanner, and local model execution are under load.',
+          };
+        }
+        return {
+          vram_used_mb: 2048,
+          vram_total_mb: 16384,
+          vram_available_mb: 14336,
+          ram_used_mb: 32768,
+          ram_total_mb: 98304,
+          cpu_pct: 18,
+          active_agents: 1,
+          throttle_active: false,
+          throttle_reason: null,
+        };
       case 'get_confidence_score':
         return 0;
       case 'get_extract_progress':
@@ -1658,9 +2048,9 @@ export function mockTauriIPC() {
           { name: 'src', path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\src`, is_dir: true, size: null },
           { name: 'README.md', path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\README.md`, is_dir: false, size: 1024 },
           { name: 'package.json', path: `${args?.workspacePath ?? 'G:\\More AI by Trier OS'}\\package.json`, is_dir: false, size: 2048 },
-          ...created.map(name => ({
-            name,
-            path: `${workspaceRoot}\\${name}`,
+          ...created.map(relPath => ({
+            name: leafName(relPath),
+            path: `${workspaceRoot}\\${relPath.replace(/\//g, '\\')}`,
             is_dir: false,
             size: 1024,
           })),
@@ -1695,25 +2085,78 @@ export function mockTauriIPC() {
         if (/package\.json$/i.test(targetPath)) {
           return '{\n  "name": "tauri-app",\n  "version": "1.0.9"\n}\n';
         }
+        if ((window.__MORE_AI_E2E_CREATED_FILES__ ?? []).some(rel => targetPath.replace(/\\/g, '/').endsWith(rel))) {
+          return `Mock content for ${leafName(targetPath)}\n`;
+        }
         return 'export const phase15Mock = true;\n';
       }
       case 'write_file_content': {
+        const workspaceRoot = args?.workspacePath ?? 'G:\\More AI by Trier OS';
         const targetPath = String(args?.relativePath ?? args?.targetPath ?? '');
         if (/^[a-zA-Z]:[\\/]/.test(targetPath) || targetPath.startsWith('\\\\')) {
           throw new Error(`Security violation: expected a workspace-relative file path, got ${targetPath}`);
         }
-        const rel = targetPath.split(/[\\/]/).pop();
+        const rel = normalizeWorkspaceRelative(workspaceRoot, targetPath);
         if (rel) {
           window.__MORE_AI_E2E_CREATED_FILES__ = Array.from(new Set([
             ...(window.__MORE_AI_E2E_CREATED_FILES__ ?? []),
             rel,
           ]));
+          recordFileOp('write_file_content', { path: rel, contentLength: String(args?.content ?? '').length });
         }
         return null;
       }
-      case 'delete_file':
-      case 'rename_file':
+      case 'delete_file': {
+        const workspaceRoot = args?.workspacePath ?? 'G:\\More AI by Trier OS';
+        const rel = normalizeWorkspaceRelative(workspaceRoot, String(args?.targetPath ?? args?.path ?? ''));
+        window.__MORE_AI_E2E_CREATED_FILES__ = (window.__MORE_AI_E2E_CREATED_FILES__ ?? [])
+          .filter(item => item !== rel && leafName(item) !== leafName(rel));
+        recordFileOp('delete_file', { path: rel });
         return null;
+      }
+      case 'rename_file': {
+        const workspaceRoot = args?.workspacePath ?? 'G:\\More AI by Trier OS';
+        const from = normalizeWorkspaceRelative(workspaceRoot, String(args?.fromPath ?? args?.path ?? ''));
+        const parent = from.includes('/') ? from.slice(0, from.lastIndexOf('/') + 1) : '';
+        const to = `${parent}${String(args?.newName ?? leafName(from))}`;
+        const created = window.__MORE_AI_E2E_CREATED_FILES__ ?? [];
+        window.__MORE_AI_E2E_CREATED_FILES__ = Array.from(new Set(
+          created.map(item => (item === from || leafName(item) === leafName(from)) ? to : item),
+        ));
+        recordFileOp('rename_file', { from, to });
+        return `${workspaceRoot}\\${to.replace(/\//g, '\\')}`;
+      }
+      case 'copy_file': {
+        const workspaceRoot = args?.workspacePath ?? 'G:\\More AI by Trier OS';
+        const from = normalizeWorkspaceRelative(workspaceRoot, String(args?.fromPath ?? args?.path ?? ''));
+        const to = normalizeWorkspaceRelative(workspaceRoot, String(args?.toPath ?? args?.targetPath ?? ''));
+        if (to) {
+          window.__MORE_AI_E2E_CREATED_FILES__ = Array.from(new Set([
+            ...(window.__MORE_AI_E2E_CREATED_FILES__ ?? []),
+            to,
+          ]));
+        }
+        recordFileOp('copy_file', { from, to });
+        return `${workspaceRoot}\\${to.replace(/\//g, '\\')}`;
+      }
+      case 'move_file': {
+        const workspaceRoot = args?.workspacePath ?? 'G:\\More AI by Trier OS';
+        const from = normalizeWorkspaceRelative(workspaceRoot, String(args?.fromPath ?? args?.path ?? ''));
+        const to = normalizeWorkspaceRelative(workspaceRoot, String(args?.toPath ?? args?.targetPath ?? ''));
+        const created = window.__MORE_AI_E2E_CREATED_FILES__ ?? [];
+        window.__MORE_AI_E2E_CREATED_FILES__ = Array.from(new Set(
+          created.map(item => (item === from || leafName(item) === leafName(from)) ? to : item),
+        ));
+        recordFileOp('move_file', { from, to });
+        return `${workspaceRoot}\\${to.replace(/\//g, '\\')}`;
+      }
+      case 'create_folder':
+      case 'delete_folder': {
+        const workspaceRoot = args?.workspacePath ?? 'G:\\More AI by Trier OS';
+        const rel = normalizeWorkspaceRelative(workspaceRoot, String(args?.targetPath ?? args?.relativePath ?? ''));
+        recordFileOp(cmd, { path: rel });
+        return null;
+      }
       case 'list_workspace_tree':
         return 'src/\nREADME.md\npackage.json\n';
       case 'execute_terminal_command_session':
@@ -1722,6 +2165,13 @@ export function mockTauriIPC() {
       case 'kernel_cancel_all_sessions':
         recordInvoke(cmd, args, []);
         return cmd === 'kernel_cancel_all_sessions' ? 1 : null;
+      case 'git_install_status':
+        return {
+          installed: true,
+          executable_path: 'C:\\Program Files\\Git\\cmd\\git.exe',
+          version: 'git version 2.54.0.windows.1',
+          setup_hint: 'Git is ready in the no-money IDE audit harness.',
+        };
       case 'get_git_status':
         return {
           is_repo: true,
@@ -1740,6 +2190,91 @@ export function mockTauriIPC() {
               bucket: 'unstaged',
             },
           ],
+        };
+      case 'git_get_local_identity':
+        return {
+          user_name: 'MoreAI',
+          user_email: 'more-ai-agent@example.local',
+        };
+      case 'git_set_local_identity':
+        return 'Saved local Git identity';
+      case 'git_init_repo':
+        return 'Initialized empty Git repository';
+      case 'git_ensure_starter_gitignore':
+        return 'Starter .gitignore is ready';
+      case 'git_create_local_backup_commit':
+        return 'c81e90c Initial-backup';
+      case 'git_tool_availability':
+        return {
+          git_installed: true,
+          git_path: 'C:\\Program Files\\Git\\cmd\\git.exe',
+          ssh_installed: true,
+          gh_installed: false,
+          credential_helper: 'manager-core',
+        };
+      case 'git_remote_status':
+        return {
+          remotes: [{
+            name: 'origin',
+            fetch_url: 'https://github.com/DougTrier/MoreAI.git',
+            push_url: 'https://github.com/DougTrier/MoreAI.git',
+            host: 'github.com',
+            owner_repo: 'DougTrier/MoreAI',
+            kind: 'github',
+          }],
+          upstream_branch: 'origin/codex-remediation',
+          ahead: 1,
+          behind: 0,
+          has_remote: true,
+        };
+      case 'git_push_preflight':
+        return {
+          safe: true,
+          warnings: [],
+          blocked_paths: [],
+          oversized_paths: [],
+        };
+      case 'git_set_remote':
+        return `Saved remote ${args?.remoteName ?? 'origin'}`;
+      case 'git_fetch_remote':
+        return `Fetched ${args?.remoteName ?? 'origin'}`;
+      case 'git_pull_current':
+        return 'Already up to date.';
+      case 'git_push_current':
+        return 'Pushed current branch in no-money audit harness.';
+      case 'git_github_token_status':
+        return {
+          configured: Boolean(window.__MORE_AI_E2E_GITHUB_TOKEN_CONFIGURED__),
+          key_hint: window.__MORE_AI_E2E_GITHUB_TOKEN_CONFIGURED__ ? 'ghp_...mock' : null,
+          key_store_available: true,
+          setup_hint: window.__MORE_AI_E2E_GITHUB_TOKEN_CONFIGURED__
+            ? 'Mock GitHub token is saved in the test key store.'
+            : 'No GitHub token saved in the test key store.',
+        };
+      case 'git_store_github_token':
+        window.__MORE_AI_E2E_GITHUB_TOKEN_CONFIGURED__ = true;
+        return {
+          configured: true,
+          key_hint: 'ghp_...mock',
+          key_store_available: true,
+          setup_hint: 'Mock GitHub token saved in encrypted keys.db.',
+        };
+      case 'git_clear_github_token':
+        window.__MORE_AI_E2E_GITHUB_TOKEN_CONFIGURED__ = false;
+        return {
+          configured: false,
+          key_hint: null,
+          key_store_available: true,
+          setup_hint: 'Mock GitHub token removed.',
+        };
+      case 'git_create_github_pull_request':
+        recordInvoke(cmd, args, []);
+        return {
+          url: 'https://github.com/DougTrier/MoreAI/pull/999',
+          number: 999,
+          owner_repo: 'DougTrier/MoreAI',
+          head_branch: args?.headBranch ?? 'codex-remediation',
+          base_branch: args?.baseBranch ?? 'main',
         };
       case 'git_list_branches':
         return [
@@ -1784,6 +2319,120 @@ export function mockTauriIPC() {
           throw new Error('Rejected by workspace scope boundary.');
         }
         const sessionId = args?.input?.session_id ?? 'agent_mock';
+        if (/ide-audit-lifecycle-tools/i.test(prompt)) {
+          const modelName = modelRows().find(m => String(m.id) === modelId)?.display_name ?? 'Mock IDE Tool Agent';
+          const toolSteps = [
+            {
+              tool: 'write_file',
+              input: { path: 'lifecycle/source.md', content: '# Lifecycle source\n' },
+              result: 'Wrote lifecycle/source.md',
+              op: { op: 'write_file', path: 'lifecycle/source.md', contentLength: 19 },
+            },
+            {
+              tool: 'read_file',
+              input: { path: 'lifecycle/source.md' },
+              result: 'Read lifecycle/source.md',
+              op: { op: 'read_file', path: 'lifecycle/source.md' },
+            },
+            {
+              tool: 'write_file',
+              input: { path: 'lifecycle/source.md', content: '# Lifecycle source\n\nUpdated.\n' },
+              result: 'Updated lifecycle/source.md',
+              op: { op: 'write_file', path: 'lifecycle/source.md', contentLength: 29 },
+            },
+            {
+              tool: 'copy_file',
+              input: { from_path: 'lifecycle/source.md', to_path: 'lifecycle/source-copy.md' },
+              result: 'Copied lifecycle/source.md to lifecycle/source-copy.md',
+              op: { op: 'copy_file', from: 'lifecycle/source.md', to: 'lifecycle/source-copy.md' },
+            },
+            {
+              tool: 'move_file',
+              input: { from_path: 'lifecycle/source-copy.md', to_path: 'lifecycle/moved-source.md' },
+              result: 'Moved lifecycle/source-copy.md to lifecycle/moved-source.md',
+              op: { op: 'move_file', from: 'lifecycle/source-copy.md', to: 'lifecycle/moved-source.md' },
+            },
+            {
+              tool: 'rename_file',
+              input: { from_path: 'lifecycle/source.md', new_name: 'SOURCE.md' },
+              result: 'Renamed lifecycle/source.md to lifecycle/SOURCE.md',
+              op: { op: 'rename_file', from: 'lifecycle/source.md', to: 'lifecycle/SOURCE.md' },
+            },
+            {
+              tool: 'delete_file',
+              input: { path: 'lifecycle/moved-source.md' },
+              result: 'Deleted lifecycle/moved-source.md',
+              op: { op: 'delete_file', path: 'lifecycle/moved-source.md' },
+            },
+          ];
+          setTimeout(() => emitMockEvent('agent:text_chunk', {
+            session_id: sessionId,
+            model_id: modelId,
+            model_name: modelName,
+            text: `${modelName} is exercising the governed file lifecycle tools. `,
+          }), 20);
+          toolSteps.forEach((step, index) => {
+            const callId = `mock-lifecycle-${index + 1}`;
+            setTimeout(() => emitMockEvent('agent:tool_call', {
+              session_id: sessionId,
+              call_id: callId,
+              tool_name: step.tool,
+              tool_input_json: JSON.stringify(step.input),
+              model_id: modelId,
+              model_name: modelName,
+            }), 50 + index * 35);
+            setTimeout(() => {
+              recordFileOp(step.op.op, step.op);
+              if (step.tool === 'write_file') {
+                window.__MORE_AI_E2E_CREATED_FILES__ = Array.from(new Set([
+                  ...(window.__MORE_AI_E2E_CREATED_FILES__ ?? []),
+                  String((step.input as any).path),
+                ]));
+              } else if (step.tool === 'copy_file') {
+                window.__MORE_AI_E2E_CREATED_FILES__ = Array.from(new Set([
+                  ...(window.__MORE_AI_E2E_CREATED_FILES__ ?? []),
+                  String((step.input as any).to_path),
+                ]));
+              } else if (step.tool === 'move_file') {
+                const fromPath = String((step.input as any).from_path);
+                const toPath = String((step.input as any).to_path);
+                window.__MORE_AI_E2E_CREATED_FILES__ = Array.from(new Set(
+                  (window.__MORE_AI_E2E_CREATED_FILES__ ?? []).map(item => item === fromPath ? toPath : item),
+                ));
+              } else if (step.tool === 'rename_file') {
+                const fromPath = String((step.input as any).from_path);
+                const parent = fromPath.includes('/') ? fromPath.slice(0, fromPath.lastIndexOf('/') + 1) : '';
+                const toPath = `${parent}${String((step.input as any).new_name)}`;
+                window.__MORE_AI_E2E_CREATED_FILES__ = Array.from(new Set(
+                  (window.__MORE_AI_E2E_CREATED_FILES__ ?? []).map(item => item === fromPath ? toPath : item),
+                ));
+              } else if (step.tool === 'delete_file') {
+                const path = String((step.input as any).path);
+                window.__MORE_AI_E2E_CREATED_FILES__ = (window.__MORE_AI_E2E_CREATED_FILES__ ?? [])
+                  .filter(item => item !== path);
+              }
+              emitMockEvent('agent:tool_result', {
+                session_id: sessionId,
+                call_id: callId,
+                result_preview: step.result,
+                truncated: false,
+                is_error: false,
+                model_id: modelId,
+                model_name: modelName,
+              });
+            }, 70 + index * 35);
+          });
+          setTimeout(() => emitMockEvent('agent:done', {
+            session_id: sessionId,
+            tool_calls_made: toolSteps.length,
+            turns_made: 1,
+            total_input_tokens: 120,
+            total_output_tokens: 40,
+            model_id: modelId,
+            model_name: modelName,
+          }), 100 + toolSteps.length * 35);
+          return null;
+        }
         if (/ide-audit-command-approval/i.test(prompt)) {
           const command = 'npm run typecheck';
           window.__MORE_AI_E2E_PENDING_CMD_SESSION__ = { sessionId, command };

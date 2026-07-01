@@ -79,6 +79,7 @@
     "e2e:dugbee-first-experience": "playwright test --config=playwright.full-traversal.config.ts e2e/dugbee-first-experience.spec.ts",
     "e2e:model-selection": "playwright test e2e/model-selection-matrix.spec.ts",
     "e2e:ide-complete-audit": "playwright test ide-complete-audit.spec.ts",
+    "e2e:ide-contract-edges": "playwright test e2e/ide-contract-edges.spec.ts",
     "e2e:ide-model-routing": "playwright test ide-model-routing-matrix.spec.ts",
     "e2e:ide-release-blockers": "playwright test e2e/ide-release-blockers.spec.ts",
     "e2e:ide-world-class": "playwright test e2e/ide-world-class-layout.spec.ts",

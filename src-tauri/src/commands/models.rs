@@ -846,6 +846,70 @@ pub async fn update_model(
     Ok(record)
 }
 
+/// Update only the IDE context window and safe working budget for one model.
+/// This keeps IDE context tuning separate from provider URLs and key refs.
+#[tauri::command]
+pub async fn set_model_context_override(
+    id: String,
+    max_context_tokens: Option<i64>,
+    effective_context_tokens: Option<i64>,
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    const MIN_CONTEXT_TOKENS: i64 = 1024;
+    const MAX_CONTEXT_TOKENS: i64 = 2_000_000;
+
+    let margin = match (max_context_tokens, effective_context_tokens) {
+        (None, None) => None,
+        (Some(max), Some(effective)) => {
+            if !(MIN_CONTEXT_TOKENS..=MAX_CONTEXT_TOKENS).contains(&max) {
+                return Err(format!(
+                    "Context window must be between {MIN_CONTEXT_TOKENS} and {MAX_CONTEXT_TOKENS} tokens."
+                ));
+            }
+            if !(MIN_CONTEXT_TOKENS..=MAX_CONTEXT_TOKENS).contains(&effective) {
+                return Err(format!(
+                    "Safe context budget must be between {MIN_CONTEXT_TOKENS} and {MAX_CONTEXT_TOKENS} tokens."
+                ));
+            }
+            if effective > max {
+                return Err(
+                    "Safe context budget cannot be larger than the context window.".to_string(),
+                );
+            }
+            Some((effective as f64 / max as f64).clamp(0.05, 1.0))
+        }
+        _ => {
+            return Err(
+                "Provide both context window and safe budget, or clear both values.".to_string(),
+            );
+        }
+    };
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let rows_affected = sqlx::query(
+        "UPDATE models
+         SET max_context_tokens = ?, effective_context_tokens = ?, context_safety_margin_pct = ?, updated_at = ?
+         WHERE id = ?",
+    )
+    .bind(max_context_tokens)
+    .bind(effective_context_tokens)
+    .bind(margin)
+    .bind(now)
+    .bind(&id)
+    .execute(&*state.pool)
+    .await
+    .map_err(|e| format!("Failed to update model context override: {e}"))?
+    .rows_affected();
+
+    if rows_affected == 0 {
+        return Err(format!("Model not found: {id}"));
+    }
+
+    let _ = app.emit("models:updated", ());
+    Ok(())
+}
+
 /// Clear all stored API keys from keys.db and OS vault.
 /// Does NOT delete models — only the keys. Models will show "no key" until re-entered.
 #[tauri::command]

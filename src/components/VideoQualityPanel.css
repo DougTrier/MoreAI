@@ -41,6 +41,20 @@
 }
 .vqp-close:hover { color: #ccc; }
 
+.vqp-close:focus-visible,
+.vqp-mode-btn:focus-visible,
+.vqp-length-btn:focus-visible,
+.vqp-slider:focus-visible,
+.vqp-seed-btn:focus-visible,
+.vqp-seed-input:focus-visible,
+.vqp-pro-toggle:focus-visible,
+.vqp-pro-input:focus-visible,
+.vqp-fps-btn:focus-visible,
+.vqp-pro-reset:focus-visible {
+  outline: 2px solid #a78bfa;
+  outline-offset: 2px;
+}
+
 /* Sections */
 .vqp-section {
   padding: 10px 14px;
@@ -254,12 +268,17 @@
 
 /* Pro Mode */
 .vqp-pro-toggle {
+  display: block;
+  width: 100%;
+  background: transparent;
+  border: 0;
   padding: 8px 14px;
   cursor: pointer;
   font-size: 0.75rem;
   color: #6060a0;
   border-bottom: 1px solid #1e1e32;
   user-select: none;
+  text-align: left;
 }
 .vqp-pro-toggle:hover { color: #9090c0; }
 
@@ -336,4 +355,18 @@
   color: #9090b8;
   line-height: 1.5;
   white-space: pre-wrap;
+}
+
+.vqp-panel .vqp-close:focus-visible,
+.vqp-panel .vqp-mode-btn:focus-visible,
+.vqp-panel .vqp-length-btn:focus-visible,
+.vqp-panel .vqp-slider:focus-visible,
+.vqp-panel .vqp-seed-btn:focus-visible,
+.vqp-panel .vqp-seed-input:focus-visible,
+.vqp-panel .vqp-pro-toggle:focus-visible,
+.vqp-panel .vqp-pro-input:focus-visible,
+.vqp-panel .vqp-fps-btn:focus-visible,
+.vqp-panel .vqp-pro-reset:focus-visible {
+  outline: 2px solid #a78bfa;
+  outline-offset: 2px;
 }

@@ -136,6 +136,7 @@ const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 assert.ok(!/\son[a-z]+\s*=/i.test(indexHtml), 'index.html must not use inline event handlers');
 
 const appCss = fs.readFileSync(path.join(root, 'src/App.css'), 'utf8');
+const appSource = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
 const beeStripCss = fs.readFileSync(path.join(root, 'src/components/BeeStrip.css'), 'utf8');
 const socialPanelSource = fs.readFileSync(path.join(root, 'src/components/SocialPanel.tsx'), 'utf8');
 assert.ok(appCss.includes('--glass-blur:       none;'), 'default shell glass blur must stay disabled for Windows/WebView2 compositor stability over video');
@@ -145,6 +146,9 @@ assert.ok(/\.bee-strip\s*\{[\s\S]*#120c03[\s\S]*#0e0a05[\s\S]*#0a0a12[\s\S]*cont
 assert.ok(/\.bee-avatar-img\s*\{[\s\S]*filter:\s*none;/.test(beeStripCss), 'DugBee avatar must not use always-on CSS image filters by default');
 assert.ok(!socialPanelSource.includes("import { confirm } from '@tauri-apps/plugin-dialog'"), 'renderer confirmations must not import plugin-dialog confirm, which can throw dialog.confirm permission errors');
 assert.ok(socialPanelSource.includes("window.confirm('Remove this account") && socialPanelSource.includes("window.confirm('Delete this style profile?')"), 'SocialPanel destructive confirmations must use the synchronous browser confirm fallback');
+assert.ok(appSource.includes("const DEFAULT_POST_ONBOARDING_TAB: TabId = 'ide';"), 'post-onboarding fresh launches should default to the IDE workspace');
+assert.ok(appSource.includes('?? DEFAULT_POST_ONBOARDING_TAB') && appSource.includes('return DEFAULT_POST_ONBOARDING_TAB;'), 'initial tab fallback must use the post-onboarding IDE default even when storage is unavailable');
+assert.ok(appSource.includes('if (status.starter_required)') && appSource.includes("setActiveTab('settings')"), 'first-run setup must still redirect no-model machines to Settings');
 
 const sourceContracts = [
   {

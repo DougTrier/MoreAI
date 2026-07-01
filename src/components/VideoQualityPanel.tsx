@@ -72,8 +72,15 @@ export default function VideoQualityPanel({ model, displayState, onChange, onClo
         onClose();
       }
     };
+    const keyHandler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
     setTimeout(() => document.addEventListener('mousedown', handler), 0);
-    return () => document.removeEventListener('mousedown', handler);
+    document.addEventListener('keydown', keyHandler);
+    return () => {
+      document.removeEventListener('mousedown', handler);
+      document.removeEventListener('keydown', keyHandler);
+    };
   }, [onClose]);
 
   // Position below the anchor pill, clamped to viewport
@@ -109,11 +116,13 @@ export default function VideoQualityPanel({ model, displayState, onChange, onClo
       ref={panelRef}
       className="vqp-panel"
       style={{ top, left, width: panelWidth }}
+      role="dialog"
+      aria-label={`${profile.displayName} video quality settings`}
     >
       {/* Header */}
       <div className="vqp-header">
         <span className="vqp-title">🎬 {profile.displayName} — {t('vidqual.videoSettings', 'Video Settings')}</span>
-        <button className="vqp-close" onClick={onClose} title={t('vidqual.close', 'Close')}>×</button>
+        <button className="vqp-close" type="button" onClick={onClose} title={t('vidqual.close', 'Close')} aria-label={t('vidqual.close', 'Close')}>×</button>
       </div>
 
       {/* Mode */}
@@ -130,6 +139,7 @@ export default function VideoQualityPanel({ model, displayState, onChange, onClo
           {VIDEO_MODES.map(m => (
             <button
               key={m}
+              type="button"
               className={`vqp-mode-btn${displayState.mode === m ? ' vqp-mode-btn--active' : ''}`}
               onClick={() => emit({ mode: m })}
             >
@@ -163,6 +173,7 @@ export default function VideoQualityPanel({ model, displayState, onChange, onClo
             return (
               <button
                 key={s}
+                type="button"
                 className={`vqp-length-btn${displayState.lengthSec === s ? ' vqp-length-btn--active' : ''}${tooLong ? ' vqp-length-btn--disabled' : ''}`}
                 disabled={tooLong}
                 onClick={() => !tooLong && emit({ lengthSec: s })}
@@ -227,12 +238,14 @@ export default function VideoQualityPanel({ model, displayState, onChange, onClo
         </div>
         <div className="vqp-seed-row">
           <button
+            type="button"
             className={`vqp-seed-btn${!displayState.seedLocked ? ' vqp-seed-btn--active' : ''}`}
             onClick={() => emit({ seedLocked: false })}
           >
             {t('vidqual.random', '🎲 Random')}
           </button>
           <button
+            type="button"
             className={`vqp-seed-btn${displayState.seedLocked ? ' vqp-seed-btn--active' : ''}`}
             onClick={() => emit({ seedLocked: true })}
           >
@@ -252,9 +265,9 @@ export default function VideoQualityPanel({ model, displayState, onChange, onClo
       </div>
 
       {/* Pro Mode toggle */}
-      <div className="vqp-pro-toggle" onClick={() => emit({ proExpanded: !displayState.proExpanded })}>
+      <button type="button" className="vqp-pro-toggle" onClick={() => emit({ proExpanded: !displayState.proExpanded })} aria-expanded={displayState.proExpanded}>
         <span>{displayState.proExpanded ? '▾' : '▸'} {t('vidqual.proSettings', 'Pro Settings')}</span>
-      </div>
+      </button>
 
       {displayState.proExpanded && (
         <div className="vqp-pro-section">
@@ -274,7 +287,7 @@ export default function VideoQualityPanel({ model, displayState, onChange, onClo
               value={displayState.proSteps ?? modePreset.steps}
               onChange={e => emit({ proSteps: Number(e.target.value) })}
             />
-            <button className="vqp-pro-reset" onClick={() => emit({ proSteps: null })} title={t('vidqual.resetModeDefault', 'Reset to mode default')}>↺</button>
+            <button className="vqp-pro-reset" type="button" onClick={() => emit({ proSteps: null })} title={t('vidqual.resetModeDefault', 'Reset to mode default')} aria-label={t('vidqual.resetModeDefault', 'Reset to mode default')}>↺</button>
           </div>
           <div className="vqp-pro-row">
             <label
@@ -288,6 +301,7 @@ export default function VideoQualityPanel({ model, displayState, onChange, onClo
               {[8, 16, 24].map(f => (
                 <button
                   key={f}
+                  type="button"
                   className={`vqp-fps-btn${(displayState.proFps ?? profile.defaultFps) === f ? ' vqp-fps-btn--active' : ''}`}
                   onClick={() => emit({ proFps: f })}
                 >
@@ -295,7 +309,7 @@ export default function VideoQualityPanel({ model, displayState, onChange, onClo
                 </button>
               ))}
             </div>
-            <button className="vqp-pro-reset" onClick={() => emit({ proFps: null })} title={t('vidqual.resetModelDefault', 'Reset to model default')}>↺</button>
+            <button className="vqp-pro-reset" type="button" onClick={() => emit({ proFps: null })} title={t('vidqual.resetModelDefault', 'Reset to model default')} aria-label={t('vidqual.resetModelDefault', 'Reset to model default')}>↺</button>
           </div>
         </div>
       )}

@@ -6,7 +6,7 @@
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.45);
-  z-index: 1100;
+  z-index: 2147483500;
   display: flex;
   align-items: flex-start;
   justify-content: flex-end;
@@ -461,4 +461,3 @@
   font-weight: 500;
   border: 1px solid rgba(80, 200, 120, 0.25);
 }
-

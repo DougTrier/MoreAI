@@ -65,9 +65,9 @@ const DEFAULT_POLICIES: &[(&str, &str, &str, &str, i64)] = &[
     (
         "policy-allow-git-all",
         "git *",
-        "allow",
-        "Safe git commands",
-        0,
+        "require_approval",
+        "Unknown or mutating Git command — requires explicit user approval",
+        1,
     ),
     (
         "policy-allow-git-st",

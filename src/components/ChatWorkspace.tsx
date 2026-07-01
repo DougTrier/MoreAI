@@ -1168,6 +1168,7 @@ export default function ChatWorkspace({
   const [swarmNameInput, setSwarmNameInput] = useState('');
   const [swarmSaveError, setSwarmSaveError] = useState<string | null>(null);
   const swarmDropdownRef = useRef<HTMLDivElement>(null);
+  const swarmPopoverRef = useRef<HTMLDivElement>(null);
 
   // Persist active swarm identity across refreshes
   useEffect(() => {
@@ -1660,11 +1661,13 @@ export default function ChatWorkspace({
       const inOnline       = onlinePopoverRef.current?.contains(t) ?? false;
       const inOpenRouter   = openRouterPanelRef.current?.contains(t) ?? false;
       const inPeer         = peerPopoverRef.current?.contains(t) ?? false;
-      if (!inBar && !inLocal && !inOnline && !inOpenRouter && !inPeer) {
+      const inSwarm        = (swarmDropdownRef.current?.contains(t) ?? false) || (swarmPopoverRef.current?.contains(t) ?? false);
+      if (!inBar && !inLocal && !inOnline && !inOpenRouter && !inPeer && !inSwarm) {
         setLocalPopoverOpen(false);
         setOnlinePopoverOpen(false);
         setOpenRouterPopoverOpen(false);
         setPeerPopoverOpen(false);
+        setSwarmDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', handler);
@@ -1767,11 +1770,22 @@ export default function ChatWorkspace({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isExecuting) handleCancel();
+      if (e.key !== 'Escape') return;
+      if (localPopoverOpen || onlinePopoverOpen || openRouterPopoverOpen || peerPopoverOpen || swarmDropdownOpen || videoQualityOpenId || swarmCreateOpen) {
+        setLocalPopoverOpen(false);
+        setOnlinePopoverOpen(false);
+        setOpenRouterPopoverOpen(false);
+        setPeerPopoverOpen(false);
+        setSwarmDropdownOpen(false);
+        setVideoQualityOpenId(null);
+        setSwarmCreateOpen(false);
+        return;
+      }
+      if (isExecuting) handleCancel();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isExecuting, activeSessionId]);
+  }, [isExecuting, activeSessionId, localPopoverOpen, onlinePopoverOpen, openRouterPopoverOpen, peerPopoverOpen, swarmDropdownOpen, videoQualityOpenId, swarmCreateOpen]);
 
   // ── DugBee voice → Chat pre-fill ─────────────────────────────────────────
   // When the user clicks "📋 Chat" on a voice exchange, BeeStrip dispatches
@@ -3611,7 +3625,7 @@ export default function ChatWorkspace({
         {localConflictMsg && (
           <div className="local-conflict-banner" role="alert">
             <span>{localConflictMsg}</span>
-            <button className="local-conflict-dismiss" onClick={() => setLocalConflictMsg(null)} aria-label="Dismiss">✕</button>
+            <button className="local-conflict-dismiss" type="button" onClick={() => setLocalConflictMsg(null)} aria-label="Dismiss">✕</button>
           </div>
         )}
 
@@ -3621,6 +3635,7 @@ export default function ChatWorkspace({
             <span>{dugBeeComparisonNotice}</span>
             <button
               className="local-conflict-dismiss"
+              type="button"
               onClick={() => {
                 setDugBeeComparisonNotice(null);
                 try {
@@ -3658,17 +3673,21 @@ export default function ChatWorkspace({
             {/* Local model popover */}
             <div className="model-bar-popover-wrap">
               <button
+                type="button"
                 className={`model-bar-btn${selectedLocalIds.size > 0 ? ' active' : ''}`}
                 onClick={() => { setLocalPopoverOpen(v => !v); setOnlinePopoverOpen(false); setOpenRouterPopoverOpen(false); setPeerPopoverOpen(false); }}
                 title="Local — models running on your machine via Ollama (no internet required after download)"
+                aria-label="Open local model picker"
+                aria-haspopup="dialog"
+                aria-expanded={localPopoverOpen}
               >
                 {t('chat.localBtn', 'Local')}{selectedLocalIds.size > 0 && <span className="model-bar-btn-count">{selectedLocalIds.size}</span>}
               </button>
               {localPopoverOpen && createPortal(
-                <div ref={localPopoverRef} className="chat-model-centered-popup">
+                <div ref={localPopoverRef} className="chat-model-centered-popup" role="dialog" aria-label="Local model picker">
                   <div className="chat-online-popover-header">
                     <span>{t('chat.localModels', 'Local Models')}</span>
-                    <button className="model-select-panel-close" onClick={() => setLocalPopoverOpen(false)}>✕</button>
+                    <button className="model-select-panel-close" type="button" aria-label="Close local model picker" onClick={() => setLocalPopoverOpen(false)}>✕</button>
                   </div>
                   {chatLocalModels.length > 0 && renderModelPurposeFilter(localPurposeFilter, setLocalPurposeFilter)}
                   {voiceReservedLocalCount > 0 && (
@@ -3684,7 +3703,7 @@ export default function ChatWorkspace({
                   {chatLocalModels.length === 0 ? (
                     <div className="model-bar-popover-empty">
                       {t('chat.noLocalModels', 'No local models installed.')}{' '}
-                      <button className="model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setLocalPopoverOpen(false); }}>
+                      <button className="model-bar-popover-link" type="button" onClick={() => { onNavigateToSettings?.(); setLocalPopoverOpen(false); }}>
                         {t('chat.goToSettings', 'Go to Settings')}
                       </button>
                     </div>
@@ -3808,9 +3827,13 @@ export default function ChatWorkspace({
             {/* Online (AI Web) popover */}
             <div className="model-bar-popover-wrap">
               <button
+                type="button"
                 className={`model-bar-btn${[...selectedOnlineIds].some(id => !openRouterIdSet.has(id)) ? ' active' : ''}`}
                 onClick={() => { setOnlinePopoverOpen(v => !v); setLocalPopoverOpen(false); setOpenRouterPopoverOpen(false); setPeerPopoverOpen(false); }}
                 title="API — direct cloud AI models using your own API keys (Anthropic, OpenAI, Google, DeepSeek, etc.)"
+                aria-label="Open online API model picker"
+                aria-haspopup="dialog"
+                aria-expanded={onlinePopoverOpen}
               >
                 {t('chat.aiWeb', 'AI Web')}{(() => { const n = [...selectedOnlineIds].filter(id => !openRouterIdSet.has(id)).length; return n > 0 ? <span className="model-bar-btn-count">{n}</span> : null; })()}
               </button>
@@ -3824,10 +3847,12 @@ export default function ChatWorkspace({
                   ref={onlinePopoverRef}
                   className="chat-model-centered-popup chat-online-model-popover"
                   style={{ background: '#000', backgroundColor: '#000' }}
+                  role="dialog"
+                  aria-label="Online API model picker"
                 >
                   <div className="chat-online-popover-header">
                     <span>{t('chat.addApiModels', 'Add API Models to Chat')}</span>
-                    <button className="model-select-panel-close" onClick={() => setOnlinePopoverOpen(false)}>✕</button>
+                    <button className="model-select-panel-close" type="button" aria-label="Close online API model picker" onClick={() => setOnlinePopoverOpen(false)}>✕</button>
                   </div>
                   <div className="chat-online-tabs">
                     <span className="chat-online-tab chat-online-tab--active">
@@ -3838,7 +3863,7 @@ export default function ChatWorkspace({
                   {visibleOnlineModels.length === 0 ? (
                     <div className="model-bar-popover-empty">
                       {t('chat.noApiModels', 'No API models configured. Go to Settings → Models to add some.')}{' '}
-                      <button className="model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setOnlinePopoverOpen(false); }}>
+                      <button className="model-bar-popover-link" type="button" onClick={() => { onNavigateToSettings?.(); setOnlinePopoverOpen(false); }}>
                         {t('chat.goToSettings', 'Go to Settings')}
                       </button>
                     </div>
@@ -3891,21 +3916,25 @@ export default function ChatWorkspace({
             {/* OpenRouter popover */}
             <div className="model-bar-popover-wrap">
               <button
+                type="button"
                 className={`model-bar-btn${openRouterModels.some(m => selectedOnlineIds.has(m.id)) ? ' active' : ''}`}
                 title="OpenRouter — access 200+ models through a single API key"
                 onClick={() => { setOpenRouterPopoverOpen(v => !v); setLocalPopoverOpen(false); setOnlinePopoverOpen(false); setPeerPopoverOpen(false); }}
+                aria-label="Open OpenRouter model picker"
+                aria-haspopup="dialog"
+                aria-expanded={openRouterPopoverOpen}
               >
                 OpenRouter{(() => { const n = openRouterModels.filter(m => selectedOnlineIds.has(m.id)).length; return n > 0 ? <span className="model-bar-btn-count">{n}</span> : null; })()}
               </button>
               {openRouterPopoverOpen && createPortal(
                 <>
                   <div style={{ position: 'fixed', inset: 0, zIndex: 2147483090, background: 'rgba(0,0,0,0.75)' }} onClick={() => setOpenRouterPopoverOpen(false)} />
-                  <div ref={openRouterPanelRef} className="chat-model-centered-popup chat-online-model-popover" style={{ background: '#000' }} onMouseDown={e => e.stopPropagation()}>
+                  <div ref={openRouterPanelRef} className="chat-model-centered-popup chat-online-model-popover" style={{ background: '#000' }} onMouseDown={e => e.stopPropagation()} role="dialog" aria-label="OpenRouter model picker">
                     <div className="chat-online-popover-header">
                       <span>OpenRouter Models</span>
                       <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                        <button className="model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setOpenRouterPopoverOpen(false); }}>Add / Settings</button>
-                        <button className="model-select-panel-close" onClick={() => setOpenRouterPopoverOpen(false)}>✕</button>
+                        <button className="model-bar-popover-link" type="button" onClick={() => { onNavigateToSettings?.(); setOpenRouterPopoverOpen(false); }}>Add / Settings</button>
+                        <button className="model-select-panel-close" type="button" aria-label="Close OpenRouter model picker" onClick={() => setOpenRouterPopoverOpen(false)}>✕</button>
                       </div>
                     </div>
                     {openRouterModels.length > 0 && renderModelPurposeFilter(openRouterPurposeFilter, setOpenRouterPurposeFilter)}
@@ -3950,9 +3979,13 @@ export default function ChatWorkspace({
             {/* Peer popover */}
             <div className="model-bar-popover-wrap">
               <button
+                type="button"
                 className={`model-bar-btn${selectedPeerId ? ' active' : ''}`}
                 onClick={() => { setPeerPopoverOpen(v => !v); setLocalPopoverOpen(false); setOnlinePopoverOpen(false); setOpenRouterPopoverOpen(false); }}
                 title="Peer — models shared by a connected P2P Collaborate session partner"
+                aria-label="Open peer model picker"
+                aria-haspopup="dialog"
+                aria-expanded={peerPopoverOpen}
               >
                 {t('chat.peer', 'Peer')}{selectedPeerId && <span className="model-bar-btn-count">1</span>}
               </button>
@@ -3960,13 +3993,18 @@ export default function ChatWorkspace({
                 <div
                   ref={peerPopoverRef}
                   className="chat-model-centered-popup"
+                  role="dialog"
+                  aria-label="Peer model picker"
                 >
-                  <div className="model-bar-popover-title">{t('chat.peerBridgeModels', 'Peer / Bridge Models')}</div>
+                  <div className="chat-online-popover-header">
+                    <span>{t('chat.peerBridgeModels', 'Peer / Bridge Models')}</span>
+                    <button className="model-select-panel-close" type="button" aria-label="Close peer model picker" onClick={() => setPeerPopoverOpen(false)}>✕</button>
+                  </div>
                   {peerModels.length > 0 && renderModelPurposeFilter(peerPurposeFilter, setPeerPurposeFilter)}
                   {peerModels.length === 0 ? (
                     <div className="model-bar-popover-empty">
                       {t('chat.noModels', 'No models configured')}{' '}
-                      <button className="model-bar-popover-link" onClick={() => { onNavigateToSettings?.(); setPeerPopoverOpen(false); }}>
+                      <button className="model-bar-popover-link" type="button" onClick={() => { onNavigateToSettings?.(); setPeerPopoverOpen(false); }}>
                         {t('chat.goToSettings', 'Go to Settings')}
                       </button>
                     </div>
@@ -4007,15 +4045,19 @@ export default function ChatWorkspace({
             {/* ── Swarms button — sits next to Local / AI Web / Peer ── */}
             <div style={{ position: 'relative' }} ref={swarmDropdownRef}>
               <button
+                type="button"
                 className={`model-bar-btn${activeSwarmId ? ' active' : ''}`}
                 title="Load or manage saved swarm presets"
                 onClick={() => setSwarmDropdownOpen(v => !v)}
+                aria-label="Open saved swarm picker"
+                aria-haspopup="menu"
+                aria-expanded={swarmDropdownOpen}
               >
                 ⚡ Swarms{savedSwarms.length > 0 && <span className="model-bar-btn-count">{savedSwarms.length}</span>}
               </button>
 
               {swarmDropdownOpen && createPortal(
-                <div style={{
+                <div ref={swarmPopoverRef} role="menu" aria-label="Saved swarm presets" style={{
                   position: 'fixed',
                   top: (swarmDropdownRef.current?.getBoundingClientRect().bottom ?? 0) + 6,
                   left: Math.max(8, Math.min(swarmDropdownRef.current?.getBoundingClientRect().left ?? 0, window.innerWidth - 260 - 8)),
@@ -4035,14 +4077,15 @@ export default function ChatWorkspace({
                         onMouseEnter={e => (e.currentTarget.style.background = 'rgba(91,110,245,0.08)')}
                         onMouseLeave={e => (e.currentTarget.style.background = '')}
                       >
-                        <button style={{ flex: 1, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', color: activeSwarmId === s.id ? 'var(--color-accent)' : 'var(--color-text-primary)', fontSize: 13, fontWeight: activeSwarmId === s.id ? 700 : 400, padding: 0 }}
+                        <button type="button" role="menuitem" className="model-swarm-menu-btn" aria-label={`Load swarm preset ${s.name}`} style={{ flex: 1, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', color: activeSwarmId === s.id ? 'var(--color-accent)' : 'var(--color-text-primary)', fontSize: 13, fontWeight: activeSwarmId === s.id ? 700 : 400, padding: 0 }}
                           onClick={() => { loadSwarm(s.id); setSwarmDropdownOpen(false); }}
                         >
                           {activeSwarmId === s.id ? '✓ ' : ''}{s.name}
                           <span style={{ fontSize: 11, color: 'var(--color-text-dim)', marginLeft: 6 }}>{s.member_count} model{s.member_count !== 1 ? 's' : ''}</span>
                         </button>
-                        <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-error)', fontSize: 13, padding: '0 4px', opacity: 0.6 }}
+                        <button type="button" role="menuitem" className="model-swarm-delete-btn" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-error)', fontSize: 13, padding: '0 4px', opacity: 0.6 }}
                           title="Delete this swarm preset"
+                          aria-label={`Delete swarm preset ${s.name}`}
                           onClick={e => { e.stopPropagation(); deleteChatSwarm(s.id); }}
                         >×</button>
                       </div>
@@ -4087,8 +4130,10 @@ export default function ChatWorkspace({
                   )}
                   {role && (
                     <button
+                      type="button"
                       className="model-pill-chain-role"
                       title="Click to change role"
+                      aria-label={`Change ${m.display_name} chain role`}
                       onClick={e => { e.stopPropagation(); toggleChainRole(m.id); }}
                     >
                       {CHAIN_ROLE_LABELS[role]}
@@ -4096,8 +4141,10 @@ export default function ChatWorkspace({
                   )}
                   {isVideo && (
                     <button
+                      type="button"
                       className={`model-pill-settings${isQualityOpen ? ' model-pill-settings--open' : ''}`}
                       title="Video quality settings"
+                      aria-label={`Open video quality settings for ${m.display_name}`}
                       onClick={e => {
                         e.stopPropagation();
                         if (isQualityOpen) {
@@ -4113,12 +4160,12 @@ export default function ChatWorkspace({
                   )}
                   {!isVideo && srcKey !== 'peer' && (
                     <span className="model-pill-instances" title="Parallel instances — run this model N times per prompt">
-                      <button className="model-pill-inst-btn" onClick={e => { e.stopPropagation(); adjustInstanceCount(m.id, -1); }} disabled={isExecuting || (instanceCounts[m.id] ?? 1) <= 1}>▼</button>
+                      <button type="button" className="model-pill-inst-btn" aria-label={`Decrease ${m.display_name} instance count`} onClick={e => { e.stopPropagation(); adjustInstanceCount(m.id, -1); }} disabled={isExecuting || (instanceCounts[m.id] ?? 1) <= 1}>▼</button>
                       <span className="model-pill-inst-count">{instanceCounts[m.id] ?? 1}</span>
-                      <button className="model-pill-inst-btn" onClick={e => { e.stopPropagation(); adjustInstanceCount(m.id, +1); }} disabled={isExecuting || (instanceCounts[m.id] ?? 1) >= (isLocal ? 3 : 8)}>▲</button>
+                      <button type="button" className="model-pill-inst-btn" aria-label={`Increase ${m.display_name} instance count`} onClick={e => { e.stopPropagation(); adjustInstanceCount(m.id, +1); }} disabled={isExecuting || (instanceCounts[m.id] ?? 1) >= (isLocal ? 3 : 8)}>▲</button>
                     </span>
                   )}
-                  <button className="model-pill-remove" onClick={() => removePill(m.id)} title="Remove" disabled={isExecuting}>{t('chat.dismiss', '×')}</button>
+                  <button type="button" className="model-pill-remove" onClick={() => removePill(m.id)} title="Remove" aria-label={`Remove ${m.display_name} from chat`} disabled={isExecuting}>{t('chat.dismiss', '×')}</button>
                 </span>
               );
             })}
@@ -4468,7 +4515,7 @@ export default function ChatWorkspace({
             <span>
               {t('chat.contextTrimmed', 'Context trimmed:')} {contextTrimInfo.sent} {t('chat.contextTrimOf', 'of')} {contextTrimInfo.avail} {t('chat.contextTrimEntries', 'history entries sent (budget limit)')}
             </span>
-            <button className="chat-context-trim-close" onClick={() => setContextTrimInfo(null)} title={t('chat.dismiss', '×')}>✕</button>
+            <button className="chat-context-trim-close" type="button" onClick={() => setContextTrimInfo(null)} title={t('chat.dismiss', '×')} aria-label="Dismiss context trim notice">✕</button>
           </div>
         )}
 
@@ -4507,7 +4554,7 @@ export default function ChatWorkspace({
           {attachWarn && (
             <div className="chat-attach-warn">
               {attachWarn}
-              <button onClick={() => setAttachWarn(null)} className="chat-attach-warn-dismiss">×</button>
+              <button type="button" onClick={() => setAttachWarn(null)} className="chat-attach-warn-dismiss" aria-label="Dismiss attachment warning">×</button>
             </div>
           )}
           {/* ── Media Bridge status banner ─────────────────────────────────── */}
@@ -4565,7 +4612,7 @@ export default function ChatWorkspace({
                     <span className="attachment-name" title={att.name}>{att.name}</span>
                     <span className="attachment-size">{formatAttachmentSize(att.size)}</span>
                     {visionBadge}
-                    <button className="attachment-remove" onClick={() => removeAttachment(att.id)} title="Remove">{t('chat.dismiss', '×')}</button>
+                    <button className="attachment-remove" type="button" onClick={() => removeAttachment(att.id)} title="Remove" aria-label={`Remove attachment ${att.name}`}>{t('chat.dismiss', '×')}</button>
                   </div>
                 );
               })}
@@ -5030,7 +5077,7 @@ export default function ChatWorkspace({
           <div className="clarity-gate-modal" onClick={e => e.stopPropagation()}>
             <div className="clarity-gate__head">
               <span className="clarity-gate__title">🔍 Clarity Check</span>
-              <button className="clarity-gate__close" onClick={() => setClarityGate(null)}>✕</button>
+              <button className="clarity-gate__close" type="button" aria-label="Close clarity check" onClick={() => setClarityGate(null)}>✕</button>
             </div>
             <div className="clarity-gate__body">
               <div className="clarity-gate__score-row">
@@ -5120,6 +5167,7 @@ export default function ChatWorkspace({
               </span>
               <button
                 className="cpp-ctx-toast__remove"
+                type="button"
                 onClick={() => {
                   const id = alert.model_id;
                   setSelectedLocalIds(prev => { const s = new Set(prev); s.delete(id); return s; });
@@ -5131,6 +5179,8 @@ export default function ChatWorkspace({
               </button>
               <button
                 className="cpp-ctx-toast__dismiss"
+                type="button"
+                aria-label={`Dismiss context warning for ${alert.model_name}`}
                 onClick={() => setCppContextAlerts(prev => prev.filter(a => a.model_id !== alert.model_id))}
               >
                 ×

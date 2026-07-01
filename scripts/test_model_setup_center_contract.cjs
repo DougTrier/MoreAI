@@ -9,6 +9,8 @@ const readJson = (...parts) => JSON.parse(read(...parts));
 
 const settings = read('src', 'components', 'SettingsWorkspace.tsx');
 const settingsCss = read('src', 'components', 'SettingsWorkspace.css');
+const mockTauri = read('e2e', 'mock-tauri.ts');
+const firstRunSpec = read('e2e', 'first-run-onboarding.spec.ts');
 const packageJson = readJson('package.json');
 
 assert.equal(
@@ -103,6 +105,14 @@ assert.match(settings, /existingAvailability\.available/, 'The setup handler mus
 assert.match(settings, /data-testid="local-llm-runtime-grid"/, 'Local LLM runtime cards must be grouped in a stable resource grid');
 assert.match(settingsCss, /\.local-llm-runtime-grid[\s\S]*grid-template-columns: minmax\(360px, 1fr\) minmax\(360px, 1fr\)/, 'Local LLM lower cards must use two independent columns on desktop');
 assert.match(settingsCss, /\.local-llm-runtime-column[\s\S]*flex-direction: column/, 'Local LLM lower cards must stack independently inside each column');
+assert.match(firstRunSpec, /fresh profile setup flow proves layout completion retry and cancel states/, 'First-run Playwright coverage must prove the fresh-profile setup flow');
+assert.match(firstRunSpec, /model-setup-source-runtime[\s\S]*model-setup-source-hardware/, 'Fresh-profile setup flow must assert the split source layout');
+assert.match(firstRunSpec, /model-setup-error-detail[\s\S]*model-setup-retry-action[\s\S]*model-setup-cancel-action/, 'Fresh-profile setup flow must assert error, retry, and cancel states');
+assert.match(firstRunSpec, /model-setup-already-installed[\s\S]*model-setup-primary-action/, 'Fresh-profile setup flow must assert completed-state transition and hidden setup action');
+assert.match(mockTauri, /verify_catalogue_model_source/, 'E2E mock must cover source verification before setup downloads');
+assert.match(mockTauri, /__MORE_AI_E2E_SETUP_DOWNLOAD_FAIL_ONCE__/, 'E2E mock must allow a deterministic setup failure for retry coverage');
+assert.match(mockTauri, /__MORE_AI_E2E_SETUP_CANCELS__/, 'E2E mock must record setup cancel requests');
+assert.match(mockTauri, /case 'cancel_hf_model_download'/, 'E2E mock must support cancelling Hugging Face setup downloads');
 assert.doesNotMatch(settings, /setup command finished/, 'Beginner setup status must not expose implementation-shaped command language');
 assert.match(settings, /does not expose a safe pause\/cancel control yet/, 'Unsupported pause/cancel must be truthful, not simulated');
 assert.match(settings, /No download, model import, runtime repair, or hosted provider setup starts/, 'Setup Center must require explicit user action');

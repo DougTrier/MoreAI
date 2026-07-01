@@ -476,3 +476,116 @@ pub async fn activate_project_context_version(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod live_timing_tests {
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::time::Instant;
+
+    fn write_text(path: &Path, contents: &str) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create test parent directory");
+        }
+        fs::write(path, contents).expect("write test file");
+    }
+
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("src-tauri has repo parent")
+            .to_path_buf()
+    }
+
+    #[test]
+    fn live_project_context_scan_timing_actual_filesystem_profile() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let profile = manifest_dir
+            .join("target")
+            .join("project-context-live-profile");
+        let _ = fs::remove_dir_all(&profile);
+        fs::create_dir_all(&profile).expect("create live project context profile");
+
+        write_text(
+            &profile.join("README.md"),
+            "# Live Project Context Timing\n\nThis profile is scanned from real files.",
+        );
+        write_text(
+            &profile.join("package.json"),
+            r#"{"scripts":{"build":"vite build"},"dependencies":{"@vitejs/plugin-react":"latest"}}"#,
+        );
+        write_text(
+            &profile.join("docs").join("IDE.md"),
+            "# IDE Notes\n\nProject context should pick up docs.",
+        );
+        write_text(
+            &profile.join("governance").join("GATES.md"),
+            "# Gates\n\nKeep generated files honest.",
+        );
+        for n in 1..=12 {
+            write_text(
+                &profile
+                    .join("migrations")
+                    .join(format!("{n:04}_live_context_profile.sql")),
+                "CREATE TABLE IF NOT EXISTS smoke (id TEXT PRIMARY KEY);",
+            );
+        }
+        fs::write(profile.join("binary.bin"), [0, 159, 146, 150]).expect("write binary test file");
+
+        let started = Instant::now();
+        let files =
+            do_scan(&profile.to_string_lossy()).expect("scan actual filesystem profile succeeds");
+        let elapsed_ms = started.elapsed().as_millis();
+
+        assert!(
+            elapsed_ms < 15_000,
+            "Project Context scan took {elapsed_ms}ms"
+        );
+        assert!(
+            files.iter().any(|f| f.relative_path == "README.md"),
+            "README.md should be scanned"
+        );
+        assert!(
+            files.iter().any(|f| f.relative_path == "package.json"),
+            "package.json should be scanned"
+        );
+        assert!(
+            files.iter().any(|f| f.relative_path == "docs/IDE.md"),
+            "docs markdown should be scanned"
+        );
+        assert!(
+            files
+                .iter()
+                .any(|f| f.relative_path.ends_with("live_context_profile.sql")),
+            "recent SQL migrations should be scanned"
+        );
+        assert!(
+            files.iter().all(|f| f.relative_path != "binary.bin"),
+            "binary files should be skipped"
+        );
+
+        let evidence_dir = repo_root()
+            .join("test-results")
+            .join("project-context-live-timing");
+        fs::create_dir_all(&evidence_dir).expect("create evidence directory");
+        let evidence_path = evidence_dir.join("project-context-live-timing.json");
+        let evidence = json!({
+            "profilePath": profile.to_string_lossy(),
+            "elapsedMs": elapsed_ms,
+            "fileCount": files.len(),
+            "totalBytes": files.iter().map(|f| f.size_bytes).sum::<usize>(),
+            "files": files.iter().map(|f| f.relative_path.clone()).collect::<Vec<_>>(),
+            "thresholdMs": 15000,
+            "passed": true
+        });
+        fs::write(
+            &evidence_path,
+            serde_json::to_string_pretty(&evidence).expect("serialize timing evidence"),
+        )
+        .expect("write timing evidence");
+
+        let _ = fs::remove_dir_all(&profile);
+    }
+}

@@ -37,6 +37,7 @@ pub struct ResourceQuota {
 pub struct ResourceSnapshot {
     pub vram_used_mb: f64,
     pub vram_total_mb: f64,
+    pub vram_available_mb: f64,
     pub ram_used_mb: f64,
     pub ram_total_mb: f64,
     pub cpu_pct: f64,
@@ -65,13 +66,24 @@ fn sample_resources() -> ResourceSnapshot {
     // CPU: average across all CPUs over a 100ms window
     let cpu_pct = sys.global_cpu_usage() as f64;
 
-    // VRAM: use sysinfo components if available (GPU sensors).
-    // On most systems this requires OS-specific APIs; use 0 as safe default.
-    let (vram_used, vram_total) = (0.0f64, 0.0f64);
+    let (vram_total_raw, vram_available_raw, has_gpu, _) =
+        crate::commands::hardware_scan::read_gpu_info();
+    let vram_total = if has_gpu { vram_total_raw as f64 } else { 0.0 };
+    let vram_available = if has_gpu {
+        vram_available_raw as f64
+    } else {
+        0.0
+    };
+    let vram_used = if vram_total > 0.0 && vram_available > 0.0 {
+        (vram_total - vram_available).max(0.0)
+    } else {
+        0.0
+    };
 
     ResourceSnapshot {
         vram_used_mb: vram_used,
         vram_total_mb: vram_total,
+        vram_available_mb: vram_available,
         ram_used_mb: ram_used,
         ram_total_mb: ram_total,
         cpu_pct,
@@ -79,6 +91,14 @@ fn sample_resources() -> ResourceSnapshot {
         throttle_active: false,
         throttle_reason: None,
     }
+}
+
+/// Return an immediate resource snapshot without writing a telemetry row.
+#[tauri::command]
+pub async fn get_live_resource_snapshot() -> Result<ResourceSnapshot, String> {
+    tokio::task::spawn_blocking(sample_resources)
+        .await
+        .map_err(|e| format!("Failed to sample live resources: {e}"))
 }
 
 /// Task 9.2/9.4: Check if there is sufficient resource headroom to dispatch a new agent.
