@@ -10,6 +10,16 @@ More AI is a free, open-source Windows desktop application that puts 30+ AI work
 
 ---
 
+## Why More AI Exists
+
+More AI started as the AI workspace I wanted to move into: local-first, governed, traceable, and deterministic where it matters. I wanted agents that could help me build, create, research, and automate without silently running wild or locking me into one provider.
+
+More AI is intentionally agent-agnostic. Use Ollama, llama.cpp, BitNet, Hugging Face models, LM Studio, OpenRouter, OpenAI, DeepSeek, Anthropic, Google, or your own OpenAI-compatible endpoint. The goal is simple: you choose the model, you choose the runtime, and More AI keeps the workflow visible, gated, and under your control.
+
+I am sharing it because other people may want the same kind of workspace. If you want to help make it better, test it on your hardware, report bugs, improve docs, contribute code, or help shape the roadmap. Let's build a practical local-first AI community around tools people can actually use.
+
+---
+
 > **This is an actively developed project.** Core workspaces — Chat, IDE, Music Studio, Picture Editor, Video Editor, and AI Colosseum — are solid and used every day. Some advanced features (P2P Collaborate, Voice Studio, AI WebView co-navigation) are still being refined and may have rough edges. When you find something broken, [open an issue](https://github.com/DougTrier/MoreAI/issues) — every report is read and taken seriously. Every fix makes the app better for everyone.
 >
 > **Community involvement is welcome and encouraged.** If you want to test, suggest features, contribute code, or just explore what's possible when AI runs on your own hardware — you're in the right place.
@@ -225,23 +235,33 @@ See [QUICK_START.md](QUICK_START.md) for first-run setup in under 5 minutes.
 
 ## Join the Community
 
-More AI is a free, open-source project — built by one person, meant for everyone. The goal is simple: give people access to AI without making them hunt down runtimes, configure servers, or pay for a dozen subscriptions.
+More AI is a free, open-source project — built by one person, meant for everyone. The goal is simple: give people access to useful AI without making them hunt down runtimes, configure servers, give up local control, or pay for a dozen subscriptions.
 
-Whether you want to test, report a bug, suggest an idea, or contribute code — you're welcome here. Every issue opened makes the app better for the next person who downloads it.
+Whether you want to test, report a bug, suggest an idea, contribute code, improve docs, or help shape model/runtime recommendations — you're welcome here. Every issue opened and every real-world test makes the app better for the next person who downloads it.
 
 - **Found a bug?** [Open an issue](https://github.com/DougTrier/MoreAI/issues) — every report is read and taken seriously
 - **Have an idea?** [Start a discussion](https://github.com/DougTrier/MoreAI/discussions) — all suggestions are read
 - **Want to contribute?** PRs are welcome — open an issue first so we can align on the approach
+- **Testing on different hardware?** Share what works, what fails, and which local models perform well
 - **Security issue?** See [SECURITY.md](SECURITY.md) — please don't post vulnerabilities in public issues
 
 ---
 
 ## Support Development
 
-More AI is free forever — no paywalls, no subscriptions, no telemetry. If it saves you time or opens up AI that felt out of reach, consider supporting continued development:
+More AI is free and open source under the MIT License. If you want to help the project grow, you can:
 
-- ☕ **Buy Me a Coffee:** [buymeacoffee.com/dougtrier](https://buymeacoffee.com/dougtrier)
-- 💖 **GitHub Sponsors:** [github.com/sponsors/DougTrier](https://github.com/sponsors/DougTrier)
+- Star the repository
+- Report bugs and request features
+- Improve documentation
+- Test new releases on different hardware
+- Contribute code
+- Sponsor or donate to help cover testing, infrastructure, and continued development
+
+Support links:
+
+- **Buy Me a Coffee:** [buymeacoffee.com/dougtrier](https://buymeacoffee.com/dougtrier)
+- **GitHub Sponsors:** [github.com/sponsors/DougTrier](https://github.com/sponsors/DougTrier)
 
 ---
 
