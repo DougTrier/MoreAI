@@ -6,7 +6,7 @@ Owner: Doug Trier / Trier OS
 
 Last updated: 2026-06-29
 
-Applies to: More AI by Trier OS v1.10.0 Windows Application NSIS builds, Supplemental optional runtime builds, diagnostic FullOffline MSI builds, and prior v1.0.9 Windows NSIS EXE security rebuilds
+Applies to: More AI by Trier OS v1.33.0 Windows Application NSIS builds, Supplemental optional runtime builds, diagnostic FullOffline MSI builds, and prior v1.0.9 Windows NSIS EXE security rebuilds
 
 ## Release Goal
 
@@ -193,7 +193,7 @@ The FullOffline MSI is built as one installer with multiple embedded CAB streams
 
 Do not force FullOffline to NSIS. NSIS and single-CAB MSI packaging both fail on the complete offline payload. Use the default command above so the split-CAB MSI path runs.
 
-Do not publish FullOffline as the primary user download unless it has passed fresh external-machine install validation. The current v1.10 public/private tester path is **More AI Application + optional More AI Supplemental**.
+Do not publish FullOffline as the primary user download unless it has passed fresh external-machine install validation. The current v1.33.0 public/private tester path is **More AI Application + optional More AI Supplemental**.
 
 ## Installer Output Locations
 
@@ -203,18 +203,18 @@ After a successful release build, installers are written under the Tauri release
 G:\More AI by Trier OS\src-tauri\target\release\bundle
 ```
 
-Current v1.10.0 installer locations:
+Current v1.33.0 installer locations:
 
 ```text
-G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI by Trier OS_1.10.0_x64-setup.exe
-G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI Application_1.10.0_x64-setup.exe
-G:\More AI by Trier OS\src-tauri\target\release\bundle\supplemental\More AI Supplemental_1.10.0_x64-setup.exe
+G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI by Trier OS_1.33.0_x64-setup.exe
+G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI Application_1.33.0_x64-setup.exe
+G:\More AI by Trier OS\src-tauri\target\release\bundle\supplemental\More AI Supplemental_1.33.0_x64-setup.exe
 ```
 
 FullOffline MSI candidate location:
 
 ```text
-G:\More AI by Trier OS\src-tauri\target\release\bundle\msi\More AI by Trier OS_1.10.0_x64_en-US.msi
+G:\More AI by Trier OS\src-tauri\target\release\bundle\msi\More AI by Trier OS_1.33.0_x64_en-US.msi
 ```
 
 Future versioned builds should follow the same pattern:
@@ -314,9 +314,9 @@ Installed voice acceptance must prove the packaged Bee TTS path, not a source ch
 
 Before running high-risk smoke commands, review `AV_SAFE_VERIFICATION_RUNBOOK.md`. The command-safety problem to avoid is malformed or insufficiently checked Codex-launched command lines. Do not count any antivirus-blocked, interrupted, quarantined, or malformed-command run as passing evidence. When automated smoke is unsafe, use `DUGBEE_TTS_LIVE_ACCEPTANCE_CHECKLIST.md` for manual DugBee/TTS acceptance evidence.
 
-## Current v1.10.0 Local IDE Rebuild Target
+## Current v1.33.0 Local IDE Rebuild Target
 
-The v1.10.0 installer is the current target for the local-runtime and IDE-routing rebuild. It should be built with:
+The v1.33.0 installer is the current target for the local-runtime and IDE-routing rebuild. It should be built with:
 
 ```powershell
 .\scripts\build-release.ps1 -UseExistingRuntimeZips
@@ -329,7 +329,7 @@ For the full self-contained installer candidate, use:
 .\scripts\build-release.ps1 -PackageProfile Supplemental
 ```
 
-The Application NSIS EXE is the primary upload path. The Supplemental EXE is a custom self-extracting package that installs the heavyweight optional local runtimes: Playwright browser assets and CUDA-capable BitNet/llama.cpp DLLs. The diagnostic FullOffline MSI remains useful for packaging research, but it is not the v1.10 download path until it passes fresh external-machine install validation. Large model weights remain guided downloads or imports.
+The Application NSIS EXE is the primary upload path. The Supplemental EXE is a custom self-extracting package that installs the heavyweight optional local runtimes: Playwright browser assets and CUDA-capable BitNet/llama.cpp DLLs. The diagnostic FullOffline MSI remains useful for packaging research, but it is not the v1.33.0 download path until it passes fresh external-machine install validation. Large model weights remain guided downloads or imports.
 
 ## Previous v1.0.9 Security Rebuild Artifact
 

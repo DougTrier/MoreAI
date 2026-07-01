@@ -305,7 +305,7 @@ Goal: build a world-class IDE experience for More AI, not a basic editor. The ta
   - [x] Run full focused no-money IDE contract tests.
   - [x] Run focused IDE edge contract tests.
   - [x] Run focused Playwright IDE sweep.
-  - [x] Build through the approved release script only. Evidence: `.\scripts\build-release.ps1 -UseExistingRuntimeZips` completed successfully and produced `G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI Application_1.10.0_x64-setup.exe` (1,271,320,793 bytes).
+  - [x] Build through the approved release script only. Evidence: `.\scripts\build-release.ps1 -UseExistingRuntimeZips -PackageProfile Application` completed successfully and produced `G:\More AI by Trier OS\src-tauri\target\release\bundle\nsis\More AI Application_1.33.0_x64-setup.exe` (1,271,300,475 bytes).
 
 - [x] 20. Launch gate.
   - [x] Install on a second machine.

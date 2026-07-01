@@ -31,7 +31,7 @@ Each export writes `offline_manifest.json` with:
 ```json
 {
   "created_at": "2026-06-09T00:00:00Z",
-  "more_ai_version": "1.10.0",
+  "more_ai_version": "1.33.0",
   "platform": "windows-x64",
   "runtimes": [],
   "models": [],

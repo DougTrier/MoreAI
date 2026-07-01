@@ -4,6 +4,18 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ---
 
+## [1.33.0] - 2026-07-01
+
+### IDE
+
+- **World-class IDE hardening** - refined Chat Coding and Agent Mode so users can move between chat, editor, preview, source control, and tool execution without hidden model routing surprises.
+- **Model resource visibility** - added clearer local-model runtime/resource reporting so users can see CPU, RAM, VRAM, context, speed, and load-target state before judging model quality.
+- **Agent context discipline** - expanded IDE context handoff so chat and tool agents start with visible workspace tools, project memory, context budget, and source-control expectations.
+
+### Release
+
+- **Application installer refresh** - rebuilt the More AI Application installer as the primary `1.33.0` app package while keeping Supplemental as the optional CUDA/Playwright runtime package.
+
 ## [1.10.0] - 2026-06-29
 
 ### Local Runtimes
