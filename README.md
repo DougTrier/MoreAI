@@ -1,10 +1,10 @@
 # More AI by Trier OS
 
-**One app. Every AI tool you need. Runs local, connects to cloud — your choice.**
+**The BYOB of AI: bring your own model, backend, cloud key, or local runtime. More AI keeps it governed, traceable, and under your control.**
 
-More AI is a free, open-source Windows desktop application that puts 30+ AI workspaces in one place — chat, code, music, voice, knowledge, translation, orchestration, games, image generation, document extraction, and more. Every execution runs through a governance engine so nothing happens silently. No subscriptions. No API surprises. Run fully local, use cloud APIs, or mix both — you decide.
+More AI is a free, open-source Windows desktop application for people who want one serious AI workspace without surrendering choice. Chat with cloud APIs, run local LLMs, code with tool agents, create music, images, video, documents, and workflows, orchestrate swarms, and audit what happened afterward. Every execution runs through a governance engine so nothing happens silently. No subscriptions. No API surprises. Run fully local, use cloud APIs, or mix both — you decide.
 
-**The goal is simple: bring AI to everyone — no terminal, no command line, no technical setup required.** Download the installer, run it, and the app handles everything else. If you've ever felt locked out of AI because it was too complicated to get running, this is for you.
+**The goal is simple: make powerful AI feel usable, inspectable, and yours — no terminal, no command line, no technical setup required.** Download the installer, run it, and the app handles everything else. If you've ever felt locked out of AI because it was too complicated to get running, this is for you.
 
 *Built by Doug Trier / Trier OS · Open source under the [MIT License](LICENSE)*
 
@@ -29,6 +29,7 @@ I am sharing it because other people may want the same kind of workspace. If you
 ## What Makes It Different
 
 - **Governed execution** — Every workflow declares its intent before running. Policy gates block bad output from propagating downstream. No silent failures — every blocked action shows exactly which rule triggered.
+- **Bring-your-own-AI freedom** — Bring your own model, cloud provider, local runtime, OpenAI-compatible endpoint, or swarm. More AI is designed to stay useful even as the model world keeps changing.
 - **Local-first, cloud-optional** — Run fully offline with Ollama, llama.cpp, or BitNet. Connect cloud APIs (OpenAI, Anthropic, Google, DeepSeek, and more) when you want them. Mix both in the same swarm. The Python runtime, pip packages, FFmpeg, and BitNet engine are all bundled — no internet required to get started.
 - **Auto-server management** — Selecting any local model (Ollama, llama.cpp, BitNet) anywhere in the app automatically boots its server in the background. No manual `ollama serve` or port juggling.
 - **Multi-model orchestration** — Send one prompt to 2–20 models simultaneously. Chain them, debate them, run them in a swarm, or pipeline them with a verifier scoring 0–100.
@@ -96,15 +97,15 @@ Models earn capability scores and role badges by playing real games. Watch AI ag
 ### Build
 | Workspace | Description |
 |-----------|-------------|
-| **Chat** | Multi-model parallel streaming. Chain Mode, Debate Mode, vision attachments, full transcript export |
-| **IDE** | Full code editor with file tree, integrated terminal, agent sidebar, and live module system |
-| **Skill Builder** | Design, validate, compile, and run AI Skills. JSON DAG format with typed I/O and governance policies |
-| **Orchestra Mode** | Sequential 4-role pipeline: Researcher → Writer → Critic → Publisher |
+| **Chat** | Talk to one model, compare several, or light up a full swarm across local LLMs and cloud APIs |
+| **IDE** | Cursor/VS Code-style coding workspace with editor, file tree, terminal, preview, source control path, and governed tool agents |
+| **Skill Builder** | Turn repeatable work into governed AI skills with typed inputs, validation, compile checks, and reusable contracts |
+| **Orchestra Mode** | Sequential specialist pipeline: Researcher → Writer → Critic → Publisher, with visible handoffs |
 | **Swarm Mode** | 2–20 parallel agent branches. Conductor merges outputs. Verifier scores 0–100 |
-| **Run Intelligence** | Diff, Simulate, Provenance, and Confidence tools for every run |
+| **Run Intelligence** | Diff, simulate, provenance, confidence, and traceability tools for understanding what changed and why |
 | **Scheduler** | Cron-based scheduling with budget caps, approval gates, and confidence circuit breaker |
-| **Unified Agent** | Natural-language command bar routing intent to internal workers |
-| **Multi-App Pipeline** | Chain internal workers with registered external desktop applications |
+| **Unified Agent** | Natural-language command bar routing intent to the right internal worker without making you hunt through menus |
+| **Multi-App Pipeline** | Chain More AI workers with registered desktop apps so external tools can join governed workflows |
 | **Red Team** | Deterministic security scan — prompt injection, CVE patterns, credential exposure, dependency risk |
 | **Folder Watchers** | Inbox folder → auto-trigger pipeline → output folder. Hands-free file processing |
 | **Playbooks** | Self-optimizing YAML workflow contracts. Compile, analyze, and auto-parallelize execution plans |
@@ -145,7 +146,7 @@ Models earn capability scores and role badges by playing real games. Watch AI ag
 ### Platform
 | Workspace | Description |
 |-----------|-------------|
-| **AI Models** | Unified model registry. All providers. Encrypted key storage. One-click connection testing |
+| **AI Models** | Unified model registry for Ollama, llama.cpp, BitNet, Hugging Face, LM Studio, OpenRouter, cloud APIs, and custom endpoints |
 | **OpenRouter** | Full catalog browser (200+ models). Search, filter, one-click add. Masked key management |
 | **Bridge Agent** | P2P compute sharing via HTTPS with TLS fingerprint pinning |
 | **MCP** | External MCP server registry. Tool explorer. Local MCP server to expose models to other tools |
