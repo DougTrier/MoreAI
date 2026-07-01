@@ -4,7 +4,7 @@
 
 More AI is a free, open-source Windows desktop application for people who want one serious AI workspace without surrendering choice. Chat with cloud APIs, run local LLMs, code with tool agents, create music, images, video, documents, and workflows, orchestrate swarms, and audit what happened afterward. Every execution runs through a governance engine so nothing happens silently. No subscriptions. No API surprises. Run fully local, use cloud APIs, or mix both — you decide.
 
-**The goal is simple: make powerful AI feel usable, inspectable, and yours — no terminal, no command line, no technical setup required.** Download the installer, run it, and the app handles everything else. If you've ever felt locked out of AI because it was too complicated to get running, this is for you.
+**The goal is simple: make powerful AI feel usable, inspectable, and yours — no command-line setup required.** Download the installer, run it, and the app handles everything else. The built-in terminal is there when you want it, but you should not need one just to get started.
 
 *Built by Doug Trier / Trier OS · Open source under the [MIT License](LICENSE)*
 
