@@ -20,7 +20,6 @@ const requiredIds = [
   'embedded_python',
   'python_wheels',
   'dugbee_voice_assets',
-  'web_speech_fallback',
   'ffmpeg_media_tools',
   'ace_step_music_runtime',
   'playwright_browsers',
@@ -30,6 +29,8 @@ const requiredIds = [
 ];
 
 const byId = new Map(manifest.dependencies.map((d) => [d.id, d]));
+assert.ok(!byId.has('web_speech_fallback'), 'DugBee uses local voice assets only');
+assert.equal(byId.get('dugbee_voice_assets')?.kind, 'voice_runtime');
 for (const id of requiredIds) {
   assert.ok(byId.has(id), `dependency manifest must track ${id}`);
   const dep = byId.get(id);

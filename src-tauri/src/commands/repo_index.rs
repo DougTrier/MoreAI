@@ -457,16 +457,16 @@ fn read_indexable_text(path: &Path) -> Result<String, String> {
 }
 
 fn decode_utf16_bytes(bytes: &[u8], little_endian: bool) -> Result<String, String> {
-    let chunks = bytes.chunks_exact(2);
-    if !chunks.remainder().is_empty() {
+    let (chunks, remainder) = bytes.as_chunks::<2>();
+    if !remainder.is_empty() {
         return Err("UTF-16 file has an odd byte length".to_string());
     }
 
-    let units = chunks.map(|pair| {
+    let units = chunks.iter().map(|&pair| {
         if little_endian {
-            u16::from_le_bytes([pair[0], pair[1]])
+            u16::from_le_bytes(pair)
         } else {
-            u16::from_be_bytes([pair[0], pair[1]])
+            u16::from_be_bytes(pair)
         }
     });
 

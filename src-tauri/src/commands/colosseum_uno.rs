@@ -431,7 +431,7 @@ fn draw_one_for_player(state: &mut UnoState) {
     if state.draw_pile.is_empty() {
         // Reshuffle discard into draw pile
         let top = state.discard_pile.pop();
-        state.draw_pile = state.discard_pile.drain(..).collect();
+        std::mem::swap(&mut state.draw_pile, &mut state.discard_pile);
         shuffle_deck(&mut state.draw_pile);
         if let Some(t) = top {
             state.discard_pile.push(t);
@@ -470,7 +470,7 @@ fn house_turn(mut state: UnoState) -> UnoState {
         // House draws
         if state.draw_pile.is_empty() {
             let top = state.discard_pile.pop();
-            state.draw_pile = state.discard_pile.drain(..).collect();
+            std::mem::swap(&mut state.draw_pile, &mut state.discard_pile);
             shuffle_deck(&mut state.draw_pile);
             if let Some(t) = top {
                 state.discard_pile.push(t);

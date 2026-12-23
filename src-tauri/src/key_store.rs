@@ -179,10 +179,7 @@ pub fn key_hint(key: &str) -> String {
     if chars.len() <= 8 {
         "****".to_string()
     } else {
-        format!(
-            "...{}",
-            &chars[chars.len() - 4..].iter().collect::<String>()
-        )
+        format!("...{}", chars[chars.len() - 4..].iter().collect::<String>())
     }
 }
 

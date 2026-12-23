@@ -6216,7 +6216,7 @@ async fn execute_tool(
                             payload_ref: policy_command.to_string(),
                             payload_preview: Some(format!(
                                 "DENIED: {}",
-                                &policy_command.chars().take(150).collect::<String>()
+                                policy_command.chars().take(150).collect::<String>()
                             )),
                             actor: "ide-agent".to_string(),
                             governance_hash: gov_hash,
@@ -6249,7 +6249,7 @@ async fn execute_tool(
                             payload_preview: Some(format!(
                                 "APPROVAL_REQUIRED({}): {}",
                                 token,
-                                &policy_command.chars().take(120).collect::<String>()
+                                policy_command.chars().take(120).collect::<String>()
                             )),
                             actor: "ide-agent".to_string(),
                             governance_hash: gov_hash,
@@ -6330,7 +6330,7 @@ async fn execute_tool(
                             payload_ref: policy_command.to_string(),
                             payload_preview: Some(format!(
                                 "ALLOWED: {}",
-                                &policy_command.chars().take(150).collect::<String>()
+                                policy_command.chars().take(150).collect::<String>()
                             )),
                             actor: "ide-agent".to_string(),
                             governance_hash: gov_hash,
@@ -6360,7 +6360,7 @@ async fn execute_tool(
                     payload_preview: Some(format!(
                         "cwd={} cmd={}",
                         full_wd.display(),
-                        &policy_command.chars().take(150).collect::<String>()
+                        policy_command.chars().take(150).collect::<String>()
                     )),
                     actor: "ide-agent".to_string(),
                     governance_hash: gov_hash,

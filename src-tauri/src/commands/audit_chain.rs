@@ -343,7 +343,7 @@ pub async fn export_audit_chain(
         md.push_str(&format!(
             "❌ **TAMPER DETECTED** — {} entries, first broken at position {}\n\n",
             verification.total_entries,
-            verification.first_broken_link.map_or(-1, |p| p)
+            verification.first_broken_link.unwrap_or(-1)
         ));
         for e in &verification.tamper_evidence {
             md.push_str(&format!("- {e}\n"));

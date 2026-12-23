@@ -226,9 +226,7 @@ Do not include markdown blocks or any other text outside the JSON object.");
         )
     };
 
-    let content_str: String;
-
-    if is_anthropic {
+    let content_str = if is_anthropic {
         let body = serde_json::json!({
             "model": model.model_name,
             "max_tokens": 4096,
@@ -253,10 +251,10 @@ Do not include markdown blocks or any other text outside the JSON object.");
 
         let parsed: serde_json::Value = serde_json::from_str(&text)
             .map_err(|e| format!("Invalid JSON response from API: {}", e))?;
-        content_str = parsed["content"][0]["text"]
+        parsed["content"][0]["text"]
             .as_str()
             .ok_or_else(|| "Missing content in Anthropic response".to_string())?
-            .to_string();
+            .to_string()
     } else {
         let body = serde_json::json!({
             "model": model.model_name,
@@ -285,11 +283,11 @@ Do not include markdown blocks or any other text outside the JSON object.");
 
         let parsed: serde_json::Value = serde_json::from_str(&text)
             .map_err(|e| format!("Invalid JSON response from API: {}", e))?;
-        content_str = parsed["choices"][0]["message"]["content"]
+        parsed["choices"][0]["message"]["content"]
             .as_str()
             .ok_or_else(|| "Missing content in response".to_string())?
-            .to_string();
-    }
+            .to_string()
+    };
 
     let mut consensus_result: ConsensusResult = serde_json::from_str(&content_str)
         .map_err(|e| format!("Failed to parse consensus JSON: {}", e))?;
