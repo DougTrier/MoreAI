@@ -10,6 +10,12 @@ More AI is a free, open-source Windows desktop application for people who want o
 
 ---
 
+## Why GitHub shows a red X
+
+In the [December 23, 2026 CI run](https://github.com/DougTrier/MoreAI/actions/runs/51270118816), all 355 Rust tests passed. Two security checks failed. The Rust audit reported 16 dependency findings, and the Python audit flagged [a Pillow vulnerability](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) in the voice processing dependencies.
+
+An unpublished update cleared the Rust audit in local testing. At the time of that run, Pillow had no listed fix. Both audits remain required. See the [latest checks on main](https://github.com/DougTrier/MoreAI/actions/workflows/ci.yml?query=branch%3Amain) for current results.
+
 ## Why More AI Exists
 
 More AI started as the AI workspace I wanted to move into: local-first, governed, traceable, and deterministic where it matters. I wanted agents that could help me build, create, research, and automate without silently running wild or locking me into one provider.
